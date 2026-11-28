@@ -23,6 +23,7 @@ import apiDownloadJson from "../backendapi/apiDownloadJson.js";
 import fetchObjectiveControllerGetStatus from "../middleware/fetchObjectiveControllerGetStatus.js";
 import LabwareSelectionPanel from "../components/LabwareSelectionPanel.jsx";
 import StrobeSettingsButton from "../components/StrobeSettingsButton.jsx";
+import FindSampleButton from "../components/FindSampleButton.jsx";
 import useDeviceProfile from "../hooks/useDeviceProfile";
 
 import {
@@ -961,6 +962,12 @@ const WellSelectorComponent = () => {
               Add current
             </Button>
           </Tooltip>
+          {/* A slide whose focus is unknown: find it before the prescan, with
+              the run's first lit channel as light. */}
+          <FindSampleButton
+            light={prescanLight(experimentState.parameterValue, parameterRange?.illuSources)}
+            disabled={prescanRunning}
+          />
           {prescanObjectives.length > 1 && (
             <Tooltip
               title="Objective for the prescan. The turret switches to it with its saved focus and camera exposure, and switches back afterwards."

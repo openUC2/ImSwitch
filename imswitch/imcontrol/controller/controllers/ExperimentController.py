@@ -153,6 +153,11 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             # Check normal mode status
             workflow_status = self.workflow_manager.get_status()
 
+        # The focus map and the shading reference are measured before the
+        # workflow starts: "idle" then told the UI, and anyone waiting for the
+        # run to end, that the run was over while the stage measured focus.
+        if self._experiment_starting and workflow_status.get("status") in (None, "", "idle"):
+            workflow_status = {**workflow_status, "status": "running", "phase": "preparing"}
         # Autofocus outcome: a run can "complete" with every autofocus failed.
         return {
             **workflow_status,

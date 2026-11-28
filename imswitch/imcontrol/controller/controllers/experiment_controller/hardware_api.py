@@ -615,6 +615,20 @@ class HardwareMixin:
         #self._commChannel.sigUpdateMotorPosition.emit([posX, posY])
         return (posX, posY) # TODO: Need to adjust in case of relative move
 
+    def move_stage_xyz(self, posX: float, posY: float, posZ: float, maxSpeedZ=5000):
+        """Absolute XYZ in one move where the stage can do it, else XY then Z.
+
+        A focus-map tile's Z then travels during its XY move instead of after it.
+        """
+        if "XYZ" not in (getattr(self.mStage, "combinedAxes", None) or []):
+            self.move_stage_xy(posX=posX, posY=posY, relative=False)
+            return self.move_stage_z(posZ, relative=False, maxSpeedZ=maxSpeedZ)
+        self._logger.info(f"Moving stage to X={posX}, Y={posY}, Z={posZ}")
+        self.mStage.move(value=(posX, posY, posZ), axis="XYZ", is_absolute=True, is_blocking=True,
+                         speed=(self.SPEED_X, self.SPEED_Y, np.min((self.SPEED_Z, maxSpeedZ))),
+                         acceleration=(self.ACCELERATION, self.ACCELERATION, self.ACCELERATION_Z))
+        return posZ
+
     def move_stage_z(self, posZ: float, relative: bool = False, maxSpeedZ=5000,
                      af_region_id: Optional[str] = None):
         # When af_region_id is given (used by the per-plane capture moves in

@@ -106,7 +106,9 @@ export default function ObjectiveSlotButtons({
           <Typography variant="body2">
             Keep focus (Z leveling)
             <Typography component="span" variant="caption" sx={{ color: "text.secondary", ml: 0.75 }}>
-              {withZ ? "moves Z to the stored focus" : "Z stays where it is"}
+              {withZ
+                ? "moves Z, and the positions, by the focus difference"
+                : "Z stays where it is"}
             </Typography>
           </Typography>
         }

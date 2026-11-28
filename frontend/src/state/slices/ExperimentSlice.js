@@ -617,6 +617,21 @@ const experimentSlice = createSlice({
         state.pointList[index] = newPoint;
       }
     },
+    // An objective switch with "Keep focus" moves the stage Z by the stored
+    // focus difference of the two objectives; every position's Z follows.
+    // Otherwise a 20x scan after the switch ran at the 4x's focus, 10 mm off
+    // (FRAME, 2026-11-28).
+    shiftPointsZ: (state, action) => {
+      const dz = Number(action.payload) || 0;
+      if (!dz) return;
+      const shift = (p) => {
+        if (typeof p?.z === "number" && Number.isFinite(p.z)) p.z += dz;
+      };
+      state.pointList.forEach((p) => {
+        shift(p);
+        (p.neighborPointList || []).forEach(shift);
+      });
+    },
 
     //------------------------ state
     resetState: (state) => {
@@ -705,6 +720,7 @@ export const {
   addPoint,
   appendPoints,
   replacePoints,
+  shiftPointsZ,
   removePoint,
   setPointList,
   replacePoint,

@@ -32,6 +32,7 @@ import TilingDimension from "./TilingDimension";
 import OutputDimension from "./OutputDimension";
 import FocusMapDimension from "./FocusMapDimension";
 import ObjectiveDimension from "./ObjectiveDimension";
+import LastScanBar from "./LastScanBar";
 
 // Utilities
 import * as coordinateCalculator from "../CoordinateCalculator";
@@ -702,6 +703,9 @@ const ExperimentDesigner = () => {
           />
         </Box>
       )}
+
+      {/* The newest run, to open its image or folder once nothing runs */}
+      <LastScanBar status={experimentStatus.status} />
 
       {/* Dimension Bar */}
       <DimensionBar />

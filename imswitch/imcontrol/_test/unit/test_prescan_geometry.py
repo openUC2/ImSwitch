@@ -203,7 +203,6 @@ def _recording_controller(pixel_size=1.0):
     for name in ("_prescanLoop", "_enterPrescanOptics", "_restorePrescanOptics",
                  "_objectiveController", "_placeSweep", "_spreadSamples",
                  "_startCamera", "_stopCamera", "_prescanLightOn", "_prescanLightBack",
-                 "_setLight",
                  "_placeLine", "_lagFromNeighbour",
                  "_placeAndKeep", "_coarseSweep", "_placeAgain"):
         setattr(c, name, types.MethodType(getattr(StageMapController, name), c))

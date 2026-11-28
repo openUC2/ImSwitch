@@ -13,6 +13,7 @@ from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
+from ..lights import light_back, light_on
 from imswitch.imcontrol.model.aufgaben.storage import save_image
 from imswitch.imcontrol.model import tissue_detection
 
@@ -1235,67 +1236,18 @@ class StageMapController(ImConWidgetController):
             except Exception as e:
                 self._logger.error(f"Could not restore stage position: {e}")
 
-    def _setLight(self, name: str, value=None, enabled=None):
-        """Through LaserController when there is one, so the UI shows it."""
-        getController = getattr(self._master, "getController", None)
-        ctrl = getController("Laser") if getController is not None else None
-        laser = self._master.lasersManager[name]
-        if value is not None:
-            if ctrl is not None:
-                ctrl.valueChanged(name, value)
-            else:
-                laser.setValue(value)
-        if enabled is not None:
-            if ctrl is not None:
-                ctrl.toggleLaser(name, enabled)
-            else:
-                laser.setEnabled(enabled)
-
     def _prescanLightOn(self, light: Optional[Dict]) -> Optional[Dict]:
         """Switch the prescan's light on; returns its state before (None: untouched).
 
-        ``light`` is ``{"name", "intensity"}``: a light of the lasers manager
-        and its value (0 or less keeps the light's own value). Without one the
-        lights stay as the operator left them: a prescan on the FRAME with the
-        LED off swept 4 minutes of black slides (2026-11-28).
+        ``light`` is ``{"name", "intensity"}`` (see ``lights.light_on``). Without
+        one the lights stay as the operator left them: a prescan on the FRAME
+        with the LED off swept 4 minutes of black slides (2026-11-28).
         """
-        name = (light or {}).get("name") or ""
-        if not name:
-            return None
-        try:
-            laser = self._master.lasersManager[name]
-        except Exception:
-            self._logger.warning(f"Prescan: no light {name!r}; the lights stay as they are")
-            return None
-        before = {"name": name, "value": getattr(laser, "power", None),
-                  "enabled": bool(getattr(laser, "enabled", False))}
-        value = float((light or {}).get("intensity") or 0.0)
-        if value <= 0:
-            value = float(before["value"] or 0.0)
-        if value <= 0:
-            self._logger.warning(f"Prescan: {name} has no intensity; it stays off")
-            return None
-        try:
-            self._setLight(name, value=value, enabled=True)
-            time.sleep(0.05)  # LED settle before the first frame
-            self._logger.info(f"Prescan: {name} on at {value:g}")
-        except Exception as e:
-            self._logger.warning(f"Prescan: could not switch {name} on: {e}")
-        return before
+        return light_on(self._master, light, self._logger, "Prescan")
 
     def _prescanLightBack(self, before: Optional[Dict]):
         """Put the prescan's light back as it was (off again if it was off)."""
-        if not before:
-            return
-        try:
-            if before["enabled"]:
-                self._setLight(before["name"], value=before["value"], enabled=True)
-            else:
-                self._setLight(before["name"], enabled=False)
-                if before["value"] is not None:
-                    self._setLight(before["name"], value=before["value"])
-        except Exception as e:
-            self._logger.warning(f"Prescan: could not restore {before['name']}: {e}")
+        light_back(self._master, before, self._logger, "Prescan")
 
     def _waitForObjective(self, objective, timeout: float = 60.0):
         """The turret move runs on its own thread; wait for it to settle."""

@@ -426,12 +426,9 @@ def controller(stage, camera, lasers, **params):
     ctrl._logger = logging.getLogger("test")
     ctrl.params = StageMapParams(**params)
     ctrl._detector, ctrl._detectorName, ctrl._stage = camera, "cam", stage
-    ctrl._master = SimpleNamespace(
-        detectorsManager=SimpleNamespace(startAcquisition=lambda: 1,
-                                         stopAcquisition=lambda handle: None),
-        lasersManager=Lasers(lasers))
+    ctrl._master = SimpleNamespace(lasersManager=Lasers(lasers))
     ctrl._tiles, ctrl._tilesLock, ctrl._nextTileId = [], threading.Lock(), 0
-    ctrl._sessionPath, ctrl._acqHandle, ctrl._isRunning = None, None, False
+    ctrl._sessionPath, ctrl._startedCamera, ctrl._isRunning = None, False, False
     ctrl._shouldStop, ctrl._snapRequested = threading.Event(), threading.Event()
     ctrl._monitorThread = ctrl._prescanThread = None
     ctrl._prescanLagS, ctrl._strobeCalibrating, ctrl._lastError = 0.0, False, ""

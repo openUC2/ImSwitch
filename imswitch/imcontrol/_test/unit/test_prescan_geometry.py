@@ -175,11 +175,8 @@ def _recording_controller(pixel_size=1.0):
     c._shouldStop = types.SimpleNamespace(is_set=lambda: False)
     c._prescanThread = None
     c._emitStatus = lambda: None
-    c._master = types.SimpleNamespace(
-        detectorsManager=types.SimpleNamespace(
-            startAcquisition=lambda: None, stopAcquisition=lambda h: None),
-        getController=lambda name: None,
-    )
+    c._master = types.SimpleNamespace(getController=lambda name: None)
+    c._detector = None
     c._stage = types.SimpleNamespace(
         getPosition=lambda: {"X": 1.0, "Y": 2.0, "Z": 3.0},
         move=lambda **kw: None,
@@ -205,6 +202,7 @@ def _recording_controller(pixel_size=1.0):
     c._addStrip = lambda strip, minX, maxX, y, pixelSize: c.strips.append((y, strip.copy()))
     for name in ("_prescanLoop", "_enterPrescanOptics", "_restorePrescanOptics",
                  "_objectiveController", "_placeSweep", "_spreadSamples",
+                 "_startCamera", "_stopCamera",
                  "_calibratePrescanLag", "_placeLine", "_lagFromNeighbour",
                  "_placeAndKeep", "_coarseSweep", "_placeAgain"):
         setattr(c, name, types.MethodType(getattr(StageMapController, name), c))
@@ -259,6 +257,38 @@ def test_stage_position_is_restored_after_the_sweep():
     assert moves[-2]["value"] == (1.0, 2.0)
     assert moves[-1]["value"] == 3.0 and moves[-1]["axis"] == "Z"
 
+
+
+class _Camera:
+    def __init__(self, running):
+        self._running = running
+        self.calls = []
+
+    def startAcquisition(self):
+        self.calls.append("start")
+        self._running = True
+
+    def stopAcquisition(self):
+        self.calls.append("stop")
+        self._running = False
+
+
+def test_prescan_leaves_a_running_live_view_camera_running():
+    """The live view starts the camera without a detectorsManager handle, so
+    the prescan's stopAcquisition stopped it under the live stream."""
+    c = _recording_controller()
+    c._detector = cam = _Camera(running=True)
+    c._prescanLoop(0.0, 1000.0, 0.0, 0.0, 100.0, 5000.0, None, 0.0, 4)
+
+    assert cam.calls == [] and cam._running
+
+
+def test_prescan_stops_the_camera_only_when_it_started_it():
+    c = _recording_controller()
+    c._detector = cam = _Camera(running=False)
+    c._prescanLoop(0.0, 1000.0, 0.0, 0.0, 100.0, 5000.0, None, 0.0, 4)
+
+    assert cam.calls == ["start", "stop"]
 
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):

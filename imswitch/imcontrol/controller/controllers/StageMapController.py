@@ -676,7 +676,7 @@ class StageMapController(ImConWidgetController):
         # reused after tiles were removed would be dropped as a duplicate.
         self._nextTileId = 0
         self._sessionPath: Optional[str] = None
-        self._acqHandle = None
+        self._startedCamera = False  # mapping started the camera; stopStageMap stops it
 
         # Mapping thread state
         self._isRunning = False
@@ -747,6 +747,33 @@ class StageMapController(ImConWidgetController):
         except Exception:
             pass
         return "default"
+
+    def _startCamera(self) -> bool:
+        """Start the map's camera unless it runs already; True when this started it.
+
+        Not through detectorsManager.startAcquisition: the live view starts the
+        camera itself, without a handle there, so the manager's last
+        stopAcquisition stopped every camera under the running live stream
+        (after each prescan on the FRAME, 2026-11-28).
+        """
+        det = self._detector
+        if det is None or getattr(det, "_running", False):
+            return False
+        try:
+            det.startAcquisition()
+            return True
+        except Exception as e:
+            self._logger.warning(f"Could not start the camera: {e}")
+            return False
+
+    def _stopCamera(self, started: bool):
+        """Stop the camera again, only if _startCamera started it."""
+        if not started or self._detector is None:
+            return
+        try:
+            self._detector.stopAcquisition()
+        except Exception as e:
+            self._logger.warning(f"Could not stop the camera: {e}")
 
     def _grabFreshFrame(self) -> Optional[np.ndarray]:
         """Grab a frame that was exposed after the stage settled."""
@@ -1005,13 +1032,10 @@ class StageMapController(ImConWidgetController):
         carry the position latched at their trigger, so there is no lag to
         calibrate. Without that hardware the free-running path runs unchanged.
         """
-        acqHandle = None
+        startedCamera = False
         restore = self._enterPrescanOptics(objectiveSlot)
         try:
-            try:
-                acqHandle = self._master.detectorsManager.startAcquisition()
-            except Exception as e:
-                self._logger.warning(f"Could not start acquisition: {e}")
+            startedCamera = self._startCamera()
             # Strobe off (the default) runs none of the strobe code at all;
             # _restorePrescanOptics switches it off again with everything else.
             strobe = restore["strobe"] = (self._enterStrobeMode()
@@ -1065,11 +1089,7 @@ class StageMapController(ImConWidgetController):
             self._lastError = f"Prescan failed: {e}"
             self._logger.error(self._lastError)
         finally:
-            if acqHandle is not None:
-                try:
-                    self._master.detectorsManager.stopAcquisition(acqHandle)
-                except Exception:
-                    pass
+            self._stopCamera(startedCamera)
             self._restorePrescanOptics(restore, speedX)
             self._prescanThread = None
             self._emitStatus()
@@ -2038,11 +2058,7 @@ class StageMapController(ImConWidgetController):
         if self._sessionPath is None:
             self._createSession()
 
-        try:
-            self._acqHandle = self._master.detectorsManager.startAcquisition()
-        except Exception as e:
-            self._logger.warning(f"Could not start acquisition (may already run): {e}")
-            self._acqHandle = None
+        self._startedCamera = self._startCamera()
 
         self._lastError = ""
         self._shouldStop.clear()
@@ -2367,12 +2383,9 @@ class StageMapController(ImConWidgetController):
                   "warned": set()}
         self._strobeCalibrating = True
         self._shouldStop.clear()
-        acqHandle = camera = None
+        startedCamera, camera = False, None
         try:
-            try:
-                acqHandle = self._master.detectorsManager.startAcquisition()
-            except Exception as e:
-                self._logger.warning(f"Could not start acquisition: {e}")
+            startedCamera = self._startCamera()
             try:
                 camera = self._enterStrobeCamera()
             except Exception as e:
@@ -2383,11 +2396,7 @@ class StageMapController(ImConWidgetController):
                                             2.0 * self._strobeMinPeriodUs(windowUs))
         finally:
             self._exitStrobeMode({"laser": laser, "camera": camera})
-            if acqHandle is not None:
-                try:
-                    self._master.detectorsManager.stopAcquisition(acqHandle)
-                except Exception:
-                    pass
+            self._stopCamera(startedCamera)
             self._strobeCalibrating = False
 
         result = {"table": table, "windowUs": windowUs, "widthUs": widthUs}
@@ -2550,12 +2559,9 @@ class StageMapController(ImConWidgetController):
         framesPerDelay = max(1, int(framesPerDelay))
         self._strobeCalibrating = True
         self._shouldStop.clear()
-        acqHandle = camera = None
+        startedCamera, camera = False, None
         try:
-            try:
-                acqHandle = self._master.detectorsManager.startAcquisition()
-            except Exception as e:
-                self._logger.warning(f"Could not start acquisition: {e}")
+            startedCamera = self._startCamera()
             try:
                 camera = self._enterStrobeCamera()
             except Exception as e:
@@ -2566,11 +2572,7 @@ class StageMapController(ImConWidgetController):
                                                  bool(adjustWidth), float(delayStepUs))
         finally:
             self._exitStrobeMode({"laser": laser, "camera": camera})
-            if acqHandle is not None:
-                try:
-                    self._master.detectorsManager.stopAcquisition(acqHandle)
-                except Exception:
-                    pass
+            self._stopCamera(startedCamera)
             self._strobeCalibrating = False
         if outcome is not None:
             return dict(result, success=False, matched=False, error=outcome)
@@ -2753,12 +2755,8 @@ class StageMapController(ImConWidgetController):
         if self._monitorThread is not None and self._monitorThread.is_alive():
             self._monitorThread.join(timeout=5.0)
         self._isRunning = False
-        if self._acqHandle is not None:
-            try:
-                self._master.detectorsManager.stopAcquisition(self._acqHandle)
-            except Exception:
-                pass
-            self._acqHandle = None
+        self._stopCamera(self._startedCamera)
+        self._startedCamera = False
         self._emitStatus()
         self._logger.info("Stage map stopped")
         return True
@@ -2775,19 +2773,11 @@ class StageMapController(ImConWidgetController):
         pos = self._getStagePositionXY()
         if pos is None:
             return False
-        handle = None
-        try:
-            handle = self._master.detectorsManager.startAcquisition()
-        except Exception:
-            pass
+        startedCamera = self._startCamera()
         try:
             return self._captureTile(pos)
         finally:
-            if handle is not None:
-                try:
-                    self._master.detectorsManager.stopAcquisition(handle)
-                except Exception:
-                    pass
+            self._stopCamera(startedCamera)
 
     @APIExport()
     def clearStageMap(self) -> bool:

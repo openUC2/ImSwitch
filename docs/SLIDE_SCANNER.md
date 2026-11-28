@@ -16,7 +16,7 @@ flowchart LR
 | Step | In the WellPlate app | Backend |
 |---|---|---|
 | Slides | Layout "4 Slide Heidstar"; select the slides with the WELL tool (or draw an AREA over them). | – |
-| Prescan | PRESCAN sweeps the bounding box of the selection with the light as set in Live View. Colour cameras give colour strips. | `StageMapController.startPrescan` |
+| Prescan | PRESCAN sweeps the bounding box of the selection with the objective chosen in *Prescan with* (default: the lowest magnification), lines one field of that objective apart, and the run's first lit channel switched on. Objective, light, X, Y and Z are put back afterwards; the live view keeps running. Colour cameras give colour strips. | `StageMapController.startPrescan(objectiveSlot, illumination, intensity)` |
 | Detect tissue | Button next to PRESCAN. Searches the slide slots the prescan covers; each tissue region becomes a freehand area (outline kept, re-tiled when the objective changes, with the run's tile overlap) with its autofocus points, and the focus map is switched on; the slide-wide selection and earlier tissue areas are replaced; pen marks are left out (colour prescans); the clear-glass spot becomes the shading reference and shading correction is switched on. Says so when no light is set under Channels. | `StageMapController.detectTissue` |
 | Scan | START as usual. With the focus map on, the areas' own focus points are measured instead of a grid over their bounds (also in the plate-map preview). Output → *Shading Correction (flat-field)*. XY speed "This instrument" = `experiment.scanSpeedXY`. | `ExperimentController.startWellplateExperiment` |
 | Results | One OME-Zarr (and stitched OME-TIFF) per section; *Open Vizarr*. Recent runs with their images: `getExperimentRuns`. | `ExperimentController` |
@@ -137,6 +137,61 @@ window is now searched once more, centred on that edge
 (`_autofocus_following_edge`): Z goes at most twice the configured range away, and
 a flat curve (no texture) is not followed.
 
+## Prescan at low, scan at high magnification
+
+*Prescan with* (next to PRESCAN, default: the lowest magnification) picks the
+prescan objective. The prescan switches to it, spaces its lines by that
+objective's field, lights the run's first lit channel, and puts objective, light,
+X, Y and Z back afterwards; the live view keeps running. Started from the 20x, a
+4x prescan used to space its lines by the 20x field (273 µm instead of 1.2 mm,
+4.5 times as many lines), and with the light off it swept dark slides.
+
+What the switch between the objectives needs:
+
+- **The focus difference.** *Keep focus* moves Z by the difference of the stored
+  foci (`objective.zPositions`), so both must be measured on the same spot: focus
+  the low magnification on tissue and store its Z; lower Z, switch without Keep
+  focus, focus the high magnification from below and store its Z. On the FRAME
+  (slide 2, 2026-11-28) that gave 7160 µm for the 4x and 15415 µm for the 20x,
+  8255 µm apart where 10381 µm had been stored: a Keep-focus switch from the 4x
+  focus would have put the 20x 2.1 mm past its focus, towards the slide.
+- **Camera settings per objective.** The turret keeps the exposure and gain each
+  objective was last used with (`objective.exposures`, `objective.gains`) and sets
+  them again when it comes back (FRAME, LED 1023: 0.25 ms at 4x, 4 ms at 20x). A
+  Live View preset switches its objective first and then sets its own exposure.
+- **Positions follow the focus.** A Keep-focus switch in the UI moves every
+  position's Z by the same difference, so tissue found at 4x is scanned at the
+  20x focus. Freehand areas now take the current Z (they were created at Z = 0).
+- **20x autofocus.** ±60 µm in 6 µm steps with *Two-Stage Focus* (the fine pass
+  is ±6 µm in 0.6 µm steps) took about 8 s per focus point.
+
+The 20x test (63 tiles over 2.9 × 2.5 mm, 0.133 µm/px, 2026-11-28):
+
+- A focus-map tile is reached in one XYZ move, so its Z travels during the XY
+  move: 0.59 s per tile instead of 0.69 s. A Z that does not change costs
+  nothing already (uc2rest skips moves under 1 µm); the 90 ms after the base-Z
+  step is the settle (`performanceTPreMs`), not a Z move.
+- The section has two sharp layers about 16 µm apart (15392 and 15408 µm at one
+  tile, 15410 and 15428 µm at another). The focus points locked onto different
+  layers, the fitted plane ran between them, and the lower rows came out soft.
+- Without tile overlap the tiles are placed by stage coordinates only; at
+  0.133 µm/px a 1–2 µm stage error is a visible seam. At 20x use 10–15 % overlap
+  and stitch with Ashlar.
+- The 20x shading reference had corners 9 % darker than the centre (18–20 % at 4x).
+
+## Plate map
+
+One colour per meaning (legend under the map, swatches in *Layers*): red is only
+the microscope (its field and a dot, drawn last); blue is what will be scanned
+(dashed outlines, also of freehand and tissue areas) and, filled, what the run has
+taken (`sigExperimentTileAcquired`); planned tiles are grey lines, drawn only when
+a tile is at least 8 px on screen (18000 planned 20x tiles of a slide read as a
+solid "scanned" block); green is the tissue *Detect tissue* found; cyan the
+clear-glass spot. Prescan and overview images lie underneath everything. The stage
+trail is a layer, off by default. While the focus map and the shading reference
+are measured the run reports `running` with `phase: "preparing"`, and the
+focus-map settings survive a page reload.
+
 ## Untested / open
 
 - Ink thresholds are set from synthetic data and the H&E stain vectors; they need
@@ -148,4 +203,10 @@ a flat curve (no texture) is not followed.
   stained part are still missed, and a coloured smear touching a section would be
   followed (up to 6 mm).
 - Tiles are placed at their stage positions without overlap blending; the
-  WellPlate tile overlap defaults to 0.
+  WellPlate tile overlap defaults to 0 (visible seams at 20x, see above).
+- Autofocus on thick sections at 20x picks whichever layer is sharper at each
+  point: it needs to keep to one layer (e.g. the peak nearest the region's
+  median), or a few Z planes with extended depth of field.
+- At start-up a position reply can read an axis as 0 (X once read 725 µm instead
+  of 52309 µm); any later read corrects it, and prescans and runs read the
+  position afresh, but the UI showed the wrong X until then.

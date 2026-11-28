@@ -411,6 +411,14 @@ Software autofocus (`AutofocusController`), all Z ranges in µm:
 - `autoFocusHillClimbing(initial_step=20.0, min_step=1.0, step_reduction=0.5,
   max_iterations=50, …)`
 - `stopAutofocus()`, `getAutofocusStatus()`
+- `findSample(zMin, zMax, step, tSettle, illumination, intensity)` (POST) — coarse search for
+  a slide whose focus is unknown (`model/find_sample.py`): Z up from `zMin`, never above
+  `zMax`, then a fine pass at the three sharpest peaks; it stops at the strongest. Without a
+  clear peak Z returns to where it started. The defaults come from the objective in the beam,
+  40 steps below its stored focus and 20 above (+Z is towards the slide on the FRAME), inside
+  the travel limits. `getFindSampleDefaults()` shows the window and moves nothing.
+  Progress and result are in `getAutofocusStatus().findSample`; stop it with `stopAutofocus`.
+  **Ask first** on hardware: it is a Z sweep
 - `startLiveMonitoring(period, method, nCropsize)` / `stopLiveMonitoring` /
   `setLiveMonitoringParameters` / `getLiveMonitoringStatus` — continuous focus-metric readout
 
@@ -570,7 +578,9 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   intensity)` (POST) / `stopPrescan` — fast low-resolution serpentine sweep; switches to
   `objectiveSlot` and lights `illumination` for it, then puts objective, light and XYZ back;
   refused, like `startStageMap`, while an experiment, job, recording or
-  calibration runs (`controller/busy.py`). Colour cameras give colour strips
+  calibration runs (`controller/busy.py`). A live map left running is stopped
+  (`stoppedLiveMap`); `startWellplateExperiment` and `findSample` stop it too
+  (`busy.stop_live_map`). Colour cameras give colour strips
 - `detectTissue(request{slides, overlap, odThreshold, rejectInk, …})` (POST) — tissue on the
   prescanned slides (`model/tissue_detection.py`): per slide regions (outlines, tiles, focus
   points, `scanPolygon`, stage µm), pen ink (colour only) and a clear-glass spot; moves
@@ -720,7 +730,7 @@ Present only when the setup enables them. Discover with `getAvailableControllers
 | `SLMController` | SLM / DMD on an external display conjugate to the sample (`docs/SLM.md`): `showSLMPattern` / `showSLMImage` / `showSLMCameraMask` (mask drawn over the camera, warped with the camera→display affine), `runSLMAutoCalibration` / `computeSLMAffine`, `uploadSLMSequence` + `startSLMSequenceAcquisition` (one software-triggered camera frame per pattern, OME-TIFF). On hardware every `show*` is illumination: **ask first** like a laser |
 | `FLIMLabsController` | FLIM acquisition |
 | `FlowStopController` | Flow-cell / imaging-flow-cytometry |
-| `PixelCalibrationController`, `StageCenterCalibrationController` | Pixel size and stage/camera affine calibration |
+| `PixelCalibrationController`, `StageCenterCalibrationController` | Pixel size and stage/camera affine calibration. The image flip comes from the sign of each objective's calibrated scale. All objectives of one camera must agree, and `getAvailableDetectors().flipWarnings` names those that don't (a wrong flip mirrors every tile of a stitched scan) |
 | `ReadNoiseCalibrationController` | Camera noise characterisation |
 | `TriggerAcquisitionController` | Hardware/software trigger acquisition |
 | `MMCoreController` | Micro-Manager device layer |

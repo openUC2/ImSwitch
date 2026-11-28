@@ -41,6 +41,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
     sigExperimentWorkflowUpdate = Signal()
     sigExperimentImageUpdate = Signal(str, np.ndarray, bool, list, bool)  # (detectorName, image, init, scale, isCurrentDetector)
     sigUpdateOMEZarrStore = Signal(dict)
+    sigExperimentTileAcquired = Signal(dict)  # {x, y, w, h (stage µm), t, run}: for the plate map
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

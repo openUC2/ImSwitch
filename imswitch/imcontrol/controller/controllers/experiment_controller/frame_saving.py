@@ -146,6 +146,25 @@ class FrameSavingMixin:
             self._logger.error(f"Error while getting last scan as OME-Zarr: {e}")
             raise HTTPException(status_code=500, detail="Error while getting last scan as OME-Zarr.")
 
+    def _announceTileAcquired(self, img, kwargs: Dict[str, Any]) -> None:
+        """Tell the plate map a tile is taken: its centre and size in stage µm.
+
+        Once per tile (first channel, first plane), so the map can shade what
+        is scanned while the run goes on. ``run`` tells runs apart.
+        """
+        if kwargs.get("channel_index", 0) or kwargs.get("z_index", 0):
+            return
+        signal = getattr(self, "sigExperimentTileAcquired", None)
+        if signal is None:
+            return
+        pixel = float(kwargs.get("pixel_size") or 0.0)
+        signal.emit({
+            "x": float(kwargs.get("posX", 0.0)), "y": float(kwargs.get("posY", 0.0)),
+            "w": pixel * img.shape[1], "h": pixel * img.shape[0],
+            "t": int(kwargs.get("time_index", 0) or 0),
+            "run": os.path.basename(getattr(self, "_last_experiment_dir", "") or ""),
+        })
+
     def save_frame_ome(self, context: WorkflowContext, metadata: Dict[str, Any], **kwargs):
         """
         Saves a single frame using the unified OME writer (both stitched TIFF and OME-Zarr).
@@ -293,6 +312,7 @@ class FrameSavingMixin:
             on_success=_on_success,
             on_error=_on_error,
         )
+        self._announceTileAcquired(img_copy, kwargs)
 
         # The frame is in the saver's queue or already on disk by the
         # time this method returns; either way it's "saved" from the

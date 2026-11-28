@@ -258,10 +258,14 @@ const WellSelectorComponent = () => {
     const polygon = childRef.current.getFreehandPolygon
       ? childRef.current.getFreehandPolygon()
       : [];
+    // The current focus, like every other tool: without it the region was
+    // scanned at Z = 0, far out of focus.
+    const z = positionState?.z ?? 0;
     dispatch(
       experimentSlice.createPoint({
         x: cx,
         y: cy,
+        z,
         name: "Freehand",
         shape: "",
         areaType: "free_scan",
@@ -271,7 +275,7 @@ const WellSelectorComponent = () => {
         neighborPointList: positions.map((p) => ({
           x: p.x,
           y: p.y,
-          z: p.z ?? 0,
+          z: p.z ?? z,
           iX: p.iX ?? 0,
           iY: p.iY ?? 0,
         })),

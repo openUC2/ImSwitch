@@ -517,8 +517,9 @@ const WellSelectorComponent = () => {
               : `, not strobed: ${res.strobeReason || "strobe unavailable"}`;
           }
           const lit = light.illumination ? `, ${light.illumination} on` : ", lights as they are";
+          const map = res.stoppedLiveMap ? " (live stage map stopped)" : "";
           infoPopupRef.current?.showMessage(
-            `Prescan running — ${res.lines} line(s)${lit}${mode}`,
+            `Prescan running — ${res.lines} line(s)${lit}${mode}${map}`,
           );
         } else {
           setPrescanPending(false);

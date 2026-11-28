@@ -12,7 +12,7 @@ from imswitch.imcontrol.model.managers.WorkflowManager import Workflow, Workflow
 from imswitch.imcontrol.model.managers.MDASequenceManager import MDASequenceManager
 from imswitch.imcommon.model import dirtools, initLogger, APIExport
 from ..basecontrollers import ImConWidgetController
-from ..busy import busy_reasons
+from ..busy import busy_reasons, stop_live_map
 
 from imswitch.imcontrol.model.io.frame_save_worker import FrameSaveWorker
 from imswitch.imcontrol.controller.controllers.experiment_controller import ExperimentPerformanceMode, ExperimentNormalMode, ExecutionContext, Experiment, ParameterValue
@@ -172,6 +172,9 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
     def startWellplateExperiment(self, mExperiment: Experiment):
         """Start a wellplate experiment, refusing a second concurrent start.
 
+        A live stage map left running is stopped; anything else that drives
+        the instrument refuses the start (409).
+
         Setup takes minutes with focus mapping on, and the workflow guard
         inside only reports "running" once the workflow starts — after the
         focus-map phase. This flag covers that window; the workflow /
@@ -181,6 +184,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             raise HTTPException(
                 status_code=400, detail="An experiment is already being started."
             )
+        stop_live_map(self._master, self._logger, "the experiment")
         others = busy_reasons(self._master, self._logger, ignore=("Experiment",), camera=True)
         if others:
             raise HTTPException(status_code=409, detail=f"Refused: {', '.join(others)}.")

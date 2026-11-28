@@ -2037,6 +2037,18 @@ class StageMapController(ImConWidgetController):
         """True while mapping, a prescan or a strobe calibration runs (shared busy check)."""
         return self._isRunning or self._prescanThread is not None or self._strobeCalibrating
 
+    def yieldLiveMap(self, reason: str = "") -> bool:
+        """Stop live mapping for work that takes over stage and camera.
+
+        Only the live map yields; a prescan or strobe calibration in progress
+        keeps refusing. True when the map was running and is now stopped.
+        """
+        if not self._isRunning or self._prescanThread is not None or self._strobeCalibrating:
+            return False
+        self.stopStageMap()
+        self._logger.info(f"Live stage map stopped for {reason or 'other work'}")
+        return True
+
     def _otherWorkRunning(self) -> str:
         reasons = busy_reasons(self._master, self._logger, ignore=("StageMap",), camera=True)
         return f"Refused: {'; '.join(reasons)}." if reasons else ""
@@ -2133,7 +2145,9 @@ class StageMapController(ImConWidgetController):
                    strobe: Optional[bool] = None,
                    illumination: str = "", intensity: float = 0.0) -> Dict:
         """``startPrescan`` without the shared busy check, for the activity that
-        already drives the instrument (an Aufgaben job's prescan task)."""
+        already drives the instrument (an Aufgaben job's prescan task). A live
+        map left running is stopped (``stoppedLiveMap`` in the answer)."""
+        stoppedLiveMap = self.yieldLiveMap("the prescan")
         if self.isStageMapBusy():
             return {"success": False, "error": "A scan is already running"}
         if strobe is not None and bool(strobe) != self.params.prescanStrobe:
@@ -2176,7 +2190,7 @@ class StageMapController(ImConWidgetController):
             f"Prescan started: X {minX:.0f}->{maxX:.0f} um, {nLines} line(s) "
             f"every {dy:.0f} um at {speedX:.0f} um/s"
         )
-        return {"success": True, "lines": nLines, **strobeInfo}
+        return {"success": True, "lines": nLines, "stoppedLiveMap": stoppedLiveMap, **strobeInfo}
 
     @APIExport()
     def getStageMapOverview(self, maxWidthPx: int = 2048) -> Dict:

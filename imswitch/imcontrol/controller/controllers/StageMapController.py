@@ -35,6 +35,8 @@ class StageMapParams(BaseModel):
     autoSnapEnabled: bool = True        # snap automatically when the stage settled at a new spot
     minMoveFraction: float = 0.35       # min displacement (fraction of the smaller FOV side) to trigger a new tile
     settleTimeS: float = 0.25           # stage must be stationary for this long before a snap
+    moveSpeed: float = 20000.0          # XY speed of moves from the map (double-click,
+                                        # arrow keys), stage units/s; 0 = the stage's own
     positionPollS: float = 0.15         # position polling interval
     frameTimeoutS: float = 2.0          # max time to wait for a fresh frame after settling
 
@@ -402,10 +404,11 @@ def pickStrobeDelay(delays, scores, tolerance: float = 0.95) -> Optional[float]:
     return float(good[len(good) // 2])
 
 
-# Strobe settings that survive a restart (config/stagemap_strobe.json).
+# Settings that survive a restart (config/stagemap_strobe.json): the strobe's
+# and the map's move speed.
 STROBE_PERSISTED_FIELDS = ("prescanStrobe", "strobeLaser", "strobeWidthUs", "strobeDelayUs",
                            "strobeWindowMs", "strobeTrigUs", "strobeMinPeriodMs",
-                           "strobeTargetLevel")
+                           "strobeTargetLevel", "moveSpeed")
 # Longest flash the firmware produces (PinConfig STROBE_MAX_WIDTH_US).
 STROBE_MAX_WIDTH_US = 1000.0
 
@@ -2828,17 +2831,20 @@ class StageMapController(ImConWidgetController):
 
     @APIExport()
     def gotoStagePosition(self, x: float, y: float, isAbsolute: bool = True,
-                          isBlocking: bool = False) -> bool:
+                          isBlocking: bool = False, speed: float = 0.0) -> bool:
         """Move the XY stage (used for map double-click / arrow-key navigation).
 
         With isBlocking=True the call returns only after the move finished, so
         the caller can immediately snap a tile at the settled position.
+        ``speed`` in stage units/s; 0 uses the map's ``moveSpeed`` (20000).
         """
         if self._stage is None:
             return False
+        speed = float(speed or self.params.moveSpeed or 0.0)
         try:
             self._stage.move((float(x), float(y)), "XY", is_absolute=isAbsolute,
-                             is_blocking=isBlocking)
+                             is_blocking=isBlocking,
+                             speed=(speed, speed) if speed > 0 else None)
             return True
         except Exception as e:
             self._logger.error(f"Could not move stage: {e}")

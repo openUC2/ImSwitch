@@ -505,6 +505,11 @@ const experimentSlice = createSlice({
         focusPoints: Array.isArray(action.payload.focusPoints)
           ? action.payload.focusPoints.map((p) => ({ x: p.x, y: p.y }))
           : undefined,
+        // Outlines of the tissue found by "Detect tissue" (stage µm), drawn
+        // on the plate map; the scan outline (``polygon``) adds a margin.
+        tissueOutlines: Array.isArray(action.payload.tissueOutlines)
+          ? action.payload.tissueOutlines.map((poly) => poly.map((p) => ({ x: p.x, y: p.y })))
+          : undefined,
       };
 
       console.log("createPoint newPoint", newPoint);

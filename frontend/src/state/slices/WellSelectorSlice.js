@@ -7,6 +7,9 @@ const initialWellSelectorState = {
   overlapHeight: 0.0,          // float: size of the overlap between the rasters
   showOverlap: false,          // bool: show overlap or not 
   showShape: false,          // bool: show shape or not
+  showTissue: true,          // bool: tissue found by Detect tissue (plate map layer)
+  showScanned: true,         // bool: tiles already taken in the run (plate map layer)
+  showTrail: false,          // bool: the stage's path (plate map layer)
   cameraTargetPosition: { x: 0.0, y: 0.0 },          // float: x position of the camera target 
   savedBoundingBox: null,          // object: bounding box of the selected wells
   layoutOffsetX: 0.0,          // float: global X offset added to all well layouts in micrometers
@@ -61,6 +64,16 @@ const wellSelectorSlice = createSlice({
     setShowShape: (state, action) => {
         console.log("setShowShape");
         state.showShape = action.payload;	
+    },
+    // Plate map layers; persisted states from before these existed read as the defaults.
+    setShowTissue: (state, action) => {
+      state.showTissue = action.payload;
+    },
+    setShowScanned: (state, action) => {
+      state.showScanned = action.payload;
+    },
+    setShowTrail: (state, action) => {
+      state.showTrail = action.payload;
     },
     setCameraTargetPosition: (state, action) => {
         console.log("setCameraTargetPosition");
@@ -160,6 +173,9 @@ export const {
   setOverlapHeight,
   setShowOverlap,
   setShowShape,
+  setShowTissue,
+  setShowScanned,
+  setShowTrail,
   setCameraTargetPosition,
   resetState,
   setSavedBoundingBox,

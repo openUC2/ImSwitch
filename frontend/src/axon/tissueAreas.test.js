@@ -32,6 +32,7 @@ describe("tissue areas from detectTissue", () => {
               id: "tissue1",
               bounds: { minX: 40000, maxX: 44000, minY: 20000, maxY: 23000 },
               scanPolygon: [[39000, 19000], [45000, 19000], [45000, 24000], [39000, 24000]],
+              outlines: [[[40000, 20000], [44000, 20000], [44000, 23000]]],
               focusPoints: [{ x: 42000, y: 21500 }],
             },
           ],
@@ -52,6 +53,10 @@ describe("tissue areas from detectTissue", () => {
     expect(p.polygon[0]).toEqual({ x: 39000, y: 19000 });
     expect(p.neighborPointList.length).toBeGreaterThan(4);
     expect(p.focusPoints).toEqual([{ x: 42000, y: 21500 }]);
+    // the tissue itself, for the plate map (the scan polygon adds a margin)
+    expect(p.tissueOutlines).toEqual([
+      [{ x: 40000, y: 20000 }, { x: 44000, y: 20000 }, { x: 44000, y: 23000 }],
+    ]);
   });
 
   test("tissue replaces earlier tissue areas and the slide-wide selection, nothing else", () => {

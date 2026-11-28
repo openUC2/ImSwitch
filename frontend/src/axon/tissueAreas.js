@@ -64,6 +64,8 @@ export const tissueAreaPoints = (res, { fovX, fovY, overlap = 0.1, z = 0, stamp 
         areaId,
         groupId: areaId,
         polygon,
+        // The tissue itself (the scan outline above adds a margin), for the map.
+        tissueOutlines: (region.outlines || []).map((poly) => poly.map(([x, y]) => ({ x, y }))),
         focusPoints: region.focusPoints || [],
         neighborPointList: tiles.map((p) => ({ x: p.x, y: p.y, z, iX: p.iX, iY: p.iY })),
       });

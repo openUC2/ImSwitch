@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 
-import WellSelectorCanvas, { Mode } from "./WellSelectorCanvas.js";
+import WellSelectorCanvas, { Mode, MAP_COLORS } from "./WellSelectorCanvas.js";
 
 import * as wsUtils from "./WellSelectorUtils.js";
 
@@ -14,6 +14,7 @@ import * as overviewRegSlice from "../state/slices/OverviewRegistrationSlice.js"
 import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as stageMapSlice from "../state/slices/StageMapSlice.js";
 import * as focusMapSlice from "../state/slices/FocusMapSlice.js";
+import * as experimentStateSlice from "../state/slices/ExperimentStateSlice.js";
 import { getParameterRangeState } from "../state/slices/ParameterRangeSlice";
 import apiGetOverviewOverlayData from "../backendapi/apiGetOverviewOverlayData.js";
 import { apiStageMapGetTiles } from "../backendapi/apiStageMapController.js";
@@ -81,6 +82,39 @@ const Tooltip = (props) => (
 );
 
 //##################################################################################
+// What each mark on the plate map means (colours from MAP_COLORS).
+const LEGEND = [
+  { label: "Microscope", sx: { width: 9, height: 9, borderRadius: "50%", bgcolor: MAP_COLORS.microscope } },
+  { label: "Scan area", sx: { width: 14, height: 9, border: `1.5px dashed ${MAP_COLORS.scanArea}` } },
+  { label: "Tile", sx: { width: 12, height: 9, border: `1px solid ${MAP_COLORS.tile}` } },
+  { label: "Scanned", sx: { width: 12, height: 9, bgcolor: MAP_COLORS.scanned } },
+  { label: "Tissue", sx: { width: 14, height: 9, bgcolor: MAP_COLORS.tissueFill, border: `1.5px solid ${MAP_COLORS.tissue}` } },
+  { label: "Focus point", text: "×" },
+  { label: "Glass", sx: { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${MAP_COLORS.glass}` } },
+];
+
+const PlateMapLegend = () => (
+  <Box
+    sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, mt: 0.5, alignItems: "center" }}
+    aria-label="Plate map legend"
+  >
+    {LEGEND.map((item) => (
+      <Box key={item.label} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+        {item.text ? (
+          <Typography variant="caption" sx={{ fontWeight: 700, lineHeight: 1 }}>
+            {item.text}
+          </Typography>
+        ) : (
+          <Box component="span" sx={{ flexShrink: 0, ...item.sx }} />
+        )}
+        <Typography variant="caption" color="text.secondary">
+          {item.label}
+        </Typography>
+      </Box>
+    ))}
+  </Box>
+);
+
 const WellSelectorComponent = () => {
   //local state
   const [wellLayoutFileList] = useState([
@@ -109,6 +143,7 @@ const WellSelectorComponent = () => {
   const stageMapState = useSelector(stageMapSlice.getStageMapState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   const parameterRange = useSelector(getParameterRangeState);
+  const scannedTiles = useSelector(experimentStateSlice.getExperimentState)?.scannedTiles || [];
 
   // The backend says whether a prescan is running (status over the socket);
   // the local flag only bridges the click until that first status arrives.
@@ -644,13 +679,35 @@ const WellSelectorComponent = () => {
   // What the map draws, in one menu instead of a row of checkboxes and toggles.
   const LAYERS = [
     {
+      label: "Detected tissue",
+      swatch: { bgcolor: MAP_COLORS.tissueFill, border: `1.5px solid ${MAP_COLORS.tissue}` },
+      on: wellSelectorState.showTissue !== false,
+      toggle: () =>
+        dispatch(wellSelectorSlice.setShowTissue(wellSelectorState.showTissue === false)),
+    },
+    {
+      label: "Scanned tiles",
+      swatch: { bgcolor: MAP_COLORS.scanned },
+      on: wellSelectorState.showScanned !== false,
+      toggle: () =>
+        dispatch(wellSelectorSlice.setShowScanned(wellSelectorState.showScanned === false)),
+    },
+    {
+      label: "Stage trail",
+      swatch: { borderBottom: `2px solid ${MAP_COLORS.trail}`, height: 6 },
+      on: wellSelectorState.showTrail === true,
+      toggle: () =>
+        dispatch(wellSelectorSlice.setShowTrail(wellSelectorState.showTrail !== true)),
+    },
+    {
       label: "Tile overlap",
       on: wellSelectorState.showOverlap,
       toggle: () =>
         dispatch(wellSelectorSlice.setShowOverlap(!wellSelectorState.showOverlap)),
     },
     {
-      label: "Area outlines",
+      label: "Area outlines (rectangles, circles)",
+      swatch: { border: `1.5px dashed ${MAP_COLORS.scanArea}` },
       on: wellSelectorState.showShape,
       toggle: () =>
         dispatch(wellSelectorSlice.setShowShape(!wellSelectorState.showShape)),
@@ -746,10 +803,25 @@ const WellSelectorComponent = () => {
                 checked={Boolean(layer.on)}
                 sx={{ p: 0, mr: 1 }}
               />
+              <Box
+                component="span"
+                sx={{ width: 14, height: 10, mr: 1, flexShrink: 0, ...(layer.swatch || {}) }}
+              />
               {layer.label}
             </MenuItem>
           ))}
           <Divider />
+          {scannedTiles.length > 0 && (
+            <MenuItem
+              dense
+              onClick={() => {
+                dispatch(experimentStateSlice.clearScannedTiles());
+                setLayersAnchor(null);
+              }}
+            >
+              Clear scanned tiles
+            </MenuItem>
+          )}
           <MenuItem
             dense
             onClick={() => {
@@ -775,6 +847,7 @@ const WellSelectorComponent = () => {
       </Box>
 
       <WellSelectorCanvas ref={childRef} style={{}} />
+      <PlateMapLegend />
 
       {/* Under the map: the active tool's options on the left, actions that
           work in any tool on the right. */}

@@ -5,6 +5,7 @@ import { combineReducers } from "redux";
 
 // storage types
 import storage from "redux-persist/lib/storage";
+import autoMergeLevel2 from "redux-persist/lib/stateReconciler/autoMergeLevel2";
 
 // Import slices
 import connectionSettingsReducer from "./slices/ConnectionSettingsSlice";
@@ -119,14 +120,19 @@ const lightsheetPersistConfig = {
 
 //#####################################################################################
 // Nested persist config for focusMap state
-// Only persist UI accordion states, not transient data like results or computing flags
+// Persist the UI states and the focus-map settings (on/off, grid, fit), like
+// every other run setting; not transient data like results or computing flags.
+// "Enable Focus Mapping" used to fall back to off on every page reload, and a
+// tissue scan then ran without its focus map (FRAME, 2026-11-28).
 const focusMapPersistConfig = {
   key: "focusMap",
   storage,
+  stateReconciler: autoMergeLevel2, // settings added later keep their defaults
   whitelist: [
     "ui", // Persist accordion expand/collapse states (showManualPoints, showMeasuredPoints, showOverlayOnWellplate)
+    "config",
   ],
-  // Don't persist: config, results, manualPoints (those are session-specific)
+  // Don't persist: results, manualPoints (those are session-specific)
 };
 
 //#####################################################################################

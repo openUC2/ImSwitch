@@ -426,6 +426,7 @@ class ObjectiveController(LiveUpdatedController):
                 success = True
             else:
                 self._logger.info(f"Moving to objective slot {slot} ({self._objectiveNames[slot]}), skipZ={skipZ}")
+                self._rememberCameraSettings(self._currentObjective)
 
                 # Calculate Z delta if needed (before changing slot)
                 z_delta = 0
@@ -462,8 +463,7 @@ class ObjectiveController(LiveUpdatedController):
         # no turret motor (virtual or manual turret): a valid slot counts as reached
         success = success or (not self._hasMotor and last_error is None)
         if success:
-            self._currentObjective = slot
-            self._updatePixelSize()
+            self._arriveAt(slot)
 
         completed_at = time.time()
         with self._moveStateLock:
@@ -478,6 +478,60 @@ class ObjectiveController(LiveUpdatedController):
                     self._lastCompletedSlot = slot
                 else:
                     self._lastMoveError = last_error or "objective_move_failed"
+
+    def _arriveAt(self, slot):
+        """The turret is at ``slot``: pixel size, and that lens's camera settings."""
+        moved = slot != self._currentObjective
+        self._currentObjective = slot
+        self._updatePixelSize()
+        if moved:
+            self._applyCameraSettings(slot)
+
+    def _cameraSettings(self):
+        """Exposure (ms) and gain of the objective's camera; None where unknown."""
+        params = getattr(self.detector, "parameters", None) or {}
+        values = []
+        for name in ("exposure", "gain"):
+            try:
+                values.append(float(params[name].value))
+            except Exception:
+                values.append(None)
+        return tuple(values)
+
+    def _rememberCameraSettings(self, slot):
+        """Keep the exposure and gain the leaving objective was used with.
+
+        A 20x needs about 25 times the exposure of a 4x for the same light: a
+        prescan at 4x after work at 20x came out white, a 20x scan after a 4x
+        prescan black (FRAME, 2026-11-28).
+        """
+        if slot not in (0, 1):
+            return
+        exposure, gain = self._cameraSettings()
+        if exposure is None and gain is None:
+            return
+        try:
+            self._configManager.setObjectiveParameters(slot=slot, exposure=exposure, gain=gain,
+                                                       emitSignal=False)
+        except Exception as e:
+            self._logger.warning(f"Could not keep the camera settings of objective {slot}: {e}")
+
+    def _applyCameraSettings(self, slot):
+        """Set the exposure and gain this objective was last used with, if any."""
+        stored = self._configManager.getObjectiveParameters(slot)
+        exposure, gain = stored.get("exposure"), stored.get("gain")
+        if exposure is None and gain is None:
+            return
+        try:
+            settings = self._master.getController("Settings")
+            name = self.detector.name
+            if exposure is not None:
+                settings.setDetectorExposureTime(name, exposure)
+            if gain is not None:
+                settings.setDetectorGain(name, gain)
+            self._logger.info(f"Objective {slot}: camera exposure {exposure} ms, gain {gain}")
+        except Exception as e:
+            self._logger.warning(f"Could not set the camera settings of objective {slot}: {e}")
 
     @APIExport(runOnUIThread=True)
     def getCurrentObjective(self):
@@ -816,6 +870,9 @@ class ObjectiveController(LiveUpdatedController):
             "availableObjectivesNames": list(self._objectiveNames),
             "availableObjectivesPositions": list(self._objectivePositions),
             "availableObjectiveZPositions": list(self._zPositions),
+            # camera exposure (ms) and gain each slot was last used with (None: unknown)
+            "availableObjectiveExposures": self._configManager.exposures,
+            "availableObjectiveGains": self._configManager.gains,
             "availableObjectiveMagnifications": list(self._magnifications),
             "availableObjectiveNAs": list(self._NAs),
             "availableObjectivePixelSizes": per_slot_pixelsizes,

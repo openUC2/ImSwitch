@@ -227,6 +227,16 @@ class ObjectiveController(LiveUpdatedController):
                 "magnification": self._getCurrentMagnification(),
                 "immersion": self._getCurrentImmersion()}
 
+    def currentFocusInfo(self) -> dict:
+        """Slot, name and NA of the objective in the beam and its stored focus Z
+        (µm, None when not set), for searches that start from it (findSample)."""
+        slot = self._currentObjective
+        focus = None
+        if slot is not None and 0 <= slot < len(self._zPositions):
+            focus = float(self._zPositions[slot] or 0.0) or None
+        return {"slot": slot, "name": self._getCurrentObjectiveName(),
+                "na": self._getCurrentNA(), "focusZ": focus}
+
     def _getCurrentObjectiveName(self) -> str:
         """Get the name of the current objective."""
         if self._currentObjective is not None and 0 <= self._currentObjective < len(self._objectiveNames):

@@ -7,8 +7,13 @@ from imswitch.imcommon.model import initLogger, APIExport
 from ..basecontrollers import ImConWidgetController
 from skimage.filters import gaussian
 from imswitch.imcommon.framework import Signal
+from imswitch.imcontrol.model import find_sample
+from typing import Optional
 import cv2
 import queue
+
+from ..busy import busy_reasons, stop_live_map
+from ..lights import light_back, light_on
 
 # Global axis for Z-positioning
 gAxis = "Z"
@@ -185,6 +190,21 @@ def _assess_focus_curve(zs, fvals, x0_fit, fit_y, popt, step):
     }
 
 
+class _SweepStopped(Exception):
+    """stopAutofocus during a findSample sweep."""
+
+
+def _findSampleMessage(best: dict, peaks: list) -> str:
+    """One line for the operator: where the focus is and what else was seen."""
+    message = f"Focus at Z {best['z']:.1f} µm"
+    if best.get("atEdge"):
+        message += " (at the edge of the window: the focus may lie beyond it)"
+    others = [p for p in peaks if p is not best]
+    if others:
+        message += "; weaker peaks at " + ", ".join(f"{p['z']:.0f}" for p in others) + " µm"
+    return message
+
+
 class MovementController:
     """
     Asynchronous mover with abort capability:
@@ -288,6 +308,8 @@ class AutofocusController(ImConWidgetController):
         # failed / was aborted / is still running. Callers read this instead of
         # the stage position — see doAutofocusBackground.
         self._lastAutofocusZ = None
+        # Progress and result of the last findSample sweep (getAutofocusStatus).
+        self._findSampleState = None
 
         if self._setupInfo.autofocus is not None:
             self.cameraName = self._setupInfo.autofocus.camera
@@ -470,6 +492,7 @@ class AutofocusController(ImConWidgetController):
             "minZ": self._minZ if self._minZ != -np.inf else None,
             "maxZ": self._maxZ if self._maxZ != np.inf else None,
             "lastQuality": self._lastFocusQuality,
+            "findSample": self._findSampleStatus(),
         }
 
 
@@ -609,6 +632,187 @@ class AutofocusController(ImConWidgetController):
         self._commChannel.sigAutoFocusRunning.emit(False)
 
         return {"status": "stopped", "state": self._getAutofocusState().value}
+
+    # ---------- Find the sample: a coarse, bounded Z search ----------
+    def _findSamplePlan(self, zMin: Optional[float] = None, zMax: Optional[float] = None,
+                        step: float = 0.0) -> dict:
+        """The window and step findSample sweeps, from the objective in the beam."""
+        info = {}
+        objective = getattr(self._master, "getController", lambda name: None)("Objective")
+        if objective is not None and hasattr(objective, "currentFocusInfo"):
+            try:
+                info = objective.currentFocusInfo() or {}
+            except Exception as e:
+                self.__logger.warning(f"Find sample: no objective information: {e}")
+        currentZ = float(self.stages.position.get(gAxis, 0.0))
+        plan = find_sample.plan(info.get("na"), info.get("focusZ"), currentZ, zMin, zMax, step,
+                                (self._minZ, self._maxZ))
+        plan.update(objective=info.get("name"), slot=info.get("slot"), currentZ=currentZ)
+        return plan
+
+    @APIExport(runOnUIThread=True)
+    def getFindSampleDefaults(self):
+        """The Z window findSample would sweep now, for the objective in the beam.
+
+        µm in the stage's user frame: ``zMin``/``zMax`` (the window, inside the
+        travel limits), ``step`` (about one depth of field), ``centre`` (the
+        objective's stored focus, else the current Z), ``focusZ``, ``na``,
+        ``nSteps``, ``objective``, ``slot``, ``currentZ``. Moves nothing.
+        """
+        return self._findSamplePlan()
+
+    @APIExport(runOnUIThread=True, requestType="POST")
+    def findSample(self, zMin: Optional[float] = None, zMax: Optional[float] = None,
+                   step: float = 0.0, tSettle: float = 0.1,
+                   illumination: str = "", intensity: float = 0.0):
+        """Find the focus of a slide whose focus is unknown: a coarse Z sweep.
+
+        Moves Z (µm, user frame) to ``zMin`` and up to ``zMax`` in ``step``,
+        scoring one in-sync frame per step, then sweeps the sharpest peak again
+        with a fifth of the step and stops there. Missing values come from
+        getFindSampleDefaults: the window reaches 40 steps below the objective's
+        stored focus and 20 above it (+Z moves the objective towards the slide
+        on the FRAME) and never leaves the travel limits. Every peak is
+        reported, the strongest wins. With no clear peak Z goes back to where
+        it started. ``illumination`` (a light) is switched on at ``intensity``
+        (0 = its own value) for the sweep and put back afterwards.
+
+        Runs in the background; follow ``getAutofocusStatus().findSample``
+        (phase sweep | refine | done | error | stopped, curve, peaks, bestZ,
+        message) and stop it with stopAutofocus (Z then stays where it is).
+        A live stage map is stopped; other work running refuses the start.
+        """
+        plan = self._findSamplePlan(zMin, zMax, step)
+        if plan["error"]:
+            return {"status": "error", "message": plan["error"], "plan": plan}
+        stop_live_map(self._master, self.__logger, "find sample")
+        others = busy_reasons(self._master, self.__logger, camera=True)
+        if others:
+            return {"status": "error", "message": f"Refused: {'; '.join(others)}.", "plan": plan}
+        with self._stateLock:
+            if self._autofocusState not in [AutofocusState.IDLE, AutofocusState.FINISHED,
+                                            AutofocusState.ERROR, AutofocusState.ABORTED]:
+                return {"status": "error", "plan": plan,
+                        "message": f"Autofocus is running ({self._autofocusState.value})"}
+            self._autofocusState = AutofocusState.STARTING
+            self.isAutofusRunning = True
+        self._findSampleState = {"running": True, "phase": "sweep", "plan": plan, "z": None,
+                                 "startZ": plan["currentZ"], "curve": [], "peaks": [],
+                                 "bestZ": None, "message": "", "startedAt": time.time()}
+        light = {"name": illumination, "intensity": intensity} if illumination else None
+        self.__logger.info(
+            f"Find sample: Z {plan['zMin']:.1f} -> {plan['zMax']:.1f} µm, "
+            f"every {plan['step']:g} µm "
+            f"({plan['nSteps']} steps, {plan.get('objective') or 'objective unknown'})")
+        self._AutofocusThead = threading.Thread(
+            target=self._findSampleBackground, args=(plan, float(tSettle), light), daemon=True)
+        self._AutofocusThead.start()
+        return {"status": "started", "plan": plan}
+
+    def _findSampleStatus(self) -> Optional[dict]:
+        state = self._findSampleState
+        if state is None:
+            return None
+        out = {k: v for k, v in state.items() if k not in ("curve", "startedAt")}
+        out["curve"] = [dict(p) for p in state["curve"]]
+        out["elapsedS"] = round(time.time() - state["startedAt"], 1) if state["running"] else None
+        return out
+
+    def _findSampleBackground(self, plan: dict, tSettle: float, light: Optional[dict]):
+        """Sweep up through the window, then again finely at the sharpest peaks."""
+        state = self._findSampleState
+        lightBefore = None
+        try:
+            self._setAutofocusState(AutofocusState.SCANNING)
+            self._commChannel.sigAutoFocusRunning.emit(True)
+            self._beginTriggeredAcquisition()
+            lightBefore = light_on(self._master, light, self.__logger, "Find sample")
+            zs = find_sample.positions(plan["zMin"], plan["zMax"], plan["step"])
+            peaks = find_sample.peaks(zs, self._findSampleSweep(zs, tSettle, state, "sweep"))
+            state["peaks"] = peaks
+            if not peaks:
+                self.stages.move(value=state["startZ"], axis=gAxis, is_absolute=True,
+                                 is_blocking=True)
+                return self._findSampleEnd(
+                    state, "error",
+                    f"No focus between {plan['zMin']:.0f} and {plan['zMax']:.0f} µm: the image "
+                    f"hardly changed. Is the light on and the slide in the holder? Z is back at "
+                    f"{state['startZ']:.1f} µm")
+            state["phase"] = "refine"
+            candidates = peaks[:self.FIND_SAMPLE_REFINED_PEAKS]
+            best = self._findSampleRefine(candidates, plan, tSettle, state)
+            if best is None:
+                raise RuntimeError("no usable frame while refining the focus")
+            state["peaks"] = sorted(peaks, key=lambda p: -p["score"])
+            self.stages.move(value=best["z"], axis=gAxis, is_absolute=True, is_blocking=True)
+            state["bestZ"] = best["z"]
+            self.sigUpdateFocusValue.emit({"bestzpos": best["z"]})
+            return self._findSampleEnd(state, "done", _findSampleMessage(best, state["peaks"]))
+        except _SweepStopped:
+            return self._findSampleEnd(state, "stopped", "Stopped; Z stays where it is")
+        except Exception as e:
+            self.__logger.error(f"Find sample failed: {e}")
+            return self._findSampleEnd(state, "error", f"Find sample failed: {e}")
+        finally:
+            light_back(self._master, lightBefore, self.__logger, "Find sample")
+            self._endTriggeredAcquisition()
+
+    # Every candidate plane is measured at its own best before they are compared:
+    # on the coarse grid a weaker plane that happens to fall on a step can
+    # outscore a stronger one the grid misses by half a step.
+    FIND_SAMPLE_REFINED_PEAKS = 3
+
+    def _findSampleRefine(self, candidates, plan: dict, tSettle: float, state: dict):
+        """Sweep each candidate peak finely; the sharpest refined peak, or None."""
+        best = None
+        for peak in candidates:
+            fine = find_sample.refine_positions(peak["z"], plan["step"], plan["zMin"], plan["zMax"])
+            scores = self._findSampleSweep(fine, tSettle, state, "refine")
+            if not np.isfinite(scores).any():
+                continue
+            peak.update(z=find_sample.vertex(fine, scores), score=float(np.nanmax(scores)),
+                        refined=True)
+            if best is None or peak["score"] > best["score"]:
+                best = peak
+        return best
+
+    def _findSampleSweep(self, zs, tSettle: float, state: dict, phase: str):
+        """Move to each Z (blocking) and score an in-sync frame (NaN when none came).
+
+        Raises _SweepStopped after stopAutofocus. The coarse sweep is drawn in
+        the autofocus plot as it goes.
+        """
+        scores = []
+        for z in zs:
+            if self._getAutofocusState() == AutofocusState.ABORTED:
+                raise _SweepStopped()
+            self.stages.move(value=z, axis=gAxis, is_absolute=True, is_blocking=True)
+            time.sleep(tSettle)
+            frame = self.grabCameraFrame()
+            sharp, mean = find_sample.score(frame) if frame is not None else (None, None)
+            scores.append(np.nan if sharp is None else sharp)
+            state["z"] = z
+            state["curve"].append({"z": z, "score": sharp, "mean": mean, "phase": phase})
+            if phase == "sweep":
+                try:
+                    done = [p for p in state["curve"]
+                            if p["phase"] == phase and p["score"] is not None]
+                    self.sigUpdateFocusPlot.emit([p["z"] for p in done], [p["score"] for p in done])
+                except Exception:
+                    pass
+        return scores
+
+    def _findSampleEnd(self, state: dict, phase: str, message: str):
+        state.update(running=False, phase=phase, message=message,
+                     durationS=round(time.time() - state["startedAt"], 1))
+        if phase == "done":
+            self._setAutofocusState(AutofocusState.FINISHED)
+        elif phase == "error":
+            self._setAutofocusState(AutofocusState.ERROR)
+        log = self.__logger.info if phase == "done" else self.__logger.warning
+        log(f"Find sample {phase} after {state['durationS']} s: {message}")
+        self._commChannel.sigAutoFocusRunning.emit(False)
+        return state.get("bestZ")
 
     @APIExport(runOnUIThread=True)
     def autoFocusHillClimbing(self, initial_step: float = 20.0, min_step: float = 1.0,

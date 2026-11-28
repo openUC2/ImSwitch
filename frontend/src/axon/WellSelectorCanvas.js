@@ -68,7 +68,7 @@ const clampZoom = (s) => Math.min(Math.max(s, ZOOM_MIN), ZOOM_MAX);
 export const MAP_COLORS = {
   microscope: "#d32f2f", // where the objective is now
   scanArea: "#1e88e5", // outline of what will be scanned
-  tile: "rgba(30, 136, 229, 0.35)", // planned tiles
+  tile: "rgba(110, 110, 110, 0.45)", // planned tiles: grey, so only "scanned" is blue-filled
   scanned: "rgba(30, 136, 229, 0.45)", // tiles already taken in the run
   tissue: "#2e7d32", // tissue found on the prescan
   tissueFill: "rgba(46, 125, 50, 0.16)",
@@ -691,8 +691,13 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         );
       }
 
+      // Tiles smaller than ~8 screen pixels merge into a solid block that reads
+      // as "scanned" (a whole slide at 20x is 18000 tiles): draw only the
+      // area's outline then.
+      const denseTiles = getRasterWidthAsPx() * scale < 8;
+
       // draw the neighbors
-      neighborPointList.forEach((point) => {
+      (denseTiles ? [] : neighborPointList).forEach((point) => {
         // Tiles should always be the same size (full FOV)
         // Only the spacing between them changes based on overlap
         const neighborWidth = getRasterWidthAsPx();
@@ -714,7 +719,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       //draw the point area shape (blue, dashed: what will be scanned)
       const isRegion =
         Array.isArray(itPoint.neighborPointList) && itPoint.neighborPointList.length > 0;
-      if (wellSelectorState.showShape || isRegion) {
+      if (wellSelectorState.showShape || isRegion || denseTiles) {
         ctx.strokeStyle = MAP_COLORS.scanArea;
         ctx.lineWidth = 1.5 / scale;
         ctx.setLineDash([6 / scale, 4 / scale]);

@@ -42,6 +42,8 @@ const PixelCalibrationTab = () => {
   // --- selection / parameters ---
   const [detectorName, setDetectorName] = useState('');
   const [availableDetectors, setAvailableDetectors] = useState([]);
+  // Objectives of one camera that disagree on the image flip (one is wrong).
+  const [flipWarnings, setFlipWarnings] = useState([]);
   // Objective: 'current' = active slot, '0', '1' (string so it survives the round-trip).
   const [objectiveId, setObjectiveId] = useState('current');
   const [stepSizeUm, setStepSizeUm] = useState(100.0);
@@ -83,6 +85,7 @@ const PixelCalibrationTab = () => {
         if (cancelled) return;
         const names = resp?.detectorNames || [];
         setAvailableDetectors(names);
+        setFlipWarnings(resp?.flipWarnings || []);
         if (names.length > 0) {
           setDetectorName((prev) => prev || names[0]);
         }
@@ -366,6 +369,11 @@ const PixelCalibrationTab = () => {
 
         {/* Right: parameters + review */}
         <Grid item xs={12} md={5}>
+          {flipWarnings.map((w) => (
+            <Alert key={w} severity="warning" sx={{ mb: 2 }}>
+              {w}
+            </Alert>
+          ))}
           {status && (
             <Alert severity="info" sx={{ mb: 2 }} onClose={() => setStatus('')}>
               {status}

@@ -46,6 +46,37 @@ from imswitch.imcontrol.controller.controllers.camera_stage_mapping.affine_stage
 from ..basecontrollers import LiveUpdatedController
 
 
+_FLIP_NAMES = {(False, False): "no flip", (True, False): "flips Y", (False, True): "flips X",
+               (True, True): "flips X and Y"}
+
+
+def flip_disagreements(calibrations: dict) -> list:
+    """Warnings for cameras whose objectives' calibrations disagree on the image flip.
+
+    The flip is a property of the camera and the light path, the same for
+    every objective, so a disagreement means one calibration is wrong; its
+    frames are mirrored and its stitched scans have every tile upside down
+    (the FRAME's hand-clicked 20x said "flips Y", the 4x grid none; 2026-11-28).
+    """
+    by_detector = {}
+    for key, calib in (calibrations or {}).items():
+        detector, objective = key.split("::", 1) if "::" in key else (key, "default")
+        metrics = (calib or {}).get("metrics", {}) or {}
+        flip = (float(metrics.get("scale_y_um_per_pixel", 1.0)) < 0,
+                float(metrics.get("scale_x_um_per_pixel", 1.0)) < 0)
+        by_detector.setdefault(detector, []).append((objective, flip))
+    warnings = []
+    for detector, entries in sorted(by_detector.items()):
+        if len({flip for _, flip in entries}) > 1:
+            listed = ", ".join(f"objective {obj} {_FLIP_NAMES[flip]}"
+                               for obj, flip in sorted(entries))
+            warnings.append(
+                f"{detector}: the calibrations disagree on the image flip ({listed}). The camera "
+                f"is the same for every objective, so one of them is wrong and its stitched scans "
+                f"have every tile mirrored. Calibrate that objective again.")
+    return warnings
+
+
 def _convert_to_native(obj):
     """Recursively convert numpy types to plain Python so values are JSON-safe.
 
@@ -188,6 +219,8 @@ class PixelCalibrationController(LiveUpdatedController):
         self._logger.info(
             f"Loaded {len(self.affineCalibrations)} affine calibration(s) from setup config"
         )
+        for warning in flip_disagreements(self.affineCalibrations):
+            self._logger.warning(warning)
 
         known_detectors = set(self._master.detectorsManager.getAllDeviceNames())
         current_obj = self.currentObjective
@@ -777,6 +810,7 @@ class PixelCalibrationController(LiveUpdatedController):
             "detectors": out,
             "detectorNames": names,
             "currentObjective": self.currentObjective,
+            "flipWarnings": flip_disagreements(self.affineCalibrations),
         }
 
     @APIExport()

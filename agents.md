@@ -430,7 +430,11 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
 ### 4.7 Objectives — `ObjectiveController`
 
 - `getCurrentObjective()`, `getstatus()`, `isSlotConfigured(slot)`
-- `moveToObjective(slot, skipZ=False)` — **ask first**; the turret sweeps across the sample
+- `moveToObjective(slot, skipZ=False)` — **ask first**; the turret sweeps across the sample.
+  Without skipZ it moves Z by the difference of the stored foci (`z0`/`z1`): measure both on
+  the same spot first, a stale difference drives the high magnification into the slide. The
+  turret keeps each objective's camera exposure and gain (`objective.exposures`/`gains`,
+  `getstatus` → `availableObjectiveExposures`) and sets them on arrival
 - `calibrateObjective(homeDirection, homePolarity)` — **ask first**
 - `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`
 - `setPositions(x0, x1, z0, z1, isBlocking)`, `setObjectivePosition(slot, position)`,
@@ -459,8 +463,10 @@ Running:
   `{name, parameterValue: {illumination, illuIntensities, timeLapsePeriod, numberOfImages,
   autoFocus, …}, pointList: [{name, x, y, z, iX, iY, wellId, …}], scanAreas?, scanMetadata?,
   focusMap?, timepoints}`
-- `getExperimentStatus()`, `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
-  `forceStopExperiment()`
+- `getExperimentStatus()` (`running` with `phase: "preparing"` while the focus map and the
+  shading reference are measured), `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
+  `forceStopExperiment()`; signal `sigExperimentTileAcquired` {x, y, w, h (stage µm), t, run}
+  once per taken tile
 - `homeAllAxes()` — **ask first**
 - `startFastStageScanAcquisition(xstart, xstep, nx, ystart, ystep, ny, zstart, …)` /
   `stopFastStageScanAcquisition` / `startFastStageScanAcquisitionFilePath` — firmware-timed,
@@ -559,9 +565,11 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
 - `startStageMap` / `stopStageMap` / `clearStageMap`, `snapStageMapTile`
 - `getStageMapParams` / `setStageMapParams`, `getStageMapStatus`, `setStageMapChannel`
 - `getStageMapTiles(fromId, includePreviews)`, `gotoStagePosition(x, y, isAbsolute,
-  isBlocking)`, `saveStitchedOmeTiff(filename)`
-- `startPrescan(minX, maxX, minY, maxY, dy, speedX, …)` (POST) / `stopPrescan` — fast
-  low-resolution sweep; refused, like `startStageMap`, while an experiment, job, recording or
+  isBlocking, speed)` (speed 0 = `moveSpeed`, 20000), `saveStitchedOmeTiff(filename)`
+- `startPrescan(minX, maxX, minY, maxY, dy, speedX, objectiveSlot, …, illumination,
+  intensity)` (POST) / `stopPrescan` — fast low-resolution serpentine sweep; switches to
+  `objectiveSlot` and lights `illumination` for it, then puts objective, light and XYZ back;
+  refused, like `startStageMap`, while an experiment, job, recording or
   calibration runs (`controller/busy.py`). Colour cameras give colour strips
 - `detectTissue(request{slides, overlap, odThreshold, rejectInk, …})` (POST) — tissue on the
   prescanned slides (`model/tissue_detection.py`): per slide regions (outlines, tiles, focus

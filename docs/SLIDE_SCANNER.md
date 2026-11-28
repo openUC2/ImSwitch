@@ -137,6 +137,24 @@ window is now searched once more, centred on that edge
 (`_autofocus_following_edge`): Z goes at most twice the configured range away, and
 a flat curve (no texture) is not followed.
 
+## Find sample
+
+*Find sample* (WellPlate toolbar, and the Live View autofocus panel) finds the
+focus of a slide whose focus is unknown (`AutofocusController.findSample`,
+`model/find_sample.py`). The dialog shows the window before anything moves:
+Z goes up from *From Z* in steps of about one depth of field (λ/NA², 2..50 µm)
+and never above *To Z*. The default window reaches 40 steps below the
+objective's stored focus and 20 above it, because +Z moves the objective towards
+the slide on the FRAME (4x NA 0.1: 5660 → 8160 µm in 50 µm steps; 20x NA 0.75:
+15315 → 15465 µm in 2 µm steps), and stays inside the travel limits. Every frame
+is scored (variance of the Laplacian at ≤ 768 px). The three sharpest peaks are
+swept again at a fifth of the step and compared at their best. On the coarse grid
+alone, dust on the coverslip that fell on a step beat the tissue between two
+steps. The strongest peak wins, and the others are offered as *Go to*. With no
+clear peak, Z goes back to where it started; Stop leaves it where it is. The
+WellPlate button lights the run's first channel for the sweep. On the virtual
+microscope (10x, ±75 µm in 2.2 µm steps) it found the focus to 1 nm in 21 s.
+
 ## Prescan at low, scan at high magnification
 
 *Prescan with* (next to PRESCAN, default: the lowest magnification) picks the
@@ -192,6 +210,40 @@ trail is a layer, off by default. While the focus map and the shading reference
 are measured the run reports `running` with `phase: "preparing"`, and the
 focus-map settings survive a page reload.
 
+**Brush.** The *Brush* tool corrects an area by hand: *Add* grows it and
+*Erase* cuts it away (Alt swaps while painting). The brush radius is in µm.
+A stroke edits the area it starts in; an adding stroke also edits the nearest
+area within the radius, and one clear of every area makes a new area. On an
+area from *Detect tissue* the brush paints the tissue (green). The scan outline
+is then the tissue grown by the same margin the detection uses (400 µm + 0.71 of
+a tile step), so tiles still cover the tissue edge. On a freehand, rectangle or
+circle area it paints the outline itself. After the stroke, the outline, tiles,
+focus points (those still on the tissue) and the area's centre follow. An erased
+hole or a split-off piece stays one area (outline loops, even-odd), and erasing
+everything removes the area. An erase stroke clears slivers thinner than 60 µm
+inside its reach. Otherwise an eraser that just missed the edge left a thread of
+tissue that held the scan outline (and its tiles) in place.
+
+**Last scan.** Under the experiment controls, once nothing runs: the newest run
+(start, frames, time), *Open image* (OME-Zarr viewer) and *Show in File Manager*
+(its folder).
+
+**Stage Map.** A live map left running no longer refuses the WellPlate prescan
+("A scan is already running") or the experiment: they stop it.
+
+## Image orientation
+
+Tiles are placed by stage position, so every camera frame must have the stage's
+orientation. The flip comes from the pixel calibration of the objective in use
+(`PixelCalibration.affineCalibrations`, the sign of the scale in X and Y). The
+camera and light path are the same for every objective, so all objectives of one
+camera must agree. On the FRAME the hand-clicked 20x calibration (June 2026) said
+"flips Y" and the 4x grid calibration none: every 20x frame was turned upside
+down, and a stitched 20x scan looked as if its rows were in the wrong order. With
+each tile flipped back, 82 % of that scan's row seams join better (column seams:
+73 % better as they are). Calibrations that disagree are now reported at startup,
+by `getAvailableDetectors` (`flipWarnings`) and in the calibration tab.
+
 ## Untested / open
 
 - Ink thresholds are set from synthetic data and the H&E stain vectors; they need
@@ -207,6 +259,10 @@ focus-map settings survive a page reload.
 - Autofocus on thick sections at 20x picks whichever layer is sharper at each
   point: it needs to keep to one layer (e.g. the peak nearest the region's
   median), or a few Z planes with extended depth of field.
+- The FRAME's 20x calibration still has to be measured again (or its Y sign
+  corrected); scans taken with it have mirrored tiles.
+- Find sample is tested on the virtual microscope only; on the FRAME a dirty
+  slide showed a dust plane 1.5 mm above the tissue (outside the 20x window).
 - At start-up a position reply can read an axis as 0 (X once read 725 µm instead
   of 52309 µm); any later read corrects it, and prescans and runs read the
   position afresh, but the UI showed the wrong X until then.

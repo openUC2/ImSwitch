@@ -202,7 +202,8 @@ def _recording_controller(pixel_size=1.0):
     c._addStrip = lambda strip, minX, maxX, y, pixelSize: c.strips.append((y, strip.copy()))
     for name in ("_prescanLoop", "_enterPrescanOptics", "_restorePrescanOptics",
                  "_objectiveController", "_placeSweep", "_spreadSamples",
-                 "_startCamera", "_stopCamera",
+                 "_startCamera", "_stopCamera", "_prescanLightOn", "_prescanLightBack",
+                 "_setLight",
                  "_placeLine", "_lagFromNeighbour",
                  "_placeAndKeep", "_coarseSweep", "_placeAgain"):
         setattr(c, name, types.MethodType(getattr(StageMapController, name), c))
@@ -276,6 +277,54 @@ def test_stage_position_is_restored_after_the_sweep():
     assert moves[-1]["value"] == 3.0 and moves[-1]["axis"] == "Z"
 
 
+
+class _Light:
+    def __init__(self, power=0.0, enabled=False):
+        self.power, self.enabled = power, enabled
+
+    def setValue(self, value):
+        self.power = value
+
+    def setEnabled(self, enabled):
+        self.enabled = enabled
+
+
+def _lit_controller(light):
+    c = _recording_controller()
+    c._master.lasersManager = {"LED": light}
+    seen = []
+    sweep = c._sweepLine
+    c._sweepLine = lambda *a: (seen.append((light.enabled, light.power)), sweep(*a))[1]
+    return c, seen
+
+
+def test_prescan_switches_its_light_on_and_back_off():
+    """A prescan with the LED off swept 4 minutes of black slides (FRAME 2026-11-28)."""
+    led = _Light(power=200.0, enabled=False)
+    c, seen = _lit_controller(led)
+    c._prescanLoop(0.0, 1000.0, 0.0, 100.0, 100.0, 5000.0, None, 0.0, 4,
+                   light={"name": "LED", "intensity": 1023})
+
+    assert seen == [(True, 1023), (True, 1023)]
+    assert (led.enabled, led.power) == (False, 200.0)
+
+
+def test_prescan_light_without_intensity_uses_its_own_value():
+    led = _Light(power=300.0, enabled=True)
+    c, seen = _lit_controller(led)
+    c._prescanLoop(0.0, 1000.0, 0.0, 0.0, 100.0, 5000.0, None, 0.0, 4,
+                   light={"name": "LED", "intensity": 0})
+
+    assert seen == [(True, 300.0)]
+    assert (led.enabled, led.power) == (True, 300.0)
+
+
+def test_prescan_without_a_light_leaves_the_lights_alone():
+    led = _Light(power=0.0, enabled=False)
+    c, seen = _lit_controller(led)
+    c._prescanLoop(0.0, 1000.0, 0.0, 0.0, 100.0, 5000.0, None, 0.0, 4)
+
+    assert seen == [(False, 0.0)]
 
 class _Camera:
     def __init__(self, running):

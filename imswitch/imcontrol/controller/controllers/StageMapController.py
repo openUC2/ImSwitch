@@ -1011,7 +1011,7 @@ class StageMapController(ImConWidgetController):
 
 
     def _prescanLoop(self, minX, maxX, minY, maxY, dy, speedX, objectiveSlot,
-                     dx, subsample):
+                     dx, subsample, light: Optional[Dict] = None):
         """One continuous X sweep per Y line, each pushed as one wide tile.
 
         Lines alternate direction (serpentine) from the first line on: the
@@ -1033,6 +1033,7 @@ class StageMapController(ImConWidgetController):
         startedCamera = False
         restore = self._enterPrescanOptics(objectiveSlot)
         try:
+            restore["light"] = self._prescanLightOn(light)
             startedCamera = self._startCamera()
             # Strobe off (the default) runs none of the strobe code at all;
             # _restorePrescanOptics switches it off again with everything else.
@@ -1208,6 +1209,7 @@ class StageMapController(ImConWidgetController):
     def _restorePrescanOptics(self, state: Dict, speedX: Optional[float] = None):
         if state.get("strobe") is not None:
             self._exitStrobeMode(state["strobe"])
+        self._prescanLightBack(state.get("light"))
         objective = self._objectiveController()
         if state.get("slot") is not None and objective is not None:
             try:
@@ -1229,6 +1231,68 @@ class StageMapController(ImConWidgetController):
                 self._stage.move(value=z, axis="Z", is_absolute=True, is_blocking=True)
             except Exception as e:
                 self._logger.error(f"Could not restore stage position: {e}")
+
+    def _setLight(self, name: str, value=None, enabled=None):
+        """Through LaserController when there is one, so the UI shows it."""
+        getController = getattr(self._master, "getController", None)
+        ctrl = getController("Laser") if getController is not None else None
+        laser = self._master.lasersManager[name]
+        if value is not None:
+            if ctrl is not None:
+                ctrl.valueChanged(name, value)
+            else:
+                laser.setValue(value)
+        if enabled is not None:
+            if ctrl is not None:
+                ctrl.toggleLaser(name, enabled)
+            else:
+                laser.setEnabled(enabled)
+
+    def _prescanLightOn(self, light: Optional[Dict]) -> Optional[Dict]:
+        """Switch the prescan's light on; returns its state before (None: untouched).
+
+        ``light`` is ``{"name", "intensity"}``: a light of the lasers manager
+        and its value (0 or less keeps the light's own value). Without one the
+        lights stay as the operator left them: a prescan on the FRAME with the
+        LED off swept 4 minutes of black slides (2026-11-28).
+        """
+        name = (light or {}).get("name") or ""
+        if not name:
+            return None
+        try:
+            laser = self._master.lasersManager[name]
+        except Exception:
+            self._logger.warning(f"Prescan: no light {name!r}; the lights stay as they are")
+            return None
+        before = {"name": name, "value": getattr(laser, "power", None),
+                  "enabled": bool(getattr(laser, "enabled", False))}
+        value = float((light or {}).get("intensity") or 0.0)
+        if value <= 0:
+            value = float(before["value"] or 0.0)
+        if value <= 0:
+            self._logger.warning(f"Prescan: {name} has no intensity; it stays off")
+            return None
+        try:
+            self._setLight(name, value=value, enabled=True)
+            time.sleep(0.05)  # LED settle before the first frame
+            self._logger.info(f"Prescan: {name} on at {value:g}")
+        except Exception as e:
+            self._logger.warning(f"Prescan: could not switch {name} on: {e}")
+        return before
+
+    def _prescanLightBack(self, before: Optional[Dict]):
+        """Put the prescan's light back as it was (off again if it was off)."""
+        if not before:
+            return
+        try:
+            if before["enabled"]:
+                self._setLight(before["name"], value=before["value"], enabled=True)
+            else:
+                self._setLight(before["name"], enabled=False)
+                if before["value"] is not None:
+                    self._setLight(before["name"], value=before["value"])
+        except Exception as e:
+            self._logger.warning(f"Prescan: could not restore {before['name']}: {e}")
 
     def _waitForObjective(self, objective, timeout: float = 60.0):
         """The turret move runs on its own thread; wait for it to settle."""
@@ -2012,7 +2076,8 @@ class StageMapController(ImConWidgetController):
                      dy: float = 500.0, speedX: float = 10000.0,
                      objectiveSlot: Optional[int] = None,
                      dx: float = 0.0, subsample: int = 0,
-                     strobe: Optional[bool] = None) -> Dict:
+                     strobe: Optional[bool] = None,
+                     illumination: str = "", intensity: float = 0.0) -> Dict:
         """Sweep an area fast and drop the result on the map as an overlay.
 
         The stage runs continuously in X while the camera free-runs; frames are
@@ -2021,13 +2086,16 @@ class StageMapController(ImConWidgetController):
         and motion-blurred in X on purpose: this is a locator for finding
         tissue, not data.
 
-        Illumination, exposure and gain are used exactly as the operator left
-        them. Nothing here switches channels or auto-exposes, and nothing
-        should be added that does. The one opt-in exception is
-        ``params.prescanStrobe``: on hardware that supports it the camera is
-        externally triggered with ``strobeWindowMs`` as exposure and the
-        strobe laser flashes once per frame; trigger mode, exposure and the
-        strobe are restored when the prescan ends, errors or is stopped.
+        ``illumination`` (a light, e.g. the run's first channel) is switched on
+        at ``intensity`` (0 = its own value) for the prescan and put back as it
+        was afterwards; empty leaves the lights as the operator left them.
+        Exposure and gain are the camera's, or those the prescan objective was
+        last used with (ObjectiveController keeps them per objective). Nothing
+        here auto-exposes. With ``params.prescanStrobe`` on hardware that
+        supports it the camera is externally triggered with ``strobeWindowMs``
+        as exposure and the strobe laser flashes once per frame; trigger mode,
+        exposure and the strobe are restored when the prescan ends, errors or
+        is stopped.
 
         Coordinates are stage micrometres throughout, so a prescan taken with a
         10x objective lines up with a 20x acquisition without rescaling.
@@ -2053,13 +2121,14 @@ class StageMapController(ImConWidgetController):
         if (refused := self._otherWorkRunning()):
             return {"success": False, "error": refused}
         return self.runPrescan(minX, maxX, minY, maxY, dy, speedX, objectiveSlot, dx, subsample,
-                               strobe)
+                               strobe, illumination, intensity)
 
     def runPrescan(self, minX: float, maxX: float, minY: float, maxY: float,
                    dy: float = 500.0, speedX: float = 10000.0,
                    objectiveSlot: Optional[int] = None,
                    dx: float = 0.0, subsample: int = 0,
-                   strobe: Optional[bool] = None) -> Dict:
+                   strobe: Optional[bool] = None,
+                   illumination: str = "", intensity: float = 0.0) -> Dict:
         """``startPrescan`` without the shared busy check, for the activity that
         already drives the instrument (an Aufgaben job's prescan task)."""
         if self.isStageMapBusy():
@@ -2093,7 +2162,8 @@ class StageMapController(ImConWidgetController):
             args=(float(minX), float(maxX), float(minY), float(maxY),
                   float(dy), float(speedX),
                   None if objectiveSlot is None else int(objectiveSlot),
-                  float(dx), int(subsample) or self.PRESCAN_SUBSAMPLE),
+                  float(dx), int(subsample) or self.PRESCAN_SUBSAMPLE,
+                  {"name": illumination, "intensity": intensity} if illumination else None),
             daemon=True,
         )
         self._prescanThread.start()

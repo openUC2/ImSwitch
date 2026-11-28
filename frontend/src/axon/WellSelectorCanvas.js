@@ -12,6 +12,7 @@ import * as stageMapSlice from "../state/slices/StageMapSlice.js";
 import * as experimentStateSlice from "../state/slices/ExperimentStateSlice.js";
 
 import * as wsUtils from "./WellSelectorUtils.js";
+import * as areaBrush from "./areaBrush.js";
 import {
   computePlannedFocusPoints,
   filterRemovedPlannedPoints,
@@ -44,6 +45,7 @@ export const Mode = Object.freeze({
   AREA_SELECT: "area",
   MOVE_CAMERA: "camera",
   FREEHAND_DRAW: "freehand",
+  BRUSH: "brush",
 });
 
 export const Shape = Object.freeze({
@@ -128,6 +130,11 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   const freehandDragRef = useRef(false);
   // Throttle: minimum stage distance between recorded freehand points (µm).
   const FREEHAND_MIN_STEP_UM = 500;
+
+  // Brush (Mode.BRUSH): the stroke being painted. It lives here, not in redux,
+  // until the button is released; the tick redraws the map while painting.
+  const brushRef = useRef(null);
+  const [, setBrushTick] = useState(0);
 
   // Touch gesture state (see handleTouchStart): mode is null | "single" |
   // "pinch" | "menu" | "ignore".
@@ -587,6 +594,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     //------------ draw global point list
 
     experimentState.pointList.forEach((itPoint, index) => {
+      // The area under the brush is drawn as its mask (drawBrushMask) instead.
+      if (brushRef.current && brushRef.current.pointId && itPoint.id === brushRef.current.pointId) return;
+
       // Define the square's position and size
       const rasterWidthOverlapedPx =
         getRasterWidthAsPx() * (1 - (experimentState.parameterValue.overlapWidth || 0));
@@ -724,7 +734,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         ctx.lineWidth = 1.5 / scale;
         ctx.setLineDash([6 / scale, 4 / scale]);
         if (Array.isArray(itPoint.polygon) && itPoint.polygon.length > 2) {
-          drawPolygons(ctx, [itPoint.polygon], MAP_COLORS.scanArea, null);
+          drawPolygons(ctx, areaBrush.regionLoops(itPoint), MAP_COLORS.scanArea, null);
         } else if (itPoint.shape == Shape.CIRCLE) {
           // Draw circle
           ctx.beginPath();
@@ -1027,11 +1037,17 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     //------------ draw freehand polygon
     drawFreehandPolygon(ctx);
 
+    //------------ the area being brushed
+    drawBrushMask(ctx);
+
     //------------ draw focus map points overlay
     drawFocusMapOverlay(ctx);
 
     //------------ the microscope, on top of everything
     drawMicroscope(ctx);
+
+    //------------ the brush ring follows the mouse
+    drawBrushCursor(ctx);
 
     //ctx.restore();
   };
@@ -1302,21 +1318,147 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   //##################################################################################
   // Closed polygons (stage µm points); filled when ``fill`` is given. Line
   // width and dash are left as the caller set them, colour as given.
+  // One path, filled even-odd: a hole the brush erased stays empty.
   const drawPolygons = (ctx, polygons, stroke, fill) => {
-    polygons.forEach((poly) => {
-      if (!Array.isArray(poly) || poly.length < 3) return;
-      ctx.beginPath();
+    const loops = (polygons || []).filter((poly) => Array.isArray(poly) && poly.length >= 3);
+    if (!loops.length) return;
+    ctx.beginPath();
+    loops.forEach((poly) => {
       ctx.moveTo(calcPhy2Px(poly[0].x), calcPhy2Px(poly[0].y));
       for (let i = 1; i < poly.length; i++) ctx.lineTo(calcPhy2Px(poly[i].x), calcPhy2Px(poly[i].y));
       ctx.closePath();
-      if (fill) {
-        ctx.fillStyle = fill;
-        ctx.fill();
-      }
-      ctx.strokeStyle = stroke;
-      if (fill) ctx.lineWidth = 1.2 / scale;
-      ctx.stroke();
     });
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill("evenodd");
+    }
+    ctx.strokeStyle = stroke;
+    if (fill) ctx.lineWidth = 1.2 / scale;
+    ctx.stroke();
+  };
+
+  //##################################################################################
+  // Brush: paint what an area is made of (its tissue, else its outline) with
+  // Add or Erase; on release the area, its tiles and focus points follow.
+  // A stroke that starts outside every area and adds makes a new area.
+  const brushRadiusUm = () => wellSelectorState.brushRadiusUm || 300;
+
+  const startBrushStroke = (phy, invert) => {
+    if (brushRef.current) finishBrushStroke();
+    const erase = Boolean(wellSelectorState.brushErase) !== Boolean(invert);
+    const r = brushRadiusUm();
+    const list = experimentState.pointList;
+    const index = areaBrush.brushTarget(list, phy, erase ? 0 : r);
+    if (index < 0 && erase) return;
+    const point = index >= 0 ? list[index] : null;
+    const mask =
+      (point && areaBrush.areaMask(point)) ||
+      areaBrush.createMask(
+        { minX: phy.x - r, minY: phy.y - r, maxX: phy.x + r, maxY: phy.y + r },
+        areaBrush.DEFAULT_CELL_UM,
+      );
+    brushRef.current = {
+      index,
+      pointId: point ? point.id : null,
+      tissue: point ? areaBrush.isTissueArea(point) : true,
+      value: erase ? 0 : 1,
+      mask: areaBrush.paintDisc(mask, phy.x, phy.y, r, erase ? 0 : 1),
+      last: phy,
+      box: { minX: phy.x - r, minY: phy.y - r, maxX: phy.x + r, maxY: phy.y + r },
+      overlay: null,
+    };
+    setBrushTick((t) => t + 1);
+  };
+
+  const continueBrushStroke = (phy) => {
+    const stroke = brushRef.current;
+    const r = brushRadiusUm();
+    stroke.mask = areaBrush.paintSegment(stroke.mask, stroke.last, phy, r, stroke.value);
+    stroke.last = phy;
+    stroke.box = {
+      minX: Math.min(stroke.box.minX, phy.x - r),
+      minY: Math.min(stroke.box.minY, phy.y - r),
+      maxX: Math.max(stroke.box.maxX, phy.x + r),
+      maxY: Math.max(stroke.box.maxY, phy.y + r),
+    };
+    stroke.overlay = null;
+    setBrushTick((t) => t + 1);
+  };
+
+  const finishBrushStroke = () => {
+    const stroke = brushRef.current;
+    brushRef.current = null;
+    // An eraser that only just reached an edge leaves a sliver; clear it.
+    if (!stroke.value) areaBrush.openMask(stroke.mask, stroke.box);
+    const options = {
+      fovX: objectiveState.fovX,
+      fovY: objectiveState.fovY,
+      overlap: wellSelectorState.areaSelectOverlap || 0,
+      tissue: stroke.tissue,
+    };
+    const list = experimentState.pointList;
+    if (stroke.index < 0) {
+      const id = `brush_${Date.now()}`;
+      const n = list.filter((p) => String(p.areaId || "").startsWith("brush_")).length + 1;
+      const base = { name: `Brushed area ${n}`, z: positionState?.z ?? 0, areaType: "free_scan", areaId: id, groupId: id };
+      const area = areaBrush.brushedArea(base, stroke.mask, options);
+      if (area) dispatch(experimentSlice.createPoint(area));
+    } else {
+      const index = stroke.pointId ? list.findIndex((p) => p.id === stroke.pointId) : stroke.index;
+      if (index >= 0) {
+        const area = areaBrush.brushedArea(list[index], stroke.mask, options);
+        if (area) dispatch(experimentSlice.replacePoint({ index, newPoint: area }));
+        else dispatch(experimentSlice.removePoint(index));
+      }
+    }
+    setBrushTick((t) => t + 1);
+  };
+
+  // The stroke's mask, translucent green (tissue) or blue (an outline).
+  const drawBrushMask = (ctx) => {
+    const stroke = brushRef.current;
+    if (!stroke) return;
+    const { mask } = stroke;
+    if (!stroke.overlay) {
+      const off = document.createElement("canvas");
+      off.width = mask.w;
+      off.height = mask.h;
+      const octx = off.getContext("2d");
+      const img = octx.createImageData(mask.w, mask.h);
+      const [r, g, b] = stroke.tissue ? [46, 125, 50] : [30, 136, 229];
+      for (let i = 0; i < mask.data.length; i++) {
+        if (!mask.data[i]) continue;
+        img.data[4 * i] = r;
+        img.data[4 * i + 1] = g;
+        img.data[4 * i + 2] = b;
+        img.data[4 * i + 3] = 120;
+      }
+      octx.putImageData(img, 0, 0);
+      stroke.overlay = off;
+    }
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      stroke.overlay,
+      calcPhy2Px(mask.x0),
+      calcPhy2Px(mask.y0),
+      calcPhy2Px(mask.w * mask.cell),
+      calcPhy2Px(mask.h * mask.cell),
+    );
+    ctx.restore();
+  };
+
+  const drawBrushCursor = (ctx) => {
+    if (wellSelectorState.mode !== Mode.BRUSH || !mouseMovePosition) return;
+    const erase = Boolean(wellSelectorState.brushErase);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(mouseMovePosition.x, mouseMovePosition.y, calcPhy2Px(brushRadiusUm()), 0, 2 * Math.PI);
+    ctx.lineWidth = 1.5 / scale;
+    ctx.strokeStyle = erase ? "#424242" : MAP_COLORS.tissue;
+    ctx.setLineDash(erase ? [4 / scale, 3 / scale] : []);
+    ctx.stroke();
+    ctx.restore();
   };
 
   // Tiles the run has taken (sigExperimentTileAcquired), filled.
@@ -1598,6 +1740,11 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       return;
     }
 
+    if (wellSelectorState.mode === Mode.BRUSH) {
+      startBrushStroke(calcPxPoint2PhyPoint(newMousePosition), e.altKey);
+      return;
+    }
+
     //handle mode
     if (wellSelectorState.mode == Mode.SINGLE_SELECT) {
       //for each point
@@ -1641,6 +1788,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     const canvasRect = canvasRef.current.getBoundingClientRect();
     setMouseMovePosition(newMousePosition);
     //dispatch(positionSlice.setPosition({ ...newMousePosition, z: 0 }));
+
+    if (brushRef.current) continueBrushStroke(calcPxPoint2PhyPoint(newMousePosition));
 
     //handle mode
     if (wellSelectorState.mode == Mode.SINGLE_SELECT) {
@@ -1689,6 +1838,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
 
   //##################################################################################
   const handleMouseUp = (e) => {
+    if (brushRef.current) finishBrushStroke();
 
     //handle mode single select
     if (wellSelectorState.mode == Mode.SINGLE_SELECT) {
@@ -2033,6 +2183,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         return "grabbing";
       }
     }
+
+    // The brush ring is drawn on the map; the cross marks its centre.
+    if (wellSelectorState.mode === Mode.BRUSH) return "crosshair";
 
     //default
     return "default";

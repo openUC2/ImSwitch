@@ -500,6 +500,11 @@ const experimentSlice = createSlice({
         polygon: Array.isArray(action.payload.polygon)
           ? action.payload.polygon.map((p) => ({ x: p.x, y: p.y }))
           : undefined,
+        // Every outline loop of an area the plate-map brush edited (even-odd:
+        // holes and separate pieces); ``polygon`` is then its largest loop.
+        polygons: Array.isArray(action.payload.polygons)
+          ? action.payload.polygons.map((loop) => loop.map((p) => ({ x: p.x, y: p.y })))
+          : undefined,
         // Autofocus points for the focus map (stage µm), e.g. spread over the
         // tissue by "Detect tissue"; used instead of a grid over the bounds.
         focusPoints: Array.isArray(action.payload.focusPoints)

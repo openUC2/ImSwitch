@@ -146,8 +146,8 @@ function processScanPoint(point, pointIndex, experimentState, objectiveState, we
   if (Array.isArray(point.polygon) && point.polygon.length >= 3 &&
       objectiveState.fovX > 0 && objectiveState.fovY > 0) {
     const regionOverlap = wellSelectorState?.areaSelectOverlap || 0;
-    rawPositions = wsUtils.generatePolygonScanPositions(
-      point.polygon, objectiveState.fovX, objectiveState.fovY, regionOverlap
+    rawPositions = wsUtils.regionScanPositions(
+      point, objectiveState.fovX, objectiveState.fovY, regionOverlap
     ).map((p) => ({ x: p.x, y: p.y, z: point.z ?? 0, iX: p.iX, iY: p.iY }));
   }
 

@@ -10,6 +10,8 @@ const initialWellSelectorState = {
   showTissue: true,          // bool: tissue found by Detect tissue (plate map layer)
   showScanned: true,         // bool: tiles already taken in the run (plate map layer)
   showTrail: false,          // bool: the stage's path (plate map layer)
+  brushErase: false,         // bool: the area brush erases instead of adding
+  brushRadiusUm: 300,        // float: area brush radius in µm
   cameraTargetPosition: { x: 0.0, y: 0.0 },          // float: x position of the camera target 
   savedBoundingBox: null,          // object: bounding box of the selected wells
   layoutOffsetX: 0.0,          // float: global X offset added to all well layouts in micrometers
@@ -74,6 +76,13 @@ const wellSelectorSlice = createSlice({
     },
     setShowTrail: (state, action) => {
       state.showTrail = action.payload;
+    },
+    setBrushErase: (state, action) => {
+      state.brushErase = Boolean(action.payload);
+    },
+    setBrushRadiusUm: (state, action) => {
+      const r = Number(action.payload);
+      if (r > 0) state.brushRadiusUm = r;
     },
     setCameraTargetPosition: (state, action) => {
         console.log("setCameraTargetPosition");
@@ -176,6 +185,8 @@ export const {
   setShowTissue,
   setShowScanned,
   setShowTrail,
+  setBrushErase,
+  setBrushRadiusUm,
   setCameraTargetPosition,
   resetState,
   setSavedBoundingBox,

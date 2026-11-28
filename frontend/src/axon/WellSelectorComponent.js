@@ -48,6 +48,7 @@ import HighlightAltIcon from "@mui/icons-material/HighlightAlt";
 import RadioButtonCheckedIcon from "@mui/icons-material/RadioButtonChecked";
 import GestureIcon from "@mui/icons-material/Gesture";
 import PanToolIcon from "@mui/icons-material/PanTool";
+import BrushIcon from "@mui/icons-material/Brush";
 import ScatterPlotIcon from "@mui/icons-material/ScatterPlot";
 import AddLocationIcon from "@mui/icons-material/AddLocation";
 import BlurLinearIcon from "@mui/icons-material/BlurLinear";
@@ -227,8 +228,8 @@ const WellSelectorComponent = () => {
     if (fovXForTiling <= 0 || fovYForTiling <= 0) return;
     experimentState.pointList.forEach((point, index) => {
       if (!Array.isArray(point.polygon) || point.polygon.length < 3) return;
-      const positions = wsUtils.generatePolygonScanPositions(
-        point.polygon,
+      const positions = wsUtils.regionScanPositions(
+        point,
         fovXForTiling,
         fovYForTiling,
         overlapForTiling,
@@ -667,6 +668,12 @@ const WellSelectorComponent = () => {
       tip: "Draw a closed region (or tap out vertices at the stage position), then Convert it to scan points.",
     },
     {
+      mode: Mode.BRUSH,
+      label: "Brush",
+      icon: <BrushIcon fontSize="small" />,
+      tip: "Paint over an area: Add grows it, Erase cuts it away (Alt swaps while painting). On detected tissue you paint the tissue and the scan outline keeps its margin; painting clear of every area adds a new one.",
+    },
+    {
       mode: Mode.MOVE_CAMERA,
       label: "Move",
       icon: <PanToolIcon fontSize="small" />,
@@ -895,6 +902,35 @@ const WellSelectorComponent = () => {
                 "data-keypad-presets": "100,500,1000,2000",
               }}
               sx={{ width: 140 }}
+            />
+          </>
+        )}
+
+        {wellSelectorState.mode === Mode.BRUSH && (
+          <>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={wellSelectorState.brushErase ? "erase" : "add"}
+              onChange={(e, value) =>
+                value && dispatch(wellSelectorSlice.setBrushErase(value === "erase"))
+              }
+            >
+              <ToggleButton value="add" sx={{ px: 1.5 }}>
+                Add
+              </ToggleButton>
+              <ToggleButton value="erase" sx={{ px: 1.5 }}>
+                Erase
+              </ToggleButton>
+            </ToggleButtonGroup>
+            <TextField
+              label="Brush radius (µm)"
+              type="number"
+              size="small"
+              value={wellSelectorState.brushRadiusUm ?? 300}
+              onChange={(e) => dispatch(wellSelectorSlice.setBrushRadiusUm(e.target.value))}
+              inputProps={{ min: 20, step: 50, "data-keypad-presets": "100,300,600,1000,2000" }}
+              sx={{ width: 150 }}
             />
           </>
         )}

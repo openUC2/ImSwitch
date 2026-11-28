@@ -393,6 +393,50 @@ export function generatePolygonScanPositions(polygon, fovX, fovY, overlap = 0) {
 }
 
 //##################################################################################
+/**
+ * Tile several loops with the even-odd rule (an area with holes or pieces,
+ * as the plate-map brush leaves it): a field centre is kept when it lies
+ * inside an odd number of loops. One loop tiles exactly like
+ * generatePolygonScanPositions.
+ */
+export function generateLoopsScanPositions(loops, fovX, fovY, overlap = 0) {
+  const valid = (loops || []).filter((l) => Array.isArray(l) && l.length >= 3);
+  if (valid.length === 0) return [];
+  if (valid.length === 1) return generatePolygonScanPositions(valid[0], fovX, fovY, overlap);
+  if (!(fovX > 0) || !(fovY > 0)) return [];
+  const stepX = fovX * (1 - (overlap || 0));
+  const stepY = fovY * (1 - (overlap || 0));
+  if (!(stepX > 0) || !(stepY > 0)) return [];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  valid.forEach((loop) => loop.forEach((p) => {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }));
+  const positions = [];
+  const nY = Math.floor((maxY - minY) / stepY + 1e-9);
+  const nX = Math.floor((maxX - minX) / stepX + 1e-9);
+  for (let iY = 0; iY <= nY; iY++) {
+    const y = minY + iY * stepY;
+    for (let iX = 0; iX <= nX; iX++) {
+      const x = minX + iX * stepX;
+      const hits = valid.reduce((n, loop) => n + (isPointInPolygon({ x, y }, loop) ? 1 : 0), 0);
+      if (hits % 2 === 1) positions.push({ x, y, iX, iY });
+    }
+  }
+  return positions;
+}
+
+/** Scan positions of a region point: its brushed loops, else its outline. */
+export function regionScanPositions(point, fovX, fovY, overlap = 0) {
+  if (Array.isArray(point?.polygons) && point.polygons.length > 0) {
+    return generateLoopsScanPositions(point.polygons, fovX, fovY, overlap);
+  }
+  return generatePolygonScanPositions(point?.polygon, fovX, fovY, overlap);
+}
+
+//##################################################################################
 export function isSquareInsideRect2(x, y, rasterSize, x1, y1, x2, y2) {
   // Normalize the rectangle to ensure x1, y1 is the top-left and x2, y2 is the bottom-right
   const rectX1 = Math.min(x1, x2);

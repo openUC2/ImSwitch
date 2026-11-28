@@ -60,6 +60,12 @@ import {
   apiStageMapStopPrescan,
 } from "../backendapi/apiStageMapController";
 import { slideSlots, tissueAreaPoints, replacedByTissue } from "./tissueAreas.js";
+import {
+  objectiveChoices,
+  lowestMagnificationSlot,
+  slotFieldOfView,
+  prescanLight,
+} from "./prescanSettings.js";
 
 // The tool buttons wrap into several rows and some tips are long, so a tip
 // must not pop up while the pointer merely crosses a button, must close as soon
@@ -102,6 +108,7 @@ const WellSelectorComponent = () => {
   );
   const stageMapState = useSelector(stageMapSlice.getStageMapState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
+  const parameterRange = useSelector(getParameterRangeState);
 
   // The backend says whether a prescan is running (status over the socket);
   // the local flag only bridges the click until that first status arrives.
@@ -117,6 +124,8 @@ const WellSelectorComponent = () => {
   // Strobed prescan: one firmware-timed LED flash per frame. Same setting as
   // "Strobed sweep" in the stage map settings; read once so both agree.
   const [prescanStrobe, setPrescanStrobe] = useState(false);
+  // Objective the prescan sweeps with; null = the lowest magnification.
+  const [prescanSlotChoice, setPrescanSlotChoice] = useState(null);
   useEffect(() => {
     apiStageMapGetParams()
       .then((p) => setPrescanStrobe(Boolean(p?.prescanStrobe)))
@@ -408,34 +417,28 @@ const WellSelectorComponent = () => {
     };
   };
 
-  // Line spacing is the tile spacing already in use (objective FOV minus the
-  // configured overlap) and the sweep speed is the stage speed already set —
-  // a prescan should cover the sample the same way the scan will.
+  // The prescan objective: chosen next to the button, else the lowest
+  // magnification (the widest field), else the one in the beam.
+  const prescanObjectives = objectiveChoices(objectiveState);
+  const prescanSlot =
+    prescanSlotChoice ?? lowestMagnificationSlot(objectiveState) ?? objectiveState?.currentObjective;
+  // Line spacing is the prescan objective's field minus the configured
+  // overlap, and the sweep speed is the stage speed already set.
+  const prescanFov = slotFieldOfView(objectiveState, prescanSlot);
   const prescanDy = Math.max(
     1,
-    Math.round(
-      (objectiveState?.fovY || 0) * (1 - (wellSelectorState.areaSelectOverlap || 0)),
-    ) || 500,
+    Math.round(prescanFov.fovY * (1 - (wellSelectorState.areaSelectOverlap || 0))) || 500,
   );
-  // Exposure pitch along the sweep: the same X tile spacing the scan uses, so
-  // one exposure lands per tile step and the strip has no gaps and no overlap.
+  // Exposure pitch along the sweep: one exposure per field step, so the strip
+  // has no gaps and no overlap.
   const prescanDx = Math.max(
     1,
-    Math.round(
-      (objectiveState?.fovX || 0) * (1 - (wellSelectorState.areaSelectOverlap || 0)),
-    ) || 0,
+    Math.round(prescanFov.fovX * (1 - (wellSelectorState.areaSelectOverlap || 0))) || 0,
   );
   const prescanSpeed = Math.max(
     1,
     parseFloat(wellSelectorState.moveCameraSpeedXY) || 20000,
   );
-
-  // Slot 0/1 with the lower magnification — a prescan wants the widest field.
-  const lowMagSlot =
-    (objectiveState?.magnification2 || 0) > 0 &&
-    (objectiveState?.magnification2 || 0) < (objectiveState?.magnification1 || 0)
-      ? 1
-      : 0;
 
   const handleStartPrescan = () => {
     const bounds = selectionBounds();
@@ -446,28 +449,13 @@ const WellSelectorComponent = () => {
       return;
     }
 
-    // Moving the turret is a physical change, so ask before doing it. The
-    // backend restores the objective, X, Y and Z afterwards either way.
-    let objectiveSlot;
+    // The objective chosen next to the button (its saved focus and camera
+    // settings come with it) and the run's first lit channel. The backend
+    // puts objective, light, X, Y and Z back afterwards.
     const current = objectiveState?.currentObjective;
-    if (current != null && current !== lowMagSlot) {
-      const lowMag =
-        lowMagSlot === 0
-          ? objectiveState?.magnification1
-          : objectiveState?.magnification2;
-      // eslint-disable-next-line no-alert
-      if (
-        window.confirm(
-          `A prescan is quicker and covers more with the lower magnification` +
-            `${lowMag ? ` (${lowMag}x)` : ""}.\n\n` +
-            `Switch the objective for the prescan? Its own saved focus is applied, ` +
-            `and the objective and stage position are restored afterwards.\n\n` +
-            `Cancel to prescan with the current objective.`,
-        )
-      ) {
-        objectiveSlot = lowMagSlot;
-      }
-    }
+    const objectiveSlot =
+      prescanSlot != null && current != null && prescanSlot !== current ? prescanSlot : undefined;
+    const light = prescanLight(experimentState.parameterValue, parameterRange?.illuSources);
 
     // The strips arrive over the socket line by line; make sure they are visible.
     dispatch(stageMapSlice.setShowOnWellplate(true));
@@ -478,6 +466,7 @@ const WellSelectorComponent = () => {
       dy: prescanDy,
       speedX: prescanSpeed,
       strobe: prescanStrobe,
+      ...light,
       ...(objectiveSlot === undefined ? {} : { objectiveSlot }),
     })
       .then((res) => {
@@ -488,7 +477,10 @@ const WellSelectorComponent = () => {
               ? ", strobed"
               : `, not strobed: ${res.strobeReason || "strobe unavailable"}`;
           }
-          infoPopupRef.current?.showMessage(`Prescan running — ${res.lines} line(s)${mode}`);
+          const lit = light.illumination ? `, ${light.illumination} on` : ", lights as they are";
+          infoPopupRef.current?.showMessage(
+            `Prescan running — ${res.lines} line(s)${lit}${mode}`,
+          );
         } else {
           setPrescanPending(false);
           infoPopupRef.current?.showMessage(res?.error || "Prescan failed to start");
@@ -671,7 +663,7 @@ const WellSelectorComponent = () => {
     },
   ];
   // Warn only above what this instrument was tested at (setup experiment.scanSpeedXY).
-  const instrumentSpeed = useSelector(getParameterRangeState)?.scanSpeedXY || 20000;
+  const instrumentSpeed = parameterRange?.scanSpeedXY || 20000;
   const xySpeedTooHigh =
     (parseFloat(wellSelectorState.moveCameraSpeedXY) || 0) > Math.max(20000, instrumentSpeed);
 
@@ -891,8 +883,30 @@ const WellSelectorComponent = () => {
               Add current
             </Button>
           </Tooltip>
+          {prescanObjectives.length > 1 && (
+            <Tooltip
+              title="Objective for the prescan. The turret switches to it with its saved focus and camera exposure, and switches back afterwards."
+              arrow
+            >
+              <TextField
+                select
+                size="small"
+                label="Prescan with"
+                value={prescanSlot ?? ""}
+                disabled={prescanRunning}
+                onChange={(e) => setPrescanSlotChoice(Number(e.target.value))}
+                sx={{ minWidth: 120 }}
+              >
+                {prescanObjectives.map((c) => (
+                  <MenuItem key={c.slot} value={c.slot}>
+                    {c.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Tooltip>
+          )}
           <Tooltip
-            title={`Sweep the selected area fast and lay the result under the map, so you can see the tissue and trace it. Uses the tile spacing (${prescanDy} µm), the stage speed (${prescanSpeed} µm/s) and the illumination you already have set.`}
+            title={`Sweep the selected slides fast and lay the result under the map, so you can see the tissue. Lines every ${prescanDy} µm at ${prescanSpeed} steps/s; the first lit channel of the run is switched on for it. Objective, light and position are restored afterwards.`}
             arrow
           >
             <Button

@@ -1,9 +1,10 @@
-"""Prescan lag calibration: two sweeps of one line, offset by 2 × speed × lag.
+"""Prescan lag: forward and return lines land (vF + vB) × lag apart.
 
 The camera delivers a frame some tens of milliseconds after it was exposed,
 and the stage keeps moving meanwhile, so a band stamped with its grab time
 lands ahead of where it was taken. Forward and return lines are shifted in
 opposite directions — the alternating even/odd offset seen on the plate map.
+Neighbouring lines measure the lag between each other while the prescan runs.
 """
 
 import logging
@@ -56,7 +57,6 @@ def fakeController(lag=0.0):
     self._shouldStop = types.SimpleNamespace(is_set=lambda: False)
     self._spreadSamples = types.MethodType(StageMapController._spreadSamples, self)
     self._placeSweep = types.MethodType(StageMapController._placeSweep, self)
-    self._calibratePrescanLag = types.MethodType(StageMapController._calibratePrescanLag, self)
     return self
 
 
@@ -86,22 +86,15 @@ def test_profile_shift_ignores_unfilled_strip_ends():
     assert abs(estimateProfileShift(a, b) - 40) <= 1
 
 
-def test_uncorrected_sweeps_land_2_speed_lag_apart_and_calibration_recovers_it():
+def test_uncorrected_sweeps_land_2_speed_lag_apart():
     rng = np.random.default_rng(3)
     lag = 0.06
     w = world(rng, int(SPAN / SCALE))
     ctrl = fakeController()
-    sweeps = {True: sweep(w, True, lag), False: sweep(w, False, lag)}
-    ctrl._sweepLine = lambda startX, endX, y, speedX, dx, subsample: sweeps[endX > startX]
-
-    a = ctrl._placeSweep(sweeps[True], 0.0)
-    b = ctrl._placeSweep(sweeps[False], 0.0)
+    a = ctrl._placeSweep(sweep(w, True, lag), 0.0)
+    b = ctrl._placeSweep(sweep(w, False, lag), 0.0)
     expected = 2 * SPEED * lag / SCALE
     assert abs(estimateProfileShift(a, b) - expected) <= 2
-
-    lagS, fwd = ctrl._calibratePrescanLag(0.0, SPAN, 0.0, SPEED, 300.0, 4)
-    assert fwd is sweeps[True]
-    assert abs(lagS - lag) < 0.002
 
 
 def test_corrected_strips_agree_with_each_other_and_with_the_sample():
@@ -140,15 +133,6 @@ def test_frames_before_and_after_the_move_are_clamped_to_the_line_ends():
     assert strip[0, 0] == 7 and strip[0, -1] == 7
 
 
-def test_calibration_falls_back_when_the_line_is_blank():
-    ctrl = fakeController(lag=0.03)
-    flat = np.full((ROWS, BAND), 100, dtype=np.uint16)
-    blank = _Sweep([(k * 0.5, flat) for k in range(9)], 0.0, 4.0, SPAN, SCALE, True)
-    ctrl._sweepLine = lambda *a, **k: blank
-    lagS, fwd = ctrl._calibratePrescanLag(0.0, SPAN, 0.0, SPEED, 300.0, 4)
-    assert lagS == 0.03 and fwd is blank
-
-
 def _loopController(lag):
     c = fakeController(lag)
     c._lagFromNeighbour = types.MethodType(StageMapController._lagFromNeighbour, c)
@@ -157,8 +141,8 @@ def _loopController(lag):
 
 
 def test_neighbouring_lines_correct_a_wrong_lag():
-    """A calibration that locked onto the wrong peak (-62 ms once) is corrected
-    by the lines themselves: return lines end up where forward lines are."""
+    """A wrong starting lag (-62 ms once) is corrected by the lines themselves:
+    return lines end up where forward lines are."""
     rng = np.random.default_rng(5)
     w = world(rng, int(SPAN / SCALE))
     true_lag = 0.08
@@ -185,21 +169,22 @@ def test_a_pinned_lag_is_left_alone():
     assert lag == 0.0 and loop["estimates"] == []
 
 
-def test_an_impossible_calibration_is_not_used():
-    """A negative lag means a wrong correlation peak: keep the last lag, try again."""
+def test_an_impossible_lag_between_neighbours_is_not_used():
+    """A negative lag means a wrong correlation peak: keep the lag in use."""
     rng = np.random.default_rng(7)
     w = world(rng, int(SPAN / SCALE))
-    c = fakeController(0.03)
-    sweeps = iter([sweep(w, True, -0.08), sweep(w, False, -0.08)])
-    c._sweepLine = lambda *args, **kwargs: next(sweeps)
-    lag, fwd = c._calibratePrescanLag(0.0, SPAN, 0.0, SPEED, 50.0, 1)
-    assert lag == 0.03 and not c._prescanLagCalibrated and fwd is not None
+    c = _loopController(0.03)
+    loop = {"pinned": False, "previous": None, "estimates": []}
+    lag = 0.03
+    for i in range(4):
+        _, lag = c._placeLine(sweep(w, i % 2 == 0, -0.08), lag, loop)
+    assert lag == 0.03 and loop["estimates"] == []
 
 
 def test_lines_placed_before_the_lag_settled_are_laid_out_again():
-    """A calibration that matched one slide's edge to the next (491 ms where 86
-    was right) left the first lines zig-zagged after the loop had corrected the
-    lag. They are placed again, under their own tile ids, from a coarse copy."""
+    """A wrong starting lag (491 ms where 86 was right, once) left the first
+    lines zig-zagged after the loop had corrected it. They are placed again,
+    under their own tile ids, from a coarse copy."""
     rng = np.random.default_rng(8)
     w = world(rng, int(SPAN / SCALE))
     true_lag = 0.08

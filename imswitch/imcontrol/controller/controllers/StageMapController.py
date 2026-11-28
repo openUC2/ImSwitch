@@ -28,10 +28,6 @@ try:
 except ImportError:
     HAS_TIFFFILE = False
 
-# Prescan lines tried for the lag calibration before the last known lag is kept
-# (a slide's first lines are often the dark holder end or blank glass).
-_PRESCAN_LAG_TRIES = 6
-
 
 class StageMapParams(BaseModel):
     """Parameters for the stage map (MicroMagellan-style live stitching)."""
@@ -63,8 +59,8 @@ class StageMapParams(BaseModel):
     # readout, USB transfer, SDK callback, our poll). The stage keeps moving
     # meanwhile, so every band would land ahead of where it was taken — by
     # speed × lag, in the direction of travel — and serpentine lines would
-    # alternate. Negative = measure it at the start of every prescan by
-    # sweeping the first line both ways and correlating the two strips.
+    # alternate. Negative = measure it during every prescan between
+    # neighbouring lines, starting from the last prescan's value.
     prescanLagMs: float = -1.0
 
     # Strobed prescan (opt-in). The firmware triggers the camera, flashes the
@@ -103,7 +99,7 @@ class StageMapStatus(BaseModel):
     detectorName: str = ""
     lastError: str = ""
     prescanRunning: bool = False
-    prescanLagMs: float = 0.0           # lag compensation in use (set or calibrated)
+    prescanLagMs: float = 0.0           # lag compensation in use (set or measured)
 
     class Config:
         arbitrary_types_allowed = True
@@ -1018,14 +1014,16 @@ class StageMapController(ImConWidgetController):
                      dx, subsample):
         """One continuous X sweep per Y line, each pushed as one wide tile.
 
-        Lines alternate direction (serpentine): the stage is already at the far
-        end when a line finishes, so driving straight back across it halves the
-        travel. Each strip is emitted as soon as its line ends, so the map fills
-        in line by line rather than at the end.
+        Lines alternate direction (serpentine) from the first line on: the
+        stage is at the far end when a line finishes, so driving straight back
+        across the next one halves the travel. Each strip is emitted as soon as
+        its line ends, so the map fills in line by line rather than at the end.
 
-        Unless the operator pinned ``prescanLagMs``, the first line is driven
-        both ways first: the two strips differ only by the camera lag (see
-        StageMapParams), so their offset calibrates it for the whole prescan.
+        Unless the operator pinned ``prescanLagMs``, the camera lag starts from
+        the last prescan's (PRESCAN_LAG_SEED_S the first time) and neighbouring
+        lines measure it as they come (_placeLine). Lines placed before it
+        settled are laid out again at the end (_placeAgain). No line is driven
+        twice for it: that broke the zig-zag on the first lines of every slide.
 
         With ``prescanStrobe`` on and hardware that can do it, every line is a
         firmware-timed strobed sweep instead (``_sweepLineStrobed``): frames
@@ -1041,50 +1039,30 @@ class StageMapController(ImConWidgetController):
             strobe = restore["strobe"] = (self._enterStrobeMode()
                                           if getattr(self.params, "prescanStrobe", False)
                                           else None)
-
-            lagS = None
-            if self.params.prescanLagMs is not None and self.params.prescanLagMs >= 0:
-                lagS = float(self.params.prescanLagMs) / 1000.0
-                self._prescanLagS = lagS
-
-            y = minY
-            forward = True
-            # The first line of a slide is often the dark holder end or blank
-            # glass, with nothing to correlate: calibrate again on the next lines
-            # until one has contrast (each try costs one extra backward sweep).
-            # A whole prescan with the stale lag zig-zags every other strip.
-            calibrationTries = 0 if lagS is None else _PRESCAN_LAG_TRIES
+            pinned = self.params.prescanLagMs is not None and self.params.prescanLagMs >= 0
+            lagS = self._prescanLagS = (float(self.params.prescanLagMs) / 1000.0 if pinned
+                                        else (self._prescanLagS or self.PRESCAN_LAG_SEED_S))
             # previous: the last line as placed; estimates: lags measured between
-            # neighbouring lines. A pinned prescanLagMs is left alone.
-            loop = {"pinned": lagS is not None, "previous": None, "estimates": []}
-            # Each line at preview resolution, the lag it was placed with and its
-            # tile: lines placed before the lag settled are laid out again.
+            # neighbouring lines. lines: each line at preview resolution, the lag
+            # it was placed with and its tile, to lay out again once it settled.
+            loop = {"pinned": pinned, "previous": None, "estimates": []}
             lines = []
+            y, forward = minY, True
             while y <= maxY + 1e-6 and not self._shouldStop.is_set():
                 if strobe is not None:
                     self._prescanStrobedLine(minX, maxX, y, forward, speedX, dx, subsample, strobe)
-                    forward = not forward
-                    y += dy
-                    continue
-                if calibrationTries < _PRESCAN_LAG_TRIES:
-                    calibrationTries += 1
-                    lagS, sweep = self._calibratePrescanLag(minX, maxX, y, speedX, dx, subsample)
-                    if getattr(self, "_prescanLagCalibrated", False):
-                        calibrationTries = _PRESCAN_LAG_TRIES
-                    self._prescanLagS = lagS
-                    self._emitStatus()
-                    # Both calibration sweeps ended where they started, so the
-                    # next line is driven forward again.
                 else:
                     startX, endX = (minX, maxX) if forward else (maxX, minX)
                     sweep = self._sweepLine(startX, endX, y, speedX, dx, subsample)
-                    forward = not forward
-                if sweep is not None:
-                    lagS = self._placeAndKeep(sweep, lagS, loop, lines, minX, maxX, y)
+                    if sweep is not None:
+                        lagS = self._placeAndKeep(sweep, lagS, loop, lines, minX, maxX, y)
+                forward = not forward
                 y += dy
-            self._logger.info(f"Prescan lag in use: {(lagS or 0.0) * 1000:.0f} ms, "
-                              f"{len(loop['estimates'])} measurement(s) between neighbouring lines")
-            self._placeAgain(lines, lagS, minX, maxX)
+            if strobe is None:
+                self._logger.info(f"Prescan lag in use: {lagS * 1000:.0f} ms, "
+                                  f"{len(loop['estimates'])} measurement(s) between "
+                                  f"neighbouring lines")
+                self._placeAgain(lines, lagS, minX, maxX)
         except Exception as e:
             self._lastError = f"Prescan failed: {e}"
             self._logger.error(self._lastError)
@@ -1094,6 +1072,10 @@ class StageMapController(ImConWidgetController):
             self._prescanThread = None
             self._emitStatus()
             self._logger.info("Prescan finished")
+
+    # Camera lag of the first prescan after a start (HIK on the FRAME: 42-90 ms);
+    # later prescans start from the last one's.
+    PRESCAN_LAG_SEED_S = 0.06
 
     # A line placed with a lag further than this from the settled one is laid out again.
     PRESCAN_REPLACE_LAG_S = 0.005
@@ -1118,9 +1100,9 @@ class StageMapController(ImConWidgetController):
         """Lay out again the lines placed with a lag the closed loop later corrected.
 
         Their tiles keep their ids, so the map replaces them. The first lines
-        often run on a calibration the neighbouring lines then overrule: on a
-        FRAME prescan it matched one slide's edge to the next one's (491 ms
-        where 86 ms was right) and the first 19 lines zig-zagged by +-9 mm.
+        run on the last prescan's lag (or the seed) until the neighbouring
+        lines have measured this one's; a wrong start once left the first 19
+        lines of a FRAME prescan zig-zagged by +-9 mm.
         """
         if lagS is None or self._shouldStop.is_set():
             return 0
@@ -1178,51 +1160,6 @@ class StageMapController(ImConWidgetController):
         delta = shiftPx * sweep.scale / speeds
         candidate = lagS + (delta if prevForward else -delta)
         return candidate if 0.0 <= candidate <= 0.5 else None
-
-    def _calibratePrescanLag(self, minX, maxX, y, speedX, dx, subsample):
-        """Drive one line forward and back; the strips' offset is 2 × speed × lag.
-
-        Returns ``(lagS, forwardSweep)``. The forward sweep is handed back so
-        the caller can place it with the lag it just paid for, and the stage
-        ends at ``minX`` again. Falls back to the last known lag when the line
-        has nothing to correlate (blank glass) or a sweep failed.
-        """
-        fallback = self._prescanLagS
-        self._prescanLagCalibrated = False
-        fwd = self._sweepLine(minX, maxX, y, speedX, dx, subsample)
-        if fwd is None or self._shouldStop.is_set():
-            return fallback, fwd
-        bwd = self._sweepLine(maxX, minX, y, speedX, dx, subsample)
-        if bwd is None:
-            return fallback, fwd
-        a = self._placeSweep(fwd, 0.0)
-        b = self._placeSweep(bwd, 0.0)
-        # The lag cannot plausibly exceed half a second; look no further.
-        maxShiftPx = int(np.ceil(0.5 * (fwd.speed + bwd.speed) / fwd.scale))
-        shiftPx = estimateProfileShift(a, b, maxShiftPx=maxShiftPx)
-        if shiftPx is None:
-            self._logger.warning(
-                f"Prescan lag calibration: line y={y:.0f} has no usable contrast, "
-                f"keeping {fallback * 1000:.0f} ms")
-            return fallback, fwd
-        # Forward lands +speed·lag along X, backward −speed·lag: the strips
-        # are (vF + vB)·lag apart.
-        lagS = shiftPx * fwd.scale / max(fwd.speed + bwd.speed, 1e-6)
-        if not 0.0 <= lagS <= 0.5:
-            # A frame cannot reach us before it was exposed, nor half a second
-            # later: the correlation locked onto something periodic (the holder
-            # at a slot end does that). -62 ms here once offset every return
-            # line by 6.7 mm. Try the next line; neighbouring lines refine it.
-            self._logger.warning(
-                f"Prescan lag calibration: line y={y:.0f} gave {lagS * 1000:.0f} ms, "
-                f"not a camera lag; keeping {fallback * 1000:.0f} ms")
-            return fallback, fwd
-        lagS = float(lagS)
-        self._prescanLagCalibrated = True
-        self._logger.info(
-            f"Prescan lag calibration: strips {shiftPx * fwd.scale:.0f} µm apart at "
-            f"{fwd.speed:.0f}/{bwd.speed:.0f} µm/s -> lag {lagS * 1000:.0f} ms")
-        return lagS, fwd
 
     def _objectiveController(self):
         try:

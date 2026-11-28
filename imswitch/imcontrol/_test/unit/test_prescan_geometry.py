@@ -203,10 +203,11 @@ def _recording_controller(pixel_size=1.0):
     for name in ("_prescanLoop", "_enterPrescanOptics", "_restorePrescanOptics",
                  "_objectiveController", "_placeSweep", "_spreadSamples",
                  "_startCamera", "_stopCamera",
-                 "_calibratePrescanLag", "_placeLine", "_lagFromNeighbour",
+                 "_placeLine", "_lagFromNeighbour",
                  "_placeAndKeep", "_coarseSweep", "_placeAgain"):
         setattr(c, name, types.MethodType(getattr(StageMapController, name), c))
     c.PRESCAN_REPLACE_LAG_S = StageMapController.PRESCAN_REPLACE_LAG_S
+    c.PRESCAN_LAG_SEED_S = StageMapController.PRESCAN_LAG_SEED_S
     return c
 
 
@@ -233,18 +234,35 @@ def test_reverse_lines_are_stored_left_to_right():
     np.testing.assert_array_equal(reverse[0, cols], cols // 100)  # un-mirrored
 
 
-def test_auto_lag_calibrates_on_the_first_line_then_alternates():
-    """Unpinned lag: the first line is driven out and back (which leaves the
-    stage at minX), and the serpentine continues from there."""
+def test_auto_lag_drives_a_plain_serpentine():
+    """No line is driven out and back to measure the camera lag: that broke the
+    zig-zag on the first lines (and on every line of a dark slide). The lines
+    measure it between each other instead."""
     c = _recording_controller()
     c.params = types.SimpleNamespace(prescanLagMs=-1.0)
     c._prescanLoop(0.0, 1000.0, 0.0, 200.0, 100.0, 5000.0, None, 0.0, 4)
 
-    assert [(s[0], s[1]) for s in c.sweeps] == [
-        (0.0, 1000.0), (1000.0, 0.0),           # calibration pair, line 0
-        (0.0, 1000.0), (1000.0, 0.0),           # lines 1 and 2
+    assert [(s[0], s[1], s[2]) for s in c.sweeps] == [
+        (0.0, 1000.0, 0.0), (1000.0, 0.0, 100.0), (0.0, 1000.0, 200.0),
     ]
     assert [y for y, _ in c.strips] == [0.0, 100.0, 200.0]
+
+
+def test_auto_lag_starts_from_the_last_prescan_or_the_seed():
+    c = _recording_controller()
+    c.params = types.SimpleNamespace(prescanLagMs=-1.0)
+    used = []
+    place = c._placeSweep
+    c._placeSweep = lambda sweep, lagS: (used.append(lagS), place(sweep, lagS))[1]
+
+    c._prescanLagS = 0.0
+    c._prescanLoop(0.0, 1000.0, 0.0, 0.0, 100.0, 5000.0, None, 0.0, 4)
+    assert used[0] == StageMapController.PRESCAN_LAG_SEED_S
+
+    used.clear()
+    c._prescanLagS = 0.042
+    c._prescanLoop(0.0, 1000.0, 0.0, 0.0, 100.0, 5000.0, None, 0.0, 4)
+    assert used[0] == 0.042
 
 
 def test_stage_position_is_restored_after_the_sweep():
@@ -296,31 +314,3 @@ if __name__ == "__main__":
             fn()
             print(f"ok  {name}")
     print("all passed")
-
-
-def test_auto_lag_tries_the_next_line_when_the_first_has_no_contrast():
-    """A slide's first line is often the dark holder end: nothing to correlate.
-
-    Calibrating only there kept the stale lag for the whole prescan and every
-    other strip zig-zagged (FRAME 2026-11-26). The next line is tried instead.
-    """
-    c = _recording_controller()
-    c.params = types.SimpleNamespace(prescanLagMs=-1.0)
-    textured = c._sweepLine
-
-    def line(startX, endX, y, speedX, dx, subsample):
-        sweep = textured(startX, endX, y, speedX, dx, subsample)
-        if y == 0.0:      # uniform dark bands: no contrast on the first line
-            return _Sweep([(t, np.zeros_like(band)) for t, band in sweep.samples], -0.5, 9.5,
-                          abs(endX - startX), 1.0, endX >= startX)
-        return sweep
-
-    c._sweepLine = line
-    c._prescanLoop(0.0, 1000.0, 0.0, 200.0, 100.0, 5000.0, None, 0.0, 4)
-
-    assert [(s[0], s[1], s[2]) for s in c.sweeps] == [
-        (0.0, 1000.0, 0.0), (1000.0, 0.0, 0.0),        # line 0: calibration, no contrast
-        (0.0, 1000.0, 100.0), (1000.0, 0.0, 100.0),    # line 1: calibrated here
-        (0.0, 1000.0, 200.0),                          # line 2: serpentine continues
-    ]
-    assert [y for y, _ in c.strips] == [0.0, 100.0, 200.0]

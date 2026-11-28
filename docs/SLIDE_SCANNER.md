@@ -63,14 +63,16 @@ swapped in stage-map tiles of colour cameras). Prescan strips are previewed at
 `prescanPreviewUm` (25 µm/px) instead of 384 px per 27 mm line.
 
 The camera lag (frames arrive tens of ms after exposure while the stage keeps
-moving) is calibrated on the first line with contrast and then refined between
-neighbouring lines (median of the last 7). A calibration can still lock onto the
-wrong structure: on the FRAME it once matched one slide's edge to the next one's
-(491 ms where 79–86 ms was right), and the lines placed before the neighbours
-corrected it zig-zagged by ±9 mm. Each line is therefore kept at preview
-resolution (block means, ~0.3 MB per line) and, when the prescan ends, every line
-placed with a lag more than 5 ms from the settled one is laid out again under its
-own tile id (`_placeAgain`).
+moving) is measured between neighbouring lines while the prescan runs (median of
+the last 7), starting from the last prescan's lag, or 60 ms after a start
+(`PRESCAN_LAG_SEED_S`; 42–90 ms on the FRAME's HIK camera). The lines are a plain
+serpentine from the first line on. Earlier versions drove the first line with
+contrast out and back to calibrate the lag; on a dark or blank slide that was
+every one of the first six lines, which broke the zig-zag, and once it matched
+one slide's edge to the next one's (491 ms where 79–86 ms was right). Each line
+is kept at preview resolution (block means, ~0.3 MB per line) and, when the
+prescan ends, every line placed with a lag more than 5 ms from the settled one is
+laid out again under its own tile id (`_placeAgain`).
 
 ## Shading correction (`imswitch/imcontrol/model/flatfield.py`)
 

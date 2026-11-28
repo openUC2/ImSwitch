@@ -457,12 +457,12 @@ def test_strobed_prescan_fills_the_strip_where_the_frames_were_taken():
     strips = []
     realAdd = ctrl._addStrip
     ctrl._addStrip = lambda strip, *a: (strips.append((strip, a)), realAdd(strip, *a))
-    lagCalls = []
-    ctrl._calibratePrescanLag = lambda *a: lagCalls.append(a)
+    freeRunLines = []
+    ctrl._sweepLine = lambda *a: freeRunLines.append(a)
 
     ctrl._prescanLoop(0.0, span, 0.0, 100.0, 100.0, speed, None, 0.0, 4)
 
-    assert len(strips) == 2 and lagCalls == []
+    assert len(strips) == 2 and freeRunLines == []
     assert stage.strobeSweepRequest["laser"] == 4
     assert stage.strobeSweepRequest["delay_us"] == delayUs
     assert stage.strobeSweepRequest["width_us"] == 20.0

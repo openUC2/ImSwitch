@@ -22,14 +22,21 @@ from typing import List, Optional
 
 from imswitch.imcommon.model import initLogger
 
-try:  # pymmcore-plus is optional
+# Why pymmcore-plus could not be imported, for the error a MMCore* manager raises.
+_IMPORT_ERROR: Optional[BaseException] = None
+
+# pymmcore-plus is optional. Any failure counts as "not available", not only a missing
+# package: it configures file logging when it is imported (mkdir under ~/.local/share), and
+# that PermissionError would otherwise stop every manager, and with it imcontrol, from loading.
+try:
     from pymmcore_plus import CMMCorePlus  # type: ignore
-except ImportError:  # pragma: no cover - exercised on minimal installs
+except Exception as _exc:  # pragma: no cover - exercised on minimal installs
     CMMCorePlus = None  # type: ignore[assignment]
+    _IMPORT_ERROR = _exc
 
 try:  # pragma: no cover - depends on pymmcore-plus version
     from pymmcore_plus import find_micromanager  # type: ignore
-except ImportError:  # pragma: no cover
+except Exception:  # pragma: no cover
     find_micromanager = None  # type: ignore[assignment]
 
 
@@ -172,6 +179,10 @@ def discover_adapter_paths() -> List[str]:
 
 def _require_pymmcore() -> None:
     if CMMCorePlus is None:
+        if _IMPORT_ERROR is not None and not isinstance(_IMPORT_ERROR, ModuleNotFoundError):
+            raise ImportError(
+                f"pymmcore-plus is installed but failed to import: {_IMPORT_ERROR!r}"
+            ) from _IMPORT_ERROR
         raise ImportError(
             "pymmcore-plus is not installed. Install it with "
             "'pip install pymmcore-plus' (or 'pip install ImSwitchUC2[pymmcore]') "

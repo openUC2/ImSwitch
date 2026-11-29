@@ -137,5 +137,10 @@ RUN \
   groupadd --system --gid 989 spi && \
   groupadd --system --gid 988 i2c && \
   groupadd --system --gid 986 gpio && \
-  useradd --system --gid 1000 --uid 1000 --create-home pi
+  useradd --system --gid 1000 --uid 1000 --create-home pi && \
+  # The XDG folders exist owned by pi, so that a bind mount below them (e.g. the Arkitekt login
+  # at ~/.local/state/arkitekt) does not make Docker create them owned by root. pymmcore-plus
+  # and Jupyter write to ~/.local/share.
+  mkdir -p /home/pi/.local/share /home/pi/.local/state /home/pi/.config /home/pi/.cache && \
+  chown -R pi:pi /home/pi/.local /home/pi/.config /home/pi/.cache
 USER pi

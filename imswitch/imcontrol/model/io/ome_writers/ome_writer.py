@@ -408,11 +408,10 @@ class OMEWriter:
         self._timing_ms = {}
         self._timing_frames = 0
 
-        # A stitched canvas (zarr, and the OME-TIFF exported from it) costs at
-        # least one full pass over the whole scan at the end. On a Pi that is
-        # minutes of I/O for a slide. Above the budget the run keeps only the
-        # per-tile outputs; downstream tools (napari plugin, Ashlar) stitch
-        # from those on a machine that can afford it.
+        # A stitched canvas (zarr, and the OME-TIFF exported from it) costs disk
+        # and one pass over the whole scan at the end. When it would not fit
+        # (canvas_budget_bytes) the run keeps only the per-tile outputs, and
+        # downstream tools (napari plugin, Ashlar) stitch from those.
         self._apply_large_scan_policy()
 
         # The canvas: kept as OME-Zarr, or temporary when only the TIFF is wanted
@@ -424,12 +423,27 @@ class OMEWriter:
 
     TIMING_LOG_EVERY = 100
 
-    # Above this a region keeps only individual tiles (no canvas). A tissue section
-    # at 4x is ~6-10 GB as an RGB canvas; 2 GiB dropped the stitched image of every
-    # histology scan. Memory is bounded either way (zarr chunks, band-wise pyramid
-    # and TIFF export); what grows is the finalize time on slow storage.
-    # IMSWITCH_MAX_CANVAS_GIB overrides it (e.g. 2 on a Pi with an SD card).
-    LARGE_SCAN_CANVAS_BYTES = int(float(os.environ.get("IMSWITCH_MAX_CANVAS_GIB", "16")) * 1024 ** 3)
+    # Without IMSWITCH_MAX_CANVAS_GIB a canvas is kept as long as it fits: its
+    # uncompressed size (an upper bound - zarr stores only the chunks tiles
+    # reach, compressed) in half the free space of the data disk. A fixed
+    # 16 GiB cap dropped the OME-Zarr of every 20x histology scan (30-80 GiB
+    # canvases) although the user had asked for it. Memory is bounded either
+    # way (zarr chunks, band-wise pyramid and TIFF export); what grows is the
+    # final pass, so set IMSWITCH_MAX_CANVAS_GIB (e.g. 2) on a Pi with an SD card.
+    FREE_SPACE_SHARE = 0.5
+
+    def canvas_budget_bytes(self) -> int:
+        """Largest canvas this run keeps: the env cap, else half the free disk space."""
+        cap = os.environ.get("IMSWITCH_MAX_CANVAS_GIB", "").strip()
+        if cap:
+            return int(float(cap) * 1024 ** 3)
+        folder = os.path.abspath(self.file_paths.base_dir)
+        while not os.path.isdir(folder) and os.path.dirname(folder) != folder:
+            folder = os.path.dirname(folder)
+        try:
+            return int(shutil.disk_usage(folder).free * self.FREE_SPACE_SHARE)
+        except OSError:
+            return 16 * 1024 ** 3
 
     def canvas_yx(self):
         """(height, width) of the stitched canvas in pixels."""
@@ -446,7 +460,8 @@ class OMEWriter:
 
     def _apply_large_scan_policy(self):
         size = self.canvas_bytes()
-        self.large_scan = size > self.LARGE_SCAN_CANVAS_BYTES
+        budget = self.canvas_budget_bytes()
+        self.large_scan = size > budget
         dropped = []
         if self.large_scan:
             for flag, label in (("write_zarr", "OME-Zarr canvas"),
@@ -462,7 +477,8 @@ class OMEWriter:
         if dropped and self.logger:
             self.logger.warning(
                 f"Large scan: stitched canvas would be {size / 1024 ** 3:.1f} GiB "
-                f"({self.nx}x{self.ny} tiles). Skipping: {', '.join(dropped)}. "
+                f"({self.nx}x{self.ny} tiles), more than the {budget / 1024 ** 3:.1f} GiB "
+                f"it may take here. Skipping: {', '.join(dropped)}. "
                 "Stitch offline from the individual tiles."
             )
 

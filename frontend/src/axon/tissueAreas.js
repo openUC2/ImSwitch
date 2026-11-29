@@ -2,6 +2,7 @@
 // From StageMapController.detectTissue to the plate map's point list: pure
 // helpers behind the WellPlate "Detect tissue" button (unit-tested).
 import * as wsUtils from "./WellSelectorUtils.js";
+import * as areaBrush from "./areaBrush.js";
 
 const overlapArea = (a, b) =>
   Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) *
@@ -35,12 +36,17 @@ export const slideSlots = (layout, tiles) => {
 };
 
 // One freehand point (createPoint payload) per tissue region, plus what the
-// detection says about ink, clear glass and problems.
+// detection says about ink, clear glass and problems. Each region's scan
+// outline is its tissue grown for the field that scans (areaBrush.
+// tissueScanArea): the backend grows it for the objective in the beam (the
+// prescan's) and takes a convex hull when the pieces do not join. Regions
+// whose outlines still meet are joined, so no field is taken twice.
 export const tissueAreaPoints = (res, { fovX, fovY, overlap = 0.1, z = 0, stamp = Date.now() }) => {
   const points = [];
   let ink = 0;
   let blank = null;
   const warnings = [];
+  const field = { fovX, fovY, overlap };
   (res?.slides || []).forEach((slide) => {
     ink += (slide.ink || []).length;
     if (!blank && slide.blank) blank = { x: slide.blank.x, y: slide.blank.y };
@@ -49,14 +55,18 @@ export const tissueAreaPoints = (res, { fovX, fovY, overlap = 0.1, z = 0, stamp 
       .forEach((w) => warnings.push(`${slide.name}: ${w}`));
     (slide.regions || []).forEach((region, k) => {
       const outline = region.scanPolygon || [];
-      if (outline.length < 3) return;
+      const tissueOutlines = (region.outlines || [])
+        .map((poly) => poly.map(([x, y]) => ({ x, y })))
+        .filter((poly) => poly.length >= 3);
+      if (outline.length < 3 && !tissueOutlines.length) return;
       const polygon = outline.map(([x, y]) => ({ x, y }));
       const areaId = `tissue_${slide.id}_${k + 1}_${stamp}`;
-      const tiles =
-        fovX > 0 && fovY > 0 ? wsUtils.generatePolygonScanPositions(polygon, fovX, fovY, overlap) : [];
-      points.push({
+      const centre = {
         x: (region.bounds.minX + region.bounds.maxX) / 2,
         y: (region.bounds.minY + region.bounds.maxY) / 2,
+      };
+      const base = {
+        ...centre,
         z,
         name: `${slide.name}_tissue${k + 1}`,
         shape: "",
@@ -64,14 +74,28 @@ export const tissueAreaPoints = (res, { fovX, fovY, overlap = 0.1, z = 0, stamp 
         areaId,
         groupId: areaId,
         polygon,
-        // The tissue itself (the scan outline above adds a margin), for the map.
-        tissueOutlines: (region.outlines || []).map((poly) => poly.map(([x, y]) => ({ x, y }))),
+        // The tissue itself (the scan outline adds a margin), for the map and the brush.
+        tissueOutlines,
         focusPoints: region.focusPoints || [],
+        neighborPointList: [],
+      };
+      const grown = areaBrush.tissueScanArea(base, field);
+      if (grown !== base) {
+        points.push({ ...grown, ...centre });
+        return;
+      }
+      // No field of view yet: keep the backend's outline until the objective is known.
+      const tiles =
+        fovX > 0 && fovY > 0 && polygon.length >= 3
+          ? wsUtils.generatePolygonScanPositions(polygon, fovX, fovY, overlap)
+          : [];
+      points.push({
+        ...base,
         neighborPointList: tiles.map((p) => ({ x: p.x, y: p.y, z, iX: p.iX, iY: p.iY })),
       });
     });
   });
-  return { points, ink, blank, warnings };
+  return { points: areaBrush.mergeOverlappingAreas(points, field), ink, blank, warnings };
 };
 
 // Indices of points that the tissue regions replace: earlier tissue areas, and

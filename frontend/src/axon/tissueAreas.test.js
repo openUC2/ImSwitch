@@ -1,6 +1,7 @@
 import { replacedByTissue, slideSlots, tissueAreaPoints } from "./tissueAreas";
 import { wellLayoutDevelopment, isRectInsideRect, isCircleInsideRect } from "./WellSelectorUtils";
 import { plannedPointsForAreas } from "./experiment-designer/plannedFocusGrid";
+import { loopsBounds, tissueScanArea } from "./areaBrush";
 
 // Prescan strips over slots 2 and 3 of the Heidstar layout (x 34900..91900).
 const strips = Array.from({ length: 10 }, (_, i) => ({
@@ -50,7 +51,12 @@ describe("tissue areas from detectTissue", () => {
     expect(p).toMatchObject({ name: "Slide2_tissue1", areaType: "free_scan", z: 7300, x: 42000, y: 21500 });
     expect(p.groupId).toBe(p.areaId);                   // one scan area, id = groupId
     expect(p.areaId.startsWith("tissue_")).toBe(true);
-    expect(p.polygon[0]).toEqual({ x: 39000, y: 19000 });
+    // The scan outline is the tissue grown for this field (400 µm + 0.71 of a
+    // 1647 µm step), not the backend's outline for the objective in the beam.
+    const reach = 400 + 0.71 * 1830 * 0.9;
+    const b = loopsBounds(p.polygons);
+    expect(b.minX).toBeCloseTo(40000 - reach, -2);
+    expect(b.maxY).toBeCloseTo(23000 + reach, -2);
     expect(p.neighborPointList.length).toBeGreaterThan(4);
     expect(p.focusPoints).toEqual([{ x: 42000, y: 21500 }]);
     // the tissue itself, for the plate map (the scan polygon adds a margin)
@@ -117,5 +123,92 @@ describe("the WELL tool selects a slide by a click inside it", () => {
     expect(isRectInsideRect(48400, 40600, 27000, 74000, 40000, 30000, 56000, 50000)).toBe(true);
     // a click beside it does not
     expect(isRectInsideRect(48400, 40600, 27000, 74000, 63000, 30000, 63000, 30000)).toBe(false);
+  });
+});
+
+// A 2 x 2 mm piece of tissue at (x0, y0), as detectTissue returns a region.
+const region = (id, x0, y0) => ({
+  id,
+  bounds: { minX: x0, maxX: x0 + 2000, minY: y0, maxY: y0 + 2000 },
+  scanPolygon: [[x0 - 3000, y0 - 3000], [x0 + 5000, y0 - 3000], [x0 + 5000, y0 + 5000], [x0 - 3000, y0 + 5000]],
+  outlines: [[[x0, y0], [x0 + 2000, y0], [x0 + 2000, y0 + 2000], [x0, y0 + 2000]]],
+  focusPoints: [{ x: x0 + 1000, y: y0 + 1000 }],
+});
+const AT_4X = { fovX: 1831.5, fovY: 1221, overlap: 0, stamp: 1 };
+const AT_20X = { fovX: 370.8, fovY: 247.2, overlap: 0, stamp: 1 };
+
+describe("detected regions are scanned with the margin of the objective that scans", () => {
+  test("a region found with the 4x in the beam keeps ~0.7 mm, not ~1.7 mm, at 20x", () => {
+    const res = { slides: [{ id: "Slide2", name: "Slide2", regions: [region("t1", 40000, 20000)] }] };
+    const at4x = tissueAreaPoints(res, AT_4X).points[0];
+    const at20x = tissueScanArea(at4x, AT_20X);           // the objective changed
+    expect(loopsBounds(at4x.polygons).minX).toBeCloseTo(40000 - (400 + 0.71 * 1831.5), -2);
+    expect(loopsBounds(at20x.polygons).minX).toBeCloseTo(40000 - (400 + 0.71 * 370.8), -2);
+    expect(at20x.tissueOutlines).toEqual(at4x.tissueOutlines);
+    expect(tissueScanArea(at20x, AT_20X)).toBe(at20x);     // already grown for this field
+  });
+
+  test("regions whose scan outlines meet become one area", () => {
+    // 3.2 mm apart: two regions for the backend (merge 3 mm), but the 4x
+    // step grows their outlines into each other; the 20x one does not.
+    const res = {
+      slides: [{ id: "Slide2", name: "Slide2", regions: [region("t1", 40000, 20000), region("t2", 45200, 20000)] }],
+    };
+    const at4x = tissueAreaPoints(res, AT_4X).points;
+    expect(at4x).toHaveLength(1);
+    expect(at4x[0].name).toBe("Slide2_tissue1");
+    expect(at4x[0].tissueOutlines).toHaveLength(2);
+    expect(at4x[0].focusPoints).toHaveLength(2);
+    expect(tissueAreaPoints(res, AT_20X).points).toHaveLength(2);
+  });
+});
+
+describe("overlapping areas are scanned as one, each field once", () => {
+  const square = (x0, y0, s) => [
+    { x: x0, y: y0 }, { x: x0 + s, y: y0 }, { x: x0 + s, y: y0 + s }, { x: x0, y: y0 + s },
+  ];
+  const tissue = (name, x0) => ({
+    id: name, name, x: x0 + 1000, y: 1000, z: 0, shape: "", areaType: "free_scan",
+    areaId: `tissue_${name}`, groupId: `tissue_${name}`,
+    tissueOutlines: [square(x0, 0, 2000)], polygon: square(x0 - 3000, -3000, 8000), neighborPointList: [],
+  });
+
+  test("two tissue areas grown into each other and a rectangle over one of them", () => {
+    // eslint-disable-next-line global-require
+    const { calculateScanCoordinates } = require("./CoordinateCalculator");
+    const rect = {
+      id: "r", name: "Drawn", x: 6300, y: 1000, z: 0, shape: "rectangle",
+      rectPlusX: 1500, rectMinusX: 1500, rectPlusY: 1000, rectMinusY: 1000,
+    };
+    const single = { id: "s", name: "Single", x: 50000, y: 0, z: 0, shape: "" };
+    const experimentState = {
+      pointList: [tissue("A", 0), tissue("B", 2500), rect, single],
+      parameterValue: { is_snakescan: true },
+      wellLayout: { wells: [] },
+    };
+    const scan = calculateScanCoordinates(experimentState, { fovX: 400, fovY: 300 }, { areaSelectOverlap: 0 });
+    expect(scan.metadata.joinedAreas.map((g) => g.names)).toEqual([["A", "B", "Drawn"]]);
+    expect(scan.scanAreas.map((a) => a.areaName).sort()).toEqual(["A", "Single"]);
+    const joined = scan.scanAreas.find((a) => a.areaName === "A");
+    const keys = joined.positions.map((p) => `${p.x.toFixed(3)}|${p.y.toFixed(3)}`);
+    expect(new Set(keys).size).toBe(keys.length);           // no field twice
+    // Every field each area would take alone is covered by a field of the joined one.
+    const alone = tissueScanArea(tissue("B", 2500), { fovX: 400, fovY: 300, overlap: 0 }).neighborPointList;
+    alone.forEach((p) => {
+      expect(joined.positions.some((q) => Math.abs(q.x - p.x) <= 200 && Math.abs(q.y - p.y) <= 150)).toBe(true);
+    });
+  });
+
+  test("areas that do not overlap stay apart", () => {
+    // eslint-disable-next-line global-require
+    const { calculateScanCoordinates } = require("./CoordinateCalculator");
+    const experimentState = {
+      pointList: [tissue("A", 0), tissue("B", 9000)],
+      parameterValue: { is_snakescan: true },
+      wellLayout: { wells: [] },
+    };
+    const scan = calculateScanCoordinates(experimentState, { fovX: 400, fovY: 300 }, { areaSelectOverlap: 0 });
+    expect(scan.metadata.joinedAreas).toBeUndefined();
+    expect(scan.scanAreas).toHaveLength(2);
   });
 });

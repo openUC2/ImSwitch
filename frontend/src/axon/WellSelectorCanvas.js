@@ -1397,18 +1397,29 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       tissue: stroke.tissue,
     };
     const list = experimentState.pointList;
+    // Painted into another area of its kind: the two become one (one region,
+    // one image) instead of scanning the same tissue twice.
+    const removeAbsorbed = (absorbed) =>
+      [...absorbed].sort((a, b) => b - a).forEach((i) => dispatch(experimentSlice.removePoint(i)));
     if (stroke.index < 0) {
       const id = `brush_${Date.now()}`;
       const n = list.filter((p) => String(p.areaId || "").startsWith("brush_")).length + 1;
       const base = { name: `Brushed area ${n}`, z: positionState?.z ?? 0, areaType: "free_scan", areaId: id, groupId: id };
-      const area = areaBrush.brushedArea(base, stroke.mask, options);
-      if (area) dispatch(experimentSlice.createPoint(area));
+      const painted = areaBrush.brushedArea(base, stroke.mask, options);
+      if (painted) {
+        const { area, absorbed } = areaBrush.absorbOverlapping(list, -1, painted, options);
+        dispatch(experimentSlice.createPoint(area));
+        removeAbsorbed(absorbed);
+      }
     } else {
       const index = stroke.pointId ? list.findIndex((p) => p.id === stroke.pointId) : stroke.index;
       if (index >= 0) {
-        const area = areaBrush.brushedArea(list[index], stroke.mask, options);
-        if (area) dispatch(experimentSlice.replacePoint({ index, newPoint: area }));
-        else dispatch(experimentSlice.removePoint(index));
+        const painted = areaBrush.brushedArea(list[index], stroke.mask, options);
+        if (painted) {
+          const { area, absorbed } = areaBrush.absorbOverlapping(list, index, painted, options);
+          dispatch(experimentSlice.replacePoint({ index, newPoint: area }));
+          removeAbsorbed(absorbed);
+        } else dispatch(experimentSlice.removePoint(index));
       }
     }
     setBrushTick((t) => t + 1);

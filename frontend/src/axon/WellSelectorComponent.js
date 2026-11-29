@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 
 import WellSelectorCanvas, { Mode, MAP_COLORS } from "./WellSelectorCanvas.js";
@@ -63,6 +63,7 @@ import {
   apiStageMapStopPrescan,
 } from "../backendapi/apiStageMapController";
 import { slideSlots, tissueAreaPoints, replacedByTissue } from "./tissueAreas.js";
+import * as areaBrush from "./areaBrush.js";
 import {
   objectiveChoices,
   lowestMagnificationSlot,
@@ -226,7 +227,15 @@ const WellSelectorComponent = () => {
   const overlapForTiling = wellSelectorState.areaSelectOverlap || 0;
   useEffect(() => {
     if (fovXForTiling <= 0 || fovYForTiling <= 0) return;
+    const field = { fovX: fovXForTiling, fovY: fovYForTiling, overlap: overlapForTiling };
     experimentState.pointList.forEach((point, index) => {
+      // Tissue areas regrow their scan outline for this field (the margin
+      // depends on the tile step); the result remembers the field it is for.
+      if (areaBrush.isTissueArea(point)) {
+        const grown = areaBrush.tissueScanArea(point, field);
+        if (grown !== point) dispatch(experimentSlice.replacePoint({ index, newPoint: grown }));
+        return;
+      }
       if (!Array.isArray(point.polygon) || point.polygon.length < 3) return;
       const positions = wsUtils.regionScanPositions(
         point,
@@ -261,6 +270,18 @@ const WellSelectorComponent = () => {
       );
     });
   }, [dispatch, experimentState.pointList, fovXForTiling, fovYForTiling, overlapForTiling]);
+
+  // Areas that still overlap (a drawn area over tissue, say) are scanned as
+  // one area, each field once (CoordinateCalculator); say so under the map.
+  const joinedAreas = useMemo(
+    () =>
+      areaBrush.joinOverlappingAreas(experimentState.pointList, {
+        fovX: fovXForTiling,
+        fovY: fovYForTiling,
+        overlap: overlapForTiling,
+      }).joined,
+    [experimentState.pointList, fovXForTiling, fovYForTiling, overlapForTiling],
+  );
 
   // Convert the current freehand polygon (drawn on the canvas) into
   // experiment scan points using the current FOV and area-scan overlap.
@@ -857,6 +878,12 @@ const WellSelectorComponent = () => {
 
       <WellSelectorCanvas ref={childRef} style={{}} />
       <PlateMapLegend />
+      {joinedAreas.length > 0 && (
+        <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+          Overlapping areas are scanned as one, each field once:{" "}
+          {joinedAreas.map((g) => `${g.names.join(" + ")} (${g.tiles} tiles)`).join("; ")}
+        </Typography>
+      )}
 
       {/* Under the map: the active tool's options on the left, actions that
           work in any tool on the right. */}

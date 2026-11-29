@@ -49,7 +49,13 @@ vignetting divided out by the median of the lit strips). Per slide rectangle:
    a `scanPolygon` (the tissue grown by 400 µm plus 0.7 of a tile step, so the
    plate map's "field centre inside the polygon" tiling covers all of it), its own
    serpentine `tiles`, and 1–9 focus points spread over the tissue (farthest-point
-   sampling, 600 µm inside its edge).
+   sampling, 600 µm inside its edge). The backend grows the outline for the
+   objective in the beam, which during a prescan is the 4x. The plate map
+   therefore grows each region's outline again from its tissue (`outlines`) for
+   the objective that scans (`areaBrush.tissueScanArea`), when the areas are made,
+   when the objective changes and at Start. On the FRAME (2026-11-29) the 4x step
+   had grown a 20x scan's outlines by 1.7 mm instead of 0.7 mm. Regions whose
+   outlines still meet are joined into one area.
 5. **Blank glass**: for the shading reference, the point farthest from tissue, ink
    and the border among those where the field (plus the reference grid) absorbs
    like the slide's glass in general (within 0.006 OD) and evenly (spread below
@@ -222,7 +228,18 @@ focus points (those still on the tissue) and the area's centre follow. An erased
 hole or a split-off piece stays one area (outline loops, even-odd), and erasing
 everything removes the area. An erase stroke clears slivers thinner than 60 µm
 inside its reach. Otherwise an eraser that just missed the edge left a thread of
-tissue that held the scan outline (and its tiles) in place.
+tissue that held the scan outline (and its tiles) in place. A stroke that paints
+an area into another area of its kind (tissue into tissue, outline into outline)
+joins them: one area, one image, keeping the name of the area being edited.
+On the FRAME (2026-11-29) two detected regions were painted into each other
+until they covered the same tissue. The run then took 1,172 of the second
+region's 2,826 fields a second time, on its own grid, after the first region had
+finished: a "finger" at the top was scanned again.
+
+**Overlapping areas.** Areas that still overlap (a drawn rectangle over tissue,
+or areas from before this change) are tiled together at Start: one grid, every
+field once, one region named after the first (`areaBrush.joinOverlappingAreas`
+in `CoordinateCalculator`). A note under the map names such groups.
 
 **Last scan.** Under the experiment controls, once nothing runs: the newest run
 (start, frames, time), *Open image* (OME-Zarr viewer) and *Show in File Manager*
@@ -244,6 +261,33 @@ each tile flipped back, 82 % of that scan's row seams join better (column seams:
 73 % better as they are). Calibrations that disagree are now reported at startup,
 by `getAvailableDetectors` (`flipWarnings`) and in the calibration tab.
 
+On 2026-11-29 the 20x was calibrated again with `calibrateStageAffine` (3 × 3 grid,
+±50 µm, on red blood cells in focus), with these results:
+
+- No flip, rotation 177.1° (4x: 179.2°), 0.1216 / 0.1199 µm/px (X / Y; quality: 6
+  of 9 positions used, 0.72 µm RMS error).
+- The June calibration had 0.1343 / −0.1323 µm/px, rotated 152°. 20x scans
+  therefore also stepped 10 % further than a field and left narrow gaps between
+  the tiles.
+- The 20x is now 4.94 times the 4x (0.596 µm/px), as it should be.
+- A check with two moves (X +150 µm, Y +100 µm, patch matching) gave 0.1193 µm/px
+  along X and 0.1216 along Y. The mean agrees, but the calibration has the axes
+  the other way round, so each axis is uncertain by about 2 %. Use a few percent
+  of tile overlap.
+
+## Stitched image of a large scan
+
+The OME writer keeps a region's stitched canvas (OME-Zarr, and the OME-TIFF from
+it) while it fits on the data disk: its uncompressed size must be at most half
+the free space (zarr stores only the chunks tiles reach, compressed). Memory is
+bounded either way (zarr chunks, band-wise pyramid). What grows with the canvas
+is the pass at the end that builds the pyramid. A larger canvas, or one above
+`IMSWITCH_MAX_CANVAS_GIB` where that is set (e.g. 2 on a Pi with an SD card),
+leaves single TIFF tiles, and the log says so. A fixed 16 GiB cap used to drop
+the OME-Zarr of every 20x slide: the FRAME's 2026-11-29 regions came to 32 and
+77 GiB with 223 GB free, and the run wrote only single TIFFs although OME-Zarr
+was chosen.
+
 ## Untested / open
 
 - Ink thresholds are set from synthetic data and the H&E stain vectors; they need
@@ -259,8 +303,11 @@ by `getAvailableDetectors` (`flipWarnings`) and in the calibration tab.
 - Autofocus on thick sections at 20x picks whichever layer is sharper at each
   point: it needs to keep to one layer (e.g. the peak nearest the region's
   median), or a few Z planes with extended depth of field.
-- The FRAME's 20x calibration still has to be measured again (or its Y sign
-  corrected); scans taken with it have mirrored tiles.
+- Scans taken with the June 20x calibration (before 2026-11-29) have mirrored
+  tiles and 10 % gaps; they need each tile flipped in Y and placing with
+  0.1207 µm/px.
+- The joined-area note, the regrown outlines and the brush joining are tested in
+  Jest and on the virtual microscope, not yet in a run on the FRAME.
 - Find sample is tested on the virtual microscope only; on the FRAME a dirty
   slide showed a dust plane 1.5 mm above the tissue (outside the 20x window).
 - At start-up a position reply can read an axis as 0 (X once read 725 µm instead

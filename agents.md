@@ -400,6 +400,9 @@ Backends live in `model/managers/detectors/`: `HikCamManager`, `ToupCamManager`,
 - `startRecording(mSaveFormat=1, fileName)` / `stopRecording()`
 - `isRecording()`, `getRecordingStatus()`, `getRecordingDuration()`,
   `getRecordingFrameCount()`
+- A scan region's stitched canvas (OME-Zarr / OME-TIFF) is kept while its uncompressed size fits in
+  half the free disk space, or under `IMSWITCH_MAX_CANVAS_GIB` where set; else single TIFFs only
+  (`ome_writer.canvas_budget_bytes`)
 
 ### 4.6 Focus — `AutofocusController`, `FocusLockController`
 
@@ -730,7 +733,7 @@ Present only when the setup enables them. Discover with `getAvailableControllers
 | `SLMController` | SLM / DMD on an external display conjugate to the sample (`docs/SLM.md`): `showSLMPattern` / `showSLMImage` / `showSLMCameraMask` (mask drawn over the camera, warped with the camera→display affine), `runSLMAutoCalibration` / `computeSLMAffine`, `uploadSLMSequence` + `startSLMSequenceAcquisition` (one software-triggered camera frame per pattern, OME-TIFF). On hardware every `show*` is illumination: **ask first** like a laser |
 | `FLIMLabsController` | FLIM acquisition |
 | `FlowStopController` | Flow-cell / imaging-flow-cytometry |
-| `PixelCalibrationController`, `StageCenterCalibrationController` | Pixel size and stage/camera affine calibration. The image flip comes from the sign of each objective's calibrated scale. All objectives of one camera must agree, and `getAvailableDetectors().flipWarnings` names those that don't (a wrong flip mirrors every tile of a stitched scan) |
+| `PixelCalibrationController`, `StageCenterCalibrationController` | Pixel size and stage/camera affine calibration. The image flip comes from the sign of each objective's calibrated scale. All objectives of one camera must agree, and `getAvailableDetectors().flipWarnings` names those that don't (a wrong flip mirrors every tile of a stitched scan). `calibrateStageAffine(detectorName, objectiveId, stepSizeUm, pattern, nSteps)` (POST) moves XY in small relative steps (at 20x: `grid`, 3, 50 µm) and leaves a pending result: `getPendingCalibration`, then `applyPendingCalibration` (writes the setup) |
 | `ReadNoiseCalibrationController` | Camera noise characterisation |
 | `TriggerAcquisitionController` | Hardware/software trigger acquisition |
 | `MMCoreController` | Micro-Manager device layer |

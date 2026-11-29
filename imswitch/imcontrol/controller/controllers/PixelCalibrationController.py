@@ -46,6 +46,37 @@ from imswitch.imcontrol.controller.controllers.camera_stage_mapping.affine_stage
 from ..basecontrollers import LiveUpdatedController
 
 
+_FLIP_NAMES = {(False, False): "no flip", (True, False): "flips Y", (False, True): "flips X",
+               (True, True): "flips X and Y"}
+
+
+def flip_disagreements(calibrations: dict) -> list:
+    """Warnings for cameras whose objectives' calibrations disagree on the image flip.
+
+    The flip is a property of the camera and the light path, the same for
+    every objective, so a disagreement means one calibration is wrong; its
+    frames are mirrored and its stitched scans have every tile upside down
+    (the FRAME's hand-clicked 20x said "flips Y", the 4x grid none; 2026-11-28).
+    """
+    by_detector = {}
+    for key, calib in (calibrations or {}).items():
+        detector, objective = key.split("::", 1) if "::" in key else (key, "default")
+        metrics = (calib or {}).get("metrics", {}) or {}
+        flip = (float(metrics.get("scale_y_um_per_pixel", 1.0)) < 0,
+                float(metrics.get("scale_x_um_per_pixel", 1.0)) < 0)
+        by_detector.setdefault(detector, []).append((objective, flip))
+    warnings = []
+    for detector, entries in sorted(by_detector.items()):
+        if len({flip for _, flip in entries}) > 1:
+            listed = ", ".join(f"objective {obj} {_FLIP_NAMES[flip]}"
+                               for obj, flip in sorted(entries))
+            warnings.append(
+                f"{detector}: the calibrations disagree on the image flip ({listed}). The camera "
+                f"is the same for every objective, so one of them is wrong and its stitched scans "
+                f"have every tile mirrored. Calibrate that objective again.")
+    return warnings
+
+
 def _convert_to_native(obj):
     """Recursively convert numpy types to plain Python so values are JSON-safe.
 
@@ -109,6 +140,14 @@ class PixelCalibrationController(LiveUpdatedController):
 
         # Currently selected objective (string key).
         self.currentObjective = self._getCurrentObjectiveId()
+
+        # Reachable before the main controller registers it: applying the stored
+        # calibrations below refreshes the objective's shared attributes, and
+        # ObjectiveController asks this controller for the calibrated pixel size.
+        try:
+            self._master.registerController("PixelCalibration", self)
+        except Exception as exc:  # pragma: no cover - defensive
+            self._logger.debug(f"Early registration failed: {exc}")
 
         self._loadAffineCalibrations()
 
@@ -180,6 +219,8 @@ class PixelCalibrationController(LiveUpdatedController):
         self._logger.info(
             f"Loaded {len(self.affineCalibrations)} affine calibration(s) from setup config"
         )
+        for warning in flip_disagreements(self.affineCalibrations):
+            self._logger.warning(warning)
 
         known_detectors = set(self._master.detectorsManager.getAllDeviceNames())
         current_obj = self.currentObjective
@@ -231,6 +272,25 @@ class PixelCalibrationController(LiveUpdatedController):
                 )
             except Exception as exc:
                 self._logger.warning(f"[{detector_name}] setPixelSizeUm failed: {exc}")
+        self._publishPixelSize()
+
+    def _publishPixelSize(self):
+        """Push the detectors' pixel sizes into the shared attributes.
+
+        Snaps, the metadata hub and the objective's field of view read the
+        shared attributes, not the detector. This controller is created last,
+        after Settings and Objective have published the uncalibrated value, so
+        without this every snap recorded the setup file's legacy pixel size.
+        """
+        registry = getattr(self._master, "_controllersRegistry", {}) or {}
+        for name, method in (("Settings", "updateSharedAttrs"), ("Objective", "_updateSharedAttrs")):
+            controller = registry.get(name)
+            if controller is None or not hasattr(controller, method):
+                continue
+            try:
+                getattr(controller, method)()
+            except Exception as exc:  # metadata only; never block applying a calibration
+                self._logger.debug(f"Could not refresh {name} shared attributes: {exc}")
 
     def _resetDetectorFlip(self, detector_name: str):
         """Force a detector's image flip to (False, False).
@@ -750,6 +810,7 @@ class PixelCalibrationController(LiveUpdatedController):
             "detectors": out,
             "detectorNames": names,
             "currentObjective": self.currentObjective,
+            "flipWarnings": flip_disagreements(self.affineCalibrations),
         }
 
     @APIExport()

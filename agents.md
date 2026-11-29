@@ -112,6 +112,11 @@ ignores every flag. It then starts the user's default setup from
 `~/ImSwitchConfig/config/imcontrol_options.json` against real hardware. There is no `--headless` flag;
 the server is always headless.
 
+ImSwitch exits (code 1) before opening any hardware when its HTTP port is already in use: a second
+instance next to a running one used to open the board's serial port anyway, fail to bind, and keep
+talking to the board without an API. To restart, stop the Python process itself; `arch -x86_64 …`
+or `uv run …` launchers can exit while their child keeps running.
+
 Flags (`imswitch/__main__.py`):
 
 | Flag | Meaning |
@@ -395,6 +400,9 @@ Backends live in `model/managers/detectors/`: `HikCamManager`, `ToupCamManager`,
 - `startRecording(mSaveFormat=1, fileName)` / `stopRecording()`
 - `isRecording()`, `getRecordingStatus()`, `getRecordingDuration()`,
   `getRecordingFrameCount()`
+- A scan region's stitched canvas (OME-Zarr / OME-TIFF) is kept while its uncompressed size fits in
+  half the free disk space, or under `IMSWITCH_MAX_CANVAS_GIB` where set; else single TIFFs only
+  (`ome_writer.canvas_budget_bytes`)
 
 ### 4.6 Focus — `AutofocusController`, `FocusLockController`
 
@@ -406,6 +414,14 @@ Software autofocus (`AutofocusController`), all Z ranges in µm:
 - `autoFocusHillClimbing(initial_step=20.0, min_step=1.0, step_reduction=0.5,
   max_iterations=50, …)`
 - `stopAutofocus()`, `getAutofocusStatus()`
+- `findSample(zMin, zMax, step, tSettle, illumination, intensity)` (POST) — coarse search for
+  a slide whose focus is unknown (`model/find_sample.py`): Z up from `zMin`, never above
+  `zMax`, then a fine pass at the three sharpest peaks; it stops at the strongest. Without a
+  clear peak Z returns to where it started. The defaults come from the objective in the beam,
+  40 steps below its stored focus and 20 above (+Z is towards the slide on the FRAME), inside
+  the travel limits. `getFindSampleDefaults()` shows the window and moves nothing.
+  Progress and result are in `getAutofocusStatus().findSample`; stop it with `stopAutofocus`.
+  **Ask first** on hardware: it is a Z sweep
 - `startLiveMonitoring(period, method, nCropsize)` / `stopLiveMonitoring` /
   `setLiveMonitoringParameters` / `getLiveMonitoringStatus` — continuous focus-metric readout
 
@@ -425,7 +441,11 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
 ### 4.7 Objectives — `ObjectiveController`
 
 - `getCurrentObjective()`, `getstatus()`, `isSlotConfigured(slot)`
-- `moveToObjective(slot, skipZ=False)` — **ask first**; the turret sweeps across the sample
+- `moveToObjective(slot, skipZ=False)` — **ask first**; the turret sweeps across the sample.
+  Without skipZ it moves Z by the difference of the stored foci (`z0`/`z1`): measure both on
+  the same spot first, a stale difference drives the high magnification into the slide. The
+  turret keeps each objective's camera exposure and gain (`objective.exposures`/`gains`,
+  `getstatus` → `availableObjectiveExposures`) and sets them on arrival
 - `calibrateObjective(homeDirection, homePolarity)` — **ask first**
 - `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`
 - `setPositions(x0, x1, z0, z1, isBlocking)`, `setObjectivePosition(slot, position)`,
@@ -454,13 +474,24 @@ Running:
   `{name, parameterValue: {illumination, illuIntensities, timeLapsePeriod, numberOfImages,
   autoFocus, …}, pointList: [{name, x, y, z, iX, iY, wellId, …}], scanAreas?, scanMetadata?,
   focusMap?, timepoints}`
-- `getExperimentStatus()`, `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
-  `forceStopExperiment()`
+- `getExperimentStatus()` (`running` with `phase: "preparing"` while the focus map and the
+  shading reference are measured), `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
+  `forceStopExperiment()`; signal `sigExperimentTileAcquired` {x, y, w, h (stage µm), t, run}
+  once per taken tile
 - `homeAllAxes()` — **ask first**
 - `startFastStageScanAcquisition(xstart, xstep, nx, ystart, ystep, ny, zstart, …)` /
   `stopFastStageScanAcquisition` / `startFastStageScanAcquisitionFilePath` — firmware-timed,
   fastest path
-- `getLastScanAsOMEZARR()`
+- `getLastScanAsOMEZARR()`; `getExperimentRuns(limit)` — recent runs with their images (paths
+  below the data folder), tile count, flat-field and timing
+- Flat-field (shading) reference (`model/flatfield.py`, `docs/SLIDE_SCANNER.md`):
+  `captureFlatField(request{x, y, frames, spacingUm, illumination, intensity, …})` (POST) —
+  **moves the stage** on a small grid on blank glass and switches the light on;
+  `getFlatFieldStatus`, `deleteFlatField(key)`. A run with `parameterValue.flatField` divides the
+  stitched image (not the individual tiles) by the reference of its objective and light, or by
+  a fresh one taken at `flatFieldX/Y` first; the reference goes into the run folder
+- `parameterValue.speed = 0` uses the setup's `experiment.scanSpeedXY` (the stage's tested
+  speed, stage units; 20000 without it)
 
 useq-schema MDA:
 
@@ -545,10 +576,19 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
 - `startStageMap` / `stopStageMap` / `clearStageMap`, `snapStageMapTile`
 - `getStageMapParams` / `setStageMapParams`, `getStageMapStatus`, `setStageMapChannel`
 - `getStageMapTiles(fromId, includePreviews)`, `gotoStagePosition(x, y, isAbsolute,
-  isBlocking)`, `saveStitchedOmeTiff(filename)`
-- `startPrescan(minX, maxX, minY, maxY, dy, speedX, …)` (POST) / `stopPrescan` — fast
-  low-resolution sweep; refused, like `startStageMap`, while an experiment, job, recording or
-  calibration runs (`controller/busy.py`)
+  isBlocking, speed)` (speed 0 = `moveSpeed`, 20000), `saveStitchedOmeTiff(filename)`
+- `startPrescan(minX, maxX, minY, maxY, dy, speedX, objectiveSlot, …, illumination,
+  intensity)` (POST) / `stopPrescan` — fast low-resolution serpentine sweep; switches to
+  `objectiveSlot` and lights `illumination` for it, then puts objective, light and XYZ back;
+  refused, like `startStageMap`, while an experiment, job, recording or
+  calibration runs (`controller/busy.py`). A live map left running is stopped
+  (`stoppedLiveMap`); `startWellplateExperiment` and `findSample` stop it too
+  (`busy.stop_live_map`). Colour cameras give colour strips
+- `detectTissue(request{slides, overlap, odThreshold, rejectInk, …})` (POST) — tissue on the
+  prescanned slides (`model/tissue_detection.py`): per slide regions (outlines, tiles, focus
+  points, `scanPolygon`, stage µm), pen ink (colour only) and a clear-glass spot; moves
+  nothing. The WellPlate "Detect tissue" button turns regions into freehand scan areas
+  (`docs/SLIDE_SCANNER.md`)
 
 ### 4.10 Metadata, storage and files
 
@@ -632,7 +672,9 @@ Safe to read:
   identity. Empty port = ImSwitch's own board over the open link; another port is opened and
   may reset that board.
 - `getFirmwareUpdateStatus`, `getFirmwareUpdatePrompt`, `getFirmwareCheckOnConnect`
-- `getPalletUpgradeStatus()` — systemd state + terminal output of the OS pallet upgrade
+- `getPalletUpgradeStatus()` — systemd state + terminal output of the OS pallet upgrade, and the
+  host's pallet versions (`versioning`: current, pending, stored upgrade query);
+  `listPalletVersions()` — branches and tags of github.com/openUC2/os-rpi (GitHub API)
 
 Confirm before calling:
 
@@ -648,9 +690,12 @@ Confirm before calling:
 - Lifecycle: `espRestart`, `restartCANDevice`, `stopImSwitch`, `restartImSwitch`,
   `powerOffHost(reboot)` (POST; stops motors, lights off, then logind power-off/reboot on the host),
   `moveToSampleMountingPosition`
-- **OS upgrade (experimental, openUC2 OS only):** `startPalletUpgrade()` starts the host unit
+- **OS upgrade (experimental, openUC2 OS only):** `startPalletUpgrade(version)` starts the host unit
   `imswitch-pallet-upgrade.service` over the mounted D-Bus socket, which runs
-  `forklift plt upgrade --force && forklift stage apply` and recreates the ImSwitch container
+  `forklift plt upgrade --force && forklift stage apply` and recreates the ImSwitch container;
+  with a `version` (branch, tag or commit of os-rpi, e.g. `edge`) it starts
+  `imswitch-pallet-upgrade@<version>.service` instead: `forklift plt upgrade --force
+  --allow-downgrade @<version>`, which also stores that version as the upgrade query
 - **Firmware — highest risk:** `flashMasterFirmwareUSB(port, match, baud, firmware_filename)`,
   `cancelUSBFlash`, `sendCanAddress`, `testDeviceAction` (moves a freshly flashed motor),
   `reassignCANId(new_id, mac, target)`, `startCANStreamingOTA(can_id, firmware_url, baud)`,
@@ -680,7 +725,7 @@ Present only when the setup enables them. Discover with `getAvailableControllers
 | `SIMController` | Structured illumination microscopy |
 | `STORMReconController` | Single-molecule localisation / STORM |
 | `DPCController` | Differential phase contrast (LED-matrix halves) |
-| `InLineHoloController`, `OffAxisHoloController`, `HoloController` | Digital holography |
+| `InLineHoloController`, `OffAxisHoloController`, `HoloController` | Digital holography. Off-axis also has `find_sideband_offaxisholo` (selects the +1 order, returns the fringe period) and a fringe trace for interferometer drift: `start_fringe_trace_offaxisholo(x_frac, y_frac, radius)` / `get_fringe_trace_offaxisholo(since)` / `stop_…` (one pixel box per frame, only while a live stream delivers frames). Snapshot reconstruction, the simulator and the build guides run in the browser (`frontend/src/components/holo/`) |
 | `LightsheetController` | Light-sheet scanning |
 | `OPMController` | dvOPM digital twin (`model/opm`, model axes linked to stage axes by setup `opm.axisMap`; `moveOPMAxes(virtual=True)` shifts the drawing onto the real sheet without moving, `setOPMReference` resets it), launch ray trace, sample-X stage scan placed by the measured speed and camera frame counter, optional deskew. `moveOPMAxes` / `setOPMMedium` move linked axes: **ask first** on hardware; `force=True` skips only the twin's own travel check, never the stage's soft limits |
 | `SpectrometerController` | Grating spectrometer on a camera (`model/spectrometer`, setup block `spectrometer`, `docs/SPECTROMETER.md`): live spectrum (px / nm / cm⁻¹), dark, averaging, smile, calibration wizard (`startSpectrometerWizard` → `getSpectrometerWizard` → `continueSpectrometerWizard` for sources switched by hand → `applySpectrometerWizard`), grating alignment with a known line, HDF5/CSV export. The wizard and `setSpectrometerSource` switch lasers (at `laserPowerFraction` of the range) and LED-matrix channels: **ask first** on hardware, like a laser |
@@ -688,7 +733,7 @@ Present only when the setup enables them. Discover with `getAvailableControllers
 | `SLMController` | SLM / DMD on an external display conjugate to the sample (`docs/SLM.md`): `showSLMPattern` / `showSLMImage` / `showSLMCameraMask` (mask drawn over the camera, warped with the camera→display affine), `runSLMAutoCalibration` / `computeSLMAffine`, `uploadSLMSequence` + `startSLMSequenceAcquisition` (one software-triggered camera frame per pattern, OME-TIFF). On hardware every `show*` is illumination: **ask first** like a laser |
 | `FLIMLabsController` | FLIM acquisition |
 | `FlowStopController` | Flow-cell / imaging-flow-cytometry |
-| `PixelCalibrationController`, `StageCenterCalibrationController` | Pixel size and stage/camera affine calibration |
+| `PixelCalibrationController`, `StageCenterCalibrationController` | Pixel size and stage/camera affine calibration. The image flip comes from the sign of each objective's calibrated scale. All objectives of one camera must agree, and `getAvailableDetectors().flipWarnings` names those that don't (a wrong flip mirrors every tile of a stitched scan). `calibrateStageAffine(detectorName, objectiveId, stepSizeUm, pattern, nSteps)` (POST) moves XY in small relative steps (at 20x: `grid`, 3, 50 µm) and leaves a pending result: `getPendingCalibration`, then `applyPendingCalibration` (writes the setup) |
 | `ReadNoiseCalibrationController` | Camera noise characterisation |
 | `TriggerAcquisitionController` | Hardware/software trigger acquisition |
 | `MMCoreController` | Micro-Manager device layer |
@@ -699,6 +744,16 @@ login, returns at once), `cancelArkitekt`, `unbindArkitekt` (forgets the stored 
 `setArkitektSettings`, `getArkitektUploads`. Binding is network-only, but once connected the server
 can call the declared actions, which move the stage and switch illumination. **Ask first** before
 binding a real instrument.
+
+`SiLa2Controller` (`docs/SILA2.md`): a SiLA 2 server (UniteLabs CDK, setup block `sila2`, port
+50052) for lab-automation workcells: stage, imaging, objectives, well plates / experiments,
+saved Aufgaben jobs, the SiLA standard plate hand-over (`LabwareTransferSiteController`) and
+Lock Controller. `getSiLA2Status` / `releaseWorkcellLock` over HTTP. While a workcell holds the
+lock, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
+is the answer, do not release the lock to get past it unless the user says the workcell is gone.
+`imswitch-sila-check --host H --port P` calls every SiLA command; `--motion`, `--light`,
+`--teach` (overwrites taught plate origin and loading position) and `--home` add the steps that
+move, light up, write the setup or home: **ask first** before those on hardware.
 | `StresstestController`, `DebugController`, `DemoController`, `AcceptanceTestController` | Diagnostics and self-test |
 
 ---

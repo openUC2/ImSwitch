@@ -343,6 +343,22 @@ const StreamPresets = () => {
     if (selectedId === id) setSelectedId("");
   };
 
+  /** Wait until the turret reports ``slot`` and has stopped (max 15 s). */
+  const waitForObjective = async (slot, timeoutMs = 15000) => {
+    const until = Date.now() + timeoutMs;
+    while (Date.now() < until) {
+      try {
+        const r = await fetch(`${hostIP}:${hostPort}/imswitch/api/ObjectiveController/getstatus`);
+        const st = await r.json();
+        if (!st.isMovingObjective && st.currentObjective === slot) return true;
+      } catch (_e) {
+        /* keep polling */
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return false;
+  };
+
   /** Apply a preset: dispatch Redux updates + fire matching backend calls. */
   const handleApply = async (preset) => {
     if (!preset) return;
@@ -490,7 +506,29 @@ const StreamPresets = () => {
         dispatch(liveViewSlice.setRecordFormat(preset.recordFormat));
       }
 
-      // 3) Detector exposure/gain → backend
+      // 3) Objective slot, before exposure/gain: the backend sets the arriving
+      // objective's own exposure and gain when the turret gets there, which
+      // overwrote the preset's when they were sent first. `applyObjectiveZ`
+      // controls whether the backend also moves Z (skipZ = !applyObjectiveZ).
+      if (sec.objective && preset.objective?.currentObjective != null) {
+        try {
+          const skipZ = !preset.applyObjectiveZ;
+          await apiObjectiveControllerMoveToObjective(
+            preset.objective.currentObjective,
+            skipZ,
+          );
+          await waitForObjective(preset.objective.currentObjective);
+          dispatch(
+            objectiveSlice.setCurrentObjective(
+              preset.objective.currentObjective,
+            ),
+          );
+        } catch (_e) {
+          /* non-fatal */
+        }
+      }
+
+      // 4) Detector exposure/gain → backend
       if (sec.exposureGain && preset.exposure != null) {
         try {
           await fetch(
@@ -504,25 +542,6 @@ const StreamPresets = () => {
         try {
           await fetch(
             `${hostIP}:${hostPort}/imswitch/api/SettingsController/setDetectorGain?gain=${preset.gain}`,
-          );
-        } catch (_e) {
-          /* non-fatal */
-        }
-      }
-
-      // 4) Objective slot. `applyObjectiveZ` controls whether the backend
-      // also moves Z to the per-slot preset position (skipZ = !applyObjectiveZ).
-      if (sec.objective && preset.objective?.currentObjective != null) {
-        try {
-          const skipZ = !preset.applyObjectiveZ;
-          await apiObjectiveControllerMoveToObjective(
-            preset.objective.currentObjective,
-            skipZ,
-          );
-          dispatch(
-            objectiveSlice.setCurrentObjective(
-              preset.objective.currentObjective,
-            ),
           );
         } catch (_e) {
           /* non-fatal */

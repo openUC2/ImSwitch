@@ -13,7 +13,9 @@ from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
+from ..lights import light_back, light_on
 from imswitch.imcontrol.model.aufgaben.storage import save_image
+from imswitch.imcontrol.model import tissue_detection
 
 try:
     import cv2
@@ -34,12 +36,17 @@ class StageMapParams(BaseModel):
     autoSnapEnabled: bool = True        # snap automatically when the stage settled at a new spot
     minMoveFraction: float = 0.35       # min displacement (fraction of the smaller FOV side) to trigger a new tile
     settleTimeS: float = 0.25           # stage must be stationary for this long before a snap
+    moveSpeed: float = 20000.0          # XY speed of moves from the map (double-click,
+                                        # arrow keys), stage units/s; 0 = the stage's own
     positionPollS: float = 0.15         # position polling interval
     frameTimeoutS: float = 2.0          # max time to wait for a fresh frame after settling
 
     # Preview (what is pushed to the frontend)
     previewMaxSize: int = 384           # longest side of the downscaled preview tile in px
     previewQuality: int = 80            # JPEG quality of preview tiles
+    # Prescan strips are previewed at this many µm per pixel instead (0 = previewMaxSize):
+    # previewMaxSize made a 27 mm line 384 px, 70 µm/px, too coarse to find small tissue.
+    prescanPreviewUm: float = 25.0
 
     # Storage
     saveRawTiles: bool = True           # store full-resolution raw frames on disk
@@ -55,8 +62,8 @@ class StageMapParams(BaseModel):
     # readout, USB transfer, SDK callback, our poll). The stage keeps moving
     # meanwhile, so every band would land ahead of where it was taken — by
     # speed × lag, in the direction of travel — and serpentine lines would
-    # alternate. Negative = measure it at the start of every prescan by
-    # sweeping the first line both ways and correlating the two strips.
+    # alternate. Negative = measure it during every prescan between
+    # neighbouring lines, starting from the last prescan's value.
     prescanLagMs: float = -1.0
 
     # Strobed prescan (opt-in). The firmware triggers the camera, flashes the
@@ -95,10 +102,35 @@ class StageMapStatus(BaseModel):
     detectorName: str = ""
     lastError: str = ""
     prescanRunning: bool = False
-    prescanLagMs: float = 0.0           # lag compensation in use (set or calibrated)
+    prescanLagMs: float = 0.0           # lag compensation in use (set or measured)
 
     class Config:
         arbitrary_types_allowed = True
+
+
+class TissueSlide(BaseModel):
+    """One slide to look at, as the plate layout places it (stage µm)."""
+    id: str
+    name: str = ""
+    minX: float
+    maxX: float
+    minY: float
+    maxY: float
+
+
+class TissueDetectionRequest(BaseModel):
+    """What ``detectTissue`` looks for, and the fields it plans tiles with."""
+    slides: List[TissueSlide] = []      # empty: the whole prescan as one slide
+    fovX: float = 0.0                   # µm; 0 = the current camera field
+    fovY: float = 0.0
+    overlap: float = 0.1                # tile overlap of the plan (fraction)
+    marginUm: float = 400.0             # grown around the tissue before tiling
+    minAreaMm2: float = 0.5             # smaller pieces are debris
+    odThreshold: float = 0.03           # absorbance that counts as tissue (~7 % darker)
+    mergeUm: float = 3000.0             # closer pieces become one region (one image)
+    edgeUm: float = 2000.0              # border of the glass never counted as tissue
+    rejectInk: bool = True              # leave marker pen out (colour prescans)
+    includeOverview: bool = True        # return the composed overview image
 
 
 def prescanLayout(spanUm: float, dxUm: float, pixelSizeUm: float, frameShape,
@@ -145,6 +177,10 @@ def estimateProfileShift(a: np.ndarray, b: np.ndarray, maxShiftPx: Optional[int]
     """
     a = np.asarray(a, dtype=np.float64)
     b = np.asarray(b, dtype=np.float64)
+    if a.ndim == 3:   # colour strips: compare their luminance
+        a = a.mean(axis=2)
+    if b.ndim == 3:
+        b = b.mean(axis=2)
     if a.ndim == 1:
         a = a[None, :]
     if b.ndim == 1:
@@ -198,8 +234,8 @@ def spreadBands(samples, t0, t1, span, scale, forward=True):
     gap is centred and the remainder left dark rather than stretched.
     """
     stripW = max(2, int(np.ceil(span / scale)))
-    stripH = samples[0][1].shape[0]
-    strip = np.zeros((stripH, stripW), dtype=samples[0][1].dtype)
+    first = samples[0][1]
+    strip = np.zeros((first.shape[0], stripW) + first.shape[2:], dtype=first.dtype)
     duration = max(t1 - t0, 1e-6)
     placed = []
     for t, band in samples:
@@ -369,10 +405,11 @@ def pickStrobeDelay(delays, scores, tolerance: float = 0.95) -> Optional[float]:
     return float(good[len(good) // 2])
 
 
-# Strobe settings that survive a restart (config/stagemap_strobe.json).
+# Settings that survive a restart (config/stagemap_strobe.json): the strobe's
+# and the map's move speed.
 STROBE_PERSISTED_FIELDS = ("prescanStrobe", "strobeLaser", "strobeWidthUs", "strobeDelayUs",
                            "strobeWindowMs", "strobeTrigUs", "strobeMinPeriodMs",
-                           "strobeTargetLevel")
+                           "strobeTargetLevel", "moveSpeed")
 # Longest flash the firmware produces (PinConfig STROBE_MAX_WIDTH_US).
 STROBE_MAX_WIDTH_US = 1000.0
 
@@ -531,6 +568,26 @@ class _Sweep:
         self.scale = scale
         self.forward = forward
 
+    def coarse(self, factor: int) -> "_Sweep":
+        """The same sweep ``factor`` times coarser (block means), to place again later.
+
+        A full-resolution sweep is up to PRESCAN_MAX_STRIP_MB; at the preview's
+        resolution a whole prescan of them is a few tens of MB.
+        """
+        f = max(1, int(factor))
+        if f == 1:
+            return self
+
+        def shrink(band):
+            h, w = (band.shape[0] // f) * f, (band.shape[1] // f) * f
+            if h == 0 or w == 0:
+                return band[::f, ::f].copy()
+            blocks = band[:h, :w].reshape((h // f, f, w // f, f) + band.shape[2:])
+            return blocks.mean(axis=(1, 3)).astype(band.dtype)
+
+        return _Sweep([(t, shrink(band)) for t, band in self.samples], self.t0, self.t1,
+                      self.span, self.scale * f, self.forward)
+
     @property
     def speed(self) -> float:
         """Mean speed actually achieved, µm/s — not what was asked for."""
@@ -619,7 +676,7 @@ class StageMapController(ImConWidgetController):
         # reused after tiles were removed would be dropped as a duplicate.
         self._nextTileId = 0
         self._sessionPath: Optional[str] = None
-        self._acqHandle = None
+        self._startedCamera = False  # mapping started the camera; stopStageMap stops it
 
         # Mapping thread state
         self._isRunning = False
@@ -690,6 +747,33 @@ class StageMapController(ImConWidgetController):
         except Exception:
             pass
         return "default"
+
+    def _startCamera(self) -> bool:
+        """Start the map's camera unless it runs already; True when this started it.
+
+        Not through detectorsManager.startAcquisition: the live view starts the
+        camera itself, without a handle there, so the manager's last
+        stopAcquisition stopped every camera under the running live stream
+        (after each prescan on the FRAME, 2026-11-28).
+        """
+        det = self._detector
+        if det is None or getattr(det, "_running", False):
+            return False
+        try:
+            det.startAcquisition()
+            return True
+        except Exception as e:
+            self._logger.warning(f"Could not start the camera: {e}")
+            return False
+
+    def _stopCamera(self, started: bool):
+        """Stop the camera again, only if _startCamera started it."""
+        if not started or self._detector is None:
+            return
+        try:
+            self._detector.stopAcquisition()
+        except Exception as e:
+            self._logger.warning(f"Could not stop the camera: {e}")
 
     def _grabFreshFrame(self) -> Optional[np.ndarray]:
         """Grab a frame that was exposed after the stage settled."""
@@ -795,52 +879,51 @@ class StageMapController(ImConWidgetController):
             self._logger.info(f"Removed {len(removed)} {kind} tile(s)")
         return removed
 
-    def _makePreview(self, frame: np.ndarray) -> Optional[str]:
-        """Downscale + JPEG-encode a frame, return base64 string."""
+    @staticmethod
+    def _previewTo8bit(img: np.ndarray) -> np.ndarray:
+        """uint8 as it is; anything else stretched over its 1..99.8 percentiles."""
+        if img.dtype == np.uint8:
+            return img
+        img = img.astype(np.float32)
+        lo, hi = np.percentile(img, (1, 99.8))
+        hi = hi if hi > lo else lo + 1
+        return np.clip((img - lo) / (hi - lo) * 255.0, 0, 255).astype(np.uint8)
+
+    def _previewSize(self, img: np.ndarray, size: Optional[Tuple[int, int]]) -> Tuple[int, int]:
+        """(width, height): ``size``, or the longest side at most ``previewMaxSize``."""
+        if size is not None:
+            return max(1, int(size[0])), max(1, int(size[1]))
+        scale = min(1.0, float(self.params.previewMaxSize) / max(img.shape[0], img.shape[1]))
+        return max(1, int(img.shape[1] * scale)), max(1, int(img.shape[0] * scale))
+
+    def _makePreview(self, frame: np.ndarray,
+                     size: Optional[Tuple[int, int]] = None) -> Optional[str]:
+        """Downscale + JPEG-encode a frame, return base64 string.
+
+        ``size`` (width, height) sets the preview size; by default the longest
+        side is ``previewMaxSize``. Colour frames are RGB (as every detector
+        delivers them) and are written as such: OpenCV encodes BGR, so they
+        are swapped first, or red and blue trade places in the browser.
+        """
         try:
-            img = frame
-            if img.ndim == 3:
-                # colour camera: keep as-is (assume BGR/RGB uint8)
-                pass
-            maxSide = max(img.shape[0], img.shape[1])
-            scale = min(1.0, float(self.params.previewMaxSize) / maxSide)
-            if HAS_CV2:
-                if scale < 1.0:
-                    img = cv2.resize(
-                        img,
-                        (max(1, int(img.shape[1] * scale)), max(1, int(img.shape[0] * scale))),
-                        interpolation=cv2.INTER_AREA,
-                    )
-                # normalize to 8 bit for the preview
-                if img.dtype != np.uint8:
-                    img = img.astype(np.float32)
-                    lo, hi = np.percentile(img, (1, 99.8))
-                    if hi <= lo:
-                        hi = lo + 1
-                    img = np.clip((img - lo) / (hi - lo) * 255.0, 0, 255).astype(np.uint8)
-                ok, buf = cv2.imencode(
-                    ".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), int(self.params.previewQuality)]
-                )
-                if not ok:
-                    return None
-                return base64.b64encode(buf.tobytes()).decode("ascii")
-            else:
-                # numpy-only fallback: subsample + PNG via tifffile is overkill; use PIL if present
+            img = frame[..., 0] if frame.ndim == 3 and frame.shape[2] == 1 else frame
+            width, height = self._previewSize(img, size)
+            quality = int(self.params.previewQuality)
+            if not HAS_CV2:   # PIL fallback: plain subsampling
                 from PIL import Image
                 import io
-                if scale < 1.0:
-                    step = max(1, int(round(1.0 / scale)))
-                    img = img[::step, ::step]
-                if img.dtype != np.uint8:
-                    img = img.astype(np.float32)
-                    lo, hi = np.percentile(img, (1, 99.8))
-                    if hi <= lo:
-                        hi = lo + 1
-                    img = np.clip((img - lo) / (hi - lo) * 255.0, 0, 255).astype(np.uint8)
-                pil = Image.fromarray(img)
+                step = max(1, int(round(img.shape[1] / width)))
                 bio = io.BytesIO()
-                pil.save(bio, format="JPEG", quality=int(self.params.previewQuality))
+                Image.fromarray(self._previewTo8bit(img[::step, ::step])).save(
+                    bio, format="JPEG", quality=quality)
                 return base64.b64encode(bio.getvalue()).decode("ascii")
+            if (width, height) != (img.shape[1], img.shape[0]):
+                img = cv2.resize(img, (width, height), interpolation=cv2.INTER_AREA)
+            img = self._previewTo8bit(img)
+            if img.ndim == 3 and img.shape[2] == 3:
+                img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+            ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), quality])
+            return base64.b64encode(buf.tobytes()).decode("ascii") if ok else None
         except Exception as e:
             self._logger.error(f"Could not create preview: {e}")
             return None
@@ -926,114 +1009,162 @@ class StageMapController(ImConWidgetController):
     PRESCAN_MAX_STRIP_MB = 64
     # Camera pixels per strip pixel when the caller does not say.
     PRESCAN_SUBSAMPLE = 4
+
     # Exposures kept per line, whatever the pitch asks for.
     PRESCAN_MAX_FRAMES = 200
 
 
     def _prescanLoop(self, minX, maxX, minY, maxY, dy, speedX, objectiveSlot,
-                     dx, subsample):
+                     dx, subsample, light: Optional[Dict] = None):
         """One continuous X sweep per Y line, each pushed as one wide tile.
 
-        Lines alternate direction (serpentine): the stage is already at the far
-        end when a line finishes, so driving straight back across it halves the
-        travel. Each strip is emitted as soon as its line ends, so the map fills
-        in line by line rather than at the end.
+        Lines alternate direction (serpentine) from the first line on: the
+        stage is at the far end when a line finishes, so driving straight back
+        across the next one halves the travel. Each strip is emitted as soon as
+        its line ends, so the map fills in line by line rather than at the end.
 
-        Unless the operator pinned ``prescanLagMs``, the first line is driven
-        both ways first: the two strips differ only by the camera lag (see
-        StageMapParams), so their offset calibrates it for the whole prescan.
+        Unless the operator pinned ``prescanLagMs``, the camera lag starts from
+        the last prescan's (PRESCAN_LAG_SEED_S the first time) and neighbouring
+        lines measure it as they come (_placeLine). Lines placed before it
+        settled are laid out again at the end (_placeAgain). No line is driven
+        twice for it: that broke the zig-zag on the first lines of every slide.
 
         With ``prescanStrobe`` on and hardware that can do it, every line is a
         firmware-timed strobed sweep instead (``_sweepLineStrobed``): frames
         carry the position latched at their trigger, so there is no lag to
         calibrate. Without that hardware the free-running path runs unchanged.
         """
-        acqHandle = None
+        startedCamera = False
         restore = self._enterPrescanOptics(objectiveSlot)
         try:
-            try:
-                acqHandle = self._master.detectorsManager.startAcquisition()
-            except Exception as e:
-                self._logger.warning(f"Could not start acquisition: {e}")
+            restore["light"] = self._prescanLightOn(light)
+            startedCamera = self._startCamera()
             # Strobe off (the default) runs none of the strobe code at all;
             # _restorePrescanOptics switches it off again with everything else.
             strobe = restore["strobe"] = (self._enterStrobeMode()
                                           if getattr(self.params, "prescanStrobe", False)
                                           else None)
-
-            lagS = None
-            if self.params.prescanLagMs is not None and self.params.prescanLagMs >= 0:
-                lagS = float(self.params.prescanLagMs) / 1000.0
-                self._prescanLagS = lagS
-
-            y = minY
-            forward = True
+            pinned = self.params.prescanLagMs is not None and self.params.prescanLagMs >= 0
+            lagS = self._prescanLagS = (float(self.params.prescanLagMs) / 1000.0 if pinned
+                                        else (self._prescanLagS or self.PRESCAN_LAG_SEED_S))
+            # previous: the last line as placed; estimates: lags measured between
+            # neighbouring lines. lines: each line at preview resolution, the lag
+            # it was placed with and its tile, to lay out again once it settled.
+            loop = {"pinned": pinned, "previous": None, "estimates": []}
+            lines = []
+            y, forward = minY, True
             while y <= maxY + 1e-6 and not self._shouldStop.is_set():
                 if strobe is not None:
                     self._prescanStrobedLine(minX, maxX, y, forward, speedX, dx, subsample, strobe)
-                    forward = not forward
-                    y += dy
-                    continue
-                if lagS is None:
-                    lagS, sweep = self._calibratePrescanLag(minX, maxX, y, speedX, dx, subsample)
-                    self._prescanLagS = lagS
-                    self._emitStatus()
-                    # Both calibration sweeps ended where they started, so the
-                    # next line is driven forward again.
                 else:
                     startX, endX = (minX, maxX) if forward else (maxX, minX)
                     sweep = self._sweepLine(startX, endX, y, speedX, dx, subsample)
-                    forward = not forward
-                if sweep is not None:
-                    self._addStrip(self._placeSweep(sweep, lagS), minX, maxX, y, sweep.scale)
+                    if sweep is not None:
+                        lagS = self._placeAndKeep(sweep, lagS, loop, lines, minX, maxX, y)
+                forward = not forward
                 y += dy
+            if strobe is None:
+                self._logger.info(f"Prescan lag in use: {lagS * 1000:.0f} ms, "
+                                  f"{len(loop['estimates'])} measurement(s) between "
+                                  f"neighbouring lines")
+                self._placeAgain(lines, lagS, minX, maxX)
         except Exception as e:
             self._lastError = f"Prescan failed: {e}"
             self._logger.error(self._lastError)
         finally:
-            if acqHandle is not None:
-                try:
-                    self._master.detectorsManager.stopAcquisition(acqHandle)
-                except Exception:
-                    pass
+            self._stopCamera(startedCamera)
             self._restorePrescanOptics(restore, speedX)
             self._prescanThread = None
             self._emitStatus()
             self._logger.info("Prescan finished")
 
-    def _calibratePrescanLag(self, minX, maxX, y, speedX, dx, subsample):
-        """Drive one line forward and back; the strips' offset is 2 × speed × lag.
+    # Camera lag of the first prescan after a start (HIK on the FRAME: 42-90 ms);
+    # later prescans start from the last one's.
+    PRESCAN_LAG_SEED_S = 0.06
 
-        Returns ``(lagS, forwardSweep)``. The forward sweep is handed back so
-        the caller can place it with the lag it just paid for, and the stage
-        ends at ``minX`` again. Falls back to the last known lag when the line
-        has nothing to correlate (blank glass) or a sweep failed.
+    # A line placed with a lag further than this from the settled one is laid out again.
+    PRESCAN_REPLACE_LAG_S = 0.005
+
+    def _coarseSweep(self, sweep: "_Sweep") -> Optional["_Sweep"]:
+        """``sweep`` at about the preview's resolution (None without previews)."""
+        previewUm = float(getattr(self.params, "prescanPreviewUm", 0.0) or 0.0)
+        if previewUm <= 0 or not sweep.samples:
+            return None
+        return sweep.coarse(max(1, int(previewUm / max(sweep.scale, 1e-6))))
+
+    def _placeAndKeep(self, sweep: "_Sweep", lagS, loop: Dict, lines: List, minX: float,
+                      maxX: float, y: float):
+        """Place a line on the map (closed-loop lag) and keep it coarse for _placeAgain."""
+        strip, lagS = self._placeLine(sweep, lagS, loop)
+        tileId = self._addStrip(strip, minX, maxX, y, sweep.scale)
+        if tileId is not None and not loop["pinned"]:
+            lines.append((self._coarseSweep(sweep), y, lagS, tileId))
+        return lagS
+
+    def _placeAgain(self, lines, lagS: Optional[float], minX: float, maxX: float) -> int:
+        """Lay out again the lines placed with a lag the closed loop later corrected.
+
+        Their tiles keep their ids, so the map replaces them. The first lines
+        run on the last prescan's lag (or the seed) until the neighbouring
+        lines have measured this one's; a wrong start once left the first 19
+        lines of a FRAME prescan zig-zagged by +-9 mm.
         """
-        fallback = self._prescanLagS
-        fwd = self._sweepLine(minX, maxX, y, speedX, dx, subsample)
-        if fwd is None or self._shouldStop.is_set():
-            return fallback, fwd
-        bwd = self._sweepLine(maxX, minX, y, speedX, dx, subsample)
-        if bwd is None:
-            return fallback, fwd
-        a = self._placeSweep(fwd, 0.0)
-        b = self._placeSweep(bwd, 0.0)
-        # The lag cannot plausibly exceed half a second; look no further.
-        maxShiftPx = int(np.ceil(0.5 * (fwd.speed + bwd.speed) / fwd.scale))
-        shiftPx = estimateProfileShift(a, b, maxShiftPx=maxShiftPx)
+        if lagS is None or self._shouldStop.is_set():
+            return 0
+        again = [(sweep, y, tileId) for sweep, y, used, tileId in lines
+                 if sweep is not None and abs(used - lagS) > self.PRESCAN_REPLACE_LAG_S]
+        for sweep, y, tileId in again:
+            self._addStrip(self._placeSweep(sweep, lagS), minX, maxX, y, sweep.scale,
+                           replaceId=tileId)
+        if again:
+            self._logger.info(f"Prescan: {len(again)} line(s) placed again with the settled "
+                              f"lag of {lagS * 1000:.0f} ms")
+        return len(again)
+
+    def _placeLine(self, sweep: "_Sweep", lagS: float, loop: Dict) -> Tuple[np.ndarray, float]:
+        """Place a line; refine the lag against the line before it (closed loop).
+
+        A forward line next to a return line shows a lag that is still wrong as
+        a sideways offset of their touching rows. The lag used is the median of
+        the last measurements; the line is placed again when it changed.
+        """
+        strip = self._placeSweep(sweep, lagS)
+        measured = (None if loop["pinned"]
+                    else self._lagFromNeighbour(loop["previous"], strip, sweep, lagS))
+        if measured is not None:
+            loop["estimates"].append(measured)
+            refined = float(np.median(loop["estimates"][-7:]))
+            if abs(refined - lagS) > 0.002:
+                lagS = self._prescanLagS = refined
+                strip = self._placeSweep(sweep, lagS)
+        loop["previous"] = (strip, sweep.forward, sweep.speed)
+        return strip, lagS
+
+    def _lagFromNeighbour(self, previous, strip, sweep, lagS) -> Optional[float]:
+        """The lag that would line ``strip`` up with the line before it, or None.
+
+        Neighbouring lines touch in Y, so the last rows of one and the first
+        rows of the next show the same structures (slide edges, tissue
+        borders). Placed with the right lag they line up; with lag L instead
+        of L*, a forward line lands (L* - L) * v ahead and a return line as
+        much behind, so the two are (L* - L) * (vF + vB) apart. Lines driven
+        the same way say nothing about the lag.
+        """
+        if previous is None:
+            return None
+        prevStrip, prevForward, prevSpeed = previous
+        if prevForward == sweep.forward or prevStrip.shape[1] != strip.shape[1]:
+            return None
+        rows = max(2, min(8, strip.shape[0] // 4, prevStrip.shape[0] // 4))
+        speeds = max(prevSpeed + sweep.speed, 1e-6)
+        maxShiftPx = int(np.ceil(0.5 * speeds / sweep.scale))
+        shiftPx = estimateProfileShift(prevStrip[-rows:], strip[:rows],
+                                       maxShiftPx=maxShiftPx, minPeak=0.4)
         if shiftPx is None:
-            self._logger.warning(
-                f"Prescan lag calibration: line y={y:.0f} has no usable contrast, "
-                f"keeping {fallback * 1000:.0f} ms")
-            return fallback, fwd
-        # Forward lands +speed·lag along X, backward −speed·lag: the strips
-        # are (vF + vB)·lag apart.
-        lagS = shiftPx * fwd.scale / max(fwd.speed + bwd.speed, 1e-6)
-        lagS = float(min(max(lagS, -0.5), 0.5))
-        self._logger.info(
-            f"Prescan lag calibration: strips {shiftPx * fwd.scale:.0f} µm apart at "
-            f"{fwd.speed:.0f}/{bwd.speed:.0f} µm/s -> lag {lagS * 1000:.0f} ms")
-        return lagS, fwd
+            return None
+        delta = shiftPx * sweep.scale / speeds
+        candidate = lagS + (delta if prevForward else -delta)
+        return candidate if 0.0 <= candidate <= 0.5 else None
 
     def _objectiveController(self):
         try:
@@ -1082,6 +1213,7 @@ class StageMapController(ImConWidgetController):
     def _restorePrescanOptics(self, state: Dict, speedX: Optional[float] = None):
         if state.get("strobe") is not None:
             self._exitStrobeMode(state["strobe"])
+        self._prescanLightBack(state.get("light"))
         objective = self._objectiveController()
         if state.get("slot") is not None and objective is not None:
             try:
@@ -1104,6 +1236,19 @@ class StageMapController(ImConWidgetController):
             except Exception as e:
                 self._logger.error(f"Could not restore stage position: {e}")
 
+    def _prescanLightOn(self, light: Optional[Dict]) -> Optional[Dict]:
+        """Switch the prescan's light on; returns its state before (None: untouched).
+
+        ``light`` is ``{"name", "intensity"}`` (see ``lights.light_on``). Without
+        one the lights stay as the operator left them: a prescan on the FRAME
+        with the LED off swept 4 minutes of black slides (2026-11-28).
+        """
+        return light_on(self._master, light, self._logger, "Prescan")
+
+    def _prescanLightBack(self, before: Optional[Dict]):
+        """Put the prescan's light back as it was (off again if it was off)."""
+        light_back(self._master, before, self._logger, "Prescan")
+
     def _waitForObjective(self, objective, timeout: float = 60.0):
         """The turret move runs on its own thread; wait for it to settle."""
         deadline = time.time() + timeout
@@ -1119,9 +1264,9 @@ class StageMapController(ImConWidgetController):
 
         The stage never stops, so only the middle of each frame corresponds to
         the position we recorded. Copied so the detector can reuse its buffer.
+        A colour camera's band stays colour: the tissue finder tells stain from
+        pen ink and glass edges by it (it used to keep channel 0 only).
         """
-        if frame.ndim == 3:
-            frame = frame[:, :, 0]
         width = frame.shape[1]
         band = max(1, min(width, widthPx))
         start = max(0, width // 2 - band // 2)
@@ -1166,7 +1311,8 @@ class StageMapController(ImConWidgetController):
         # coarsens the strip until it fits the memory budget.
         wanted, _, _, subsample, dx = prescanLayout(
             span, dx, pixelSize, (frameH, frameW), subsample,
-            self.PRESCAN_MAX_STRIP_MB * 1024 * 1024)
+            self.PRESCAN_MAX_STRIP_MB * 1024 * 1024,
+            probe.dtype.itemsize * (probe.shape[2] if probe.ndim == 3 else 1))
         wanted = min(self.PRESCAN_MAX_FRAMES, wanted)
         # Keep a band a little wider than the pitch, so placement can crop to
         # the real spacing without ever leaving a gap.
@@ -1571,10 +1717,11 @@ class StageMapController(ImConWidgetController):
 
         span = abs(endX - startX)
         pixelSize = self._getPixelSizeUm()
-        frameH, frameW = strobe["frameShape"]
+        frameH, frameW = strobe["frameShape"][:2]
+        # 3 bytes per pixel: a colour camera's bands stay colour (_centreBand)
         wanted, _, _, subsample, dx = prescanLayout(
             span, dx, pixelSize, (frameH, frameW), subsample,
-            self.PRESCAN_MAX_STRIP_MB * 1024 * 1024)
+            self.PRESCAN_MAX_STRIP_MB * 1024 * 1024, 3)
         wanted = min(self.PRESCAN_MAX_FRAMES, wanted)
         bandPx = min(frameW, int(np.ceil(1.25 * dx / pixelSize)))
         intervalUs = (span / max(speedX, 1e-6)) / wanted * 1e6  # nominal µs per exposure
@@ -1653,15 +1800,23 @@ class StageMapController(ImConWidgetController):
         return strip, scale
 
     def _addStrip(self, strip: np.ndarray, minX: float, maxX: float, y: float,
-                  pixelSize: float):
-        """Push one prescan line into the existing tile store as a wide tile.
+                  pixelSize: float, replaceId: Optional[int] = None) -> Optional[int]:
+        """Push one prescan line into the existing tile store as a wide tile; its id.
 
         ``pixelSize`` is the strip's own µm/px (coarser than the camera's).
+        The preview keeps ``prescanPreviewUm`` per pixel (and the colour), what
+        the tissue finder (detectTissue) works from. With ``replaceId`` the
+        tile of that id is replaced (a line laid out again).
         """
-        preview = self._makePreview(strip)
+        size = None
+        previewUm = float(getattr(self.params, "prescanPreviewUm", 0.0) or 0.0)
+        if previewUm > 0:
+            size = (max(1, int(round((maxX - minX) / previewUm))),
+                    max(1, int(round(strip.shape[0] * pixelSize / previewUm))))
+        preview = self._makePreview(strip, size)
         if preview is None:
-            return
-        tileId = self._allocTileId()
+            return None
+        tileId = replaceId if replaceId is not None else self._allocTileId()
         tile = {
             "id": tileId,
             "x": float((minX + maxX) / 2.0),
@@ -1675,14 +1830,20 @@ class StageMapController(ImConWidgetController):
             "preview": preview,
         }
         with self._tilesLock:
-            self._tiles.append(tile)
-            self._trimTiles()
+            index = (next((i for i, t in enumerate(self._tiles) if t.get("id") == replaceId),
+                          None) if replaceId is not None else None)
+            if index is not None:
+                self._tiles[index] = tile
+            else:
+                self._tiles.append(tile)
+                self._trimTiles()
         self._writeTileIndex()
         self.sigStageMapTileAdded.emit({
             "id": tileId, "x": tile["x"], "y": tile["y"],
             "widthUm": tile["widthUm"], "heightUm": tile["heightUm"],
             "channel": tile["channel"], "image": preview, "format": "jpeg",
         })
+        return tileId
 
     # ------------------------------------------------------------------ #
     # Monitor loop
@@ -1828,6 +1989,18 @@ class StageMapController(ImConWidgetController):
         """True while mapping, a prescan or a strobe calibration runs (shared busy check)."""
         return self._isRunning or self._prescanThread is not None or self._strobeCalibrating
 
+    def yieldLiveMap(self, reason: str = "") -> bool:
+        """Stop live mapping for work that takes over stage and camera.
+
+        Only the live map yields; a prescan or strobe calibration in progress
+        keeps refusing. True when the map was running and is now stopped.
+        """
+        if not self._isRunning or self._prescanThread is not None or self._strobeCalibrating:
+            return False
+        self.stopStageMap()
+        self._logger.info(f"Live stage map stopped for {reason or 'other work'}")
+        return True
+
     def _otherWorkRunning(self) -> str:
         reasons = busy_reasons(self._master, self._logger, ignore=("StageMap",), camera=True)
         return f"Refused: {'; '.join(reasons)}." if reasons else ""
@@ -1853,11 +2026,7 @@ class StageMapController(ImConWidgetController):
         if self._sessionPath is None:
             self._createSession()
 
-        try:
-            self._acqHandle = self._master.detectorsManager.startAcquisition()
-        except Exception as e:
-            self._logger.warning(f"Could not start acquisition (may already run): {e}")
-            self._acqHandle = None
+        self._startedCamera = self._startCamera()
 
         self._lastError = ""
         self._shouldStop.clear()
@@ -1874,7 +2043,8 @@ class StageMapController(ImConWidgetController):
                      dy: float = 500.0, speedX: float = 10000.0,
                      objectiveSlot: Optional[int] = None,
                      dx: float = 0.0, subsample: int = 0,
-                     strobe: Optional[bool] = None) -> Dict:
+                     strobe: Optional[bool] = None,
+                     illumination: str = "", intensity: float = 0.0) -> Dict:
         """Sweep an area fast and drop the result on the map as an overlay.
 
         The stage runs continuously in X while the camera free-runs; frames are
@@ -1883,13 +2053,16 @@ class StageMapController(ImConWidgetController):
         and motion-blurred in X on purpose: this is a locator for finding
         tissue, not data.
 
-        Illumination, exposure and gain are used exactly as the operator left
-        them. Nothing here switches channels or auto-exposes, and nothing
-        should be added that does. The one opt-in exception is
-        ``params.prescanStrobe``: on hardware that supports it the camera is
-        externally triggered with ``strobeWindowMs`` as exposure and the
-        strobe laser flashes once per frame; trigger mode, exposure and the
-        strobe are restored when the prescan ends, errors or is stopped.
+        ``illumination`` (a light, e.g. the run's first channel) is switched on
+        at ``intensity`` (0 = its own value) for the prescan and put back as it
+        was afterwards; empty leaves the lights as the operator left them.
+        Exposure and gain are the camera's, or those the prescan objective was
+        last used with (ObjectiveController keeps them per objective). Nothing
+        here auto-exposes. With ``params.prescanStrobe`` on hardware that
+        supports it the camera is externally triggered with ``strobeWindowMs``
+        as exposure and the strobe laser flashes once per frame; trigger mode,
+        exposure and the strobe are restored when the prescan ends, errors or
+        is stopped.
 
         Coordinates are stage micrometres throughout, so a prescan taken with a
         10x objective lines up with a 20x acquisition without rescaling.
@@ -1915,15 +2088,18 @@ class StageMapController(ImConWidgetController):
         if (refused := self._otherWorkRunning()):
             return {"success": False, "error": refused}
         return self.runPrescan(minX, maxX, minY, maxY, dy, speedX, objectiveSlot, dx, subsample,
-                               strobe)
+                               strobe, illumination, intensity)
 
     def runPrescan(self, minX: float, maxX: float, minY: float, maxY: float,
                    dy: float = 500.0, speedX: float = 10000.0,
                    objectiveSlot: Optional[int] = None,
                    dx: float = 0.0, subsample: int = 0,
-                   strobe: Optional[bool] = None) -> Dict:
+                   strobe: Optional[bool] = None,
+                   illumination: str = "", intensity: float = 0.0) -> Dict:
         """``startPrescan`` without the shared busy check, for the activity that
-        already drives the instrument (an Aufgaben job's prescan task)."""
+        already drives the instrument (an Aufgaben job's prescan task). A live
+        map left running is stopped (``stoppedLiveMap`` in the answer)."""
+        stoppedLiveMap = self.yieldLiveMap("the prescan")
         if self.isStageMapBusy():
             return {"success": False, "error": "A scan is already running"}
         if strobe is not None and bool(strobe) != self.params.prescanStrobe:
@@ -1955,7 +2131,8 @@ class StageMapController(ImConWidgetController):
             args=(float(minX), float(maxX), float(minY), float(maxY),
                   float(dy), float(speedX),
                   None if objectiveSlot is None else int(objectiveSlot),
-                  float(dx), int(subsample) or self.PRESCAN_SUBSAMPLE),
+                  float(dx), int(subsample) or self.PRESCAN_SUBSAMPLE,
+                  {"name": illumination, "intensity": intensity} if illumination else None),
             daemon=True,
         )
         self._prescanThread.start()
@@ -1965,7 +2142,7 @@ class StageMapController(ImConWidgetController):
             f"Prescan started: X {minX:.0f}->{maxX:.0f} um, {nLines} line(s) "
             f"every {dy:.0f} um at {speedX:.0f} um/s"
         )
-        return {"success": True, "lines": nLines, **strobeInfo}
+        return {"success": True, "lines": nLines, "stoppedLiveMap": stoppedLiveMap, **strobeInfo}
 
     @APIExport()
     def getStageMapOverview(self, maxWidthPx: int = 2048) -> Dict:
@@ -1994,10 +2171,10 @@ class StageMapController(ImConWidgetController):
         umPerPixel = max(spanX / max(1, int(maxWidthPx)), self._getPixelSizeUm())
         width = max(1, int(round(spanX / umPerPixel)))
         height = max(1, int(round(spanY / umPerPixel)))
-        canvas = np.zeros((height, width), dtype=np.uint8)
+        canvas = np.zeros((height, width, 3), dtype=np.uint8)   # RGB; grey tiles fill all three
 
         for tile in tiles:
-            img = self._decodePreview(tile["preview"])
+            img = self._decodePreview(tile["preview"], colour=True)
             if img is None:
                 continue
             tw = max(1, int(round(tile["widthUm"] / umPerPixel)))
@@ -2010,7 +2187,14 @@ class StageMapController(ImConWidgetController):
             if x1 > x0 and y1 > y0:
                 canvas[y0:y1, x0:x1] = img[: y1 - y0, : x1 - x0]
 
-        encoded = self._makePreview(canvas)
+        # Encoded at the canvas size: _makePreview shrinks to the live-preview size
+        # (previewMaxSize), which returned a ~380 px image while widthPx/umPerPixel
+        # described the full canvas - every coordinate taken from it was off ~30x.
+        encoded = None
+        if HAS_CV2:
+            ok, buf = cv2.imencode(".jpg", cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR),
+                                   [int(cv2.IMWRITE_JPEG_QUALITY), int(self.params.previewQuality)])
+            encoded = base64.b64encode(buf.tobytes()).decode("ascii") if ok else None
         if encoded is None:
             return {"success": False, "error": "Could not encode overview"}
         return {
@@ -2025,15 +2209,100 @@ class StageMapController(ImConWidgetController):
             "tileCount": len(tiles),
         }
 
-    def _decodePreview(self, preview: str) -> Optional[np.ndarray]:
-        """base64 JPEG -> 2-D uint8 array."""
+    def _fieldOfViewUm(self) -> Tuple[float, float]:
+        """(width, height) of the camera field in µm, from the latest frame."""
+        pixelSize = self._getPixelSizeUm()
+        try:
+            frame = self._detector.getLatestFrame()
+            if frame is not None and getattr(frame, "size", 0):
+                return frame.shape[1] * pixelSize, frame.shape[0] * pixelSize
+        except Exception:
+            pass
+        try:
+            shape = self._detector.shape   # (width, height) for most managers
+            return float(shape[0]) * pixelSize, float(shape[1]) * pixelSize
+        except Exception:
+            return 1000.0, 1000.0
+
+    @APIExport(requestType="POST")
+    def detectTissue(self, request: TissueDetectionRequest) -> Dict:
+        """Find the tissue on the prescanned slides and plan the tiles that cover it.
+
+        Works on the prescan strips already on the map (``startPrescan``); it
+        moves nothing. Per slide (stage µm, rectangles from the plate layout):
+        ``regions`` (tissue pieces closer than ``mergeUm`` form one region =
+        one image: ``outlines``, ``areaMm2``, ``bounds``, serpentine ``tiles``
+        for the given field and overlap), ``ink`` (marker pen, colour
+        prescans only, not scanned), ``blank`` (clear glass for the flat-field
+        reference: x, y, clearanceUm) and ``warnings``. ``overview`` is the
+        composed prescan (base64 JPEG, ``bounds``, ``umPerPixel``).
+
+        Colour prescans tell stain from pen ink and glass edges; grey ones
+        cannot, so pen marks are then found as tissue.
+        """
+        with self._tilesLock:
+            prescan = [dict(t) for t in self._tiles
+                       if t.get("kind") == "prescan" and t.get("preview")]
+        if not prescan:
+            return {"success": False,
+                    "error": "No prescan on the map yet: run a prescan of the slides first."}
+        strips = []
+        for tile in prescan:
+            img = self._decodePreview(tile["preview"], colour=True)
+            if img is None:
+                continue
+            if img.ndim == 3 and np.array_equal(img[..., 0], img[..., 1]) and \
+                    np.array_equal(img[..., 1], img[..., 2]):
+                img = img[..., 0]          # a grey strip, decoded as colour
+            strips.append(tissue_detection.Strip(img, tile["x"], tile["y"],
+                                                 tile["widthUm"], tile["heightUm"]))
+        if not strips:
+            return {"success": False, "error": "The prescan previews could not be read."}
+        params = tissue_detection.TissueParams(
+            od_threshold=request.odThreshold, edge_um=request.edgeUm,
+            min_area_mm2=request.minAreaMm2, margin_um=request.marginUm,
+            merge_um=request.mergeUm, reject_ink=request.rejectInk)
+        overview = tissue_detection.compose(strips, upp=params.upp)
+        fovX, fovY = self._fieldOfViewUm()
+        fov = (request.fovX or fovX, request.fovY or fovY)
+        slides = request.slides or [TissueSlide(id="map", name="Prescan", **overview.bounds)]
+        results = []
+        for slide in slides:
+            rect = {"minX": slide.minX, "maxX": slide.maxX, "minY": slide.minY, "maxY": slide.maxY}
+            try:
+                found = tissue_detection.detect_slide(overview, rect, fov, request.overlap, params)
+            except Exception as e:
+                self._logger.error(f"Tissue detection failed on {slide.id}: {e}")
+                found = {"regions": [], "ink": [], "blank": None, "tissueMm2": 0.0,
+                         "tileCount": 0, "warnings": [f"Detection failed: {e}"]}
+            results.append({"id": slide.id, "name": slide.name or slide.id, **found})
+        summary = ", ".join(f"{r['name']}: {len(r['regions'])} region(s), {r['tissueMm2']} mm², "
+                            f"{r['tileCount']} tiles" for r in results)
+        kind = "colour" if overview.colour else "grey"
+        self._logger.info(f"Tissue detection ({kind} prescan): {summary}")
+        out = {"success": True, "colour": overview.colour, "slides": results,
+               "fov": {"x": fov[0], "y": fov[1]}, "overlap": request.overlap,
+               "prescanRunning": self._prescanThread is not None}
+        if request.includeOverview:
+            jpeg = overview.jpeg(int(self.params.previewQuality))
+            if jpeg is not None:
+                out["overview"] = {"image": base64.b64encode(jpeg).decode("ascii"),
+                                   "format": "jpeg", "bounds": overview.bounds,
+                                   "umPerPixel": overview.upp}
+        return out
+
+    def _decodePreview(self, preview: str, colour: bool = False) -> Optional[np.ndarray]:
+        """base64 JPEG -> uint8 array: 2-D, or RGB (H, W, 3) with ``colour``."""
         try:
             raw = base64.b64decode(preview)
             if HAS_CV2:
+                if colour:
+                    img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+                    return None if img is None else cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
                 return cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_GRAYSCALE)
             from PIL import Image
             import io
-            return np.array(Image.open(io.BytesIO(raw)).convert("L"))
+            return np.array(Image.open(io.BytesIO(raw)).convert("RGB" if colour else "L"))
         except Exception as e:
             self._logger.debug(f"Could not decode tile preview: {e}")
             return None
@@ -2090,12 +2359,9 @@ class StageMapController(ImConWidgetController):
                   "warned": set()}
         self._strobeCalibrating = True
         self._shouldStop.clear()
-        acqHandle = camera = None
+        startedCamera, camera = False, None
         try:
-            try:
-                acqHandle = self._master.detectorsManager.startAcquisition()
-            except Exception as e:
-                self._logger.warning(f"Could not start acquisition: {e}")
+            startedCamera = self._startCamera()
             try:
                 camera = self._enterStrobeCamera()
             except Exception as e:
@@ -2106,11 +2372,7 @@ class StageMapController(ImConWidgetController):
                                             2.0 * self._strobeMinPeriodUs(windowUs))
         finally:
             self._exitStrobeMode({"laser": laser, "camera": camera})
-            if acqHandle is not None:
-                try:
-                    self._master.detectorsManager.stopAcquisition(acqHandle)
-                except Exception:
-                    pass
+            self._stopCamera(startedCamera)
             self._strobeCalibrating = False
 
         result = {"table": table, "windowUs": windowUs, "widthUs": widthUs}
@@ -2273,12 +2535,9 @@ class StageMapController(ImConWidgetController):
         framesPerDelay = max(1, int(framesPerDelay))
         self._strobeCalibrating = True
         self._shouldStop.clear()
-        acqHandle = camera = None
+        startedCamera, camera = False, None
         try:
-            try:
-                acqHandle = self._master.detectorsManager.startAcquisition()
-            except Exception as e:
-                self._logger.warning(f"Could not start acquisition: {e}")
+            startedCamera = self._startCamera()
             try:
                 camera = self._enterStrobeCamera()
             except Exception as e:
@@ -2289,11 +2548,7 @@ class StageMapController(ImConWidgetController):
                                                  bool(adjustWidth), float(delayStepUs))
         finally:
             self._exitStrobeMode({"laser": laser, "camera": camera})
-            if acqHandle is not None:
-                try:
-                    self._master.detectorsManager.stopAcquisition(acqHandle)
-                except Exception:
-                    pass
+            self._stopCamera(startedCamera)
             self._strobeCalibrating = False
         if outcome is not None:
             return dict(result, success=False, matched=False, error=outcome)
@@ -2476,12 +2731,8 @@ class StageMapController(ImConWidgetController):
         if self._monitorThread is not None and self._monitorThread.is_alive():
             self._monitorThread.join(timeout=5.0)
         self._isRunning = False
-        if self._acqHandle is not None:
-            try:
-                self._master.detectorsManager.stopAcquisition(self._acqHandle)
-            except Exception:
-                pass
-            self._acqHandle = None
+        self._stopCamera(self._startedCamera)
+        self._startedCamera = False
         self._emitStatus()
         self._logger.info("Stage map stopped")
         return True
@@ -2498,19 +2749,11 @@ class StageMapController(ImConWidgetController):
         pos = self._getStagePositionXY()
         if pos is None:
             return False
-        handle = None
-        try:
-            handle = self._master.detectorsManager.startAcquisition()
-        except Exception:
-            pass
+        startedCamera = self._startCamera()
         try:
             return self._captureTile(pos)
         finally:
-            if handle is not None:
-                try:
-                    self._master.detectorsManager.stopAcquisition(handle)
-                except Exception:
-                    pass
+            self._stopCamera(startedCamera)
 
     @APIExport()
     def clearStageMap(self) -> bool:
@@ -2554,17 +2797,20 @@ class StageMapController(ImConWidgetController):
 
     @APIExport()
     def gotoStagePosition(self, x: float, y: float, isAbsolute: bool = True,
-                          isBlocking: bool = False) -> bool:
+                          isBlocking: bool = False, speed: float = 0.0) -> bool:
         """Move the XY stage (used for map double-click / arrow-key navigation).
 
         With isBlocking=True the call returns only after the move finished, so
         the caller can immediately snap a tile at the settled position.
+        ``speed`` in stage units/s; 0 uses the map's ``moveSpeed`` (20000).
         """
         if self._stage is None:
             return False
+        speed = float(speed or self.params.moveSpeed or 0.0)
         try:
             self._stage.move((float(x), float(y)), "XY", is_absolute=isAbsolute,
-                             is_blocking=isBlocking)
+                             is_blocking=isBlocking,
+                             speed=(speed, speed) if speed > 0 else None)
             return True
         except Exception as e:
             self._logger.error(f"Could not move stage: {e}")

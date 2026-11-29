@@ -71,6 +71,7 @@ import CompositeComponent from "./axon/CompositeComponent";
 import { useDispatch, useSelector } from "react-redux";
 import * as connectionSettingsSlice from "./state/slices/ConnectionSettingsSlice.js";
 import * as vizarrViewerSlice from "./state/slices/VizarrViewerSlice.js";
+import { OPEN_FILE_MANAGER_EVENT } from "./utils/openInFileManager.js";
 import {
   clearNotification,
   getNotificationState,
@@ -508,6 +509,15 @@ function App() {
     // Refresh immediately since FileNavigationProvider now handles path changes properly
     handleRefresh();
   };
+
+  // Any component can ask for the File Manager at a folder (openInFileManager),
+  // e.g. the WellPlate's "Show in File Manager" for the last scan.
+  useEffect(() => {
+    const onOpen = (e) => handleFileManagerInitialPathChange(e.detail?.path || "/");
+    window.addEventListener(OPEN_FILE_MANAGER_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_FILE_MANAGER_EVENT, onOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Helper: handle menu click, close drawer on mobile
   const handlePluginChange = (plugin) => {

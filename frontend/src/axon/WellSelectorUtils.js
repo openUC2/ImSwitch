@@ -251,30 +251,21 @@ export function generateCenterPointsInRect(
 
 //##################################################################################
 export function isRectInsideRect(x1, y1, width, height, rx1, ry1, rx2, ry2) {
+  // True when the well (centre x1, y1) and the selection overlap, like
+  // isCircleInsideRect: a click inside a slide selects it. It used to need a
+  // corner of the well inside the selection, so a click never selected one.
   const left = Math.min(rx1, rx2);
   const right = Math.max(rx1, rx2);
   const top = Math.min(ry1, ry2);
   const bottom = Math.max(ry1, ry2);
-
-  // Calculate the four corners based on the center (x1, y1)
-  const corners = [
-    { x: x1 - width / 2, y: y1 - height / 2 }, // Top-left
-    { x: x1 + width / 2, y: y1 - height / 2 }, // Top-right
-    { x: x1 - width / 2, y: y1 + height / 2 }, // Bottom-left
-    { x: x1 + width / 2, y: y1 + height / 2 }, // Bottom-right
-  ];
-
-  // Check if any of the corners are inside the second rectangle
-  return corners.some(
-    (corner) =>
-      corner.x >= left &&
-      corner.x <= right &&
-      corner.y >= top &&
-      corner.y <= bottom,
+  return (
+    x1 - width / 2 <= right &&
+    x1 + width / 2 >= left &&
+    y1 - height / 2 <= bottom &&
+    y1 + height / 2 >= top
   );
 }
 
-//##################################################################################
 export function isCircleInsideRect(cx, cy, r, x1, y1, x2, y2) {
   //console.log("isCircleInsideRect2", cx, cy, r, x1, y1, x2, y2);
   // Ensure x1, y1 is the top-left and x2, y2 is the bottom-right
@@ -399,6 +390,66 @@ export function generatePolygonScanPositions(polygon, fovX, fovY, overlap = 0) {
     }
   }
   return positions;
+}
+
+//##################################################################################
+/**
+ * Tile several loops with the even-odd rule (an area with holes or pieces,
+ * as the plate-map brush leaves it): a field centre is kept when it lies
+ * inside an odd number of loops. One loop tiles exactly like
+ * generatePolygonScanPositions.
+ */
+export function generateLoopsScanPositions(loops, fovX, fovY, overlap = 0) {
+  const valid = (loops || []).filter((l) => Array.isArray(l) && l.length >= 3);
+  if (valid.length === 0) return [];
+  if (valid.length === 1) return generatePolygonScanPositions(valid[0], fovX, fovY, overlap);
+  return generateAreasScanPositions([valid], fovX, fovY, overlap);
+}
+
+const insideEvenOdd = (pt, loops) =>
+  loops.reduce((n, loop) => n + (isPointInPolygon(pt, loop) ? 1 : 0), 0) % 2 === 1;
+
+/**
+ * Tile several areas on one grid (each area a list of loops, even-odd): a
+ * field centre is kept when it lies in any of them. Areas that overlap share
+ * their fields this way instead of taking the same place twice. The grid
+ * starts at the lower corner of all areas together, so one area tiles exactly
+ * like generateLoopsScanPositions.
+ */
+export function generateAreasScanPositions(areas, fovX, fovY, overlap = 0) {
+  const sets = (areas || [])
+    .map((loops) => (loops || []).filter((l) => Array.isArray(l) && l.length >= 3))
+    .filter((loops) => loops.length > 0);
+  if (sets.length === 0 || !(fovX > 0) || !(fovY > 0)) return [];
+  const stepX = fovX * (1 - (overlap || 0));
+  const stepY = fovY * (1 - (overlap || 0));
+  if (!(stepX > 0) || !(stepY > 0)) return [];
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  sets.forEach((loops) => loops.forEach((loop) => loop.forEach((p) => {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  })));
+  const positions = [];
+  const nY = Math.floor((maxY - minY) / stepY + 1e-9);
+  const nX = Math.floor((maxX - minX) / stepX + 1e-9);
+  for (let iY = 0; iY <= nY; iY++) {
+    const y = minY + iY * stepY;
+    for (let iX = 0; iX <= nX; iX++) {
+      const x = minX + iX * stepX;
+      if (sets.some((loops) => insideEvenOdd({ x, y }, loops))) positions.push({ x, y, iX, iY });
+    }
+  }
+  return positions;
+}
+
+/** Scan positions of a region point: its brushed loops, else its outline. */
+export function regionScanPositions(point, fovX, fovY, overlap = 0) {
+  if (Array.isArray(point?.polygons) && point.polygons.length > 0) {
+    return generateLoopsScanPositions(point.polygons, fovX, fovY, overlap);
+  }
+  return generatePolygonScanPositions(point?.polygon, fovX, fovY, overlap);
 }
 
 //##################################################################################

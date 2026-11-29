@@ -4,7 +4,8 @@ One check for everything that must not start while something else runs: an
 Aufgaben job, an experiment, a recording, a workflow, the stage map or its
 prescan, a focus-lock calibration, an SLM sequence acquisition, Arkitekt
 actions, an unattended firmware update, a deconvolution computing on the
-Pi. A check that fails is logged and does not block.
+Pi, a lab-automation workcell holding the SiLA lock. A check that fails is
+logged and does not block.
 """
 BUSY_STATES = ("running", "paused", "stopping")
 
@@ -30,6 +31,7 @@ CHECKS = {
     "SLM": ("an SLM sequence acquisition or calibration is running", lambda c: c.isSLMBusy()),
     "FrameCalibration": ("a FRAME calibration is running", lambda c: c.isFrameCalibrationRunning()),
     "Processing": ("a deconvolution is computing on the Pi", lambda c: c.isProcessingBusy()),
+    "SiLa2": ("a lab-automation workcell holds the microscope", lambda c: c.isWorkcellLocked()),
 }
 
 
@@ -72,3 +74,22 @@ def busy_reasons(master, logger=None, ignore=(), camera=False) -> list:
             if logger is not None:
                 logger.warning(f"Busy check '{label}' failed (not blocking): {e}")
     return reasons + (camera_reasons(master) if camera else [])
+
+
+def stop_live_map(master, logger=None, reason: str = "") -> bool:
+    """Stop the live stage map for work that takes over stage and camera.
+
+    The live map only watches the stage and snaps where it settles, so a scan
+    started while it was left on takes over instead of being refused. A
+    stage-map prescan or strobe calibration is work of its own and keeps
+    refusing others. True when the map was running and is now stopped.
+    """
+    stage_map = getattr(master, "getController", lambda name: None)("StageMap")
+    if stage_map is None or not hasattr(stage_map, "yieldLiveMap"):
+        return False
+    try:
+        return bool(stage_map.yieldLiveMap(reason))
+    except Exception as e:
+        if logger is not None:
+            logger.warning(f"Could not stop the live stage map: {e}")
+        return False

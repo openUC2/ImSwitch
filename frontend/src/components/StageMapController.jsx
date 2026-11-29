@@ -482,8 +482,8 @@ const StageMapController = () => {
     async (e) => {
       const { x, y } = screenToStage(e.clientX, e.clientY);
       try {
+        // No "moving to" message: the stage marker on the map shows it.
         await apiStageMapGotoPosition(x, y, true);
-        notify(`Moving stage to X=${x.toFixed(1)} µm, Y=${y.toFixed(1)} µm`);
       } catch (err) {
         notify("Failed to move stage", "error");
       }
@@ -968,6 +968,17 @@ const StageMapController = () => {
                 value={params.settleTimeS}
                 onChange={(e) =>
                   handleParamChange({ settleTimeS: Math.max(0, Number(e.target.value) || 0.25) })
+                }
+              />
+              <TextField
+                size="small"
+                type="number"
+                label="Move speed (steps/s)"
+                helperText="Double-click and arrow-key moves"
+                inputProps={{ step: 1000, min: 1000 }}
+                value={params.moveSpeed ?? 20000}
+                onChange={(e) =>
+                  handleParamChange({ moveSpeed: Math.max(1000, Number(e.target.value) || 20000) })
                 }
               />
               <TextField

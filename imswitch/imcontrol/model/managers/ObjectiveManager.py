@@ -55,6 +55,9 @@ class ObjectiveManager(SignalInterface):
         self._objectivePositions = list(self.__ObjectiveInfo.objectivePositions)
         # Z positions (focus offsets) for each objective - default to [0, 0] if not present
         self._zPositions = list(getattr(self.__ObjectiveInfo, 'zPositions', [0, 0]))
+        # Camera exposure (ms) and gain each slot was last used with; None = unknown
+        self._exposures = self._perSlot(getattr(self.__ObjectiveInfo, 'exposures', None))
+        self._gains = self._perSlot(getattr(self.__ObjectiveInfo, 'gains', None))
         self._homeDirection = self.__ObjectiveInfo.homeDirection
         self._homePolarity = self.__ObjectiveInfo.homePolarity
         self._homeSpeed = self.__ObjectiveInfo.homeSpeed
@@ -63,6 +66,12 @@ class ObjectiveManager(SignalInterface):
         self._moveSpeed = getattr(self.__ObjectiveInfo, 'moveSpeed', 20000)
         self._calibrateOnStart = self.__ObjectiveInfo.calibrateOnStart
         self._isActive = self.__ObjectiveInfo.active
+
+    @staticmethod
+    def _perSlot(values) -> list:
+        """Two entries, one per slot; None where the setup has none."""
+        values = list(values or [])[:2]
+        return values + [None] * (2 - len(values))
 
     # === Configuration Property accessors (read-only from outside) ===
 
@@ -100,6 +109,16 @@ class ObjectiveManager(SignalInterface):
     def zPositions(self):
         """Get Z focus positions (z0, z1) in µm from config for Z-axis focus adjustment"""
         return list(self._zPositions)
+
+    @property
+    def exposures(self):
+        """Camera exposure (ms) per slot as last used with it; None where unknown."""
+        return list(self._exposures)
+
+    @property
+    def gains(self):
+        """Camera gain per slot as last used with it; None where unknown."""
+        return list(self._gains)
 
     @property
     def homeDirection(self):
@@ -141,7 +160,8 @@ class ObjectiveManager(SignalInterface):
     def setObjectiveParameters(self, slot: int, *, pixelsize: float = None,
                                NA: float = None, magnification: float = None,
                                objectiveName: str = None, position: float = None,
-                               zPosition: float = None, emitSignal: bool = True):
+                               zPosition: float = None, exposure: float = None,
+                               gain: float = None, emitSignal: bool = True):
         """
         Update objective parameters for a specific slot and save to config file.
         
@@ -153,6 +173,8 @@ class ObjectiveManager(SignalInterface):
             objectiveName: Name of the objective
             position: Motor position for this objective on axis A (in µm)
             zPosition: Z focus position for this objective (in µm)
+            exposure: Camera exposure (ms) to use with this objective
+            gain: Camera gain to use with this objective
             emitSignal: Whether to emit the parameters changed signal
             
         Raises:
@@ -193,6 +215,8 @@ class ObjectiveManager(SignalInterface):
             changes["zPosition"] = zPosition
             self.__logger.info(f"Updated Z position for objective {slot}: {zPosition} µm")
 
+        changes.update(self._setCameraSettings(slot, exposure, gain))
+
         if changes:
             # Save to configuration file
             self._saveObjectiveConfigToFile()
@@ -200,6 +224,17 @@ class ObjectiveManager(SignalInterface):
             if emitSignal:
                 params = self.getObjectiveParameters(slot)
                 self.sigObjectiveParametersChanged.emit(slot, params)
+
+    def _setCameraSettings(self, slot: int, exposure, gain) -> dict:
+        """Store the camera exposure/gain of a slot; returns what changed."""
+        changes = {}
+        for name, value, store in (("exposure", exposure, self._exposures),
+                                   ("gain", gain, self._gains)):
+            if value is not None and store[slot] != value:
+                store[slot] = value
+                changes[name] = value
+                self.__logger.info(f"Updated camera {name} for objective {slot}: {value}")
+        return changes
 
     def getObjectiveParameters(self, slot: int) -> dict:
         """
@@ -224,7 +259,9 @@ class ObjectiveManager(SignalInterface):
             "NA": self._NAs[slot],
             "magnification": self._magnifications[slot],
             "position": self._objectivePositions[slot] if slot < len(self._objectivePositions) else None,
-            "zPosition": self._zPositions[slot] if slot < len(self._zPositions) else None
+            "zPosition": self._zPositions[slot] if slot < len(self._zPositions) else None,
+            "exposure": self._exposures[slot],
+            "gain": self._gains[slot],
         }
 
     def getAllConfig(self) -> dict:
@@ -239,6 +276,8 @@ class ObjectiveManager(SignalInterface):
             "availableObjectivesNames": list(self._objectiveNames),
             "availableObjectivesPositions": list(self._objectivePositions),
             "availableObjectiveZPositions": list(self._zPositions),
+            "availableObjectiveExposures": self.exposures,
+            "availableObjectiveGains": self.gains,
             "availableObjectiveMagnifications": list(self._magnifications),
             "availableObjectiveNAs": list(self._NAs),
             "availableObjectivePixelSizes": list(self._pixelsizes),
@@ -277,6 +316,8 @@ class ObjectiveManager(SignalInterface):
             self.__ObjectiveInfo.objectiveNames = list(self._objectiveNames)
             self.__ObjectiveInfo.objectivePositions = list(self._objectivePositions)
             self.__ObjectiveInfo.zPositions = list(self._zPositions)
+            self.__ObjectiveInfo.exposures = list(self._exposures)
+            self.__ObjectiveInfo.gains = list(self._gains)
             self.__ObjectiveInfo.homeDirection = self._homeDirection
             self.__ObjectiveInfo.homePolarity = self._homePolarity
             self.__ObjectiveInfo.homeSpeed = self._homeSpeed

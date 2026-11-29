@@ -1,7 +1,7 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 
-import WellSelectorCanvas, { Mode } from "./WellSelectorCanvas.js";
+import WellSelectorCanvas, { Mode, MAP_COLORS } from "./WellSelectorCanvas.js";
 
 import * as wsUtils from "./WellSelectorUtils.js";
 
@@ -13,6 +13,9 @@ import * as positionSlice from "../state/slices/PositionSlice.js";
 import * as overviewRegSlice from "../state/slices/OverviewRegistrationSlice.js";
 import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as stageMapSlice from "../state/slices/StageMapSlice.js";
+import * as focusMapSlice from "../state/slices/FocusMapSlice.js";
+import * as experimentStateSlice from "../state/slices/ExperimentStateSlice.js";
+import { getParameterRangeState } from "../state/slices/ParameterRangeSlice";
 import apiGetOverviewOverlayData from "../backendapi/apiGetOverviewOverlayData.js";
 import { apiStageMapGetTiles } from "../backendapi/apiStageMapController.js";
 
@@ -20,6 +23,7 @@ import apiDownloadJson from "../backendapi/apiDownloadJson.js";
 import fetchObjectiveControllerGetStatus from "../middleware/fetchObjectiveControllerGetStatus.js";
 import LabwareSelectionPanel from "../components/LabwareSelectionPanel.jsx";
 import StrobeSettingsButton from "../components/StrobeSettingsButton.jsx";
+import FindSampleButton from "../components/FindSampleButton.jsx";
 import useDeviceProfile from "../hooks/useDeviceProfile";
 
 import {
@@ -44,17 +48,28 @@ import HighlightAltIcon from "@mui/icons-material/HighlightAlt";
 import RadioButtonCheckedIcon from "@mui/icons-material/RadioButtonChecked";
 import GestureIcon from "@mui/icons-material/Gesture";
 import PanToolIcon from "@mui/icons-material/PanTool";
+import BrushIcon from "@mui/icons-material/Brush";
 import ScatterPlotIcon from "@mui/icons-material/ScatterPlot";
 import AddLocationIcon from "@mui/icons-material/AddLocation";
 import BlurLinearIcon from "@mui/icons-material/BlurLinear";
+import BiotechIcon from "@mui/icons-material/Biotech";
 import LayersIcon from "@mui/icons-material/Layers";
 import {
   apiStageMapClear,
+  apiStageMapDetectTissue,
   apiStageMapGetParams,
   apiStageMapSetParams,
   apiStageMapStartPrescan,
   apiStageMapStopPrescan,
 } from "../backendapi/apiStageMapController";
+import { slideSlots, tissueAreaPoints, replacedByTissue } from "./tissueAreas.js";
+import * as areaBrush from "./areaBrush.js";
+import {
+  objectiveChoices,
+  lowestMagnificationSlot,
+  slotFieldOfView,
+  prescanLight,
+} from "./prescanSettings.js";
 
 // The tool buttons wrap into several rows and some tips are long, so a tip
 // must not pop up while the pointer merely crosses a button, must close as soon
@@ -70,6 +85,39 @@ const Tooltip = (props) => (
 );
 
 //##################################################################################
+// What each mark on the plate map means (colours from MAP_COLORS).
+const LEGEND = [
+  { label: "Microscope", sx: { width: 9, height: 9, borderRadius: "50%", bgcolor: MAP_COLORS.microscope } },
+  { label: "Scan area", sx: { width: 14, height: 9, border: `1.5px dashed ${MAP_COLORS.scanArea}` } },
+  { label: "Tile", sx: { width: 12, height: 9, border: `1px solid ${MAP_COLORS.tile}` } },
+  { label: "Scanned", sx: { width: 12, height: 9, bgcolor: MAP_COLORS.scanned } },
+  { label: "Tissue", sx: { width: 14, height: 9, bgcolor: MAP_COLORS.tissueFill, border: `1.5px solid ${MAP_COLORS.tissue}` } },
+  { label: "Focus point", text: "×" },
+  { label: "Glass", sx: { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${MAP_COLORS.glass}` } },
+];
+
+const PlateMapLegend = () => (
+  <Box
+    sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, mt: 0.5, alignItems: "center" }}
+    aria-label="Plate map legend"
+  >
+    {LEGEND.map((item) => (
+      <Box key={item.label} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+        {item.text ? (
+          <Typography variant="caption" sx={{ fontWeight: 700, lineHeight: 1 }}>
+            {item.text}
+          </Typography>
+        ) : (
+          <Box component="span" sx={{ flexShrink: 0, ...item.sx }} />
+        )}
+        <Typography variant="caption" color="text.secondary">
+          {item.label}
+        </Typography>
+      </Box>
+    ))}
+  </Box>
+);
+
 const WellSelectorComponent = () => {
   //local state
   const [wellLayoutFileList] = useState([
@@ -97,6 +145,8 @@ const WellSelectorComponent = () => {
   );
   const stageMapState = useSelector(stageMapSlice.getStageMapState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
+  const parameterRange = useSelector(getParameterRangeState);
+  const scannedTiles = useSelector(experimentStateSlice.getExperimentState)?.scannedTiles || [];
 
   // The backend says whether a prescan is running (status over the socket);
   // the local flag only bridges the click until that first status arrives.
@@ -112,6 +162,8 @@ const WellSelectorComponent = () => {
   // Strobed prescan: one firmware-timed LED flash per frame. Same setting as
   // "Strobed sweep" in the stage map settings; read once so both agree.
   const [prescanStrobe, setPrescanStrobe] = useState(false);
+  // Objective the prescan sweeps with; null = the lowest magnification.
+  const [prescanSlotChoice, setPrescanSlotChoice] = useState(null);
   useEffect(() => {
     apiStageMapGetParams()
       .then((p) => setPrescanStrobe(Boolean(p?.prescanStrobe)))
@@ -175,10 +227,18 @@ const WellSelectorComponent = () => {
   const overlapForTiling = wellSelectorState.areaSelectOverlap || 0;
   useEffect(() => {
     if (fovXForTiling <= 0 || fovYForTiling <= 0) return;
+    const field = { fovX: fovXForTiling, fovY: fovYForTiling, overlap: overlapForTiling };
     experimentState.pointList.forEach((point, index) => {
+      // Tissue areas regrow their scan outline for this field (the margin
+      // depends on the tile step); the result remembers the field it is for.
+      if (areaBrush.isTissueArea(point)) {
+        const grown = areaBrush.tissueScanArea(point, field);
+        if (grown !== point) dispatch(experimentSlice.replacePoint({ index, newPoint: grown }));
+        return;
+      }
       if (!Array.isArray(point.polygon) || point.polygon.length < 3) return;
-      const positions = wsUtils.generatePolygonScanPositions(
-        point.polygon,
+      const positions = wsUtils.regionScanPositions(
+        point,
         fovXForTiling,
         fovYForTiling,
         overlapForTiling,
@@ -210,6 +270,18 @@ const WellSelectorComponent = () => {
       );
     });
   }, [dispatch, experimentState.pointList, fovXForTiling, fovYForTiling, overlapForTiling]);
+
+  // Areas that still overlap (a drawn area over tissue, say) are scanned as
+  // one area, each field once (CoordinateCalculator); say so under the map.
+  const joinedAreas = useMemo(
+    () =>
+      areaBrush.joinOverlappingAreas(experimentState.pointList, {
+        fovX: fovXForTiling,
+        fovY: fovYForTiling,
+        overlap: overlapForTiling,
+      }).joined,
+    [experimentState.pointList, fovXForTiling, fovYForTiling, overlapForTiling],
+  );
 
   // Convert the current freehand polygon (drawn on the canvas) into
   // experiment scan points using the current FOV and area-scan overlap.
@@ -244,10 +316,14 @@ const WellSelectorComponent = () => {
     const polygon = childRef.current.getFreehandPolygon
       ? childRef.current.getFreehandPolygon()
       : [];
+    // The current focus, like every other tool: without it the region was
+    // scanned at Z = 0, far out of focus.
+    const z = positionState?.z ?? 0;
     dispatch(
       experimentSlice.createPoint({
         x: cx,
         y: cy,
+        z,
         name: "Freehand",
         shape: "",
         areaType: "free_scan",
@@ -257,7 +333,7 @@ const WellSelectorComponent = () => {
         neighborPointList: positions.map((p) => ({
           x: p.x,
           y: p.y,
-          z: p.z ?? 0,
+          z: p.z ?? z,
           iX: p.iX ?? 0,
           iY: p.iY ?? 0,
         })),
@@ -386,8 +462,9 @@ const WellSelectorComponent = () => {
     const xs = [];
     const ys = [];
     (experimentState.pointList || []).forEach((p) => {
-      xs.push(p.x - (p.rectMinusX || 0), p.x + (p.rectPlusX || 0));
-      ys.push(p.y - (p.rectMinusY || 0), p.y + (p.rectPlusY || 0));
+      // rectangles by their extents, circles (round wells) by their radii
+      xs.push(p.x - (p.rectMinusX || p.circleRadiusX || 0), p.x + (p.rectPlusX || p.circleRadiusX || 0));
+      ys.push(p.y - (p.rectMinusY || p.circleRadiusY || 0), p.y + (p.rectPlusY || p.circleRadiusY || 0));
       (p.neighborPointList || []).forEach((n) => {
         xs.push(n.x);
         ys.push(n.y);
@@ -402,34 +479,28 @@ const WellSelectorComponent = () => {
     };
   };
 
-  // Line spacing is the tile spacing already in use (objective FOV minus the
-  // configured overlap) and the sweep speed is the stage speed already set —
-  // a prescan should cover the sample the same way the scan will.
+  // The prescan objective: chosen next to the button, else the lowest
+  // magnification (the widest field), else the one in the beam.
+  const prescanObjectives = objectiveChoices(objectiveState);
+  const prescanSlot =
+    prescanSlotChoice ?? lowestMagnificationSlot(objectiveState) ?? objectiveState?.currentObjective;
+  // Line spacing is the prescan objective's field minus the configured
+  // overlap, and the sweep speed is the stage speed already set.
+  const prescanFov = slotFieldOfView(objectiveState, prescanSlot);
   const prescanDy = Math.max(
     1,
-    Math.round(
-      (objectiveState?.fovY || 0) * (1 - (wellSelectorState.areaSelectOverlap || 0)),
-    ) || 500,
+    Math.round(prescanFov.fovY * (1 - (wellSelectorState.areaSelectOverlap || 0))) || 500,
   );
-  // Exposure pitch along the sweep: the same X tile spacing the scan uses, so
-  // one exposure lands per tile step and the strip has no gaps and no overlap.
+  // Exposure pitch along the sweep: one exposure per field step, so the strip
+  // has no gaps and no overlap.
   const prescanDx = Math.max(
     1,
-    Math.round(
-      (objectiveState?.fovX || 0) * (1 - (wellSelectorState.areaSelectOverlap || 0)),
-    ) || 0,
+    Math.round(prescanFov.fovX * (1 - (wellSelectorState.areaSelectOverlap || 0))) || 0,
   );
   const prescanSpeed = Math.max(
     1,
     parseFloat(wellSelectorState.moveCameraSpeedXY) || 20000,
   );
-
-  // Slot 0/1 with the lower magnification — a prescan wants the widest field.
-  const lowMagSlot =
-    (objectiveState?.magnification2 || 0) > 0 &&
-    (objectiveState?.magnification2 || 0) < (objectiveState?.magnification1 || 0)
-      ? 1
-      : 0;
 
   const handleStartPrescan = () => {
     const bounds = selectionBounds();
@@ -440,28 +511,13 @@ const WellSelectorComponent = () => {
       return;
     }
 
-    // Moving the turret is a physical change, so ask before doing it. The
-    // backend restores the objective, X, Y and Z afterwards either way.
-    let objectiveSlot;
+    // The objective chosen next to the button (its saved focus and camera
+    // settings come with it) and the run's first lit channel. The backend
+    // puts objective, light, X, Y and Z back afterwards.
     const current = objectiveState?.currentObjective;
-    if (current != null && current !== lowMagSlot) {
-      const lowMag =
-        lowMagSlot === 0
-          ? objectiveState?.magnification1
-          : objectiveState?.magnification2;
-      // eslint-disable-next-line no-alert
-      if (
-        window.confirm(
-          `A prescan is quicker and covers more with the lower magnification` +
-            `${lowMag ? ` (${lowMag}x)` : ""}.\n\n` +
-            `Switch the objective for the prescan? Its own saved focus is applied, ` +
-            `and the objective and stage position are restored afterwards.\n\n` +
-            `Cancel to prescan with the current objective.`,
-        )
-      ) {
-        objectiveSlot = lowMagSlot;
-      }
-    }
+    const objectiveSlot =
+      prescanSlot != null && current != null && prescanSlot !== current ? prescanSlot : undefined;
+    const light = prescanLight(experimentState.parameterValue, parameterRange?.illuSources);
 
     // The strips arrive over the socket line by line; make sure they are visible.
     dispatch(stageMapSlice.setShowOnWellplate(true));
@@ -472,6 +528,7 @@ const WellSelectorComponent = () => {
       dy: prescanDy,
       speedX: prescanSpeed,
       strobe: prescanStrobe,
+      ...light,
       ...(objectiveSlot === undefined ? {} : { objectiveSlot }),
     })
       .then((res) => {
@@ -482,7 +539,11 @@ const WellSelectorComponent = () => {
               ? ", strobed"
               : `, not strobed: ${res.strobeReason || "strobe unavailable"}`;
           }
-          infoPopupRef.current?.showMessage(`Prescan running — ${res.lines} line(s)${mode}`);
+          const lit = light.illumination ? `, ${light.illumination} on` : ", lights as they are";
+          const map = res.stoppedLiveMap ? " (live stage map stopped)" : "";
+          infoPopupRef.current?.showMessage(
+            `Prescan running — ${res.lines} line(s)${lit}${mode}${map}`,
+          );
         } else {
           setPrescanPending(false);
           infoPopupRef.current?.showMessage(res?.error || "Prescan failed to start");
@@ -505,6 +566,56 @@ const WellSelectorComponent = () => {
     apiStageMapClear()
       .then(() => infoPopupRef.current?.showMessage("Prescan overlay cleared"))
       .catch(() => infoPopupRef.current?.showMessage("Could not clear the overlay"));
+  };
+
+  // ── Tissue on the prescan ─────────────────────────────────────────────
+  // The slide slots of the layout that the prescan covers are searched for
+  // tissue (StageMapController.detectTissue; in colour, pen ink is left out).
+  // Every region becomes a freehand area — tiled like a drawn one and re-tiled
+  // when the objective changes — with its autofocus points on the tissue, and
+  // the clear-glass spot becomes the shading (flat-field) reference.
+  const [detectingTissue, setDetectingTissue] = useState(false);
+  const prescanTiles = stageMapState?.tiles || [];
+  const handleDetectTissue = () => {
+    const slots = slideSlots(experimentState.wellLayout, prescanTiles);
+    // The overlap the run re-tiles the areas with (CoordinateCalculator), so
+    // the tiles shown now are the tiles scanned.
+    const overlap = wellSelectorState.areaSelectOverlap || 0;
+    setDetectingTissue(true);
+    apiStageMapDetectTissue({ slides: slots, overlap, includeOverview: false })
+      .then((res) => {
+        if (!res?.success) throw new Error(res?.error || "no answer");
+        const { points, ink, blank, warnings } = tissueAreaPoints(res, {
+          fovX: objectiveState?.fovX,
+          fovY: objectiveState?.fovY,
+          overlap,
+          z: positionState?.z ?? 0,
+          stamp: Date.now(),
+        });
+        // Earlier tissue areas, and the slide-wide selection the prescan was
+        // swept from, give way to the regions just found.
+        const drop = replacedByTissue(experimentState.pointList, slots);
+        drop.sort((a, b) => b - a).forEach((index) => dispatch(experimentSlice.removePoint(index)));
+        points.forEach((p) => dispatch(experimentSlice.createPoint(p)));
+        if (blank) {
+          dispatch(experimentSlice.setFlatFieldSpot(blank));
+          dispatch(experimentSlice.setFlatField(true));
+        }
+        // The regions' focus points only count with the focus map on.
+        const focusPoints = points.reduce((n, p) => n + (p.focusPoints?.length || 0), 0);
+        if (focusPoints) dispatch(focusMapSlice.setFocusMapEnabled(true));
+        const lit = (experimentState.parameterValue?.illuIntensities || []).some((v) => v > 0);
+        const parts = [`${points.length} tissue region(s) added`];
+        if (focusPoints) parts.push(`focus map on, ${focusPoints} focus point(s) on the tissue`);
+        if (!lit) parts.push("no light is set under Channels: the scan keeps the light as it is now");
+        if (ink) parts.push(`${ink} pen mark(s) left out`);
+        if (!res.colour) parts.push("greyscale prescan: pen marks look like tissue, delete those areas");
+        if (blank) parts.push("shading correction on, reference on clear glass");
+        if (warnings.length) parts.push(warnings.join("; "));
+        infoPopupRef.current?.showMessage(parts.join(". ") + ".");
+      })
+      .catch((e) => infoPopupRef.current?.showMessage(`Tissue detection failed: ${e.message || e}`))
+      .finally(() => setDetectingTissue(false));
   };
 
   // ── Boundary from dropped points (freehand mode) ─────────────────────
@@ -578,6 +689,12 @@ const WellSelectorComponent = () => {
       tip: "Draw a closed region (or tap out vertices at the stage position), then Convert it to scan points.",
     },
     {
+      mode: Mode.BRUSH,
+      label: "Brush",
+      icon: <BrushIcon fontSize="small" />,
+      tip: "Paint over an area: Add grows it, Erase cuts it away (Alt swaps while painting). On detected tissue you paint the tissue and the scan outline keeps its margin; painting clear of every area adds a new one.",
+    },
+    {
       mode: Mode.MOVE_CAMERA,
       label: "Move",
       icon: <PanToolIcon fontSize="small" />,
@@ -592,13 +709,35 @@ const WellSelectorComponent = () => {
   // What the map draws, in one menu instead of a row of checkboxes and toggles.
   const LAYERS = [
     {
+      label: "Detected tissue",
+      swatch: { bgcolor: MAP_COLORS.tissueFill, border: `1.5px solid ${MAP_COLORS.tissue}` },
+      on: wellSelectorState.showTissue !== false,
+      toggle: () =>
+        dispatch(wellSelectorSlice.setShowTissue(wellSelectorState.showTissue === false)),
+    },
+    {
+      label: "Scanned tiles",
+      swatch: { bgcolor: MAP_COLORS.scanned },
+      on: wellSelectorState.showScanned !== false,
+      toggle: () =>
+        dispatch(wellSelectorSlice.setShowScanned(wellSelectorState.showScanned === false)),
+    },
+    {
+      label: "Stage trail",
+      swatch: { borderBottom: `2px solid ${MAP_COLORS.trail}`, height: 6 },
+      on: wellSelectorState.showTrail === true,
+      toggle: () =>
+        dispatch(wellSelectorSlice.setShowTrail(wellSelectorState.showTrail !== true)),
+    },
+    {
       label: "Tile overlap",
       on: wellSelectorState.showOverlap,
       toggle: () =>
         dispatch(wellSelectorSlice.setShowOverlap(!wellSelectorState.showOverlap)),
     },
     {
-      label: "Area outlines",
+      label: "Area outlines (rectangles, circles)",
+      swatch: { border: `1.5px dashed ${MAP_COLORS.scanArea}` },
       on: wellSelectorState.showShape,
       toggle: () =>
         dispatch(wellSelectorSlice.setShowShape(!wellSelectorState.showShape)),
@@ -614,8 +753,10 @@ const WellSelectorComponent = () => {
       toggle: handleToggleStageMapOverlay,
     },
   ];
+  // Warn only above what this instrument was tested at (setup experiment.scanSpeedXY).
+  const instrumentSpeed = parameterRange?.scanSpeedXY || 20000;
   const xySpeedTooHigh =
-    (parseFloat(wellSelectorState.moveCameraSpeedXY) || 0) > 20000;
+    (parseFloat(wellSelectorState.moveCameraSpeedXY) || 0) > Math.max(20000, instrumentSpeed);
 
   //##################################################################################
   return (
@@ -692,10 +833,25 @@ const WellSelectorComponent = () => {
                 checked={Boolean(layer.on)}
                 sx={{ p: 0, mr: 1 }}
               />
+              <Box
+                component="span"
+                sx={{ width: 14, height: 10, mr: 1, flexShrink: 0, ...(layer.swatch || {}) }}
+              />
               {layer.label}
             </MenuItem>
           ))}
           <Divider />
+          {scannedTiles.length > 0 && (
+            <MenuItem
+              dense
+              onClick={() => {
+                dispatch(experimentStateSlice.clearScannedTiles());
+                setLayersAnchor(null);
+              }}
+            >
+              Clear scanned tiles
+            </MenuItem>
+          )}
           <MenuItem
             dense
             onClick={() => {
@@ -721,6 +877,13 @@ const WellSelectorComponent = () => {
       </Box>
 
       <WellSelectorCanvas ref={childRef} style={{}} />
+      <PlateMapLegend />
+      {joinedAreas.length > 0 && (
+        <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+          Overlapping areas are scanned as one, each field once:{" "}
+          {joinedAreas.map((g) => `${g.names.join(" + ")} (${g.tiles} tiles)`).join("; ")}
+        </Typography>
+      )}
 
       {/* Under the map: the active tool's options on the left, actions that
           work in any tool on the right. */}
@@ -736,7 +899,7 @@ const WellSelectorComponent = () => {
         {wellSelectorState.mode === Mode.MOVE_CAMERA && (
           <>
             <TextField
-              label="XY speed (µm/s)"
+              label="XY speed"
               type="number"
               size="small"
               value={wellSelectorState.moveCameraSpeedXY ?? 20000}
@@ -749,8 +912,8 @@ const WellSelectorComponent = () => {
               error={xySpeedTooHigh}
               helperText={
                 xySpeedTooHigh
-                  ? "Above 20000 µm/s the stage may lose steps"
-                  : undefined
+                  ? `Faster than this instrument was tested at (${instrumentSpeed})`
+                  : "Stage units (UC2: steps/s)"
               }
               sx={{ width: 160 }}
             />
@@ -766,6 +929,35 @@ const WellSelectorComponent = () => {
                 "data-keypad-presets": "100,500,1000,2000",
               }}
               sx={{ width: 140 }}
+            />
+          </>
+        )}
+
+        {wellSelectorState.mode === Mode.BRUSH && (
+          <>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={wellSelectorState.brushErase ? "erase" : "add"}
+              onChange={(e, value) =>
+                value && dispatch(wellSelectorSlice.setBrushErase(value === "erase"))
+              }
+            >
+              <ToggleButton value="add" sx={{ px: 1.5 }}>
+                Add
+              </ToggleButton>
+              <ToggleButton value="erase" sx={{ px: 1.5 }}>
+                Erase
+              </ToggleButton>
+            </ToggleButtonGroup>
+            <TextField
+              label="Brush radius (µm)"
+              type="number"
+              size="small"
+              value={wellSelectorState.brushRadiusUm ?? 300}
+              onChange={(e) => dispatch(wellSelectorSlice.setBrushRadiusUm(e.target.value))}
+              inputProps={{ min: 20, step: 50, "data-keypad-presets": "100,300,600,1000,2000" }}
+              sx={{ width: 150 }}
             />
           </>
         )}
@@ -833,8 +1025,36 @@ const WellSelectorComponent = () => {
               Add current
             </Button>
           </Tooltip>
+          {/* A slide whose focus is unknown: find it before the prescan, with
+              the run's first lit channel as light. */}
+          <FindSampleButton
+            light={prescanLight(experimentState.parameterValue, parameterRange?.illuSources)}
+            disabled={prescanRunning}
+          />
+          {prescanObjectives.length > 1 && (
+            <Tooltip
+              title="Objective for the prescan. The turret switches to it with its saved focus and camera exposure, and switches back afterwards."
+              arrow
+            >
+              <TextField
+                select
+                size="small"
+                label="Prescan with"
+                value={prescanSlot ?? ""}
+                disabled={prescanRunning}
+                onChange={(e) => setPrescanSlotChoice(Number(e.target.value))}
+                sx={{ minWidth: 120 }}
+              >
+                {prescanObjectives.map((c) => (
+                  <MenuItem key={c.slot} value={c.slot}>
+                    {c.label}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Tooltip>
+          )}
           <Tooltip
-            title={`Sweep the selected area fast and lay the result under the map, so you can see the tissue and trace it. Uses the tile spacing (${prescanDy} µm), the stage speed (${prescanSpeed} µm/s) and the illumination you already have set.`}
+            title={`Sweep the selected slides fast and lay the result under the map, so you can see the tissue. Lines every ${prescanDy} µm at ${prescanSpeed} steps/s; the first lit channel of the run is switched on for it. Objective, light and position are restored afterwards.`}
             arrow
           >
             <Button
@@ -846,6 +1066,23 @@ const WellSelectorComponent = () => {
             >
               {prescanRunning ? "Stop prescan" : "Prescan"}
             </Button>
+          </Tooltip>
+          <Tooltip
+            title="Find the tissue on the prescanned slides and add each section as a scan area, with autofocus points on the tissue. Pen marks are left out (colour prescan), and clear glass is used as the shading reference."
+            arrow
+          >
+            <span>
+              <Button
+                size="small"
+                variant="outlined"
+                color="success"
+                startIcon={<BiotechIcon />}
+                disabled={!prescanTiles.length || prescanRunning || detectingTissue}
+                onClick={handleDetectTissue}
+              >
+                {detectingTissue ? "Detecting…" : "Detect tissue"}
+              </Button>
+            </span>
           </Tooltip>
           <Tooltip
             title="Strobed prescan: the firmware triggers the camera and flashes the LED once per frame, so frames are sharp and placed where they were taken. Needs strobe-capable firmware; otherwise the prescan runs as usual and says why."

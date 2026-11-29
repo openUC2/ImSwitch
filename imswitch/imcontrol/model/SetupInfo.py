@@ -300,6 +300,11 @@ class ObjectiveInfo:
     """ Immersion per slot as OME names: Air, Water, WaterDipping, Oil, Glycerol, Multi, Other.
     Written into every image file with NA, magnification and name; empty: guessed from the NA. """
     zPositions: List = field(default_factory=lambda: [0, 0])
+    exposures: List = field(default_factory=list)
+    """ Camera exposure (ms) per slot: kept when the turret leaves a slot and set
+    again when it comes back (a 20x needs far more than a 4x). None: left alone. """
+    gains: List = field(default_factory=list)
+    """ Camera gain per slot, kept and set again like ``exposures``. """
     xyOffsets: List = field(default_factory=lambda: [[0, 0], [0, 0]])
     """ Parcentricity per slot (µm, stage XY). Switching slots moves XY by the
     difference, together with the relative Z move (i.e. unless skipZ). """
@@ -645,6 +650,11 @@ class ExperimentInfo:
     ExperimentController will look for a detector named ``"overviewcamera"``
     and otherwise leave the overview feature disabled. """
 
+    scanSpeedXY: Optional[float] = None
+    """ XY stage speed of scans and prescans that do not set their own, in the
+    stage's speed units (UC2/ESP32: firmware steps/s; 80000 = 25 mm/s at
+    0.3125 µm/step). ``None``: 20000. Set it to what this stage was tested at. """
+
 
 @dataclass(frozen=False)
 class ISMInfo:
@@ -776,6 +786,34 @@ class SiLA2Info:
 
     vendorUrl: str = "https://openuc2.com"
     """ Vendor URL reported in SiLA2 service discovery. """
+
+    serverUUID: Optional[str] = None
+    """ SiLA server UUID. None = derived from hostname and setup file, stable across restarts. """
+
+    discovery: bool = True
+    """ Announce the server over mDNS (SiLA discovery), so a workcell finds it by UUID. """
+
+    tls: bool = False
+    """ Serve SiLA over TLS. Needs certificateChain and privateKey. """
+
+    certificateChain: Optional[str] = None
+    """ Path to (or PEM text of) the server certificate chain, for tls. """
+
+    privateKey: Optional[str] = None
+    """ Path to (or PEM text of) the server private key, for tls. """
+
+    cloudEndpoint: Optional[str] = None
+    """ UniteLabs cloud endpoint hostname (no https://). None = local network only. """
+
+    cloudPort: int = 443
+    """ Port of the cloud endpoint (TLS). """
+
+    handoverPositionName: str = "Stage"
+    """ Name of the plate hand-over position (LabwareTransferSiteController). """
+
+    plateOrigins: Dict[str, List[float]] = field(default_factory=dict)
+    """ Plate origins taught with SetPlateOrigin: labware load name -> [dx, dy] µm, so that
+    stage = well position in the labware definition + (dx, dy). """
 
 
 @dataclass(frozen=False)

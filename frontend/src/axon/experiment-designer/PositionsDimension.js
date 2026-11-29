@@ -5,12 +5,6 @@ import {
   Typography,
   Button,
   TextField,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
   IconButton,
   Tooltip,
   Checkbox,
@@ -32,6 +26,35 @@ import * as experimentSlice from "../../state/slices/ExperimentSlice";
 import * as positionSlice from "../../state/slices/PositionSlice";
 import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
+
+/**
+ * One line of the position list: #, name, X, Y, Z, then the row's buttons.
+ * The header uses it too (without buttons), so the columns line up. The fields
+ * never shrink below what X/Y/Z need; when the buttons do not fit beside them
+ * they wrap onto a second line, right-aligned.
+ */
+const FIELD_COLUMNS = "24px minmax(64px, 1.4fr) minmax(64px, 1fr) minmax(64px, 1fr) minmax(56px, 1fr)";
+const FIELDS_MIN_WIDTH = 304; // the minimum widths above plus the column gaps
+const ACTIONS_WIDTH = 100; // three small icon buttons and the gap before Remove
+
+const PositionRow = ({ fields, actions = null, sx }) => (
+  <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", columnGap: 1, px: 1, ...sx }}>
+    <Box
+      sx={{
+        display: "grid",
+        gridTemplateColumns: FIELD_COLUMNS,
+        columnGap: 1,
+        alignItems: "center",
+        flex: `1 0 ${FIELDS_MIN_WIDTH}px`,
+      }}
+    >
+      {fields}
+    </Box>
+    <Box sx={{ display: "flex", justifyContent: "flex-end", width: ACTIONS_WIDTH, ml: "auto" }}>
+      {actions}
+    </Box>
+  </Box>
+);
 
 /**
  * PositionsDimension - Position list for the experiment.
@@ -303,7 +326,9 @@ const PositionsDimension = () => {
         />
       </Box>
 
-      {/* Editable position list */}
+      {/* Editable position list. Each row's buttons follow its fields and
+          wrap onto a second line when the inspector is too narrow for both,
+          instead of sliding out of view behind a horizontal scroll bar. */}
       {pointList.length > 0 && (
         <Box sx={{ mb: 2 }}>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
@@ -314,91 +339,93 @@ const PositionsDimension = () => {
               Clear All
             </Button>
           </Box>
-          <TableContainer
-            sx={{ maxHeight: 320, border: `1px solid ${theme.palette.divider}`, borderRadius: 1 }}
+          <Box
+            sx={{
+              maxHeight: 320,
+              overflowY: "auto",
+              overflowX: "hidden",
+              border: `1px solid ${theme.palette.divider}`,
+              borderRadius: 1,
+            }}
           >
-            <Table size="small" stickyHeader>
-              <TableHead>
-                <TableRow>
-                  <TableCell sx={{ fontWeight: 600, py: 0.5 }}>#</TableCell>
-                  <TableCell sx={{ fontWeight: 600, py: 0.5 }}>Name</TableCell>
-                  {/* pr: 4 = cell padding + width of the number input's ▲▼ arrows */}
-                  <TableCell sx={{ fontWeight: 600, py: 0.5, pr: 4, whiteSpace: "nowrap" }} align="right">X (µm)</TableCell>
-                  <TableCell sx={{ fontWeight: 600, py: 0.5, pr: 4, whiteSpace: "nowrap" }} align="right">Y (µm)</TableCell>
-                  <TableCell sx={{ fontWeight: 600, py: 0.5 }} align="right">Z (µm)</TableCell>
-                  <TableCell sx={{ py: 0.5 }} align="center"></TableCell>
-                </TableRow>
-              </TableHead>
-              <TableBody>
-                {pointList.map((point, idx) => (
-                  <TableRow key={point.id || idx} hover>
-                    <TableCell sx={{ py: 0.25 }}>{idx + 1}</TableCell>
-                    <TableCell sx={{ py: 0.25, minWidth: 110 }}>
-                      <TextField
-                        value={point.name || ""}
-                        onChange={(e) => handlePointChanged(idx, "name", e.target.value)}
-                        variant="standard"
-                        size="small"
-                        fullWidth
-                        InputProps={{ disableUnderline: true, sx: { fontSize: "0.8rem" } }}
-                      />
-                    </TableCell>
-                    <TableCell sx={{ py: 0.25, width: 84 }} align="right">
-                      <TextField
-                        value={point.x ?? ""}
-                        onChange={(e) => handleNumberChanged(idx, "x", e.target.value)}
-                        type="number"
-                        variant="standard"
-                        size="small"
-                        InputProps={{ disableUnderline: true, sx: { fontSize: "0.8rem" } }}
-                        inputProps={{ style: { textAlign: "right" } }}
-                      />
-                    </TableCell>
-                    <TableCell sx={{ py: 0.25, width: 84 }} align="right">
-                      <TextField
-                        value={point.y ?? ""}
-                        onChange={(e) => handleNumberChanged(idx, "y", e.target.value)}
-                        type="number"
-                        variant="standard"
-                        size="small"
-                        InputProps={{ disableUnderline: true, sx: { fontSize: "0.8rem" } }}
-                        inputProps={{ style: { textAlign: "right" } }}
-                      />
-                    </TableCell>
-                    <TableCell sx={{ py: 0.25, width: 84 }} align="right">
-                      <TextField
-                        value={point.z ?? ""}
-                        onChange={(e) => handleNumberChanged(idx, "z", e.target.value)}
-                        type="number"
-                        variant="standard"
-                        size="small"
-                        placeholder="—"
-                        InputProps={{ disableUnderline: true, sx: { fontSize: "0.8rem" } }}
-                        inputProps={{ style: { textAlign: "right" } }}
-                      />
-                    </TableCell>
-                    <TableCell sx={{ py: 0.25, whiteSpace: "nowrap" }} align="center">
-                      <Tooltip title="Move stage here — XY only (keeps current focus)">
-                        <IconButton size="small" onClick={() => handleGoto(point, false)}>
-                          <MyLocationIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                      <Tooltip title="Move stage here — including Z">
-                        <IconButton size="small" onClick={() => handleGoto(point, true)}>
-                          <HeightIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                      <Tooltip title="Remove position">
-                        <IconButton size="small" onClick={() => handleRemovePosition(idx)} sx={{ ml: 2 }}>
-                          <DeleteIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </TableContainer>
+            <PositionRow
+              sx={{
+                position: "sticky",
+                top: 0,
+                zIndex: 1,
+                py: 0.5,
+                bgcolor: "background.paper",
+                borderBottom: `1px solid ${theme.palette.divider}`,
+                "& > div > span": { typography: "caption", fontWeight: 600 },
+              }}
+              fields={[
+                <span key="n">#</span>,
+                <span key="name">Name</span>,
+                ...["X", "Y", "Z"].map((axis) => (
+                  <span key={axis} style={{ textAlign: "right", paddingRight: 16 }}>
+                    {axis} (µm)
+                  </span>
+                )),
+              ]}
+            />
+            {pointList.map((point, idx) => (
+              <PositionRow
+                key={point.id || idx}
+                sx={{
+                  borderBottom: `1px solid ${theme.palette.divider}`,
+                  "&:last-of-type": { borderBottom: 0 },
+                  "&:hover": { bgcolor: "action.hover" },
+                }}
+                fields={[
+                  <Typography key="n" variant="body2">
+                    {idx + 1}
+                  </Typography>,
+                  <TextField
+                    key="name"
+                    value={point.name || ""}
+                    onChange={(e) => handlePointChanged(idx, "name", e.target.value)}
+                    variant="standard"
+                    size="small"
+                    fullWidth
+                    InputProps={{ disableUnderline: true, sx: { fontSize: "0.8rem" } }}
+                  />,
+                  ...["x", "y", "z"].map((axis) => (
+                    <TextField
+                      key={axis}
+                      value={point[axis] ?? ""}
+                      onChange={(e) => handleNumberChanged(idx, axis, e.target.value)}
+                      type="number"
+                      variant="standard"
+                      size="small"
+                      fullWidth
+                      placeholder={axis === "z" ? "—" : undefined}
+                      InputProps={{ disableUnderline: true, sx: { fontSize: "0.8rem" } }}
+                      inputProps={{ style: { textAlign: "right" }, "aria-label": `${axis.toUpperCase()} (µm)` }}
+                    />
+                  )),
+                ]}
+                actions={
+                  <>
+                    <Tooltip title="Move stage here — XY only (keeps current focus)">
+                      <IconButton size="small" onClick={() => handleGoto(point, false)}>
+                        <MyLocationIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Move stage here — including Z">
+                      <IconButton size="small" onClick={() => handleGoto(point, true)}>
+                        <HeightIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="Remove position">
+                      <IconButton size="small" onClick={() => handleRemovePosition(idx)} sx={{ ml: 1 }}>
+                        <DeleteIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
+                  </>
+                }
+              />
+            ))}
+          </Box>
         </Box>
       )}
 

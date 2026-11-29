@@ -426,12 +426,9 @@ def controller(stage, camera, lasers, **params):
     ctrl._logger = logging.getLogger("test")
     ctrl.params = StageMapParams(**params)
     ctrl._detector, ctrl._detectorName, ctrl._stage = camera, "cam", stage
-    ctrl._master = SimpleNamespace(
-        detectorsManager=SimpleNamespace(startAcquisition=lambda: 1,
-                                         stopAcquisition=lambda handle: None),
-        lasersManager=Lasers(lasers))
+    ctrl._master = SimpleNamespace(lasersManager=Lasers(lasers))
     ctrl._tiles, ctrl._tilesLock, ctrl._nextTileId = [], threading.Lock(), 0
-    ctrl._sessionPath, ctrl._acqHandle, ctrl._isRunning = None, None, False
+    ctrl._sessionPath, ctrl._startedCamera, ctrl._isRunning = None, False, False
     ctrl._shouldStop, ctrl._snapRequested = threading.Event(), threading.Event()
     ctrl._monitorThread = ctrl._prescanThread = None
     ctrl._prescanLagS, ctrl._strobeCalibrating, ctrl._lastError = 0.0, False, ""
@@ -460,12 +457,12 @@ def test_strobed_prescan_fills_the_strip_where_the_frames_were_taken():
     strips = []
     realAdd = ctrl._addStrip
     ctrl._addStrip = lambda strip, *a: (strips.append((strip, a)), realAdd(strip, *a))
-    lagCalls = []
-    ctrl._calibratePrescanLag = lambda *a: lagCalls.append(a)
+    freeRunLines = []
+    ctrl._sweepLine = lambda *a: freeRunLines.append(a)
 
     ctrl._prescanLoop(0.0, span, 0.0, 100.0, 100.0, speed, None, 0.0, 4)
 
-    assert len(strips) == 2 and lagCalls == []
+    assert len(strips) == 2 and freeRunLines == []
     assert stage.strobeSweepRequest["laser"] == 4
     assert stage.strobeSweepRequest["delay_us"] == delayUs
     assert stage.strobeSweepRequest["width_us"] == 20.0

@@ -2,6 +2,8 @@
 
 Mixed into ExperimentController; the methods keep their state on ``self``.
 """
+import json
+import os
 import time
 from fastapi import HTTPException
 import numpy as np
@@ -85,6 +87,57 @@ class FrameSavingMixin:
         }
 
     @APIExport()
+    def getExperimentRuns(self, limit: int = 10) -> Dict[str, Any]:
+        """The most recent runs, newest first, with the images they produced.
+
+        Per run: ``id`` (folder name, the start time), ``name``, ``images``
+        (``path`` below the data folder, as the file manager and the OME-Zarr
+        viewer take it; ``kind`` zarr | tiff), ``tiles``, ``flatField`` (was the
+        stitched image corrected), ``wallS`` / ``sPerFrame`` once finished, and
+        ``running`` for the run in progress.
+        """
+        data_root = dirtools.UserFileDirs.getValidatedDataPath()
+        base = os.path.join(data_root, "ExperimentController")
+        names = sorted((n for n in os.listdir(base) if n[:8].isdigit()), reverse=True) \
+            if os.path.isdir(base) else []
+        running_dir = getattr(self, "_last_experiment_dir", None) \
+            if self.workflow_manager.get_status().get("status") in ("running", "paused") else None
+        runs = []
+        for name in names[:max(1, int(limit))]:
+            folder = os.path.join(base, name)
+            if os.path.isdir(folder):
+                runs.append(self._runSummary(folder, data_root, folder == running_dir))
+        return {"runs": runs}
+
+    @staticmethod
+    def _runSummary(folder: str, data_root: str, running: bool) -> Dict[str, Any]:
+        files = sorted(os.listdir(folder))
+        rel = "/" + os.path.relpath(folder, data_root).replace(os.sep, "/")
+        images = [{"name": f, "path": f"{rel}/{f}",
+                   "kind": "zarr" if f.endswith(".ome.zarr") else "tiff"}
+                  for f in files if f.endswith((".ome.zarr", ".ome.tif", ".ome.tiff"))
+                  and not f.startswith(".")]
+        run = {"id": os.path.basename(folder), "dir": rel, "name": "", "images": images,
+               "tiles": None, "flatField": None, "running": running}
+        protocol = next((f for f in files if f.endswith("_protocol.json")), None)
+        for fname, read in ((protocol, "protocol"), ("step_timings.json", "timing")):
+            if not fname or not os.path.isfile(os.path.join(folder, fname)):
+                continue
+            try:
+                with open(os.path.join(folder, fname), encoding="utf-8") as f:
+                    data = json.load(f)
+            except Exception:
+                continue
+            if read == "protocol":
+                run["name"] = data.get("experiment_name", "")
+                run["tiles"] = data.get("tile_count")
+                run["flatField"] = bool((data.get("flat_field") or {}).get("applied"))
+            else:
+                summary = data.get("summary", {})
+                run["wallS"], run["sPerFrame"] = summary.get("wall_s"), summary.get("s_per_frame")
+        return run
+
+    @APIExport()
     def getLastScanAsOMEZARR(self):
         """Path of the last scan's OME-Zarr below the data folder, or null if none yet."""
         try:
@@ -92,6 +145,25 @@ class FrameSavingMixin:
         except Exception as e:
             self._logger.error(f"Error while getting last scan as OME-Zarr: {e}")
             raise HTTPException(status_code=500, detail="Error while getting last scan as OME-Zarr.")
+
+    def _announceTileAcquired(self, img, kwargs: Dict[str, Any]) -> None:
+        """Tell the plate map a tile is taken: its centre and size in stage µm.
+
+        Once per tile (first channel, first plane), so the map can shade what
+        is scanned while the run goes on. ``run`` tells runs apart.
+        """
+        if kwargs.get("channel_index", 0) or kwargs.get("z_index", 0):
+            return
+        signal = getattr(self, "sigExperimentTileAcquired", None)
+        if signal is None:
+            return
+        pixel = float(kwargs.get("pixel_size") or 0.0)
+        signal.emit({
+            "x": float(kwargs.get("posX", 0.0)), "y": float(kwargs.get("posY", 0.0)),
+            "w": pixel * img.shape[1], "h": pixel * img.shape[0],
+            "t": int(kwargs.get("time_index", 0) or 0),
+            "run": os.path.basename(getattr(self, "_last_experiment_dir", "") or ""),
+        })
 
     def save_frame_ome(self, context: WorkflowContext, metadata: Dict[str, Any], **kwargs):
         """
@@ -240,6 +312,7 @@ class FrameSavingMixin:
             on_success=_on_success,
             on_error=_on_error,
         )
+        self._announceTileAcquired(img_copy, kwargs)
 
         # The frame is in the saver's queue or already on disk by the
         # time this method returns; either way it's "saved" from the

@@ -7,6 +7,7 @@
  */
 
 import * as wsUtils from './WellSelectorUtils';
+import * as areaBrush from "./areaBrush.js";
 
 /**
  * Main function to calculate all scan coordinates from experiment configuration
@@ -60,6 +61,21 @@ export function calculateScanCoordinates(experimentState, objectiveState, wellSe
     );
   }
 
+  // Tissue areas scan an outline grown for the objective in place (the margin
+  // follows the tile step), and areas that overlap (a drawn area over tissue,
+  // regions brushed into each other) become one area tiled once on one grid:
+  // otherwise each region takes the shared fields again on its own grid.
+  const areaField = {
+    fovX: objectiveState.fovX,
+    fovY: objectiveState.fovY,
+    overlap: wellSelectorState?.areaSelectOverlap || 0,
+  };
+  const { points: scanPoints, joined } = areaBrush.joinOverlappingAreas(
+    uniquePoints.map((p) => areaBrush.tissueScanArea(p, areaField)),
+    areaField,
+  );
+  if (joined.length > 0) scanConfig.metadata.joinedAreas = joined;
+
   // Group points that share a ``groupId`` into a single logical scan area.
   // The freehand-paint tool (and per-well labware selection) emit many points
   // that all carry the same ``groupId`` precisely so the scan treats them as
@@ -68,7 +84,7 @@ export function calculateScanCoordinates(experimentState, objectiveState, wellSe
   // Points without a ``groupId`` keep the legacy one-area-per-point behaviour.
   const groups = [];
   const groupIndexByKey = new Map();
-  uniquePoints.forEach((point, idx) => {
+  scanPoints.forEach((point, idx) => {
     const hasGroup = point.groupId != null && point.groupId !== "";
     const key = hasGroup ? `gid:${point.groupId}` : `single:${idx}`;
     let gi = groupIndexByKey.get(key);
@@ -146,8 +162,8 @@ function processScanPoint(point, pointIndex, experimentState, objectiveState, we
   if (Array.isArray(point.polygon) && point.polygon.length >= 3 &&
       objectiveState.fovX > 0 && objectiveState.fovY > 0) {
     const regionOverlap = wellSelectorState?.areaSelectOverlap || 0;
-    rawPositions = wsUtils.generatePolygonScanPositions(
-      point.polygon, objectiveState.fovX, objectiveState.fovY, regionOverlap
+    rawPositions = wsUtils.regionScanPositions(
+      point, objectiveState.fovX, objectiveState.fovY, regionOverlap
     ).map((p) => ({ x: p.x, y: p.y, z: point.z ?? 0, iX: p.iX, iY: p.iY }));
   }
 
@@ -233,7 +249,10 @@ function processScanPoint(point, pointIndex, experimentState, objectiveState, we
   const bounds = calculateBounds(orderedPositions);
 
   return {
-    areaId: `area_${pointIndex}`,
+    // A point that names its group keeps that id as its area id, as a merged
+    // group does (buildMergedScanArea): its focus points, plate-map preview and
+    // the backend's region all refer to it by that name.
+    areaId: point.groupId || `area_${pointIndex}`,
     areaName: areaName,
     areaType: areaType,
     wellId: wellId,

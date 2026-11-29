@@ -1,0 +1,315 @@
+# Slide scanning (histology)
+
+Whole-slide scanning of histology slides runs in the existing **WellPlate**
+(Multi-dimensional acquisition) app and ExperimentController: no separate app.
+What it adds is a tissue finder on the prescan, shading correction, and the
+instrument's tested scan speed.
+
+```mermaid
+flowchart LR
+  A[Slides<br/>WELL or AREA tool on the slide layout] --> B[Prescan<br/>colour overview]
+  B --> C[Detect tissue<br/>one freehand area per section]
+  C --> D[START<br/>focus points on the tissue,<br/>shading reference on clear glass]
+  D --> E[Open in viewer<br/>OME-TIFF for QuPath]
+```
+
+| Step | In the WellPlate app | Backend |
+|---|---|---|
+| Slides | Layout "4 Slide Heidstar"; select the slides with the WELL tool (or draw an AREA over them). | – |
+| Prescan | PRESCAN sweeps the bounding box of the selection with the objective chosen in *Prescan with* (default: the lowest magnification), lines one field of that objective apart, and the run's first lit channel switched on. Objective, light, X, Y and Z are put back afterwards; the live view keeps running. Colour cameras give colour strips. | `StageMapController.startPrescan(objectiveSlot, illumination, intensity)` |
+| Detect tissue | Button next to PRESCAN. Searches the slide slots the prescan covers; each tissue region becomes a freehand area (outline kept, re-tiled when the objective changes, with the run's tile overlap) with its autofocus points, and the focus map is switched on; the slide-wide selection and earlier tissue areas are replaced; pen marks are left out (colour prescans); the clear-glass spot becomes the shading reference and shading correction is switched on. Says so when no light is set under Channels. | `StageMapController.detectTissue` |
+| Scan | START as usual. With the focus map on, the areas' own focus points are measured instead of a grid over their bounds (also in the plate-map preview). Output → *Shading Correction (flat-field)*. XY speed "This instrument" = `experiment.scanSpeedXY`. | `ExperimentController.startWellplateExperiment` |
+| Results | One OME-Zarr (and stitched OME-TIFF) per section; *Open Vizarr*. Recent runs with their images: `getExperimentRuns`. | `ExperimentController` |
+
+## Tissue detection (`imswitch/imcontrol/model/tissue_detection.py`)
+
+The prescan strips are composed into one overview at 50 µm/px (each strip's
+vignetting divided out by the median of the lit strips). Per slide rectangle:
+
+1. **Glass**: the largest lit blob in the slot; the holder and the label are dark.
+   A 2 mm band along the glass border, and a band along the slot's long sides
+   (1.5 mm in colour, 3 mm in grey), never count as tissue.
+2. **Tissue**: optical density against the glass level. In colour, tissue must be
+   *stained* (H&E and IHC are coloured; glass edges, the coverslip rim, dust and
+   refraction are grey). In grey, long thin lines parallel to the stage axes and
+   bands right across the slide (coverslip end, label edge) are removed instead.
+   **Pale parts** of a section (weak stain: OD ~0.03, little colour) look like
+   glass with dust pixel by pixel. In colour they are followed from the stained
+   parts: through areas that, on a ~1 mm median, absorb 0.008 more and are 0.004
+   more coloured than the slide's glass, at most 6 mm from stain, never along ink.
+   On a FRAME slide this turned two stained lobes with an unscanned 5 mm channel
+   between them into one section (93 → 262 mm²); a smear elsewhere stays glass.
+3. **Ink** (colour only): black (every channel below ~15 % transmission), green
+   (green least absorbed, which no H&E stain does) or deep blue. Classified per
+   pixel before pieces are formed, so a circle drawn around a section stays apart
+   from it. Ink inside a section (margin dye, pigment, a dot on the tissue) is
+   scanned with it and not reported. Grey prescans cannot tell ink from stain; the
+   app says so.
+4. **Regions**: pieces closer than 3 mm form one region, i.e. one image. Each gets
+   a `scanPolygon` (the tissue grown by 400 µm plus 0.7 of a tile step, so the
+   plate map's "field centre inside the polygon" tiling covers all of it), its own
+   serpentine `tiles`, and 1–9 focus points spread over the tissue (farthest-point
+   sampling, 600 µm inside its edge). The backend grows the outline for the
+   objective in the beam, which during a prescan is the 4x. The plate map
+   therefore grows each region's outline again from its tissue (`outlines`) for
+   the objective that scans (`areaBrush.tissueScanArea`), when the areas are made,
+   when the objective changes and at Start. On the FRAME (2026-11-29) the 4x step
+   had grown a 20x scan's outlines by 1.7 mm instead of 0.7 mm. Regions whose
+   outlines still meet are joined into one area.
+5. **Blank glass**: for the shading reference, the point farthest from tissue, ink
+   and the border among those where the field (plus the reference grid) absorbs
+   like the slide's glass in general (within 0.006 OD) and evenly (spread below
+   0.012). A reference taken on a brighter patch of glass (0.012 below, 0.018
+   across the field) put a 3–5 % left-right tilt into every tile of a FRAME scan;
+   references on typical glass of two different slides agreed within 0.3 %.
+
+The prescan keeps colour since this change: `_centreBand` used to keep channel 0
+of an RGB frame only, and previews are now written RGB→BGR (red and blue were
+swapped in stage-map tiles of colour cameras). Prescan strips are previewed at
+`prescanPreviewUm` (25 µm/px) instead of 384 px per 27 mm line.
+
+The camera lag (frames arrive tens of ms after exposure while the stage keeps
+moving) is measured between neighbouring lines while the prescan runs (median of
+the last 7), starting from the last prescan's lag, or 60 ms after a start
+(`PRESCAN_LAG_SEED_S`; 42–90 ms on the FRAME's HIK camera). The lines are a plain
+serpentine from the first line on. Earlier versions drove the first line with
+contrast out and back to calibrate the lag; on a dark or blank slide that was
+every one of the first six lines, which broke the zig-zag, and once it matched
+one slide's edge to the next one's (491 ms where 79–86 ms was right). Each line
+is kept at preview resolution (block means, ~0.3 MB per line) and, when the
+prescan ends, every line placed with a lag more than 5 ms from the settled one is
+laid out again under its own tile id (`_placeAgain`).
+
+## Shading correction (`imswitch/imcontrol/model/flatfield.py`)
+
+A brightfield tile is darker towards its corners and differently so per colour
+channel; stitched, that is a grid of darker seams with a colour cast. The
+reference is blank glass:
+
+- 9 fields on a 3×3 grid 150 µm apart around the glass spot (debris moves between
+  them and drops out of the per-pixel median; vignetting and dust on the optics
+  stay), plus one dark frame with the light off.
+- Refused, with a reason an operator can act on, when saturated, too dark, or when
+  more than 5 % of the field changes between the fields (tissue, a slide edge).
+- Model per channel: `frame = dark + signal · F`, F = 1 at the brightest part of
+  the field. Corrected: `dark + (frame − dark) / F`. The centre keeps its value,
+  the corners are lifted to it; exposure and colour balance stay as set.
+- Applied to the stitched image only (OME-Zarr canvas, stitched OME-TIFF, OMERO),
+  per light (`illuminationChannel`). Individual tiles stay raw. The reference used
+  is copied into the run folder (`flatfield_<light>/flatfield.ome.tif` + `.json`)
+  and the protocol records `flat_field` (source, file, falloff), so the correction
+  can be redone or undone.
+- Stored per camera, objective, frame size, binning and light under
+  `<config>/flatfield/<key>/`; a run without a glass spot uses the stored one.
+- In a run, the fresh reference is taken with the first light that is on, at the
+  run's exposure, gain and intensity. In a passthrough run (no light under
+  Channels: the sample is lit by hand) no light is switched and there is no dark
+  frame; the reference is taken under the light as it is.
+- Measured on a FRAME scan (4x, HIK colour camera): raw glass tiles varied 12.7 %
+  from centre to corner, corrected ones ±1 % (the rest was the spot problem above).
+- About 30 ms per 6 MP RGB tile (OpenCV), in the writer thread.
+
+API: `ExperimentController.captureFlatField` (POST; moves the stage, switches the
+light), `getFlatFieldStatus`, `deleteFlatField(key)`; in a run
+`parameterValue.flatField`, `flatFieldX/Y` (take a fresh reference there first),
+`flatFieldFrames`, `flatFieldSpacingUm`.
+
+## Scan speed
+
+`experiment.scanSpeedXY` in the setup JSON is the instrument's tested XY speed
+(stage units; UC2/ESP32: firmware steps/s, 80000 = 25 mm/s at 0.3125 µm/step).
+Runs with `parameterValue.speed = 0` (the WellPlate default, shown as "This
+instrument") use it; `getHardwareParameters` reports it as `scanSpeedXY`, and the
+speed warnings in the WellPlate app only appear above it. Without the key it is
+20000 as before.
+
+## Autofocus light
+
+Autofocus without a channel of its own (Z / Focus panel) looks through the run's
+first light that is on, at the run's intensity for it, and leaves a passthrough
+run's light alone. Before, the focus-map phase, which runs before any tile
+switches a light on, focused on dark frames: on a FRAME slide scan every point
+was rejected or a noise pick. Passthrough runs also no longer set their first
+light to the sentinel power 1 at the start (it darkened a light set by hand).
+
+Slides in one holder are not at one height. On the FRAME (4x, 2026-11-27) slide 3
+fell by about 10 µm per mm along Y (above 7490 µm at its top section, below 7252 µm
+at its bottom one) and slide 2 lay below 7291 µm. The first point of a region is
+searched around the median of the points found so far, so every point of slide 2
+(9) and of two slide 3 sections had its focus beyond the ±150 µm window; those
+regions were scanned at one Z and came out visibly blurred, while the regions with
+a fitted map were sharp. A focus-map point whose curve peaks at an edge of the
+window is now searched once more, centred on that edge
+(`_autofocus_following_edge`): Z goes at most twice the configured range away, and
+a flat curve (no texture) is not followed.
+
+## Find sample
+
+*Find sample* (WellPlate toolbar, and the Live View autofocus panel) finds the
+focus of a slide whose focus is unknown (`AutofocusController.findSample`,
+`model/find_sample.py`). The dialog shows the window before anything moves:
+Z goes up from *From Z* in steps of about one depth of field (λ/NA², 2..50 µm)
+and never above *To Z*. The default window reaches 40 steps below the
+objective's stored focus and 20 above it, because +Z moves the objective towards
+the slide on the FRAME (4x NA 0.1: 5660 → 8160 µm in 50 µm steps; 20x NA 0.75:
+15315 → 15465 µm in 2 µm steps), and stays inside the travel limits. Every frame
+is scored (variance of the Laplacian at ≤ 768 px). The three sharpest peaks are
+swept again at a fifth of the step and compared at their best. On the coarse grid
+alone, dust on the coverslip that fell on a step beat the tissue between two
+steps. The strongest peak wins, and the others are offered as *Go to*. With no
+clear peak, Z goes back to where it started; Stop leaves it where it is. The
+WellPlate button lights the run's first channel for the sweep. On the virtual
+microscope (10x, ±75 µm in 2.2 µm steps) it found the focus to 1 nm in 21 s.
+
+## Prescan at low, scan at high magnification
+
+*Prescan with* (next to PRESCAN, default: the lowest magnification) picks the
+prescan objective. The prescan switches to it, spaces its lines by that
+objective's field, lights the run's first lit channel, and puts objective, light,
+X, Y and Z back afterwards; the live view keeps running. Started from the 20x, a
+4x prescan used to space its lines by the 20x field (273 µm instead of 1.2 mm,
+4.5 times as many lines), and with the light off it swept dark slides.
+
+What the switch between the objectives needs:
+
+- **The focus difference.** *Keep focus* moves Z by the difference of the stored
+  foci (`objective.zPositions`), so both must be measured on the same spot: focus
+  the low magnification on tissue and store its Z; lower Z, switch without Keep
+  focus, focus the high magnification from below and store its Z. On the FRAME
+  (slide 2, 2026-11-28) that gave 7160 µm for the 4x and 15415 µm for the 20x,
+  8255 µm apart where 10381 µm had been stored: a Keep-focus switch from the 4x
+  focus would have put the 20x 2.1 mm past its focus, towards the slide.
+- **Camera settings per objective.** The turret keeps the exposure and gain each
+  objective was last used with (`objective.exposures`, `objective.gains`) and sets
+  them again when it comes back (FRAME, LED 1023: 0.25 ms at 4x, 4 ms at 20x). A
+  Live View preset switches its objective first and then sets its own exposure.
+- **Positions follow the focus.** A Keep-focus switch in the UI moves every
+  position's Z by the same difference, so tissue found at 4x is scanned at the
+  20x focus. Freehand areas now take the current Z (they were created at Z = 0).
+- **20x autofocus.** ±60 µm in 6 µm steps with *Two-Stage Focus* (the fine pass
+  is ±6 µm in 0.6 µm steps) took about 8 s per focus point.
+
+The 20x test (63 tiles over 2.9 × 2.5 mm, 0.133 µm/px, 2026-11-28):
+
+- A focus-map tile is reached in one XYZ move, so its Z travels during the XY
+  move: 0.59 s per tile instead of 0.69 s. A Z that does not change costs
+  nothing already (uc2rest skips moves under 1 µm); the 90 ms after the base-Z
+  step is the settle (`performanceTPreMs`), not a Z move.
+- The section has two sharp layers about 16 µm apart (15392 and 15408 µm at one
+  tile, 15410 and 15428 µm at another). The focus points locked onto different
+  layers, the fitted plane ran between them, and the lower rows came out soft.
+- Without tile overlap the tiles are placed by stage coordinates only; at
+  0.133 µm/px a 1–2 µm stage error is a visible seam. At 20x use 10–15 % overlap
+  and stitch with Ashlar.
+- The 20x shading reference had corners 9 % darker than the centre (18–20 % at 4x).
+
+## Plate map
+
+One colour per meaning (legend under the map, swatches in *Layers*): red is only
+the microscope (its field and a dot, drawn last); blue is what will be scanned
+(dashed outlines, also of freehand and tissue areas) and, filled, what the run has
+taken (`sigExperimentTileAcquired`); planned tiles are grey lines, drawn only when
+a tile is at least 8 px on screen (18000 planned 20x tiles of a slide read as a
+solid "scanned" block); green is the tissue *Detect tissue* found; cyan the
+clear-glass spot. Prescan and overview images lie underneath everything. The stage
+trail is a layer, off by default. While the focus map and the shading reference
+are measured the run reports `running` with `phase: "preparing"`, and the
+focus-map settings survive a page reload.
+
+**Brush.** The *Brush* tool corrects an area by hand: *Add* grows it and
+*Erase* cuts it away (Alt swaps while painting). The brush radius is in µm.
+A stroke edits the area it starts in; an adding stroke also edits the nearest
+area within the radius, and one clear of every area makes a new area. On an
+area from *Detect tissue* the brush paints the tissue (green). The scan outline
+is then the tissue grown by the same margin the detection uses (400 µm + 0.71 of
+a tile step), so tiles still cover the tissue edge. On a freehand, rectangle or
+circle area it paints the outline itself. After the stroke, the outline, tiles,
+focus points (those still on the tissue) and the area's centre follow. An erased
+hole or a split-off piece stays one area (outline loops, even-odd), and erasing
+everything removes the area. An erase stroke clears slivers thinner than 60 µm
+inside its reach. Otherwise an eraser that just missed the edge left a thread of
+tissue that held the scan outline (and its tiles) in place. A stroke that paints
+an area into another area of its kind (tissue into tissue, outline into outline)
+joins them: one area, one image, keeping the name of the area being edited.
+On the FRAME (2026-11-29) two detected regions were painted into each other
+until they covered the same tissue. The run then took 1,172 of the second
+region's 2,826 fields a second time, on its own grid, after the first region had
+finished: a "finger" at the top was scanned again.
+
+**Overlapping areas.** Areas that still overlap (a drawn rectangle over tissue,
+or areas from before this change) are tiled together at Start: one grid, every
+field once, one region named after the first (`areaBrush.joinOverlappingAreas`
+in `CoordinateCalculator`). A note under the map names such groups.
+
+**Last scan.** Under the experiment controls, once nothing runs: the newest run
+(start, frames, time), *Open image* (OME-Zarr viewer) and *Show in File Manager*
+(its folder).
+
+**Stage Map.** A live map left running no longer refuses the WellPlate prescan
+("A scan is already running") or the experiment: they stop it.
+
+## Image orientation
+
+Tiles are placed by stage position, so every camera frame must have the stage's
+orientation. The flip comes from the pixel calibration of the objective in use
+(`PixelCalibration.affineCalibrations`, the sign of the scale in X and Y). The
+camera and light path are the same for every objective, so all objectives of one
+camera must agree. On the FRAME the hand-clicked 20x calibration (June 2026) said
+"flips Y" and the 4x grid calibration none: every 20x frame was turned upside
+down, and a stitched 20x scan looked as if its rows were in the wrong order. With
+each tile flipped back, 82 % of that scan's row seams join better (column seams:
+73 % better as they are). Calibrations that disagree are now reported at startup,
+by `getAvailableDetectors` (`flipWarnings`) and in the calibration tab.
+
+On 2026-11-29 the 20x was calibrated again with `calibrateStageAffine` (3 × 3 grid,
+±50 µm, on red blood cells in focus), with these results:
+
+- No flip, rotation 177.1° (4x: 179.2°), 0.1216 / 0.1199 µm/px (X / Y; quality: 6
+  of 9 positions used, 0.72 µm RMS error).
+- The June calibration had 0.1343 / −0.1323 µm/px, rotated 152°. 20x scans
+  therefore also stepped 10 % further than a field and left narrow gaps between
+  the tiles.
+- The 20x is now 4.94 times the 4x (0.596 µm/px), as it should be.
+- A check with two moves (X +150 µm, Y +100 µm, patch matching) gave 0.1193 µm/px
+  along X and 0.1216 along Y. The mean agrees, but the calibration has the axes
+  the other way round, so each axis is uncertain by about 2 %. Use a few percent
+  of tile overlap.
+
+## Stitched image of a large scan
+
+The OME writer keeps a region's stitched canvas (OME-Zarr, and the OME-TIFF from
+it) while it fits on the data disk: its uncompressed size must be at most half
+the free space (zarr stores only the chunks tiles reach, compressed). Memory is
+bounded either way (zarr chunks, band-wise pyramid). What grows with the canvas
+is the pass at the end that builds the pyramid. A larger canvas, or one above
+`IMSWITCH_MAX_CANVAS_GIB` where that is set (e.g. 2 on a Pi with an SD card),
+leaves single TIFF tiles, and the log says so. A fixed 16 GiB cap used to drop
+the OME-Zarr of every 20x slide: the FRAME's 2026-11-29 regions came to 32 and
+77 GiB with 223 GB free, and the run wrote only single TIFFs although OME-Zarr
+was chosen.
+
+## Untested / open
+
+- Ink thresholds are set from synthetic data and the H&E stain vectors; they need
+  checking on colour prescans of real pen marks (blue, black, green, red).
+- Red ink is not classified (it is close to eosin).
+- IHC with DAB (brown) counts as stained tissue; strongly blue counterstains near
+  the blue-ink rule have not been tried.
+- Pale-tissue growth is tuned on one H&E/DAB slide; very pale sections without any
+  stained part are still missed, and a coloured smear touching a section would be
+  followed (up to 6 mm).
+- Tiles are placed at their stage positions without overlap blending; the
+  WellPlate tile overlap defaults to 0 (visible seams at 20x, see above).
+- Autofocus on thick sections at 20x picks whichever layer is sharper at each
+  point: it needs to keep to one layer (e.g. the peak nearest the region's
+  median), or a few Z planes with extended depth of field.
+- Scans taken with the June 20x calibration (before 2026-11-29) have mirrored
+  tiles and 10 % gaps; they need each tile flipped in Y and placing with
+  0.1207 µm/px.
+- The joined-area note, the regrown outlines and the brush joining are tested in
+  Jest and on the virtual microscope, not yet in a run on the FRAME.
+- Find sample is tested on the virtual microscope only; on the FRAME a dirty
+  slide showed a dust plane 1.5 mm above the tissue (outside the 20x window).
+- At start-up a position reply can read an axis as 0 (X once read 725 µm instead
+  of 52309 µm); any later read corrects it, and prescans and runs read the
+  position afresh, but the UI showed the wrong X until then.

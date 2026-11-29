@@ -23,6 +23,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Plot from "react-plotly.js";
 import { useDispatch, useSelector } from "react-redux";
 import * as autofocusSlice from "../state/slices/AutofocusSlice.js";
+import FindSampleButton from "./FindSampleButton.jsx";
 import apiAutofocusControllerStartLiveMonitoring from "../backendapi/apiAutofocusControllerStartLiveMonitoring.js";
 import apiAutofocusControllerStopLiveMonitoring from "../backendapi/apiAutofocusControllerStopLiveMonitoring.js";
 import apiAutofocusControllerSetLiveMonitoringParameters from "../backendapi/apiAutofocusControllerSetLiveMonitoringParameters.js";
@@ -727,6 +728,10 @@ const AutofocusController = ({ hostIP, hostPort }) => {
           >
             {isStopping ? "Stopping..." : "Stop Autofocus"}
           </Button>
+          {/* Coarse, bounded search for a slide whose focus is unknown */}
+          <Box component="span" sx={{ ml: "10px" }}>
+            <FindSampleButton size="medium" disabled={isRunning} />
+          </Box>
           {plotData && (
             <Button
               variant="contained"

@@ -103,6 +103,8 @@ class ObjectiveController(LiveUpdatedController):
         except Exception as e:
             self._logger.warning(f"Could not initialize objective motor control: {e}")
             self._hasMotor = False
+        if self._hasMotor:
+            self._checkTurretHomingConfig()
 
         # Initialize objective state
         if self._configManager.isActive and self._hasMotor:
@@ -225,6 +227,16 @@ class ObjectiveController(LiveUpdatedController):
                 "magnification": self._getCurrentMagnification(),
                 "immersion": self._getCurrentImmersion()}
 
+    def currentFocusInfo(self) -> dict:
+        """Slot, name and NA of the objective in the beam and its stored focus Z
+        (µm, None when not set), for searches that start from it (findSample)."""
+        slot = self._currentObjective
+        focus = None
+        if slot is not None and 0 <= slot < len(self._zPositions):
+            focus = float(self._zPositions[slot] or 0.0) or None
+        return {"slot": slot, "name": self._getCurrentObjectiveName(),
+                "na": self._getCurrentNA(), "focusZ": focus}
+
     def _getCurrentObjectiveName(self) -> str:
         """Get the name of the current objective."""
         if self._currentObjective is not None and 0 <= self._currentObjective < len(self._objectiveNames):
@@ -301,14 +313,45 @@ class ObjectiveController(LiveUpdatedController):
         self._logger.info("Starting objective calibration (homing axis A)...")
 
         try:
-            # Home axis A using ESP32StageManager
-            self._positioner.home_a(isBlocking=isBlocking)
+            # Home axis A using ESP32StageManager. Without overrides it homes with
+            # the positioner's homeDirectionA / homeEndstoppolarityA (the objective
+            # block's homeDirection is not used; see _checkTurretHomingConfig).
+            if (homeDirection is not None or homePolarity is not None) and hasattr(self._positioner, "doHome"):
+                self._positioner.doHome("A", isBlocking=isBlocking, homeDirection=homeDirection,
+                                        homeEndstoppolarity=homePolarity)
+            else:
+                self._positioner.home_a(isBlocking=isBlocking)
             self._isHomed = True
             self._logger.info("Objective homing completed successfully")
         except Exception as e:
             self._logger.error(f"Objective homing failed: {e}", exc_info=True)
             self._isHomed = False
         self._currentObjective = None
+
+    def _checkTurretHomingConfig(self):
+        """Warn when the setup describes the turret's home twice, differently.
+
+        Homing A always uses the positioner's homeDirectionA; objectivePositions
+        count from where that leaves the turret (A = 0). The objective block's
+        homeDirection is not used for it. When the two directions disagree, a
+        setup written for the objective block's end puts the wrong objective on
+        the axis after every homing (FRAME berry-muscle 2026-11-26: the 20x sat
+        at A = 0 while slot 0, the 4x, was configured at A = 0).
+        """
+        try:
+            hp = (getattr(self._positioner, "homeParams", None) or {}).get("A") or {}
+            positioner_dir = hp.get("direction")
+            objective_dir = getattr(self._configManager, "homeDirection", None)
+            if positioner_dir is None or objective_dir is None:
+                return
+            if (positioner_dir > 0) != (objective_dir > 0):
+                self._logger.warning(
+                    f"Turret homing: positioner homeDirectionA={positioner_dir:+d} but "
+                    f"objective.homeDirection={objective_dir:+d}. Homing uses the positioner's; "
+                    f"objectivePositions {list(self._objectivePositions)} must count from that "
+                    f"home (A = 0). Check which objective sits on the axis after homing.")
+        except Exception as e:  # diagnostics only
+            self._logger.debug(f"Turret homing config check failed: {e}")
 
     @APIExport(runOnUIThread=True)
     def moveToObjective(self, slot: int, skipZ: bool = False):
@@ -393,6 +436,7 @@ class ObjectiveController(LiveUpdatedController):
                 success = True
             else:
                 self._logger.info(f"Moving to objective slot {slot} ({self._objectiveNames[slot]}), skipZ={skipZ}")
+                self._rememberCameraSettings(self._currentObjective)
 
                 # Calculate Z delta if needed (before changing slot)
                 z_delta = 0
@@ -429,8 +473,7 @@ class ObjectiveController(LiveUpdatedController):
         # no turret motor (virtual or manual turret): a valid slot counts as reached
         success = success or (not self._hasMotor and last_error is None)
         if success:
-            self._currentObjective = slot
-            self._updatePixelSize()
+            self._arriveAt(slot)
 
         completed_at = time.time()
         with self._moveStateLock:
@@ -445,6 +488,60 @@ class ObjectiveController(LiveUpdatedController):
                     self._lastCompletedSlot = slot
                 else:
                     self._lastMoveError = last_error or "objective_move_failed"
+
+    def _arriveAt(self, slot):
+        """The turret is at ``slot``: pixel size, and that lens's camera settings."""
+        moved = slot != self._currentObjective
+        self._currentObjective = slot
+        self._updatePixelSize()
+        if moved:
+            self._applyCameraSettings(slot)
+
+    def _cameraSettings(self):
+        """Exposure (ms) and gain of the objective's camera; None where unknown."""
+        params = getattr(self.detector, "parameters", None) or {}
+        values = []
+        for name in ("exposure", "gain"):
+            try:
+                values.append(float(params[name].value))
+            except Exception:
+                values.append(None)
+        return tuple(values)
+
+    def _rememberCameraSettings(self, slot):
+        """Keep the exposure and gain the leaving objective was used with.
+
+        A 20x needs about 25 times the exposure of a 4x for the same light: a
+        prescan at 4x after work at 20x came out white, a 20x scan after a 4x
+        prescan black (FRAME, 2026-11-28).
+        """
+        if slot not in (0, 1):
+            return
+        exposure, gain = self._cameraSettings()
+        if exposure is None and gain is None:
+            return
+        try:
+            self._configManager.setObjectiveParameters(slot=slot, exposure=exposure, gain=gain,
+                                                       emitSignal=False)
+        except Exception as e:
+            self._logger.warning(f"Could not keep the camera settings of objective {slot}: {e}")
+
+    def _applyCameraSettings(self, slot):
+        """Set the exposure and gain this objective was last used with, if any."""
+        stored = self._configManager.getObjectiveParameters(slot)
+        exposure, gain = stored.get("exposure"), stored.get("gain")
+        if exposure is None and gain is None:
+            return
+        try:
+            settings = self._master.getController("Settings")
+            name = self.detector.name
+            if exposure is not None:
+                settings.setDetectorExposureTime(name, exposure)
+            if gain is not None:
+                settings.setDetectorGain(name, gain)
+            self._logger.info(f"Objective {slot}: camera exposure {exposure} ms, gain {gain}")
+        except Exception as e:
+            self._logger.warning(f"Could not set the camera settings of objective {slot}: {e}")
 
     @APIExport(runOnUIThread=True)
     def getCurrentObjective(self):
@@ -783,6 +880,9 @@ class ObjectiveController(LiveUpdatedController):
             "availableObjectivesNames": list(self._objectiveNames),
             "availableObjectivesPositions": list(self._objectivePositions),
             "availableObjectiveZPositions": list(self._zPositions),
+            # camera exposure (ms) and gain each slot was last used with (None: unknown)
+            "availableObjectiveExposures": self._configManager.exposures,
+            "availableObjectiveGains": self._configManager.gains,
             "availableObjectiveMagnifications": list(self._magnifications),
             "availableObjectiveNAs": list(self._NAs),
             "availableObjectivePixelSizes": per_slot_pixelsizes,

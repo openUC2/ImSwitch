@@ -12,6 +12,7 @@ import * as objectiveSlice from "../../state/slices/ObjectiveSlice.js";
 import * as laserSlice from "../../state/slices/LaserSlice.js";
 import * as stormSlice from "../../state/slices/STORMSlice.js";
 import * as detectorParametersSlice from "../../state/slices/DetectorParametersSlice.js";
+import { shiftPointsZ } from "../../state/slices/ExperimentSlice.js";
 import { setNotification } from "../../state/slices/NotificationSlice.js";
 import { getConnectionSettingsState } from "../../state/slices/ConnectionSettingsSlice";
 import apiObjectiveControllerMoveToObjective from "../../backendapi/apiObjectiveControllerMoveToObjective.js";
@@ -93,6 +94,13 @@ export default function useObjectiveActions() {
         });
         setPendingSlot(slot);
         await apiObjectiveControllerMoveToObjective(slot, !withZ);
+        // The backend moves Z by the stored focus difference; the experiment's
+        // positions move with it, so they stay in focus for the new objective.
+        const zs = [Number(objectiveState.posZ0), Number(objectiveState.posZ1)];
+        const from = objectiveState.currentObjective;
+        if (withZ && Number.isFinite(zs[slot]) && Number.isFinite(zs[from])) {
+          dispatch(shiftPointsZ(zs[slot] - zs[from]));
+        }
         const restored = await restoreObjectiveIllumination({
           objectiveSlot: slot,
           hostIP,
@@ -126,7 +134,7 @@ export default function useObjectiveActions() {
         notify(`Objective switch failed: ${errorText(e)}`, "error");
       }
     },
-    [objectiveState.slotConfigured, objectiveState.currentObjective, laserState, hostIP, hostPort, dispatch, notify, refresh],
+    [objectiveState.slotConfigured, objectiveState.currentObjective, objectiveState.posZ0, objectiveState.posZ1, laserState, hostIP, hostPort, dispatch, notify, refresh],
   );
 
   /** Relative move of one axis in µm (non-blocking). */

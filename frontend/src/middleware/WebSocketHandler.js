@@ -781,6 +781,10 @@ const WebSocketHandler = () => {
             dataJson.args.arg0.total_step_number,
           ),
         );
+      } else if (dataJson.name === "sigExperimentTileAcquired") {
+        // A tile of the running experiment is taken: {x, y, w, h (stage µm), t, run}
+        const tile = dataJson.args?.p0;
+        if (tile) dispatch(experimentStateSlice.addScannedTile(tile));
       } else if (dataJson.name === "sigExperimentImageUpdate") {
         console.log("sigExperimentImageUpdate", dataJson);
 

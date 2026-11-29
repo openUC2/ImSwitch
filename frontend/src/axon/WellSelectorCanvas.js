@@ -9,8 +9,10 @@ import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as focusMapSlice from "../state/slices/FocusMapSlice.js";
 import * as overviewRegSlice from "../state/slices/OverviewRegistrationSlice.js";
 import * as stageMapSlice from "../state/slices/StageMapSlice.js";
+import * as experimentStateSlice from "../state/slices/ExperimentStateSlice.js";
 
 import * as wsUtils from "./WellSelectorUtils.js";
+import * as areaBrush from "./areaBrush.js";
 import {
   computePlannedFocusPoints,
   filterRemovedPlannedPoints,
@@ -43,6 +45,7 @@ export const Mode = Object.freeze({
   AREA_SELECT: "area",
   MOVE_CAMERA: "camera",
   FREEHAND_DRAW: "freehand",
+  BRUSH: "brush",
 });
 
 export const Shape = Object.freeze({
@@ -61,6 +64,19 @@ const freehandDraft = { points: [], closed: false };
 const ZOOM_MIN = 0.5;
 const ZOOM_MAX = 10;
 const clampZoom = (s) => Math.min(Math.max(s, ZOOM_MIN), ZOOM_MAX);
+
+// One colour per meaning on the plate map; the legend under the map and the
+// Layers menu show the same ones. Red is only ever the microscope.
+export const MAP_COLORS = {
+  microscope: "#d32f2f", // where the objective is now
+  scanArea: "#1e88e5", // outline of what will be scanned
+  tile: "rgba(110, 110, 110, 0.45)", // planned tiles: grey, so only "scanned" is blue-filled
+  scanned: "rgba(30, 136, 229, 0.45)", // tiles already taken in the run
+  tissue: "#2e7d32", // tissue found on the prescan
+  tissueFill: "rgba(46, 125, 50, 0.16)",
+  glass: "#00838f", // clear-glass spot of the shading reference
+  trail: "rgba(211, 47, 47, 0.35)",
+};
 
 // Touch gesture thresholds.
 const LONG_PRESS_MS = 550; // hold this long without moving -> context menu
@@ -115,6 +131,11 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   // Throttle: minimum stage distance between recorded freehand points (µm).
   const FREEHAND_MIN_STEP_UM = 500;
 
+  // Brush (Mode.BRUSH): the stroke being painted. It lives here, not in redux,
+  // until the button is released; the tick redraws the map while painting.
+  const brushRef = useRef(null);
+  const [, setBrushTick] = useState(0);
+
   // Touch gesture state (see handleTouchStart): mode is null | "single" |
   // "pinch" | "menu" | "ignore".
   const touchRef = useRef({ mode: null, longPressTimer: null });
@@ -134,6 +155,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   const focusMapManualPoints = useSelector(focusMapSlice.getManualPoints);
   const overviewRegState = useSelector(overviewRegSlice.getOverviewRegistrationState);
   const stageMapState = useSelector(stageMapSlice.getStageMapState);
+  const runState = useSelector(experimentStateSlice.getExperimentState);
 
   // Preloaded overlay images cache (HTML Image objects)
   const overlayImagesRef = useRef({});
@@ -320,6 +342,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     stageMapState.showOnWellplate,
     stageMapState.tiles,
     stageMapState.channels,
+    runState.scannedTiles,
   ]);
 
   //##################################################################################
@@ -546,11 +569,16 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       drawWell(ctx, well, "darkgray", 2);
     });
 
-    //------------  draw global point list path
+    //------------ images under everything else: overview camera, prescan/map tiles
+    drawOverviewOverlay(ctx);
+    drawStageMapTilesOverlay(ctx);
 
-    if (experimentState.pointList.length > 0) {
-      ctx.strokeStyle = "lightblue"; // Line color
-      ctx.lineWidth = 2; // Line width
+    //------------  draw global point list path (scan order, faint)
+
+    if (experimentState.pointList.length > 1) {
+      ctx.strokeStyle = MAP_COLORS.tile;
+      ctx.lineWidth = 1 / scale;
+      ctx.setLineDash([4 / scale, 4 / scale]);
       ctx.beginPath();
       ctx.moveTo(
         calcPhy2Px(experimentState.pointList[0].x),
@@ -560,11 +588,15 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         ctx.lineTo(calcPhy2Px(itPoint.x), calcPhy2Px(itPoint.y)); // Draw lines to each point
       });
       ctx.stroke(); // Apply the stroke to actually draw the path
+      ctx.setLineDash([]);
     }
 
     //------------ draw global point list
 
     experimentState.pointList.forEach((itPoint, index) => {
+      // The area under the brush is drawn as its mask (drawBrushMask) instead.
+      if (brushRef.current && brushRef.current.pointId && itPoint.id === brushRef.current.pointId) return;
+
       // Define the square's position and size
       const rasterWidthOverlapedPx =
         getRasterWidthAsPx() * (1 - (experimentState.parameterValue.overlapWidth || 0));
@@ -575,11 +607,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       const pointCenterXpx = calcPhy2Px(itPoint.x); // - Math.min(squareWidth, getRasterWidthAsPx()) / 2;
       const pointCenterYpx = calcPhy2Px(itPoint.y); // - Math.min(squareHeight, getRasterHeightAsPx()) / 2;
 
-      // Draw neighbors around the original rectangle in a grid pattern, but avoid corners and increase roundness
-      ctx.strokeStyle = "lightgray"; // Light gray color for the outlines
-      ctx.fillStyle = "rgba(0, 0, 0, 0.01)"; // Black color for the square's fill
-      ctx.lineWidth = 1; // Line width for the rectangles
-      ctx.lineCap = "round"; // Rounded ends for lines
+      // Planned tiles: thin, light, the same width at any zoom
+      ctx.strokeStyle = MAP_COLORS.tile;
+      ctx.lineWidth = 1 / scale;
+      ctx.lineCap = "round";
 
       //calc neighbors
       let neighborPointList = [];
@@ -670,20 +701,18 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         );
       }
 
+      // Tiles smaller than ~8 screen pixels merge into a solid block that reads
+      // as "scanned" (a whole slide at 20x is 18000 tiles): draw only the
+      // area's outline then.
+      const denseTiles = getRasterWidthAsPx() * scale < 8;
+
       // draw the neighbors
-      neighborPointList.forEach((point) => {
+      (denseTiles ? [] : neighborPointList).forEach((point) => {
         // Tiles should always be the same size (full FOV)
         // Only the spacing between them changes based on overlap
         const neighborWidth = getRasterWidthAsPx();
         const neighborHeight = getRasterHeightAsPx();
         
-        ctx.strokeStyle = "lightgray";
-        ctx.fillRect(
-          point.x - neighborWidth / 2,
-          point.y - neighborHeight / 2,
-          neighborWidth,
-          neighborHeight
-        );
         ctx.strokeRect(
           point.x - neighborWidth / 2,
           point.y - neighborHeight / 2,
@@ -692,12 +721,22 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         );
       });
 
-      //draw the point area shape
-      if (wellSelectorState.showShape) {
-        if (itPoint.shape == Shape.CIRCLE) {
+      // Tissue found on the prescan (green), under the scan outline
+      if (wellSelectorState.showTissue !== false && Array.isArray(itPoint.tissueOutlines)) {
+        drawPolygons(ctx, itPoint.tissueOutlines, MAP_COLORS.tissue, MAP_COLORS.tissueFill);
+      }
+
+      //draw the point area shape (blue, dashed: what will be scanned)
+      const isRegion =
+        Array.isArray(itPoint.neighborPointList) && itPoint.neighborPointList.length > 0;
+      if (wellSelectorState.showShape || isRegion || denseTiles) {
+        ctx.strokeStyle = MAP_COLORS.scanArea;
+        ctx.lineWidth = 1.5 / scale;
+        ctx.setLineDash([6 / scale, 4 / scale]);
+        if (Array.isArray(itPoint.polygon) && itPoint.polygon.length > 2) {
+          drawPolygons(ctx, areaBrush.regionLoops(itPoint), MAP_COLORS.scanArea, null);
+        } else if (itPoint.shape == Shape.CIRCLE) {
           // Draw circle
-          ctx.strokeStyle = "black";
-          ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.ellipse(
             calcPhy2Px(itPoint.x), // center x
@@ -711,8 +750,6 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           ctx.stroke();
         } else if (itPoint.shape == Shape.RECTANGLE) {
           // Draw rectangle
-          ctx.strokeStyle = "black";
-          ctx.lineWidth = 1;
           ctx.strokeRect(
             calcPhy2Px(itPoint.x - itPoint.rectMinusX),
             calcPhy2Px(itPoint.y - itPoint.rectMinusY),
@@ -720,13 +757,30 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
             calcPhy2Px(itPoint.rectPlusY + itPoint.rectMinusY)
           );
         }
+        ctx.setLineDash([]);
       }
 
-      // Draw center square
-      ctx.strokeStyle = "black"; // Black color for the square's outline
-      ctx.fillStyle = "rgba(0, 0, 0, 0.05)"; // Black color for the square's fill
-      ctx.lineWidth = 1; // Line width for the square
-      ctx.lineCap = "round"; // Rounded ends for lines
+      // A region (freehand, tissue) is its outline and tiles: no centre square,
+      // its name at the top-left corner of its tiles instead.
+      if (isRegion) {
+        const xs = itPoint.neighborPointList.map((n) => calcPhy2Px(n.x));
+        const ys = itPoint.neighborPointList.map((n) => calcPhy2Px(n.y));
+        const regionFont = 11 / scale;
+        ctx.font = `${regionFont}px Arial`;
+        ctx.fillStyle = MAP_COLORS.scanArea;
+        ctx.fillText(
+          `${index} ${itPoint.name || ""}`.trim(),
+          Math.min(...xs) - getRasterWidthAsPx() / 2,
+          Math.min(...ys) - getRasterHeightAsPx() / 2 - 3 / scale,
+        );
+        return;
+      }
+
+      // Draw center square (a single position): blue like the scan areas
+      ctx.strokeStyle = MAP_COLORS.scanArea;
+      ctx.fillStyle = "rgba(30, 136, 229, 0.06)";
+      ctx.lineWidth = 1.5 / scale;
+      ctx.lineCap = "round";
 
       // check if center square selected
       if (wellSelectorState.mode == Mode.SINGLE_SELECT) {
@@ -734,8 +788,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         if (mouseDownFlag) {
           //check if point is dragged by the user
           if (dragPointIndex == index) {
-            ctx.strokeStyle = "red"; //display point in red while dragged by the user
-            ctx.fillStyle = "rgba(255, 0, 0, 0.5)"; // red color for the square's outline
+            ctx.strokeStyle = "#0d47a1"; // darker while dragged by the user
+            ctx.fillStyle = "rgba(13, 71, 161, 0.4)";
           }
         } else {
           //check if mouse is over point while moving without dragging
@@ -747,8 +801,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
               rasterHeightOverlapedPx
             )
           ) {
-            ctx.strokeStyle = "red"; //show selected point red
-            ctx.fillStyle = "rgba(255, 0, 0, 0.1)"; // red color for the square's outline
+            ctx.strokeStyle = "#0d47a1"; // darker under the mouse
+            ctx.fillStyle = "rgba(13, 71, 161, 0.15)";
           }
         }
       }
@@ -781,6 +835,12 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       const textY = pointCenterYpx - centerHeight / 2 - 2; // "-2" Adjust for vertical alignment
       ctx.fillText(index, textX, textY);
     });
+
+    //------------ tiles already taken in the run (filled = done)
+    if (wellSelectorState.showScanned !== false) drawScannedTiles(ctx);
+
+    //------------ clear-glass spot of the shading reference
+    drawGlassSpot(ctx);
 
     //------------ draw mode area select
 
@@ -937,30 +997,6 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       );
     }
 
-    //------------ draw camera position
-
-    // Define the square's position and size
-    const cameraWidth = getRasterWidthAsPx();
-    const cameraHeight = getRasterHeightAsPx();
-
-    //center square
-    //console.log("rednerCanvas: draw camera position", positionState);
-    const squareX = calcPhy2Px(positionState.x) - cameraWidth / 2;
-    const squareY = calcPhy2Px(positionState.y) - cameraHeight / 2;
-
-    // draw neighbors around the original rectangle
-    ctx.strokeStyle = "red"; // Black color for the square's outline
-    ctx.lineWidth = 1; // Line width for the square
-    ctx.lineCap = "round"; // Rounded ends for lines
-    ctx.strokeRect(squareX, squareY, cameraWidth, cameraHeight);
-
-    //------------ draw mouse position
-
-    ctx.beginPath();
-    ctx.arc(mouseMovePosition.x, mouseMovePosition.y, 4, 0, Math.PI * 2);
-    ctx.fillStyle = "red";
-    ctx.fill();
-
     //------------ draw global position
 
     /*ctx.beginPath();
@@ -995,20 +1031,23 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       );
     }*/
 
-    //------------ draw position trace
-    drawPositionTrace(ctx);
+    //------------ the stage's path (Layers: Stage trail, off by default)
+    if (wellSelectorState.showTrail === true) drawPositionTrace(ctx);
 
     //------------ draw freehand polygon
     drawFreehandPolygon(ctx);
 
-    //------------ draw overview camera overlay images
-    drawOverviewOverlay(ctx);
-
-    //------------ draw collected stage-map scan tiles at their stage positions
-    drawStageMapTilesOverlay(ctx);
+    //------------ the area being brushed
+    drawBrushMask(ctx);
 
     //------------ draw focus map points overlay
     drawFocusMapOverlay(ctx);
+
+    //------------ the microscope, on top of everything
+    drawMicroscope(ctx);
+
+    //------------ the brush ring follows the mouse
+    drawBrushCursor(ctx);
 
     //ctx.restore();
   };
@@ -1277,11 +1316,216 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   };
 
   //##################################################################################
+  // Closed polygons (stage µm points); filled when ``fill`` is given. Line
+  // width and dash are left as the caller set them, colour as given.
+  // One path, filled even-odd: a hole the brush erased stays empty.
+  const drawPolygons = (ctx, polygons, stroke, fill) => {
+    const loops = (polygons || []).filter((poly) => Array.isArray(poly) && poly.length >= 3);
+    if (!loops.length) return;
+    ctx.beginPath();
+    loops.forEach((poly) => {
+      ctx.moveTo(calcPhy2Px(poly[0].x), calcPhy2Px(poly[0].y));
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(calcPhy2Px(poly[i].x), calcPhy2Px(poly[i].y));
+      ctx.closePath();
+    });
+    if (fill) {
+      ctx.fillStyle = fill;
+      ctx.fill("evenodd");
+    }
+    ctx.strokeStyle = stroke;
+    if (fill) ctx.lineWidth = 1.2 / scale;
+    ctx.stroke();
+  };
+
+  //##################################################################################
+  // Brush: paint what an area is made of (its tissue, else its outline) with
+  // Add or Erase; on release the area, its tiles and focus points follow.
+  // A stroke that starts outside every area and adds makes a new area.
+  const brushRadiusUm = () => wellSelectorState.brushRadiusUm || 300;
+
+  const startBrushStroke = (phy, invert) => {
+    if (brushRef.current) finishBrushStroke();
+    const erase = Boolean(wellSelectorState.brushErase) !== Boolean(invert);
+    const r = brushRadiusUm();
+    const list = experimentState.pointList;
+    const index = areaBrush.brushTarget(list, phy, erase ? 0 : r);
+    if (index < 0 && erase) return;
+    const point = index >= 0 ? list[index] : null;
+    const mask =
+      (point && areaBrush.areaMask(point)) ||
+      areaBrush.createMask(
+        { minX: phy.x - r, minY: phy.y - r, maxX: phy.x + r, maxY: phy.y + r },
+        areaBrush.DEFAULT_CELL_UM,
+      );
+    brushRef.current = {
+      index,
+      pointId: point ? point.id : null,
+      tissue: point ? areaBrush.isTissueArea(point) : true,
+      value: erase ? 0 : 1,
+      mask: areaBrush.paintDisc(mask, phy.x, phy.y, r, erase ? 0 : 1),
+      last: phy,
+      box: { minX: phy.x - r, minY: phy.y - r, maxX: phy.x + r, maxY: phy.y + r },
+      overlay: null,
+    };
+    setBrushTick((t) => t + 1);
+  };
+
+  const continueBrushStroke = (phy) => {
+    const stroke = brushRef.current;
+    const r = brushRadiusUm();
+    stroke.mask = areaBrush.paintSegment(stroke.mask, stroke.last, phy, r, stroke.value);
+    stroke.last = phy;
+    stroke.box = {
+      minX: Math.min(stroke.box.minX, phy.x - r),
+      minY: Math.min(stroke.box.minY, phy.y - r),
+      maxX: Math.max(stroke.box.maxX, phy.x + r),
+      maxY: Math.max(stroke.box.maxY, phy.y + r),
+    };
+    stroke.overlay = null;
+    setBrushTick((t) => t + 1);
+  };
+
+  const finishBrushStroke = () => {
+    const stroke = brushRef.current;
+    brushRef.current = null;
+    // An eraser that only just reached an edge leaves a sliver; clear it.
+    if (!stroke.value) areaBrush.openMask(stroke.mask, stroke.box);
+    const options = {
+      fovX: objectiveState.fovX,
+      fovY: objectiveState.fovY,
+      overlap: wellSelectorState.areaSelectOverlap || 0,
+      tissue: stroke.tissue,
+    };
+    const list = experimentState.pointList;
+    // Painted into another area of its kind: the two become one (one region,
+    // one image) instead of scanning the same tissue twice.
+    const removeAbsorbed = (absorbed) =>
+      [...absorbed].sort((a, b) => b - a).forEach((i) => dispatch(experimentSlice.removePoint(i)));
+    if (stroke.index < 0) {
+      const id = `brush_${Date.now()}`;
+      const n = list.filter((p) => String(p.areaId || "").startsWith("brush_")).length + 1;
+      const base = { name: `Brushed area ${n}`, z: positionState?.z ?? 0, areaType: "free_scan", areaId: id, groupId: id };
+      const painted = areaBrush.brushedArea(base, stroke.mask, options);
+      if (painted) {
+        const { area, absorbed } = areaBrush.absorbOverlapping(list, -1, painted, options);
+        dispatch(experimentSlice.createPoint(area));
+        removeAbsorbed(absorbed);
+      }
+    } else {
+      const index = stroke.pointId ? list.findIndex((p) => p.id === stroke.pointId) : stroke.index;
+      if (index >= 0) {
+        const painted = areaBrush.brushedArea(list[index], stroke.mask, options);
+        if (painted) {
+          const { area, absorbed } = areaBrush.absorbOverlapping(list, index, painted, options);
+          dispatch(experimentSlice.replacePoint({ index, newPoint: area }));
+          removeAbsorbed(absorbed);
+        } else dispatch(experimentSlice.removePoint(index));
+      }
+    }
+    setBrushTick((t) => t + 1);
+  };
+
+  // The stroke's mask, translucent green (tissue) or blue (an outline).
+  const drawBrushMask = (ctx) => {
+    const stroke = brushRef.current;
+    if (!stroke) return;
+    const { mask } = stroke;
+    if (!stroke.overlay) {
+      const off = document.createElement("canvas");
+      off.width = mask.w;
+      off.height = mask.h;
+      const octx = off.getContext("2d");
+      const img = octx.createImageData(mask.w, mask.h);
+      const [r, g, b] = stroke.tissue ? [46, 125, 50] : [30, 136, 229];
+      for (let i = 0; i < mask.data.length; i++) {
+        if (!mask.data[i]) continue;
+        img.data[4 * i] = r;
+        img.data[4 * i + 1] = g;
+        img.data[4 * i + 2] = b;
+        img.data[4 * i + 3] = 120;
+      }
+      octx.putImageData(img, 0, 0);
+      stroke.overlay = off;
+    }
+    ctx.save();
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(
+      stroke.overlay,
+      calcPhy2Px(mask.x0),
+      calcPhy2Px(mask.y0),
+      calcPhy2Px(mask.w * mask.cell),
+      calcPhy2Px(mask.h * mask.cell),
+    );
+    ctx.restore();
+  };
+
+  const drawBrushCursor = (ctx) => {
+    if (wellSelectorState.mode !== Mode.BRUSH || !mouseMovePosition) return;
+    const erase = Boolean(wellSelectorState.brushErase);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(mouseMovePosition.x, mouseMovePosition.y, calcPhy2Px(brushRadiusUm()), 0, 2 * Math.PI);
+    ctx.lineWidth = 1.5 / scale;
+    ctx.strokeStyle = erase ? "#424242" : MAP_COLORS.tissue;
+    ctx.setLineDash(erase ? [4 / scale, 3 / scale] : []);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Tiles the run has taken (sigExperimentTileAcquired), filled.
+  const drawScannedTiles = (ctx) => {
+    const tiles = runState.scannedTiles || [];
+    if (!tiles.length) return;
+    ctx.fillStyle = MAP_COLORS.scanned;
+    tiles.forEach((t) => {
+      const w = t.w > 0 ? calcPhy2Px(t.w) : getRasterWidthAsPx();
+      const h = t.h > 0 ? calcPhy2Px(t.h) : getRasterHeightAsPx();
+      ctx.fillRect(calcPhy2Px(t.x) - w / 2, calcPhy2Px(t.y) - h / 2, w, h);
+    });
+  };
+
+  // Where the shading reference is taken (set by Detect tissue), when it is on.
+  const drawGlassSpot = (ctx) => {
+    const pv = experimentState.parameterValue || {};
+    if (!pv.flatField || pv.flatFieldX == null || pv.flatFieldY == null) return;
+    const x = calcPhy2Px(pv.flatFieldX);
+    const y = calcPhy2Px(pv.flatFieldY);
+    const r = Math.max(getRasterWidthAsPx(), getRasterHeightAsPx()) / 2;
+    ctx.strokeStyle = MAP_COLORS.glass;
+    ctx.lineWidth = 1.5 / scale;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = `${10 / scale}px Arial`;
+    ctx.fillStyle = MAP_COLORS.glass;
+    ctx.fillText("glass", x + r + 2 / scale, y + 3 / scale);
+  };
+
+  // The microscope: its field of view and a dot with a white rim at the centre,
+  // the same size at any zoom. Red is used for nothing else on the map.
+  const drawMicroscope = (ctx) => {
+    if (positionState?.x == null || positionState?.y == null) return;
+    const x = calcPhy2Px(positionState.x);
+    const y = calcPhy2Px(positionState.y);
+    const w = getRasterWidthAsPx();
+    const h = getRasterHeightAsPx();
+    ctx.strokeStyle = MAP_COLORS.microscope;
+    ctx.lineWidth = 2 / scale;
+    ctx.strokeRect(x - w / 2, y - h / 2, w, h);
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5 / scale, 0, Math.PI * 2);
+    ctx.fillStyle = MAP_COLORS.microscope;
+    ctx.fill();
+    ctx.strokeStyle = "white";
+    ctx.lineWidth = 1.5 / scale;
+    ctx.stroke();
+  };
+
   const drawPositionTrace = (ctx) => {
     if (positionHistory.length < 2) return; // Need at least 2 points to draw a line
     
-    ctx.strokeStyle = "rgba(255, 100, 100, 0.7)"; // Light red with transparency
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = MAP_COLORS.trail;
+    ctx.lineWidth = 1.5 / scale;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     
@@ -1507,6 +1751,11 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       return;
     }
 
+    if (wellSelectorState.mode === Mode.BRUSH) {
+      startBrushStroke(calcPxPoint2PhyPoint(newMousePosition), e.altKey);
+      return;
+    }
+
     //handle mode
     if (wellSelectorState.mode == Mode.SINGLE_SELECT) {
       //for each point
@@ -1550,6 +1799,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     const canvasRect = canvasRef.current.getBoundingClientRect();
     setMouseMovePosition(newMousePosition);
     //dispatch(positionSlice.setPosition({ ...newMousePosition, z: 0 }));
+
+    if (brushRef.current) continueBrushStroke(calcPxPoint2PhyPoint(newMousePosition));
 
     //handle mode
     if (wellSelectorState.mode == Mode.SINGLE_SELECT) {
@@ -1598,6 +1849,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
 
   //##################################################################################
   const handleMouseUp = (e) => {
+    if (brushRef.current) finishBrushStroke();
 
     //handle mode single select
     if (wellSelectorState.mode == Mode.SINGLE_SELECT) {
@@ -1624,8 +1876,11 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           if (
             isWellInsideSelection(well, mouseDownPosition, mouseMovePosition)
           ) {
-            // Use the selected cup shape from wellSelectorState
-            const selectedShape = wellSelectorState.cupSelectShape === 'circle' ? Shape.CIRCLE : Shape.RECTANGLE;
+            // A rectangular well (a slide) is imaged as its rectangle; for round
+            // wells the selected cup shape decides.
+            const selectedShape = well.shape === "rectangle"
+              ? Shape.RECTANGLE
+              : wellSelectorState.cupSelectShape === 'circle' ? Shape.CIRCLE : Shape.RECTANGLE;
             
             dispatch(
               experimentSlice.createPoint({
@@ -1939,6 +2194,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         return "grabbing";
       }
     }
+
+    // The brush ring is drawn on the map; the cross marks its centre.
+    if (wellSelectorState.mode === Mode.BRUSH) return "crosshair";
 
     //default
     return "default";

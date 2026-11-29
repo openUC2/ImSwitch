@@ -213,8 +213,16 @@
         ],
         "immersions": [],
         "zPositions": [
-            6960.0,
-            17340.9375
+            7160.0,
+            15415.0
+        ],
+        "exposures": [
+            0.25,
+            5.0
+        ],
+        "gains": [
+            0.0,
+            0.0
         ],
         "xyOffsets": [
             [
@@ -390,7 +398,8 @@
         "omeroEnabled": false,
         "omeroConnectionTimeout": 30,
         "omeroUploadTimeout": 300,
-        "overviewCameraName": "ObservationCamera"
+        "overviewCameraName": "ObservationCamera",
+        "scanSpeedXY": 80000.0
     },
     "uc2Config": null,
     "ism": null,
@@ -409,7 +418,24 @@
         "syncInAsync": true,
         "deconvolveActionHash": "c58c90edbf6e208e3deafdd6f885553d6e027573f0ddc3b59ced3911f016ef4f"
     },
-    "sila2": null,
+    "sila2": {
+        "enabled": true,
+        "serverName": "OpenUC2 ImSwitch",
+        "serverDescription": "SiLA2 server for OpenUC2 ImSwitch microscope control",
+        "serverHost": "0.0.0.0",
+        "serverPort": 50052,
+        "serverVersion": "0.1.0",
+        "vendorUrl": "https://openuc2.com",
+        "serverUUID": null,
+        "discovery": true,
+        "tls": false,
+        "certificateChain": null,
+        "privateKey": null,
+        "cloudEndpoint": null,
+        "cloudPort": 443,
+        "handoverPositionName": "Stage",
+        "plateOrigins": {}
+    },
     "fovLock": null,
     "autofocus": null,
     "scan": null,
@@ -807,123 +833,123 @@
             "manualFocusFallback": false
         },
         "result": {
-            "timestamp": "2026-11-20T09:00:00",
+            "timestamp": "2026-11-26T19:59:54",
             "detector": "WidefieldCamera",
             "target": "slides",
             "objectives": {
                 "0": {
                     "metrics": {
-                        "scale_x_um_per_pixel": 0.5966848680948307,
-                        "scale_y_um_per_pixel": 0.5938054693486419,
-                        "rotation_deg": 179.26057273942837,
-                        "shear_deg": 0.038462269655241244,
-                        "condition_number": 1.004895643527741,
-                        "determinant": 0.35431465831904285
+                        "scale_x_um_per_pixel": 0.5984023208657399,
+                        "scale_y_um_per_pixel": 0.5940922560066227,
+                        "rotation_deg": 179.24159220383555,
+                        "shear_deg": 0.08287051056657901,
+                        "condition_number": 1.0073992060958914,
+                        "determinant": 0.3555058129492434
                     },
-                    "rmsPx": 0.6947844087511542,
-                    "z": 6820.0
+                    "rmsPx": 1.231882912090338,
+                    "z": 6960.0
                 }
             },
             "offset": {
                 "offset": [
-                    -820.191865898265,
-                    1173.1736477676532
+                    -725.3648504481207,
+                    1155.756467614774
                 ],
                 "viaFoundAtUm": [
-                    104.71317335602362,
-                    -383.67381032925914
+                    94.82701545014424,
+                    -17.417180152879155
                 ]
             },
             "placement": {
                 "pinholes": {
                     "slot 4, centre": {
                         "plate": [
-                            108122.25767189273,
-                            40701.84610611234
+                            108023.74310643873,
+                            40735.9055845151
                         ],
                         "offsetUm": [
-                            -277.7423281072697,
-                            101.84610611233802
+                            -376.2568935612653,
+                            135.9055845151015
                         ],
-                        "diameterUm": 363.29526448775005
+                        "diameterUm": 363.7786321854919
                     },
                     "slot 1, -19 mm": {
                         "plate": [
-                            18410.05251658198,
-                            21587.826525349228
+                            18484.399642671313,
+                            21615.80376323862
                         ],
                         "offsetUm": [
-                            10.052516581981763,
-                            -12.173474650771823
+                            84.3996426713129,
+                            15.803763238618558
                         ],
-                        "diameterUm": 433.04249378958207
+                        "diameterUm": 440.7132431064681
                     },
                     "slot 1, +19 mm": {
                         "plate": [
-                            18378.634240918065,
-                            59604.44503014407
+                            18315.599508015424,
+                            59626.302438737854
                         ],
                         "offsetUm": [
-                            -21.36575908193481,
-                            4.44503014406655
+                            -84.40049198457564,
+                            26.302438737853663
                         ],
-                        "diameterUm": 261.2342470002141
+                        "diameterUm": 270.2789730817089
                     },
                     "slot 4, -19 mm": {
                         "plate": [
-                            108157.57282721723,
-                            21704.5262220314
+                            108056.21754166727,
+                            21739.820912175124
                         ],
                         "offsetUm": [
-                            -242.4271727827727,
-                            104.52622203139981
+                            -343.78245833273104,
+                            139.82091217512425
                         ],
-                        "diameterUm": 428.07094952175277
+                        "diameterUm": 427.74692978321366
                     },
                     "slot 4, +19 mm": {
                         "plate": [
-                            108100.23883169134,
-                            59705.06615180351
+                            107998.15965842012,
+                            59742.0293292877
                         ],
                         "offsetUm": [
-                            -299.76116830865794,
-                            105.06615180351218
+                            -401.8403415798821,
+                            142.02932928770315
                         ],
-                        "diameterUm": 267.62217782566336
+                        "diameterUm": 265.6744451045018
                     }
                 },
-                "rotationDeg": 0.0650379257632265,
-                "baselineScale": 0.9969146163997509,
+                "rotationDeg": 0.08688334325880444,
+                "baselineScale": 0.9958205127788909,
                 "rectCenter": [
-                    108122.25767189273,
-                    40701.84610611234
+                    108023.74310643873,
+                    40735.9055845151
                 ],
                 "slides": {
                     "1": {
-                        "rotationDeg": 0.04735124416882241,
+                        "rotationDeg": 0.25444211615059154,
                         "smallEnd": "+y"
                     },
                     "4": {
-                        "rotationDeg": 0.08644596839138033,
+                        "rotationDeg": 0.0875335731281527,
                         "smallEnd": "+y"
                     }
                 }
             },
             "backlash": {
-                "X": 0.3599495577409631,
-                "Y": 1.7920262145448054
+                "X": 0.14394312475055465,
+                "Y": 1.360543891807544
             },
             "focus": {
                 "0": {
-                    "z": 6820.0,
+                    "z": 6960.0,
                     "stepUm": 100.0
                 }
             },
             "pixelSizeMeasured": {
-                "0": 0.5982026872380656
+                "0": 0.6003241938528008
             },
-            "repeatUm": 1.5394078889616443,
-            "verifyUm": 6.735391357271964
+            "repeatUm": 0.9518501158224884,
+            "verifyUm": 0.4903050842272331
         }
     },
     "pulseStreamer": {
@@ -951,7 +977,8 @@
         "LiveView",
         "Demo",
         "Arkitekt",
-        "StageCenterCalibration"
+        "StageCenterCalibration",
+        "SiLa2"
     ],
     "hypha": null,
     "HistoScan": null,

@@ -213,8 +213,16 @@
         ],
         "immersions": [],
         "zPositions": [
-            6960.0,
-            17340.9375
+            7160.0,
+            15415.0
+        ],
+        "exposures": [
+            0.25,
+            5.0
+        ],
+        "gains": [
+            0.0,
+            0.0
         ],
         "xyOffsets": [
             [
@@ -254,53 +262,32 @@
             "WidefieldCamera::1": {
                 "affine_matrix": [
                     [
-                        0.13387522627384418,
-                        0.0008295700597045442,
-                        0
+                        0.12159539241750045,
+                        0.0014607834161885413,
+                        1.5522835761516267
                     ],
                     [
-                        -0.0008289487694974866,
-                        -0.1327312095527231,
-                        0
+                        -0.0016134196258539017,
+                        0.1198445204744613,
+                        -0.4333241750589238
                     ]
                 ],
                 "metrics": {
-                    "scale_x_um_per_pixel": 0.13431062286760184,
-                    "scale_y_um_per_pixel": -0.13229581295968934,
-                    "rotation_deg": 152.29867654726792,
-                    "rmse_um": 1.004866405353079e-14,
-                    "quality": "manual",
-                    "method": "manual_four_point",
-                    "condition_number": 1.0152295818199963,
-                    "determinant": -0.017768733041391625,
-                    "point_a1": [
-                        498.3001113106458,
-                        289.94008853691633
-                    ],
-                    "point_a2": [
-                        685.0483859956366,
-                        288.77378595421885
-                    ],
-                    "point_b1": [
-                        685.0483859956366,
-                        196.6358819211176
-                    ],
-                    "point_b2": [
-                        686.2155627124179,
-                        8.27801481547394
-                    ],
-                    "movement_distance_x_um": 100,
-                    "movement_distance_y_um": 100,
-                    "pixel_shift_x": [
-                        746.9930987399634,
-                        -4.665210330789932
-                    ],
-                    "pixel_shift_y": [
-                        4.668706867124911,
-                        -753.4314684225747
-                    ]
+                    "rmse_um": 0.7222984789242543,
+                    "max_error_um": 0.7723672233942755,
+                    "mean_error_um": 0.7212388939291908,
+                    "n_inliers": 6,
+                    "n_outliers": 3,
+                    "rotation_deg": 177.14410589816538,
+                    "scale_x_um_per_pixel": 0.12160849811912652,
+                    "scale_y_um_per_pixel": 0.11985098556627727,
+                    "condition_number": 1.0146641476876077,
+                    "mean_correlation": 0.47643329113957095,
+                    "min_correlation": 0.26730573954176945,
+                    "validation_ok": true,
+                    "validation_message": "Calibration passed all validation checks"
                 },
-                "timestamp": "2026-06-15T10:17:42",
+                "timestamp": "2026-11-29T15:10:10",
                 "detector_name": "WidefieldCamera",
                 "objective_id": "1"
             },
@@ -391,7 +378,7 @@
         "omeroConnectionTimeout": 30,
         "omeroUploadTimeout": 300,
         "overviewCameraName": "ObservationCamera",
-        "scanSpeedXY": 80000
+        "scanSpeedXY": 80000.0
     },
     "uc2Config": null,
     "ism": null,
@@ -410,15 +397,24 @@
         "syncInAsync": true,
         "deconvolveActionHash": "c58c90edbf6e208e3deafdd6f885553d6e027573f0ddc3b59ced3911f016ef4f"
     },
-      "sila2": {
-    "enabled": true,
-    "serverName": "OpenUC2 ImSwitch",
-    "serverDescription": "SiLA2 server for OpenUC2 ImSwitch microscope control",
-    "serverHost": "0.0.0.0",
-    "serverPort": 50052,
-    "serverVersion": "0.1.0",
-    "vendorUrl": "https://openuc2.com"
-  },
+    "sila2": {
+        "enabled": true,
+        "serverName": "OpenUC2 ImSwitch",
+        "serverDescription": "SiLA2 server for OpenUC2 ImSwitch microscope control",
+        "serverHost": "0.0.0.0",
+        "serverPort": 50052,
+        "serverVersion": "0.1.0",
+        "vendorUrl": "https://openuc2.com",
+        "serverUUID": null,
+        "discovery": true,
+        "tls": false,
+        "certificateChain": null,
+        "privateKey": null,
+        "cloudEndpoint": null,
+        "cloudPort": 443,
+        "handoverPositionName": "Stage",
+        "plateOrigins": {}
+    },
     "fovLock": null,
     "autofocus": null,
     "scan": null,
@@ -960,7 +956,7 @@
         "LiveView",
         "Demo",
         "Arkitekt",
-        "StageCenterCalibration", 
+        "StageCenterCalibration",
         "SiLa2"
     ],
     "hypha": null,

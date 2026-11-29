@@ -14,8 +14,18 @@ import {
   openMask,
   areaMask,
   brushedArea,
+  tissueScanArea,
+  loopsOverlap,
+  absorbOverlapping,
+  mergeAreas,
+  mergeOverlappingAreas,
+  joinOverlappingAreas,
 } from "./areaBrush.js";
-import { generateLoopsScanPositions, regionScanPositions } from "./WellSelectorUtils.js";
+import {
+  generateAreasScanPositions,
+  generateLoopsScanPositions,
+  regionScanPositions,
+} from "./WellSelectorUtils.js";
 
 const square = (x0, y0, s) => [
   { x: x0, y: y0 },
@@ -178,4 +188,51 @@ test("a hand-drawn area is brushed without a margin", () => {
   const out = brushedArea(point, mask, { ...fov, tissue: false });
   expect(loopsBounds(out.polygons).maxX).toBeCloseTo(1200, -2);
   expect(out.tissueOutlines).toBeUndefined();
+});
+
+// --------------------------------------------------------------------------- //
+// Overlapping areas
+// --------------------------------------------------------------------------- //
+const FIELD_20X = { fovX: 400, fovY: 300, overlap: 0 };
+const tissueOf = (name, loops) => ({ name, z: 0, shape: "", tissueOutlines: loops, focusPoints: [] });
+
+test("overlap is ground in common, not touching outlines or a piece in a hole", () => {
+  const a = [square(0, 0, 100)];
+  expect(loopsOverlap(a, [square(50, 50, 100)])).toBe(true);
+  expect(loopsOverlap(a, [square(100, 0, 100)])).toBe(false); // edge to edge
+  expect(loopsOverlap(a, [square(200, 0, 100)])).toBe(false);
+  expect(loopsOverlap([square(0, 0, 300), square(100, 100, 100)], [square(120, 120, 60)])).toBe(false);
+  expect(loopsOverlap(a, [square(0, 0, 100)])).toBe(true);   // the same area twice
+});
+
+test("painting one tissue area into another joins them: one area, both tissues", () => {
+  const a = tissueScanArea(tissueOf("A", [square(0, 0, 1000)]), FIELD_20X);
+  const b = tissueScanArea(tissueOf("B", [square(1200, 0, 1000)]), FIELD_20X);
+  const far = tissueScanArea(tissueOf("Far", [square(9000, 0, 1000)]), FIELD_20X);
+  const list = [a, b, far];
+  // A grown by a stroke towards B: their outlines (0.68 mm reach each) now meet.
+  const { area, absorbed } = absorbOverlapping(list, 0, a, FIELD_20X);
+  expect(absorbed).toEqual([1]);
+  expect(area.name).toBe("A");
+  expect(loopsBounds(area.tissueOutlines)).toMatchObject({ minX: 0, maxX: 2200 });
+  const keys = area.neighborPointList.map((p) => `${p.x}|${p.y}`);
+  expect(new Set(keys).size).toBe(keys.length);
+  expect(mergeOverlappingAreas(list, FIELD_20X).map((p) => p.name)).toEqual(["A", "Far"]);
+});
+
+test("a drawn area over tissue is not merged on the map but tiled together at Start", () => {
+  const tissue = tissueScanArea(tissueOf("T", [square(0, 0, 1000)]), FIELD_20X);
+  const drawn = { name: "D", x: 1500, y: 500, z: 0, shape: "rectangle", rectPlusX: 800, rectMinusX: 800, rectPlusY: 500, rectMinusY: 500 };
+  expect(mergeAreas(tissue, [drawn], FIELD_20X)).toBeNull();
+  const { points, joined } = joinOverlappingAreas([tissue, drawn], FIELD_20X);
+  expect(points).toHaveLength(1);
+  expect(joined).toEqual([{ name: "T", names: ["T", "D"], tiles: points[0].neighborPointList.length }]);
+  expect(points[0].polygon).toBeUndefined();          // the run takes these tiles as they are
+  const keys = points[0].neighborPointList.map((p) => `${p.x}|${p.y}`);
+  expect(new Set(keys).size).toBe(keys.length);
+});
+
+test("the union grid tiles one area exactly like the loop tiler", () => {
+  const loops = [square(0, 0, 2000), square(500, 500, 400)];
+  expect(generateAreasScanPositions([loops], 400, 300, 0.1)).toEqual(generateLoopsScanPositions(loops, 400, 300, 0.1));
 });

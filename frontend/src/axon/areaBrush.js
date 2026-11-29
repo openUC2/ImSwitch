@@ -7,9 +7,12 @@
 // (Add sets cells, Erase clears them); on release the mask is traced back
 // into outline loops. A tissue area's scan outline is the tissue grown by the
 // margin Detect tissue uses (marginUm + 0.71 of a tile step, so tiling by
-// "field centre inside" still reaches the tissue edge). Loops follow the
-// even-odd rule, so an erased hole or a piece split off stays one area: one
-// scan region, one image. Positions are stage µm throughout.
+// "field centre inside" still reaches the tissue edge) of the objective that
+// scans, so it is regrown when that changes (tissueScanArea). Loops follow
+// the even-odd rule, so an erased hole or a piece split off stays one area:
+// one scan region, one image. Areas that overlap are joined (the brush and
+// Detect tissue) or, of different kinds, tiled together at Start, so no field
+// is taken twice. Positions are stage µm throughout.
 import * as wsUtils from "./WellSelectorUtils.js";
 
 export const TISSUE_MARGIN_UM = 400; // StageMapController TissueDetectionRequest.marginUm
@@ -141,13 +144,9 @@ export function createMask(bounds, cell) {
 
 const maskBounds = (m) => ({ minX: m.x0, minY: m.y0, maxX: m.x0 + m.w * m.cell, maxY: m.y0 + m.h * m.cell });
 
-/** The loops rasterized (cell centres inside them, even-odd), ``padUm`` of room around. */
-export function maskFromLoops(loops, cell, padUm = 0) {
-  const b = loopsBounds(loops);
-  const mask = createMask(
-    { minX: b.minX - padUm, minY: b.minY - padUm, maxX: b.maxX + padUm, maxY: b.maxY + padUm },
-    cell,
-  );
+/** Set the cells whose centres lie inside ``loops`` (even-odd); others stay as they are. */
+function fillLoops(mask, loops) {
+  const { cell } = mask;
   const edges = [];
   (loops || []).forEach((loop) => {
     if (!loop || loop.length < 3) return;
@@ -166,6 +165,26 @@ export function maskFromLoops(loops, cell, padUm = 0) {
       for (let c = c0; c <= c1; c++) mask.data[r * mask.w + c] = 1;
     }
   }
+  return mask;
+}
+
+/** The loops rasterized (cell centres inside them, even-odd), ``padUm`` of room around. */
+export function maskFromLoops(loops, cell, padUm = 0) {
+  const b = loopsBounds(loops);
+  const mask = createMask(
+    { minX: b.minX - padUm, minY: b.minY - padUm, maxX: b.maxX + padUm, maxY: b.maxY + padUm },
+    cell,
+  );
+  return fillLoops(mask, loops);
+}
+
+/** Several areas (each a list of loops, even-odd) rasterized into one mask: their union. */
+export function maskFromAreas(areas, cell = DEFAULT_CELL_UM) {
+  const sets = (areas || []).filter((loops) => loops && loops.length);
+  if (!sets.length) return null;
+  const b = loopsBounds(sets.flat());
+  const mask = createMask(b, cellFor(b, cell));
+  sets.forEach((loops) => fillLoops(mask, loops));
   return mask;
 }
 
@@ -477,23 +496,22 @@ export function areaMask(point, cell = DEFAULT_CELL_UM) {
   return maskFromLoops(loops, cellFor(loopsBounds(loops), cell));
 }
 
-/**
- * ``point`` with its area replaced by the painted ``mask``: outline loops,
- * tiles, focus points kept where the area still is. ``tissue`` makes the
- * mask the tissue and grows the scan outline from it. Null when the mask is
- * empty (the whole area was erased).
- */
-export function brushedArea(point, mask, { fovX, fovY, overlap = 0, marginUm = TISSUE_MARGIN_UM, tissue }) {
-  const made = maskLoops(mask);
-  if (!made.length) return null;
-  const step = Math.max(fovX || 0, fovY || 0) * (1 - (overlap || 0));
-  const scan = tissue ? maskLoops(dilate(mask, marginUm + 0.71 * step)) : made;
-  if (!scan.length) return null;
+/** How far a tissue area's scan outline reaches past the tissue: the margin and 0.71 of a tile step. */
+export function scanReach({ fovX, fovY, overlap = 0, marginUm = TISSUE_MARGIN_UM }) {
+  return marginUm + 0.71 * Math.max(fovX || 0, fovY || 0) * (1 - (overlap || 0));
+}
+
+// The field, overlap and margin a tissue area's scan outline was grown for.
+const grownFor = ({ fovX, fovY, overlap = 0, marginUm = TISSUE_MARGIN_UM }) =>
+  [fovX, fovY, overlap, marginUm].map((v) => Number(v || 0).toFixed(2)).join("|");
+
+/** ``point`` with the loops ``scan`` as its scan outline, and the tiles that cover them. */
+function withScanLoops(point, scan, { fovX, fovY, overlap = 0 }) {
   const polygon = scan.reduce((a, b) => (loopArea(b) > loopArea(a) ? b : a));
   const b = loopsBounds(scan);
   const z = point.z ?? 0;
   const tiles = fovX > 0 && fovY > 0 ? wsUtils.generateLoopsScanPositions(scan, fovX, fovY, overlap) : [];
-  const out = {
+  return {
     ...point,
     x: (b.minX + b.maxX) / 2,
     y: (b.minY + b.maxY) / 2,
@@ -507,9 +525,189 @@ export function brushedArea(point, mask, { fovX, fovY, overlap = 0, marginUm = T
     areaType: point.areaType || "free_scan",
     polygon,
     polygons: scan,
-    focusPoints: (point.focusPoints || []).filter((p) => insideLoops(p, made)),
     neighborPointList: tiles.map((t) => ({ x: t.x, y: t.y, z, iX: t.iX, iY: t.iY })),
   };
-  if (tissue) out.tissueOutlines = made;
+}
+
+/**
+ * ``point`` with its area replaced by the painted ``mask``: outline loops,
+ * tiles, focus points kept where the area still is. ``tissue`` makes the
+ * mask the tissue and grows the scan outline from it. Null when the mask is
+ * empty (the whole area was erased).
+ */
+export function brushedArea(point, mask, options) {
+  const made = maskLoops(mask);
+  if (!made.length) return null;
+  const scan = options.tissue ? maskLoops(dilate(mask, scanReach(options))) : made;
+  if (!scan.length) return null;
+  const out = withScanLoops(point, scan, options);
+  out.focusPoints = (point.focusPoints || []).filter((p) => insideLoops(p, made));
+  if (options.tissue) {
+    out.tissueOutlines = made;
+    out.scanGrownFor = grownFor(options);
+  }
   return out;
+}
+
+/**
+ * A tissue area with its scan outline grown for this field of view. Detect
+ * tissue runs with the prescan objective in the beam, so the outline it
+ * returns reaches as far as that objective's tile step: a 20x scan of a 4x
+ * detection kept ~1.7 mm of glass around the tissue instead of ~0.7 mm, and
+ * neighbouring regions grew into each other. The plate map and the run regrow
+ * it for the objective that scans. Anything else, or an outline already
+ * grown for this field, comes back as it is.
+ */
+export function tissueScanArea(point, options) {
+  if (!isTissueArea(point) || !(options.fovX > 0 && options.fovY > 0)) return point;
+  if (point.scanGrownFor === grownFor(options)) return point;
+  const mask = areaMask(point);
+  if (!mask) return point;
+  const scan = maskLoops(dilate(mask, scanReach(options)));
+  if (!scan.length) return point;
+  return { ...withScanLoops(point, scan, options), scanGrownFor: grownFor(options) };
+}
+
+// --------------------------------------------------------------------------- //
+// Overlapping areas: one region, each field taken once
+// --------------------------------------------------------------------------- //
+/**
+ * True when two areas (lists of loops, even-odd) share ground, sampled on a
+ * grid over where their bounds overlap (robust where outlines touch or run
+ * along each other; slivers thinner than 1/256 of that box are missed).
+ */
+export function loopsOverlap(la, lb, samples = 256) {
+  if (!la?.length || !lb?.length) return false;
+  const a = loopsBounds(la);
+  const b = loopsBounds(lb);
+  const box = {
+    minX: Math.max(a.minX, b.minX),
+    minY: Math.max(a.minY, b.minY),
+    maxX: Math.min(a.maxX, b.maxX),
+    maxY: Math.min(a.maxY, b.maxY),
+  };
+  if (!(box.maxX > box.minX && box.maxY > box.minY)) return false;
+  const cell = Math.max(box.maxX - box.minX, box.maxY - box.minY) / samples;
+  const ma = fillLoops(createMask(box, cell), la);
+  const mb = fillLoops(createMask(box, cell), lb);
+  for (let i = 0; i < ma.data.length; i++) if (ma.data[i] && mb.data[i]) return true;
+  return false;
+}
+
+export const areasOverlap = (a, b) => loopsOverlap(regionLoops(a), regionLoops(b));
+
+// Areas the plate map joins: drawn or detected regions, not wells or single positions.
+const joinable = (p) => Boolean(p) && !p.wellMode && regionLoops(p).length > 0;
+
+/**
+ * ``target`` joined with ``others`` into one area (one scan region, one
+ * image): tissue areas join their tissue and get one outline grown from it,
+ * outline areas join their outlines. ``target`` keeps its name, ids and
+ * settings; the focus points of all are kept. Null when the kinds differ (a
+ * drawn area over tissue): the run tiles those on one grid instead
+ * (joinOverlappingAreas).
+ */
+export function mergeAreas(target, others, options) {
+  const all = [target, ...(others || [])];
+  const tissue = isTissueArea(target);
+  if (all.some((p) => isTissueArea(p) !== tissue)) return null;
+  const mask = maskFromAreas(all.map((p) => (tissue ? p.tissueOutlines : regionLoops(p))));
+  if (!mask) return null;
+  const focusPoints = all.flatMap((p) => p.focusPoints || []);
+  return brushedArea({ ...target, focusPoints }, mask, { ...options, tissue });
+}
+
+/**
+ * ``area`` (the point at ``index`` in ``list`` after an edit, -1 for a new
+ * one) joined with every other area of its kind that it overlaps, again as it
+ * grows. Returns the joined area and the indices it absorbed: painting one
+ * detected region into the next makes them one region instead of two that
+ * scan the same tissue.
+ */
+export function absorbOverlapping(list, index, area, options) {
+  // Indices of the other areas of ``a``'s kind that it overlaps.
+  const overlapping = (a, absorbed) =>
+    (list || []).reduce((hits, p, j) => {
+      if (j === index || absorbed.includes(j) || !joinable(p)) return hits;
+      return isTissueArea(p) === isTissueArea(a) && areasOverlap(a, p) ? hits.concat(j) : hits;
+    }, []);
+  let merged = area;
+  const absorbed = [];
+  for (;;) {
+    const hits = overlapping(merged, absorbed);
+    const next = hits.length ? mergeAreas(merged, hits.map((j) => list[j]), options) : null;
+    if (!next) return { area: merged, absorbed };
+    merged = next;
+    absorbed.push(...hits);
+  }
+}
+
+/** ``points`` with every group of overlapping areas of one kind joined into its first. */
+export function mergeOverlappingAreas(points, options) {
+  let list = [...(points || [])];
+  for (let i = 0; i < list.length; i++) {
+    if (!joinable(list[i])) continue;
+    const { area, absorbed } = absorbOverlapping(list, i, list[i], options);
+    if (!absorbed.length) continue;
+    list = list.map((p, j) => (j === i ? area : p)).filter((_, j) => !absorbed.includes(j));
+    i = -1; // indices moved; look again from the start
+  }
+  return list;
+}
+
+/**
+ * What the run scans: areas that overlap, of any kind (a drawn area over
+ * tissue, regions grown into each other), become one area tiled once on one
+ * grid. Returns the points with each such group replaced by its first member
+ * carrying the shared tiles (``joinedNames`` lists the group), and the groups.
+ */
+export function joinOverlappingAreas(points, { fovX, fovY, overlap = 0 }) {
+  const list = points || [];
+  if (!(fovX > 0 && fovY > 0)) return { points: list, joined: [] };
+  const loops = list.map((p) => (joinable(p) ? regionLoops(p) : []));
+  const parent = list.map((_, i) => i);
+  const find = (i) => {
+    let r = i;
+    while (parent[r] !== r) r = parent[r];
+    return r;
+  };
+  for (let i = 0; i < list.length; i++) {
+    if (!loops[i].length) continue;
+    for (let j = i + 1; j < list.length; j++) {
+      if (loops[j].length && find(i) !== find(j) && loopsOverlap(loops[i], loops[j])) {
+        parent[find(j)] = find(i);
+      }
+    }
+  }
+  const groups = new Map();
+  list.forEach((_, i) => {
+    if (loops[i].length) groups.set(find(i), [...(groups.get(find(i)) || []), i]);
+  });
+  const out = list.slice();
+  const dropped = new Set();
+  const joined = [];
+  groups.forEach((members) => {
+    if (members.length < 2) return;
+    const first = list[members[0]];
+    const z = first.z ?? 0;
+    const tiles = wsUtils.generateAreasScanPositions(members.map((i) => loops[i]), fovX, fovY, overlap);
+    out[members[0]] = {
+      ...first,
+      shape: "",
+      rectPlusX: 0,
+      rectMinusX: 0,
+      rectPlusY: 0,
+      rectMinusY: 0,
+      circleRadiusX: 0,
+      circleRadiusY: 0,
+      polygon: undefined, // tiled here: the run takes neighborPointList as it is
+      polygons: undefined,
+      focusPoints: members.flatMap((i) => list[i].focusPoints || []),
+      joinedNames: members.map((i) => list[i].name),
+      neighborPointList: tiles.map((t) => ({ x: t.x, y: t.y, z, iX: t.iX, iY: t.iY })),
+    };
+    members.slice(1).forEach((i) => dropped.add(i));
+    joined.push({ name: first.name, names: members.map((i) => list[i].name), tiles: tiles.length });
+  });
+  return { points: out.filter((_, i) => !dropped.has(i)), joined };
 }

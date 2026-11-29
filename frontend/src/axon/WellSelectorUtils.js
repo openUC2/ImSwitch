@@ -403,17 +403,34 @@ export function generateLoopsScanPositions(loops, fovX, fovY, overlap = 0) {
   const valid = (loops || []).filter((l) => Array.isArray(l) && l.length >= 3);
   if (valid.length === 0) return [];
   if (valid.length === 1) return generatePolygonScanPositions(valid[0], fovX, fovY, overlap);
-  if (!(fovX > 0) || !(fovY > 0)) return [];
+  return generateAreasScanPositions([valid], fovX, fovY, overlap);
+}
+
+const insideEvenOdd = (pt, loops) =>
+  loops.reduce((n, loop) => n + (isPointInPolygon(pt, loop) ? 1 : 0), 0) % 2 === 1;
+
+/**
+ * Tile several areas on one grid (each area a list of loops, even-odd): a
+ * field centre is kept when it lies in any of them. Areas that overlap share
+ * their fields this way instead of taking the same place twice. The grid
+ * starts at the lower corner of all areas together, so one area tiles exactly
+ * like generateLoopsScanPositions.
+ */
+export function generateAreasScanPositions(areas, fovX, fovY, overlap = 0) {
+  const sets = (areas || [])
+    .map((loops) => (loops || []).filter((l) => Array.isArray(l) && l.length >= 3))
+    .filter((loops) => loops.length > 0);
+  if (sets.length === 0 || !(fovX > 0) || !(fovY > 0)) return [];
   const stepX = fovX * (1 - (overlap || 0));
   const stepY = fovY * (1 - (overlap || 0));
   if (!(stepX > 0) || !(stepY > 0)) return [];
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  valid.forEach((loop) => loop.forEach((p) => {
+  sets.forEach((loops) => loops.forEach((loop) => loop.forEach((p) => {
     minX = Math.min(minX, p.x);
     minY = Math.min(minY, p.y);
     maxX = Math.max(maxX, p.x);
     maxY = Math.max(maxY, p.y);
-  }));
+  })));
   const positions = [];
   const nY = Math.floor((maxY - minY) / stepY + 1e-9);
   const nX = Math.floor((maxX - minX) / stepX + 1e-9);
@@ -421,8 +438,7 @@ export function generateLoopsScanPositions(loops, fovX, fovY, overlap = 0) {
     const y = minY + iY * stepY;
     for (let iX = 0; iX <= nX; iX++) {
       const x = minX + iX * stepX;
-      const hits = valid.reduce((n, loop) => n + (isPointInPolygon({ x, y }, loop) ? 1 : 0), 0);
-      if (hits % 2 === 1) positions.push({ x, y, iX, iY });
+      if (sets.some((loops) => insideEvenOdd({ x, y }, loops))) positions.push({ x, y, iX, iY });
     }
   }
   return positions;

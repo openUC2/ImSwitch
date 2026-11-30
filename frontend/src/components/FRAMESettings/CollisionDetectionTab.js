@@ -35,6 +35,7 @@ import apiUC2ConfigControllerArmCollisionProtection from "../../backendapi/apiUC
 import apiUC2ConfigControllerResetCollisionAlarm from "../../backendapi/apiUC2ConfigControllerResetCollisionAlarm";
 import apiUC2ConfigControllerConfirmSafeHoming from "../../backendapi/apiUC2ConfigControllerConfirmSafeHoming";
 import CollisionProbePanel from "./CollisionProbePanel";
+import CollisionTracePlot from "./CollisionTracePlot";
 
 /**
  * CollisionDetectionTab — microscope collision sensor (GPIO CAN slave)
@@ -51,7 +52,6 @@ import CollisionProbePanel from "./CollisionProbePanel";
  * stops all motors; recovery requires reset (restores power) + a safe frame
  * homing, tracked by requiresHoming.
  */
-const POLL_INTERVAL_MS = 1000;
 const MODE_AUTO = 0;
 const MODE_MANUAL = 1;
 
@@ -84,28 +84,27 @@ const CollisionDetectionTab = () => {
   const isAuto = mode === MODE_AUTO;
 
   // ── Poll ─────────────────────────────────────────────────────────────
-  const pollStatus = useCallback(async () => {
-    try {
-      const s = await apiUC2ConfigControllerGetGpioStatus();
-      if (s && typeof s === "object" && !s.message) {
-        setStatus(s);
-        setPollError(null);
-        setThresholdInput((p) => (p === "" ? String(s.threshold ?? "") : p));
-        setSensitivityInput((p) => (p === "" ? String(s.sensitivity ?? "") : p));
-      } else if (s && s.message) {
-        setPollError(s.message);
-      }
-    } catch (error) {
-      setPollError(String(error));
+  const applyStatus = useCallback((s) => {
+    if (s && typeof s === "object" && !s.message) {
+      setStatus(s);
+      setPollError(null);
+      setThresholdInput((p) => (p === "" ? String(s.threshold ?? "") : p));
+      setSensitivityInput((p) => (p === "" ? String(s.sensitivity ?? "") : p));
+    } else if (s && s.message) {
+      setPollError(s.message);
     }
   }, []);
 
-  useEffect(() => {
-    if (pollingPaused) return undefined;
-    pollStatus();
-    const t = setInterval(pollStatus, POLL_INTERVAL_MS);
-    return () => clearInterval(t);
-  }, [pollStatus, pollingPaused]);
+  // One read after an action; the live graph below keeps the status current
+  // (it reads the sensor at 5 Hz while this tab is open, a second poll here
+  // would double the CAN traffic).
+  const pollStatus = useCallback(async () => {
+    try {
+      applyStatus(await apiUC2ConfigControllerGetGpioStatus());
+    } catch (error) {
+      setPollError(String(error));
+    }
+  }, [applyStatus]);
 
   // ── Actions ──────────────────────────────────────────────────────────
   const withBusy = async (fn, successMsg) => {
@@ -254,6 +253,10 @@ const CollisionDetectionTab = () => {
           <ToggleButton value={MODE_MANUAL}>Manual</ToggleButton>
         </ToggleButtonGroup>
       </Box>
+
+      <Paper sx={{ p: 2, mb: 2 }}>
+        <CollisionTracePlot paused={pollingPaused} onStatus={applyStatus} />
+      </Paper>
 
       <Grid container spacing={2}>
         {/* ── Live values ───────────────────────────────────────────── */}

@@ -10,11 +10,15 @@ the stage (X/Y). Mixed into UC2ConfigController, this file adds:
   the contact position. Moves are relative and go through the stage manager,
   so the stage's travel limits apply. Start it only after asking: it drives
   the objective into contact on purpose;
+* a live trace of the sensor for the Collision tab (getCollisionTrace): read at
+  5 Hz only while someone asks, kept for 5 minutes;
 * re-zeroing the sensor (AUTO mode starts its baseline again);
 * whether the auto-stop is armed when ImSwitch starts, kept in the setup as
   uc2Config.collisionAutoStopOnStart (off by default).
 """
+import collections
 import threading
+import time
 from typing import Optional
 
 from pydantic import BaseModel
@@ -38,10 +42,20 @@ class CollisionProbeRequest(BaseModel):
 
 class CollisionApiMixin:
 
+    TRACE_PERIOD_S = 0.2      # sensor reads while the trace is watched (5 Hz)
+    TRACE_IDLE_S = 10.0       # the sampler stops this long after the last request
+    TRACE_FIELDS = ("filtered", "raw", "mean", "sigma", "deviation", "threshold",
+                    "reference", "mode", "trip")
+
     def _initCollisionApi(self):
         self._collisionProbe = None
         self._collisionProbeThread = None
         self._collisionProbeLock = threading.Lock()
+        self._traceSamples = collections.deque(maxlen=1500)   # 5 minutes at 5 Hz
+        self._traceLock = threading.Lock()
+        self._traceLatest = {}
+        self._traceLastRequest = 0.0
+        self._traceThread = None
         info = getattr(self._setupInfo, "uc2Config", None)
         if bool(getattr(info, "collisionAutoStopOnStart", False)):
             self._collisionArmed = True
@@ -126,6 +140,41 @@ class CollisionApiMixin:
             return {"status": "idle"}
         probe.stop.set()
         return {"status": "stopping"}
+
+    def _collisionTraceLoop(self):
+        manager = self._master.UC2ConfigManager
+        while time.monotonic() - self._traceLastRequest < self.TRACE_IDLE_S:
+            t0 = time.monotonic()
+            status = manager.getGpioStatus() or {}
+            if "filtered" in status:
+                sample = {"t": round(time.time(), 3)}
+                sample.update({k: status.get(k) for k in self.TRACE_FIELDS})
+                with self._traceLock:
+                    self._traceSamples.append(sample)
+                    self._traceLatest = status
+            time.sleep(max(0.0, self.TRACE_PERIOD_S - (time.monotonic() - t0)))
+        self._traceThread = None
+
+    @APIExport(runOnUIThread=False)
+    def getCollisionTrace(self, since: float = 0.0) -> dict:
+        """The collision sensor over time, for a live graph: the samples newer
+        than ``since`` (the ``t`` of the last sample the caller holds, Unix s)
+        and the latest status with the crash state (latched, armed,
+        requiresHoming). Each sample: t, filtered, raw, mean (the AUTO
+        baseline), sigma, deviation, threshold, reference, mode, trip. The
+        sensor is read at 5 Hz while this is called; the reading stops 10 s
+        after the last call, so an unwatched trace costs nothing."""
+        self._traceLastRequest = time.monotonic()
+        if self._traceThread is None or not self._traceThread.is_alive():
+            self._traceThread = threading.Thread(target=self._collisionTraceLoop,
+                                                 name="CollisionTrace", daemon=True)
+            self._traceThread.start()
+        with self._traceLock:
+            samples = [x for x in self._traceSamples if x["t"] > float(since)]
+            status = dict(self._traceLatest)
+        status.update(latched=self._collisionLatched, armed=self._collisionArmed,
+                      requiresHoming=self._collisionRequiresHoming)
+        return {"samples": samples, "status": status}
 
     @APIExport(runOnUIThread=False)
     def rezeroCollisionSensor(self) -> dict:

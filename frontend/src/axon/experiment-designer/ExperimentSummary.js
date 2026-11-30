@@ -144,7 +144,7 @@ export const computeSummary = ({
     
     // Calculate estimates
     const avgExposureMs = Array.isArray(params.exposureTimes)
-      ? params.exposureTimes.reduce((a, b) => a + b, 0) / params.exposureTimes.length
+      ? params.exposureTimes.reduce((a, b) => a + (b ?? 100), 0) / params.exposureTimes.length
       : params.exposureTimes || 100;
     
     const moveTimePerPositionMs = 500; // Estimated stage move time

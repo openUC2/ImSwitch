@@ -81,8 +81,10 @@ const initialExperimentState = {
     // Tiling behaviour toggles (Tiling tab). Default off.
     returnToOrigin: false, // move stage back to pre-scan XYZ when the scan ends
     overrideZWithCurrentZ: false, // use current stage Z for every position (ignored if focus map active)
-    gains: 0,
-    exposureTimes: 0,
+    // Per channel; null (or a missing entry) = keep what the camera is set to
+    // (the live view, or the objective's stored exposure/gain).
+    gains: [],
+    exposureTimes: [],
     performanceMode: false,
     // Performance mode advanced settings
     performanceTriggerMode: "hardware", // "hardware" (external trigger) or "software" (callback-based)
@@ -107,7 +109,7 @@ const initialExperimentState = {
     overlapWidth: 0.0, // 0.0 = no overlap (100% spacing), 0.1 = 10% overlap (90% spacing)
     overlapHeight: 0.0, // 0.0 = no overlap (100% spacing), 0.1 = 10% overlap (90% spacing)
     // Snakescan pattern for tiling
-    is_snakescan: false, // Enable snakescan pattern (alternating row directions)
+    is_snakescan: true, // Snake pattern (alternating row directions), on by default
     // Illumination mode
     keepIlluminationOn: "auto", // "auto" = on for single channel, off for multi | "on" = always keep on | "off" = per-frame toggle
     // Turn illumination off during the wait between timelapse rounds even when

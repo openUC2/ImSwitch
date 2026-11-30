@@ -246,8 +246,9 @@ class ParameterValue(BaseModel):
     # Individual Slices / Table tabs).
     zStackMode: Literal["range", "individual"] = "range"
     zStackOffsets: List[float] = Field(default_factory=list)
-    exposureTimes: Union[List[float], float] = None
-    gains: Union[List[float], float] = None
+    # Per channel; a None entry keeps the camera's current value.
+    exposureTimes: Union[List[Optional[float]], float] = None
+    gains: Union[List[Optional[float]], float] = None
     # XY stage speed of the scan in the stage's own units (UC2/ESP32: firmware
     # steps/s, 80000 = 25 mm/s at 0.3125 µm/step); 0 = the instrument's
     # experiment.scanSpeedXY from the setup (20000 when it has none).

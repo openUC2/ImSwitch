@@ -1,11 +1,12 @@
 // redux/store.js
 import { configureStore } from "@reduxjs/toolkit";
-import { persistStore, persistReducer } from "redux-persist";
+import { persistStore, persistReducer, createMigrate } from "redux-persist";
 import { combineReducers } from "redux";
 
 // storage types
 import storage from "redux-persist/lib/storage";
 import autoMergeLevel2 from "redux-persist/lib/stateReconciler/autoMergeLevel2";
+import { migrations, PERSIST_VERSION } from "./persistMigrations";
 
 // Import slices
 import connectionSettingsReducer from "./slices/ConnectionSettingsSlice";
@@ -230,6 +231,9 @@ const rootReducer = combineReducers({
 const persistConfig = {
   key: "root",
   storage, //<--storage type
+  // Stored copies of changed defaults are updated by persistMigrations.js
+  version: PERSIST_VERSION,
+  migrate: createMigrate(migrations, { debug: false }),
   whitelist: [
     "connectionSettingsState",
     "parameterRangeState",

@@ -34,6 +34,10 @@ const Status = Object.freeze({
 });
 
 //##################################################################################
+// null entries mean "keep the camera as it is"; the backend's sentinel is `keep`.
+const keepCamera = (values, keep) =>
+  Array.isArray(values) ? values.map((v) => (v == null ? keep : v)) : values;
+
 const ExperimentComponent = () => {
   //state
   const infoPopupRef = useRef(null);
@@ -147,6 +151,9 @@ const ExperimentComponent = () => {
       parameterValue: {
         ...experimentState.parameterValue,
         illuIntensities: filteredIntensities,
+        // unset channel (null) = keep the camera's exposure / gain
+        exposureTimes: keepCamera(experimentState.parameterValue.exposureTimes, 0),
+        gains: keepCamera(experimentState.parameterValue.gains, -1),
         resortPointListToSnakeCoordinates: false, // IMPORTANT: Tell backend NOT to resort
         is_snakescan: wellSelectorState.areaSelectSnakescan,
         overlapWidth: wellSelectorState.mode === 'area' ? wellSelectorState.areaSelectOverlap : experimentState.parameterValue.overlapWidth,

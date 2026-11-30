@@ -17,7 +17,7 @@ const initialWellSelectorState = {
   layoutOffsetX: 0.0,          // float: global X offset added to all well layouts in micrometers
   layoutOffsetY: 0.0,          // float: global Y offset added to all well layouts in micrometers
   // Area select settings
-  areaSelectSnakescan: false,  // bool: enable snakescan pattern for area select
+  areaSelectSnakescan: true,  // bool: snake pattern for area select (default on)
   areaSelectOverlap: 0.0,      // float: overlap percentage (0.0 = no overlap, 0.1 = 10% overlap)
   // Cup select settings
   cupSelectShape: 'circle',    // string: 'circle' or 'rectangle' for well select shape

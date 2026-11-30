@@ -1,0 +1,40 @@
+import { migrations, PERSIST_VERSION } from "./persistMigrations";
+
+describe("persisted state migration 1 (FRAME defaults)", () => {
+  const stored = {
+    experimentState: {
+      wellLayout: { name: "Blank", wells: [] },
+      parameterValue: { is_snakescan: false, exposureTimes: [100, 35], gains: [0, 12] },
+    },
+    wellSelectorState: { areaSelectSnakescan: false, mode: "area" },
+    themeState: { mode: "dark" },
+  };
+
+  it("turns the snake pattern on in both slices", () => {
+    const out = migrations[1](stored);
+    expect(out.experimentState.parameterValue.is_snakescan).toBe(true);
+    expect(out.wellSelectorState.areaSelectSnakescan).toBe(true);
+    expect(out.wellSelectorState.mode).toBe("area");
+    expect(out.themeState).toBe(stored.themeState);
+  });
+
+  it("replaces the empty plate by the 4-slide Heidstar holder only", () => {
+    expect(migrations[1](stored).experimentState.wellLayout.name).toBe(
+      "Heidstar 4x Histosample",
+    );
+    const plate = { ...stored, experimentState: { ...stored.experimentState, wellLayout: { name: "Wellplate 384", wells: [] } } };
+    expect(migrations[1](plate).experimentState.wellLayout.name).toBe("Wellplate 384");
+  });
+
+  it("lets channels that kept the old automatic values use the camera's", () => {
+    const pv = migrations[1](stored).experimentState.parameterValue;
+    expect(pv.exposureTimes).toEqual([null, 35]);
+    expect(pv.gains).toEqual([null, 12]);
+  });
+
+  it("copes with a state that has none of these slices", () => {
+    expect(migrations[1]({ themeState: {} })).toEqual({ themeState: {} });
+    expect(migrations[1](undefined)).toBeUndefined();
+    expect(PERSIST_VERSION).toBe(1);
+  });
+});

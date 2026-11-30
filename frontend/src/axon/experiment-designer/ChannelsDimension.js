@@ -93,16 +93,24 @@ const ChannelBlock = ({
     kind === "ring" ? "Ring" : kind === "dpc" ? "DPC" : null;
 
   // Local string state for exposure so the user can type partial values
-  // (e.g. "100." or clear the field) without it snapping to 0.
-  const [exposureRaw, setExposureRaw] = useState(String(exposure ?? 100));
+  // (e.g. "100." or clear the field) without it snapping to 0. null (an
+  // empty field) keeps whatever the camera is set to when the scan starts.
+  const asText = (v) => (v == null ? "" : String(v));
+  const [exposureRaw, setExposureRaw] = useState(asText(exposure));
   useEffect(() => {
-    setExposureRaw(String(exposure));
+    setExposureRaw(asText(exposure));
   }, [exposure]);
   const commitExposure = () => {
+    if (exposureRaw.trim() === "") {
+      onExposureChange(null);
+      return;
+    }
     const v = parseFloat(exposureRaw);
-    if (!isNaN(v) && v >= 0) onExposureChange(v);
-    else setExposureRaw(String(exposure));
+    if (!isNaN(v) && v > 0) onExposureChange(v);
+    else setExposureRaw(asText(exposure));
   };
+  const exposureLabel = exposure == null ? "camera exposure" : `${exposure} ms`;
+  const gainLabel = gain == null ? "camera gain" : `Gain ${gain}`;
 
   return (
     <Box
@@ -166,19 +174,19 @@ const ChannelBlock = ({
               <>
                 r={kindParams.radius ?? 8} · RGB({kindParams.intensityR ?? 0},{" "}
                 {kindParams.intensityG ?? 0}, {kindParams.intensityB ?? 0}) ·{" "}
-                {exposure} ms · Gain {gain}
+                {exposureLabel} · {gainLabel}
               </>
             )}
             {kind === "dpc" && (
               <>
                 4× halves · RGB({kindParams.intensityR ?? 0},{" "}
                 {kindParams.intensityG ?? 255}, {kindParams.intensityB ?? 0}) ·{" "}
-                {exposure} ms · Gain {gain}
+                {exposureLabel} · {gainLabel}
               </>
             )}
             {kind === "default" && (
               <>
-                {intensity} mW · {exposure} ms · Gain {gain}
+                {intensity} mW · {exposureLabel} · {gainLabel}
               </>
             )}
             {" · "}
@@ -498,10 +506,11 @@ const ChannelBlock = ({
                   type="number"
                   size="small"
                   value={exposureRaw}
+                  placeholder="camera"
                   onChange={(e) => {
                     setExposureRaw(e.target.value);
                     const v = parseFloat(e.target.value);
-                    if (!isNaN(v) && v >= 0) onExposureChange(v);
+                    if (!isNaN(v) && v > 0) onExposureChange(v);
                   }}
                   onBlur={commitExposure}
                   inputProps={{ min: 0, step: 0.1 }}
@@ -543,12 +552,13 @@ const ChannelBlock = ({
                 <TextField
                   type="number"
                   size="small"
-                  value={gain}
+                  value={gain ?? ""}
+                  placeholder="camera"
                   onChange={(e) => {
                     const v = e.target.value;
-                    // Allow the field to be cleared while typing; commit numbers.
+                    // An empty field keeps the camera's gain; commit numbers.
                     if (v === "") {
-                      onGainChange(0);
+                      onGainChange(null);
                       return;
                     }
                     const n = Number(v);
@@ -713,8 +723,9 @@ const ChannelsDimension = () => {
       const initIntensities = illuSources.map(
         (_, idx) => intensities[idx] ?? 0,
       );
-      const initExposures = illuSources.map((_, idx) => exposures[idx] ?? 100);
-      const initGains = illuSources.map((_, idx) => gains[idx] ?? 0);
+      // null = keep the camera's exposure / gain until the user sets one
+      const initExposures = illuSources.map((_, idx) => exposures[idx] ?? null);
+      const initGains = illuSources.map((_, idx) => gains[idx] ?? null);
       // Default: all channels excluded from experiment (user must explicitly enable)
       const initChannelEnabled = illuSources.map(
         (_, idx) => channelEnabledForExperiment[idx] ?? false,
@@ -990,8 +1001,9 @@ const ChannelsDimension = () => {
   // Handler for exposure change
   const handleExposureChange = (index, value) => {
     const arr = [...exposures];
-    arr[index] = Number(value);
+    arr[index] = value == null ? null : Number(value);
     dispatch(experimentSlice.setExposureTimes(arr));
+    if (value == null) return; // keep the camera as it is
     // update backend immediately for real-time feedback
     if (connectionSettings.ip && connectionSettings.apiPort) {
       const api = createAxiosInstance();
@@ -1008,8 +1020,9 @@ const ChannelsDimension = () => {
   // Handler for gain change
   const handleGainChange = (index, value) => {
     const arr = [...gains];
-    arr[index] = Number(value);
+    arr[index] = value == null ? null : Number(value);
     dispatch(experimentSlice.setGains(arr));
+    if (value == null) return; // keep the camera as it is
     // update backend immediately for real-time feedback
     if (connectionSettings.ip && connectionSettings.apiPort) {
       const api = createAxiosInstance();
@@ -1026,8 +1039,8 @@ const ChannelsDimension = () => {
     if (illuSources.length <= 1) return;
 
     const firstIntensity = intensities[0] ?? 0;
-    const firstExposure = exposures[0] ?? 100;
-    const firstGain = gains[0] ?? 0;
+    const firstExposure = exposures[0] ?? null;
+    const firstGain = gains[0] ?? null;
 
     const newIntensities = illuSources.map(() => firstIntensity);
     const newExposures = illuSources.map(() => firstExposure);
@@ -1236,8 +1249,8 @@ const ChannelsDimension = () => {
               channelName={source}
               channelIndex={idx}
               intensity={intensities[idx] ?? 0}
-              exposure={exposures[idx] ?? 100}
-              gain={gains[idx] ?? 0}
+              exposure={exposures[idx] ?? null}
+              gain={gains[idx] ?? null}
               minIntensity={laserMinValues[idx] ?? 0}
               maxIntensity={laserMaxValues[idx] ?? 1023}
               isEnabled={laserData.enabled}

@@ -36,8 +36,9 @@ def resolve_channels(p: ParameterValue) -> ChannelPlan:
     params: Dict[str, Dict[str, Any]] = {}
     notes: List[str] = []
 
-    gains = list(p.gains or [])
-    exposures = list(p.exposureTimes or [])
+    # None = keep the camera's value: gain < 0 and exposure <= 0 leave it alone
+    gains = [-1 if g is None else g for g in (p.gains or [])]
+    exposures = [0 if e is None else e for e in (p.exposureTimes or [])]
     if len(gains) != len(sources):
         gains = [-1] * len(sources)
     if len(exposures) != len(sources):

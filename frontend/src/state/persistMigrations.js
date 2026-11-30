@@ -1,0 +1,50 @@
+// Migrations of the persisted redux state (redux-persist `createMigrate`).
+//
+// The root state is persisted in the browser, so a changed default in a slice
+// reaches only browsers that never stored that slice. A migration brings the
+// stored copies along once, when PERSIST_VERSION goes up.
+import { wellLayoutDevelopment } from "../axon/WellSelectorUtils.js";
+
+export const PERSIST_VERSION = 1;
+
+const cloneLayout = (layout) => ({
+  ...layout,
+  wells: Array.isArray(layout?.wells) ? layout.wells.map((w) => ({ ...w })) : [],
+});
+
+// Entries equal to the old automatic fill (100 ms, gain 0) were never chosen by
+// anyone: null keeps the camera's current value instead.
+const keepCamera = (values, oldDefault) =>
+  Array.isArray(values) ? values.map((v) => (v === oldDefault ? null : v)) : [];
+
+export const migrations = {
+  // 2026-11-30, FRAME tests: snake pattern on, the 4-slide Heidstar holder
+  // instead of the empty plate, and channels without an exposure/gain of their
+  // own take the camera's.
+  1: (state) => {
+    if (!state) return state;
+    const next = { ...state };
+    const exp = state.experimentState;
+    if (exp) {
+      const pv = exp.parameterValue || {};
+      const layoutName = exp.wellLayout?.name;
+      next.experimentState = {
+        ...exp,
+        wellLayout:
+          !layoutName || layoutName === "Blank" || layoutName === "Default"
+            ? cloneLayout(wellLayoutDevelopment)
+            : exp.wellLayout,
+        parameterValue: {
+          ...pv,
+          is_snakescan: true,
+          exposureTimes: keepCamera(pv.exposureTimes, 100),
+          gains: keepCamera(pv.gains, 0),
+        },
+      };
+    }
+    if (state.wellSelectorState) {
+      next.wellSelectorState = { ...state.wellSelectorState, areaSelectSnakescan: true };
+    }
+    return next;
+  },
+};

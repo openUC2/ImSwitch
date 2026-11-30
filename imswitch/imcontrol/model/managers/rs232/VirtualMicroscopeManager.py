@@ -128,6 +128,14 @@ class AstigmaticMicroscopeSimulator:
 
 
 
+_ACTIVE = []   # the running virtual microscope, for simulated devices that need its stage
+
+
+def active_virtual_stage_z():
+    """Z (µm) of the simulated stage of the running virtual microscope, else None."""
+    return float(_ACTIVE[-1]._positioner.position["Z"]) if _ACTIVE else None
+
+
 class VirtualMicroscopeManager:
     """A low-level wrapper for TCP-IP communication (ESP32 REST API)
        with added objective control that toggles the objective lens.
@@ -158,6 +166,7 @@ class VirtualMicroscopeManager:
         self._camera = self._virtualMicroscope.camera
         self._illuminator = self._virtualMicroscope.illuminator
         self._objective = self._virtualMicroscope.objective
+        _ACTIVE[:] = [self]
 
         # Focus surface tilt simulation – makes effective focus depend on XY
         # Configure via managerProperties in the setup JSON, e.g.:

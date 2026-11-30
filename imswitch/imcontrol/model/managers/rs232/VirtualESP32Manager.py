@@ -15,8 +15,14 @@ Simulated:
   ``{"task": "/estop_sim", "active": 1}`` raises the emergency stop.
 - I2C sensors (SHT45 temperature/humidity, TSL2591 light), fan, bus power.
 
-Not modelled: CAN, collision detector, PTZ, galvo. Their getters return empty
-results; their setters raise NotImplementedError, which the callers log.
+- the collision sensor of the GPIO board: rest level plus noise; once the
+  virtual stage's Z passes ``collisionContactZ`` the value moves by
+  ``collisionCountsPerUm`` per µm (the objective pushed into the slide). AUTO
+  and MANUAL detection as in the firmware, evaluated on every status read;
+  trip edges go to the registered collision callbacks.
+
+Not modelled: CAN, PTZ, galvo. Their getters return empty results; their
+setters raise NotImplementedError, which the callers log.
 
 Setup JSON::
 
@@ -440,6 +446,94 @@ class _NotModelled:
         return refuse
 
 
+class _CollisionSensor:
+    """uc2rest ``gpio`` stand-in: the GPIO board's collision sensor (see module doc)."""
+
+    def __init__(self, props, stage_z=None, rng=None):
+        self.rest = float(props.get("collisionRest", 1800))
+        self.noise = float(props.get("collisionNoise", 6))
+        self.contact_z = float(props.get("collisionContactZ", 300))
+        self.per_um = float(props.get("collisionCountsPerUm", -8))
+        self._stage_z = stage_z or self._virtual_stage_z
+        self._rng = rng or random.Random()
+        self.mode, self.threshold, self.sensitivity, self.reference = 0, 200, 4, 0
+        self.baseline, self.sigma, self.trip = None, 8.0, False
+        self._callbacks = []
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _virtual_stage_z():
+        from imswitch.imcontrol.model.managers.rs232.VirtualMicroscopeManager import (
+            active_virtual_stage_z)
+        return active_virtual_stage_z() or 0.0
+
+    def _value(self):
+        push = max(0.0, self._stage_z() - self.contact_z)
+        return self.rest + self.per_um * push + self._rng.gauss(0.0, self.noise)
+
+    def _detect(self, x):
+        if self.mode == 1:
+            ref = self.reference or self.rest
+            return abs(x - ref) > self.threshold
+        if self.baseline is None:
+            self.baseline = x
+        dev = abs(x - self.baseline)
+        band = max(6 * self.sigma, 30.0)
+        if self.threshold > 0:
+            band = min(band, max(self.threshold, 30.0))
+        if not self.trip and dev <= band / 2:
+            self.baseline += (x - self.baseline) / 512.0
+            self.sigma = max(self.sigma + (dev - self.sigma) / 64.0, 3.0)
+        return dev > (band * 5 / 6 if self.trip else band)
+
+    def register_collision_callback(self, callbackfct):
+        if callbackfct not in self._callbacks:
+            self._callbacks.append(callbackfct)
+
+    def get_status(self, node=None, timeout=1):
+        with self._lock:
+            x = self._value()
+            trip = self._detect(x)
+            edge, self.trip = trip != self.trip, trip
+            base = self.baseline if self.mode == 0 else (self.reference or self.rest)
+            status = {"node": 60, "mode": self.mode, "mean": int(base), "baseline": int(base),
+                      "sigma": int(self.sigma) if self.mode == 0 else 0,
+                      "deviation": int(abs(x - base)), "filtered": int(x), "raw": int(x),
+                      "reference": int(self.reference), "threshold": int(self.threshold),
+                      "sensitivity": int(self.sensitivity), "trip": int(trip), "estop": 0}
+        if edge:
+            for cb in list(self._callbacks):
+                cb({"event": 1, **status})
+        return status
+
+    def set_threshold(self, threshold, node=None, timeout=1):
+        self.threshold = int(threshold)
+        return {"gpio": self.get_status()}
+
+    def set_sensitivity(self, sensitivity, node=None, timeout=1):
+        self.sensitivity = max(1, min(int(sensitivity), 50))
+        return {"gpio": self.get_status()}
+
+    def set_reference(self, reference, node=None, timeout=1):
+        self.reference = int(reference)
+        return {"gpio": self.get_status()}
+
+    def set_mode(self, mode, node=None, timeout=1):
+        self.mode = 1 if (str(mode).lower() == "manual" or mode == 1) else 0
+        self.baseline, self.trip = None, False
+        return {"gpio": self.get_status()}
+
+    def calibrate(self, node=None, timeout=1):
+        x = self._value()
+        if self.mode == 0:
+            self.baseline = x        # AUTO: re-zero
+        else:
+            self.reference = int(x)
+        return {"gpio": self.get_status()}
+
+    rezero = calibrate
+
+
 class VirtualUC2Client:
     def __init__(self, props, clock=time.monotonic):
         self.clock = clock
@@ -456,7 +550,7 @@ class VirtualUC2Client:
         self.serial = _Serial(self)
         self.message = _CallbackStub()
         self.camera_trigger = _CallbackStub()
-        self.gpio = _NotModelled("collision detector")
+        self.gpio = _CollisionSensor(props)
         self.ptz = _NotModelled("PTZ keyboard")
         self.motor = _NotModelled("motor settings")
         self.config = _NotModelled("config store")

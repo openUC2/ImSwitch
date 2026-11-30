@@ -455,12 +455,7 @@ class ObjectiveController(LiveUpdatedController):
                 if z_delta and not towards:
                     self._moveFocusBy(z_delta)
                 if not skipZ and self._currentObjective in [0, 1]:
-                    # parcentricity: keep the same sample point centred
-                    offs = getattr(self._setupInfo.objective, "xyOffsets", None) or [[0, 0], [0, 0]]
-                    for i, ax in enumerate(("X", "Y")):
-                        d = offs[slot][i] - offs[self._currentObjective][i]
-                        if d and self._positioner is not None:
-                            self._positioner.move(value=d, axis=ax, is_absolute=False, is_blocking=True)
+                    self._moveParcentric(self._currentObjective, slot)
 
                 # Move the axis A motor (objective turret)
                 success = self._moveMotorToSlot(slot)
@@ -495,6 +490,15 @@ class ObjectiveController(LiveUpdatedController):
         hp = (getattr(self._positioner, "homeParams", None) or {}).get("Z") or {}
         d = hp.get("direction")
         return -1 if d is None or float(d) > 0 else 1
+
+    def _moveParcentric(self, from_slot, to_slot):
+        """Keep the same sample point centred: move XY by the difference of the
+        two objectives' xyOffsets (setup), blocking."""
+        offs = getattr(self._setupInfo.objective, "xyOffsets", None) or [[0, 0], [0, 0]]
+        for i, ax in enumerate(("X", "Y")):
+            d = offs[to_slot][i] - offs[from_slot][i]
+            if d and self._positioner is not None:
+                self._positioner.move(value=d, axis=ax, is_absolute=False, is_blocking=True)
 
     def _moveFocusBy(self, z_delta):
         """Blocking relative Z move by the focus difference of two objectives.

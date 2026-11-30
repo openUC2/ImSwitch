@@ -5,7 +5,7 @@
 // stored copies along once, when PERSIST_VERSION goes up.
 import { wellLayoutDevelopment } from "../axon/WellSelectorUtils.js";
 
-export const PERSIST_VERSION = 2;
+export const PERSIST_VERSION = 3;
 
 const cloneLayout = (layout) => ({
   ...layout,
@@ -55,6 +55,16 @@ export const migrations = {
     return {
       ...state,
       experimentState: { ...exp, parameterValue: { ...exp.parameterValue, speed: 80000 } },
+    };
+  },
+  // 2026-11-30: save without the resolution pyramid by default for now (the
+  // finalize step of a large scan); it was on by default until today.
+  3: (state) => {
+    const exp = state?.experimentState;
+    if (!exp?.parameterValue) return state;
+    return {
+      ...state,
+      experimentState: { ...exp, parameterValue: { ...exp.parameterValue, ome_pyramid: false } },
     };
   },
 };

@@ -494,8 +494,8 @@ Running:
   stitched image (not the individual tiles) by the reference of its objective and light, or by
   a fresh one taken at `flatFieldX/Y` first; the reference goes into the run folder
 - `parameterValue.speed = 0` uses the setup's `experiment.scanSpeedXY` (the stage's tested
-  speed, stage units; 20000 without it); `parameterValue.ome_pyramid = false` leaves out the
-  2x/4x/8x levels of the stitched canvas (the long last step of a large scan); a `None` entry in
+  speed, stage units; 20000 without it); `parameterValue.ome_pyramid = true` adds the 2x/4x/8x
+  levels to the stitched canvas (off by default: the long last step of a large scan); a `None` entry in
   `exposureTimes`/`gains` keeps the camera's value
 - `getZLiftLeveling(group_id, liftSpacingMm=178, adjustPitchUm=500)` — the focus map's tilt as the
   height difference of the FRAME's two Z lifts (`model/z_leveling.py`); moves nothing. Above 50 µm:

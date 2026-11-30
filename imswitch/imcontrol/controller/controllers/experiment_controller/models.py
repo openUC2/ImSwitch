@@ -285,7 +285,7 @@ class ParameterValue(BaseModel):
     ome_write_individual_tiffs: bool = Field(False, description="Whether to write individual TIFF files per frame")
     ome_write_ashlar_stitch: bool = Field(False, description="Whether to run Ashlar stitching after acquisition")
     ome_pyramid: bool = Field(
-        True,
+        False,
         description="Build the resolution pyramid (2x, 4x, 8x levels) of the stitched canvas when "
                     "the run ends. Off saves that step on large scans; viewers then read full "
                     "resolution only.")

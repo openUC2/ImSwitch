@@ -445,9 +445,9 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
   Without skipZ it moves Z by the difference of the stored foci (`z0`/`z1`): measure both on
   the same spot first, a stale difference drives the high magnification into the slide. The
   turret keeps each objective's camera exposure and gain (`objective.exposures`/`gains`,
-  `getstatus` → `availableObjectiveExposures`) and sets them on arrival. Z moves away from the
-  sample before the turret turns and towards it only after (sample side: −homeDirectionZ),
-  blocking; a refused Z move shows in `getstatus` → `lastFocusError`. `saveCurrentZPosition(slot)`
+  `getstatus` → `availableObjectiveExposures`) and sets them on arrival. Turret and Z go in one
+  blocking `ZA` move where the stage has it (ESP32 stage), else Z then A; a refused Z still
+  switches the turret and shows in `getstatus` → `lastFocusError`. `saveCurrentZPosition(slot)`
   stores the current Z as that objective's focus (Live View: "Store focus")
 - `calibrateObjective(homeDirection, homePolarity)` — **ask first**
 - `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`

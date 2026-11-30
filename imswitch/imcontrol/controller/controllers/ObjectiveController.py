@@ -446,23 +446,14 @@ class ObjectiveController(LiveUpdatedController):
                     target_z = self._zPositions[slot] if slot < len(self._zPositions) else 0
                     z_delta = target_z - current_z
                     self._logger.debug(f"Z delta: {z_delta} µm (from z{self._currentObjective}={current_z} to z{slot}={target_z})")
-                # Away from the sample before the turret turns, towards it only
-                # after: the incoming objective never sweeps in closer to the
-                # sample than its own focus, and a wrong stored focus difference
-                # ends in an axial approach (which the crash sensor sees) rather
-                # than a sideways one.
-                towards = z_delta * self._zTowardsSample() > 0
-                if z_delta and not towards:
-                    self._moveFocusBy(z_delta)
                 if not skipZ and self._currentObjective in [0, 1]:
                     self._moveParcentric(self._currentObjective, slot)
 
-                # Move the axis A motor (objective turret)
-                success = self._moveMotorToSlot(slot)
+                # Turret (A) and focus difference (Z) in one move where the
+                # stage can: both arrive together (FRAME, 2026-11-30)
+                success = self._moveTurretAndFocus(slot, z_delta)
                 if not success and self._hasMotor:
                     last_error = f"Failed to move objective motor to slot {slot}"
-                elif z_delta and towards:
-                    self._moveFocusBy(z_delta)
 
         # no turret motor (virtual or manual turret): a valid slot counts as reached
         success = success or (not self._hasMotor and last_error is None)
@@ -483,14 +474,6 @@ class ObjectiveController(LiveUpdatedController):
                 else:
                     self._lastMoveError = last_error or "objective_move_failed"
 
-    def _zTowardsSample(self):
-        """+1/-1: the Z direction towards the sample. The homed Z sits at its end
-        stop clear of the sample, so the sample lies at -homeDirectionZ (the rule
-        of FrameCalibrationController._zIn; FRAME: homes to -Z, +Z to the slide)."""
-        hp = (getattr(self._positioner, "homeParams", None) or {}).get("Z") or {}
-        d = hp.get("direction")
-        return -1 if d is None or float(d) > 0 else 1
-
     def _moveParcentric(self, from_slot, to_slot):
         """Keep the same sample point centred: move XY by the difference of the
         two objectives' xyOffsets (setup), blocking."""
@@ -500,11 +483,36 @@ class ObjectiveController(LiveUpdatedController):
             if d and self._positioner is not None:
                 self._positioner.move(value=d, axis=ax, is_absolute=False, is_blocking=True)
 
+    def _moveTurretAndFocus(self, slot, z_delta) -> bool:
+        """Turret to ``slot`` and Z by ``z_delta`` (µm). One blocking ZA move
+        when the stage has that combined axis; else Z, then the turret. A
+        refused Z (e.g. travel limit) leaves Z alone, switches the turret and
+        keeps the reason in ``_lastFocusError``."""
+        self._lastFocusError = None
+        stage = self._positioner
+        combined = "ZA" in (getattr(stage, "combinedAxes", None) or [])
+        if z_delta and self._hasMotor and stage is not None and combined \
+                and slot < len(self._objectivePositions):
+            try:
+                z = float(stage.getPosition()["Z"]) + z_delta
+                speeds = (getattr(stage, "speed", {}).get("Z"), self._configManager.moveSpeed)
+                self._logger.info(f"Turret to slot {slot} with Z {z_delta:+.1f} µm in one move")
+                stage.move(value=(z, self._objectivePositions[slot]), axis="ZA",
+                           is_absolute=True, is_blocking=True,
+                           speed=speeds if all(speeds) else None)
+                return True
+            except Exception as e:
+                self._lastFocusError = f"Z focus adjustment of {z_delta:.1f} µm failed: {e}"
+                self._logger.error(self._lastFocusError)
+                return self._moveMotorToSlot(slot)
+        if z_delta:
+            self._moveFocusBy(z_delta)
+        return self._moveMotorToSlot(slot)
+
     def _moveFocusBy(self, z_delta):
         """Blocking relative Z move by the focus difference of two objectives.
         A refused or failed move (e.g. a travel limit) is logged and kept in
         ``_lastFocusError``; the turret switch itself still counts."""
-        self._lastFocusError = None
         if self._positioner is None:
             return
         try:

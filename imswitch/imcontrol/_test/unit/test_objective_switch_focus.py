@@ -1,9 +1,9 @@
-"""Switching objectives moves Z by the stored focus difference, safely ordered.
+"""Switching objectives moves the turret (A) and Z by the stored focus difference.
 
-Z moves away from the sample before the turret turns and towards it only
-after, so the incoming objective never sweeps in closer to the sample than its
-own focus; the Z move is blocking, and a refused one is reported.
-(FRAME, 2026-11-30: stored foci 6820 / 17201 µm, i.e. 2.1 mm more than the
+Where the stage can, both go in one ZA move and arrive together (FRAME,
+2026-11-30: "move A and Z for objective switching simultaneously"); else Z,
+then A. The move is blocking, and a refused Z still switches the turret and is
+reported. (FRAME, 2026-11-30: stored foci 6820 / 17201 µm, 2.1 mm more than the
 8255 µm measured on one slide, so each 4x -> 20x switch missed the focus.)
 """
 import logging
@@ -14,13 +14,18 @@ from imswitch.imcontrol.controller.controllers.ObjectiveController import Object
 
 
 class _Stage:
-    def __init__(self, home_direction_z=-1, refuse_z=False):
-        self.homeParams = {"Z": {"direction": home_direction_z}}
+    def __init__(self, combined=True, refuse_z=False, z=7000.0):
+        self.combinedAxes = ["XY", "XYZ", "ZA"] if combined else ["XY"]
+        self.speed = {"Z": 10000, "A": 20000}
         self.moves = []
         self.refuse_z = refuse_z
+        self.z = z
+
+    def getPosition(self):
+        return {"Z": self.z, "A": 0.0}
 
     def move(self, value, axis, is_absolute=False, is_blocking=False, speed=None):
-        if axis == "Z" and self.refuse_z:
+        if "Z" in axis and self.refuse_z:
             raise RuntimeError("409: Z beyond the travel limit")
         self.moves.append((axis, value, is_absolute, is_blocking))
 
@@ -46,34 +51,29 @@ def _controller(stage, zs=(6820.0, 17200.0)):
     return c
 
 
-def test_towards_the_sample_the_turret_turns_first():
-    stage = _Stage(home_direction_z=-1)           # FRAME: homes to -Z, +Z to the slide
+def test_turret_and_focus_go_in_one_move():
+    stage = _Stage()
     c = _controller(stage)
-    c.moveToObjectiveThread(1)                     # 4x -> 20x: +10380 µm, towards the slide
-    assert [m[0] for m in stage.moves] == ["A", "Z"]
-    assert stage.moves[1] == ("Z", 10380.0, False, True)   # relative and blocking
+    c.moveToObjectiveThread(1)                          # 4x -> 20x: Z +10380 µm
+    assert stage.moves == [("ZA", (7000.0 + 10380.0, 0), True, True)]
+    assert c._currentObjective == 1 and c._lastFocusError is None
 
 
-def test_away_from_the_sample_z_moves_first():
-    stage = _Stage(home_direction_z=-1)
+def test_without_a_combined_axis_z_then_the_turret():
+    stage = _Stage(combined=False)
     c = _controller(stage)
     c._currentObjective = 1
-    c.moveToObjectiveThread(0)                     # 20x -> 4x: -10380 µm, away from it
+    c.moveToObjectiveThread(0)                          # 20x -> 4x: Z -10380 µm
     assert [m[0] for m in stage.moves] == ["Z", "A"]
+    assert stage.moves[0] == ("Z", -10380.0, False, True)
 
 
-def test_a_stage_homing_to_plus_z_has_the_sample_at_minus_z():
-    stage = _Stage(home_direction_z=1)
-    c = _controller(stage, zs=(-4000.0, -9000.0))
-    c.moveToObjectiveThread(1)                     # -5000 µm is towards the sample here
-    assert [m[0] for m in stage.moves] == ["A", "Z"]
-
-
-def test_a_refused_focus_move_is_reported_not_swallowed():
+def test_a_refused_focus_move_still_switches_and_is_reported():
     stage = _Stage(refuse_z=True)
     c = _controller(stage)
     c.moveToObjectiveThread(1)
-    assert c._currentObjective == 1                # the turret did switch
+    assert [m[0] for m in stage.moves] == ["A"]         # the turret alone
+    assert c._currentObjective == 1
     assert "travel limit" in c._lastFocusError
 
 

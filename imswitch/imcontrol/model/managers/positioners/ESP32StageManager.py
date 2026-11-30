@@ -316,8 +316,9 @@ class ESP32StageManager(PositionerManager):
 
     @property
     def combinedAxes(self):
-        """Firmware moves X/Y (and X/Y/Z) as one coordinated motion."""
-        return ["XY", "XYZ"]
+        """Firmware moves X/Y (and X/Y/Z) as one coordinated motion; Z/A
+        together for an objective switch (turret and focus arrive together)."""
+        return ["XY", "XYZ", "ZA"]
 
     def move(self, value=0, axis="X", is_absolute=False, is_blocking=True, acceleration=None, speed=None, isEnable=None, timeout=gTIMEOUT, is_reduced=True):
         '''

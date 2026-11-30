@@ -255,7 +255,16 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
                 tripped = bool(event.get("trip", 0))
                 self._lastCollisionEvent = event
                 stopped = False
-                if tripped:
+                # The contact probe touches on purpose and moves back: its trip
+                # is the measurement, not a crash, unless the auto-stop is armed
+                # (then power is cut and the stage stays: latched as any crash).
+                probeContact = (tripped and not self._collisionArmed
+                                and self._collisionProbeActive())
+                if probeContact:
+                    self.__logger.info(
+                        f"Collision sensor tripped during the contact probe "
+                        f"(filtered={event.get('filtered')}): not latched")
+                elif tripped:
                     # Latch: stays set until the user confirms the situation
                     # is cleared via resetCollisionAlarm(). A crash always
                     # invalidates the stage position → require safe homing.

@@ -48,6 +48,10 @@ class CollisionApiMixin:
             self._logger.info(
                 "Collision auto-stop armed at startup (uc2Config.collisionAutoStopOnStart)")
 
+    def _collisionProbeActive(self) -> bool:
+        thread = getattr(self, "_collisionProbeThread", None)
+        return bool(thread is not None and thread.is_alive())
+
     def _probePositioner(self, name=None):
         manager = self._master.positionersManager
         names = manager.getAllDeviceNames()

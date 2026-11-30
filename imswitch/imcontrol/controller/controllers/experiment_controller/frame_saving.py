@@ -158,12 +158,17 @@ class FrameSavingMixin:
         if signal is None:
             return
         pixel = float(kwargs.get("pixel_size") or 0.0)
+        x, y = float(kwargs.get("posX", 0.0)), float(kwargs.get("posY", 0.0))
         signal.emit({
-            "x": float(kwargs.get("posX", 0.0)), "y": float(kwargs.get("posY", 0.0)),
+            "x": x, "y": y,
             "w": pixel * img.shape[1], "h": pixel * img.shape[0],
             "t": int(kwargs.get("time_index", 0) or 0),
             "run": os.path.basename(getattr(self, "_last_experiment_dir", "") or ""),
         })
+        # the real sample over the prescan on the plate map (StageMapController)
+        stage_map = self._master.getController("StageMap") if pixel > 0 else None
+        if stage_map is not None and hasattr(stage_map, "paintScanTile"):
+            stage_map.paintScanTile(img, x, y, pixel)
 
     def save_frame_ome(self, context: WorkflowContext, metadata: Dict[str, Any], **kwargs):
         """

@@ -675,6 +675,14 @@ class StageMapController(ImConWidgetController):
         # Ids only ever count up. The frontend keys tiles by id, so an id
         # reused after tiles were removed would be dropped as a duplicate.
         self._nextTileId = 0
+        # The running scan's picture on the plate map, in blocks (paintScanTile)
+        from imswitch.imcontrol.model.scan_mosaic import ScanMosaic
+        self._scanMosaic = ScanMosaic()
+        self._scanLock = threading.Lock()
+        self._scanBlockIds: Dict = {}       # block key -> tile id (kept while the block lives)
+        self._scanRevs: Dict = {}           # block key -> revision, so the UI re-decodes it
+        self._scanLastFlush = 0.0
+        self._scanTimer = None
         self._sessionPath: Optional[str] = None
         self._startedCamera = False  # mapping started the camera; stopStageMap stops it
 
@@ -855,6 +863,72 @@ class StageMapController(ImConWidgetController):
         excess = len(withPreview) - self.MAX_TILE_PREVIEWS
         for tile in withPreview[:max(0, excess)]:
             tile["preview"] = None
+
+    # ------------------------------------------------------------------ #
+    # The running scan on the plate map
+    # ------------------------------------------------------------------ #
+
+    SCAN_FLUSH_S = 1.0   # send changed blocks at most this often
+
+    def paintScanTile(self, frame: np.ndarray, x: float, y: float, pixelSizeUm: float):
+        """Paint a tile a scan has just taken into the plate-map picture.
+
+        Called by the ExperimentController once per tile (first channel and
+        plane), with the tile centre in stage µm. The tile is shrunk into 2 mm
+        blocks (model/scan_mosaic.py); changed blocks go out as stage-map tiles
+        of kind "scan" at most every SCAN_FLUSH_S, so the real sample appears
+        over the prescan while the scan runs."""
+        try:
+            with self._scanLock:
+                self._scanMosaic.paint(frame, float(x), float(y), float(pixelSizeUm))
+                due = time.monotonic() - self._scanLastFlush >= self.SCAN_FLUSH_S
+                if not due and self._scanTimer is None:
+                    # the last tiles of a run still go out
+                    self._scanTimer = threading.Timer(self.SCAN_FLUSH_S, self._flushScanMosaic)
+                    self._scanTimer.daemon = True
+                    self._scanTimer.start()
+            if due:
+                self._flushScanMosaic()
+        except Exception as e:
+            self._logger.debug(f"paintScanTile: {e}")
+
+    def _flushScanMosaic(self):
+        with self._scanLock:
+            blocks = self._scanMosaic.take_dirty()
+            self._scanLastFlush = time.monotonic()
+            self._scanTimer = None
+            items = []
+            for b in blocks:
+                key = b["key"]
+                if key not in self._scanBlockIds:
+                    self._scanBlockIds[key] = self._allocTileId()
+                self._scanRevs[key] = self._scanRevs.get(key, 0) + 1
+                items.append((b, self._scanBlockIds[key], self._scanRevs[key]))
+        for b, tileId, rev in items:
+            img = b["image"]
+            preview = self._makePreview(img, size=(img.shape[1], img.shape[0]))
+            if preview is None:
+                continue
+            tile = {"id": tileId, "x": b["x"], "y": b["y"], "widthUm": b["widthUm"],
+                    "heightUm": b["heightUm"], "channel": "scan", "kind": "scan", "rev": rev,
+                    "rawPath": "", "timestamp": time.time(), "preview": preview}
+            with self._tilesLock:
+                index = next((i for i, t in enumerate(self._tiles) if t.get("id") == tileId), None)
+                if index is None:
+                    self._tiles.append(tile)
+                else:
+                    self._tiles[index] = tile
+            self.sigStageMapTileAdded.emit({
+                "id": tileId, "x": tile["x"], "y": tile["y"], "widthUm": tile["widthUm"],
+                "heightUm": tile["heightUm"], "channel": "scan", "rev": rev,
+                "image": preview, "format": "jpeg"})
+
+    def _resetScanMosaic(self):
+        self._dropTiles("scan")
+        with self._scanLock:
+            self._scanMosaic.clear()
+            self._scanBlockIds.clear()
+            self._scanRevs.clear()
 
     def _allocTileId(self) -> int:
         with self._tilesLock:
@@ -2123,8 +2197,10 @@ class StageMapController(ImConWidgetController):
 
         if self._sessionPath is None:
             self._createSession()
-        # A new prescan replaces the old overlay rather than layering on it.
+        # A new prescan replaces the old overlay rather than layering on it,
+        # and the picture of an earlier scan with it (a new slide).
         self._dropTiles("prescan")
+        self._resetScanMosaic()
         self._shouldStop.clear()
         self._prescanThread = threading.Thread(
             target=self._prescanLoop,
@@ -2761,6 +2837,10 @@ class StageMapController(ImConWidgetController):
         self._sessionPath = None
         with self._tilesLock:
             self._tiles = []
+        with self._scanLock:
+            self._scanMosaic.clear()
+            self._scanBlockIds.clear()
+            self._scanRevs.clear()
         self._emitStatus()
         return True
 

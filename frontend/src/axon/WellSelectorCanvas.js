@@ -1144,10 +1144,13 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     ctx.globalAlpha = 0.9;
 
     // Drop decoded bitmaps for tiles that are gone: the cache is one Image per
-    // tile and a long mapping session would otherwise hold them all.
-    const liveIds = new Set(tiles.map((t) => t.id));
-    Object.keys(stageMapTileImagesRef.current).forEach((id) => {
-      if (!liveIds.has(Number(id))) delete stageMapTileImagesRef.current[id];
+    // tile and a long mapping session would otherwise hold them all. The blocks
+    // of a running scan keep their id and count up "rev" when they change, so
+    // the cache key carries both.
+    const keyOf = (t) => (t.rev ? `${t.id}:${t.rev}` : String(t.id));
+    const liveKeys = new Set(tiles.map(keyOf));
+    Object.keys(stageMapTileImagesRef.current).forEach((key) => {
+      if (!liveKeys.has(key)) delete stageMapTileImagesRef.current[key];
     });
 
     tiles.forEach((tile) => {
@@ -1156,12 +1159,13 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       const channel = stageMapState.channels?.[tile.channel || "default"];
       if (channel && channel.visible === false) return;
 
-      let cachedImg = stageMapTileImagesRef.current[tile.id];
+      const key = keyOf(tile);
+      let cachedImg = stageMapTileImagesRef.current[key];
       if (!cachedImg) {
         const img = new Image();
         img.src = `data:image/jpeg;base64,${tile.image}`;
         img.onload = () => {
-          stageMapTileImagesRef.current[tile.id] = img;
+          stageMapTileImagesRef.current[key] = img;
           requestAnimationFrame(() => renderCanvas());
         };
         return; // Skip this tile until its preview is decoded

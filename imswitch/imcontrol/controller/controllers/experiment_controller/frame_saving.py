@@ -166,7 +166,8 @@ class FrameSavingMixin:
             "run": os.path.basename(getattr(self, "_last_experiment_dir", "") or ""),
         })
         # the real sample over the prescan on the plate map (StageMapController)
-        stage_map = self._master.getController("StageMap") if pixel > 0 else None
+        master = getattr(self, "_master", None)
+        stage_map = master.getController("StageMap") if (master is not None and pixel > 0) else None
         if stage_map is not None and hasattr(stage_map, "paintScanTile"):
             stage_map.paintScanTile(img, x, y, pixel)
 

@@ -675,14 +675,7 @@ class StageMapController(ImConWidgetController):
         # Ids only ever count up. The frontend keys tiles by id, so an id
         # reused after tiles were removed would be dropped as a duplicate.
         self._nextTileId = 0
-        # The running scan's picture on the plate map, in blocks (paintScanTile)
-        from imswitch.imcontrol.model.scan_mosaic import ScanMosaic
-        self._scanMosaic = ScanMosaic()
-        self._scanLock = threading.Lock()
-        self._scanBlockIds: Dict = {}       # block key -> tile id (kept while the block lives)
-        self._scanRevs: Dict = {}           # block key -> revision, so the UI re-decodes it
-        self._scanLastFlush = 0.0
-        self._scanTimer = None
+        self._initScanMosaic()   # the running scan's picture on the plate map
         self._sessionPath: Optional[str] = None
         self._startedCamera = False  # mapping started the camera; stopStageMap stops it
 
@@ -869,6 +862,15 @@ class StageMapController(ImConWidgetController):
     # ------------------------------------------------------------------ #
 
     SCAN_FLUSH_S = 1.0   # send changed blocks at most this often
+
+    def _initScanMosaic(self):
+        from imswitch.imcontrol.model.scan_mosaic import ScanMosaic
+        self._scanMosaic = ScanMosaic()
+        self._scanLock = threading.Lock()
+        self._scanBlockIds: Dict = {}       # block key -> tile id (kept while the block lives)
+        self._scanRevs: Dict = {}           # block key -> revision, so the UI re-decodes it
+        self._scanLastFlush = 0.0
+        self._scanTimer = None
 
     def paintScanTile(self, frame: np.ndarray, x: float, y: float, pixelSizeUm: float):
         """Paint a tile a scan has just taken into the plate-map picture.

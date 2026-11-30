@@ -428,6 +428,7 @@ def controller(stage, camera, lasers, **params):
     ctrl._detector, ctrl._detectorName, ctrl._stage = camera, "cam", stage
     ctrl._master = SimpleNamespace(lasersManager=Lasers(lasers))
     ctrl._tiles, ctrl._tilesLock, ctrl._nextTileId = [], threading.Lock(), 0
+    ctrl._initScanMosaic()
     ctrl._sessionPath, ctrl._startedCamera, ctrl._isRunning = None, False, False
     ctrl._shouldStop, ctrl._snapRequested = threading.Event(), threading.Event()
     ctrl._monitorThread = ctrl._prescanThread = None

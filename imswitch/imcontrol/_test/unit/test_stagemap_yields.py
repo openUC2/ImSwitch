@@ -14,6 +14,7 @@ from imswitch.imcontrol.controller.controllers.StageMapController import (
 
 def _controller(running=True, prescan=None, strobe=False):
     c = StageMapController.__new__(StageMapController)
+    c._initScanMosaic()
     c._logger = logging.getLogger("test")
     c.params = StageMapParams()
     c._isRunning = running

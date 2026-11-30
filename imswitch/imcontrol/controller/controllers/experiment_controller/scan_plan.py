@@ -101,6 +101,7 @@ def writer_flags(p: ParameterValue, snake_tiles: List[List[Dict[str, Any]]]) -> 
         "write_stitched_tiff": bool(p.ome_write_stitched_tiff) and not single,
         "write_single_tiff": single,
         "write_individual_tiffs": bool(p.ome_write_individual_tiffs),
+        "pyramid": bool(p.ome_pyramid),
     }
 
 

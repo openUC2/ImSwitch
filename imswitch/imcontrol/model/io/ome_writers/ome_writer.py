@@ -74,6 +74,7 @@ class OMEWriterConfig:
     write_tiff_single: bool = False
     write_individual_tiffs: bool = False
     write_omero: bool = False
+    pyramid: bool = True   # 2x/4x/8x levels of the canvas at finalize (off: full resolution only)
     omero_queue_size: int = 100
     min_period: float = 0.2   # inert: the writer no longer throttles itself
     pixel_size: float = 1.0
@@ -851,9 +852,11 @@ class OMEWriter:
     def _finalize_canvas(self):
         """Pyramid for the canvas, its OME-TIFF export, and the temporary store removed."""
         try:
-            self.zarr_image.finalize(min_size=64, max_levels=4)
+            # max_levels=1 still trims the time axis and writes the metadata
+            self.zarr_image.finalize(min_size=64, max_levels=4 if self.config.pyramid else 1)
             if self.logger:
-                self.logger.info(f"Canvas pyramid: {self.zarr_image.levels} level(s)")
+                self.logger.info(f"Canvas pyramid: {self.zarr_image.levels} level(s)"
+                                 + ("" if self.config.pyramid else " (pyramid off)"))
         except Exception as err:
             if self.logger:
                 self.logger.error(f"Pyramid generation failed (full resolution is intact): {err}")

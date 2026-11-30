@@ -111,6 +111,14 @@ const OutputDimension = () => {
       value: parameterValue.ome_write_individual_tiffs,
       onChange: (checked) => dispatch(experimentSlice.setOmeWriteIndividualTiffs(checked)),
     },
+    {
+      key: "ome_pyramid",
+      label: "Resolution pyramid",
+      description: "Downscaled copies (2x, 4x, 8x) of the stitched image, built when the scan ends, so viewers open it quickly. On a large slide this is the long last step; off saves it.",
+      recommended: true,
+      value: parameterValue.ome_pyramid !== false,
+      onChange: (checked) => dispatch(experimentSlice.setOmePyramid(checked)),
+    },
   ];
 
   return (

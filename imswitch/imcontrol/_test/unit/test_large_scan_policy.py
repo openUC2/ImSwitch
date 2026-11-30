@@ -112,3 +112,15 @@ if __name__ == "__main__":
             fn()
             print(f"ok  {name}")
     print("all passed")
+
+
+def test_pyramid_can_be_left_out_of_the_finalize():
+    # "Finalize OME writer ... 99 %" took long on a 20x slide: the pyramid is optional.
+    with _disk(free_gib=200):
+        w, _ = _writer(2, 2, pyramid=False)
+        w.finalize()
+    assert w.zarr_image.levels == 1
+    with _disk(free_gib=200):
+        w, _ = _writer(2, 2)
+        w.finalize()
+    assert w.zarr_image.levels > 1

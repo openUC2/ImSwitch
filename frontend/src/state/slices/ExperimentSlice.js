@@ -100,6 +100,7 @@ const initialExperimentState = {
     flatFieldX: null,
     flatFieldY: null,
     ome_write_individual_tiffs: false,
+    ome_pyramid: true, // 2x/4x/8x levels of the stitched canvas at the end of a run
     ome_write_ashlar_stitch: false,
     ashlar_pixel_size: 1.0, // µm/pixel — physical pixel size for Ashlar alignment
     ashlar_pixel_size_user_set: false, // true once the user has manually edited the field
@@ -361,6 +362,9 @@ const experimentSlice = createSlice({
     setOmeWriteTiff: (state, action) => {
       console.log("setOmeWriteTiff", action.payload);
       state.parameterValue.ome_write_tiff = action.payload;
+    },
+    setOmePyramid: (state, action) => {
+      state.parameterValue.ome_pyramid = action.payload;
     },
     setOmeWriteZarr: (state, action) => {
       console.log("setOmeWriteZarr", action.payload);
@@ -709,6 +713,7 @@ export const {
   setPerformanceTPostMs,
   setOmeWriteTiff,
   setOmeWriteZarr,
+  setOmePyramid,
   setOmeWriteStitchedTiff,
   setFlatField,
   setFlatFieldSpot,

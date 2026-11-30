@@ -110,6 +110,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         self._ome_write_stitched_tiff = False
         self._ome_write_individual_tiffs = False
         self._ome_write_single_tiff = False
+        self._ome_pyramid = True   # resolution pyramid of the stitched canvas at the end
 
         # Initialize experiment execution modes
         self.performance_mode = ExperimentPerformanceMode(self)

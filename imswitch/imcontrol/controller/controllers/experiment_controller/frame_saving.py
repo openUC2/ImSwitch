@@ -443,6 +443,7 @@ class FrameSavingMixin:
             write_stitched_tiff=write_stitched_tiff,
             write_tiff_single=self._ome_write_single_tiff,
             write_individual_tiffs=self._ome_write_individual_tiffs,
+            pyramid=getattr(self, "_ome_pyramid", True),
             min_period=min_period,
             pixel_size=self.detectorPixelSize[-1] if hasattr(self, 'detectorPixelSize') else 1.0,
             n_time_points=nTimePoints,

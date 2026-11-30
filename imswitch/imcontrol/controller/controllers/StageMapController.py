@@ -649,6 +649,7 @@ class StageMapController(ImConWidgetController):
 
     sigStageMapTileAdded = Signal(dict)
     sigStageMapTilesRemoved = Signal(dict)
+    sigScanPictureUpdated = Signal(dict)  # {rev, bbox}: the scan picture changed
     sigStageMapStatus = Signal(dict)
 
     MAX_STITCH_PIXELS = 1.2e9  # safety cap for the stitched canvas (bytes ~ 2x for uint16)
@@ -861,76 +862,91 @@ class StageMapController(ImConWidgetController):
     # The running scan on the plate map
     # ------------------------------------------------------------------ #
 
-    SCAN_FLUSH_S = 1.0   # send changed blocks at most this often
+    SCAN_NOTIFY_S = 3.0   # tell the plate map at most this often that the picture changed
 
     def _initScanMosaic(self):
         from imswitch.imcontrol.model.scan_mosaic import ScanMosaic
         self._scanMosaic = ScanMosaic()
         self._scanLock = threading.Lock()
-        self._scanBlockIds: Dict = {}       # block key -> tile id (kept while the block lives)
-        self._scanRevs: Dict = {}           # block key -> revision, so the UI re-decodes it
-        self._scanLastFlush = 0.0
+        self._scanRev = 0               # counts up with every change the plate map should fetch
+        self._scanLastNotify = 0.0
         self._scanTimer = None
 
     def paintScanTile(self, frame: np.ndarray, x: float, y: float, pixelSizeUm: float):
         """Paint a tile a scan has just taken into the plate-map picture.
 
         Called by the ExperimentController once per tile (first channel and
-        plane), with the tile centre in stage µm. The tile is shrunk into 2 mm
-        blocks (model/scan_mosaic.py); changed blocks go out as stage-map tiles
-        of kind "scan" at most every SCAN_FLUSH_S, so the real sample appears
-        over the prescan while the scan runs."""
+        plane), with the tile centre in stage µm. Cheap: the tile is shrunk to
+        10 µm/px (model/scan_mosaic.py). Nothing is sent per tile; at most every
+        SCAN_NOTIFY_S the plate map gets ``sigScanPictureUpdated`` {rev, bbox}
+        and fetches one picture with getScanPicture."""
         try:
             with self._scanLock:
-                self._scanMosaic.paint(frame, float(x), float(y), float(pixelSizeUm))
-                due = time.monotonic() - self._scanLastFlush >= self.SCAN_FLUSH_S
+                if not self._scanMosaic.paint(frame, float(x), float(y), float(pixelSizeUm)):
+                    return
+                self._scanRev += 1
+                due = time.monotonic() - self._scanLastNotify >= self.SCAN_NOTIFY_S
                 if not due and self._scanTimer is None:
-                    # the last tiles of a run still go out
-                    self._scanTimer = threading.Timer(self.SCAN_FLUSH_S, self._flushScanMosaic)
+                    # the last tiles of a run still reach the map
+                    self._scanTimer = threading.Timer(self.SCAN_NOTIFY_S, self._notifyScanPicture)
                     self._scanTimer.daemon = True
                     self._scanTimer.start()
             if due:
-                self._flushScanMosaic()
+                self._notifyScanPicture()
         except Exception as e:
             self._logger.debug(f"paintScanTile: {e}")
 
-    def _flushScanMosaic(self):
+    def _notifyScanPicture(self):
         with self._scanLock:
-            blocks = self._scanMosaic.take_dirty()
-            self._scanLastFlush = time.monotonic()
+            self._scanLastNotify = time.monotonic()
             self._scanTimer = None
-            items = []
-            for b in blocks:
-                key = b["key"]
-                if key not in self._scanBlockIds:
-                    self._scanBlockIds[key] = self._allocTileId()
-                self._scanRevs[key] = self._scanRevs.get(key, 0) + 1
-                items.append((b, self._scanBlockIds[key], self._scanRevs[key]))
-        for b, tileId, rev in items:
-            img = b["image"]
-            preview = self._makePreview(img, size=(img.shape[1], img.shape[0]))
-            if preview is None:
-                continue
-            tile = {"id": tileId, "x": b["x"], "y": b["y"], "widthUm": b["widthUm"],
-                    "heightUm": b["heightUm"], "channel": "scan", "kind": "scan", "rev": rev,
-                    "rawPath": "", "timestamp": time.time(), "preview": preview}
-            with self._tilesLock:
-                index = next((i for i, t in enumerate(self._tiles) if t.get("id") == tileId), None)
-                if index is None:
-                    self._tiles.append(tile)
-                else:
-                    self._tiles[index] = tile
-            self.sigStageMapTileAdded.emit({
-                "id": tileId, "x": tile["x"], "y": tile["y"], "widthUm": tile["widthUm"],
-                "heightUm": tile["heightUm"], "channel": "scan", "rev": rev,
-                "image": preview, "format": "jpeg"})
+            info = {"rev": self._scanRev, "bbox": self._scanMosaic.bbox_um()}
+        self.sigScanPictureUpdated.emit(info)
 
     def _resetScanMosaic(self):
-        self._dropTiles("scan")
         with self._scanLock:
             self._scanMosaic.clear()
-            self._scanBlockIds.clear()
-            self._scanRevs.clear()
+            self._scanRev += 1
+        self._notifyScanPicture()
+
+    @APIExport()
+    def getScanPictureInfo(self) -> Dict:
+        """The running or last scan's picture on the plate map: {rev, bbox}
+        (bbox = x0, y0, x1, y1 in stage µm, None before a scan), its
+        resolution and whether tiles were left out at the memory cap."""
+        with self._scanLock:
+            m = self._scanMosaic
+            return {"rev": self._scanRev, "bbox": m.bbox_um(), "umPerPx": m.um_per_px,
+                    "blocks": len(m.blocks), "full": m.full}
+
+    @APIExport()
+    def getScanPicture(self, maxSize: int = 1600):
+        """The scan's picture as one JPEG of its bbox, long side <= maxSize px
+        (404 before a scan). The plate map draws it over the prescan, clipped
+        to the tiles taken."""
+        from fastapi import HTTPException, Response
+        with self._scanLock:
+            composed = self._scanMosaic.compose(max(64, min(int(maxSize), 4096)))
+        if composed is None:
+            raise HTTPException(status_code=404, detail="no scan picture yet")
+        img, bbox = composed
+        if img.ndim == 3 and img.shape[2] == 3 and HAS_CV2:
+            img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+        if HAS_CV2:
+            ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+            data = buf.tobytes() if ok else b""
+        else:
+            from PIL import Image
+            import io
+            bio = io.BytesIO()
+            Image.fromarray(img).save(bio, format="JPEG", quality=80)
+            data = bio.getvalue()
+        # the extent of exactly this picture (the scan may have grown since the
+        # signal); exposed so a frontend on another origin can read it
+        return Response(content=data, media_type="image/jpeg", headers={
+            "Cache-Control": "no-store",
+            "X-Scan-Bbox": ",".join(f"{v:.1f}" for v in bbox),
+            "Access-Control-Expose-Headers": "X-Scan-Bbox"})
 
     def _allocTileId(self) -> int:
         with self._tilesLock:
@@ -2839,10 +2855,7 @@ class StageMapController(ImConWidgetController):
         self._sessionPath = None
         with self._tilesLock:
             self._tiles = []
-        with self._scanLock:
-            self._scanMosaic.clear()
-            self._scanBlockIds.clear()
-            self._scanRevs.clear()
+        self._resetScanMosaic()
         self._emitStatus()
         return True
 

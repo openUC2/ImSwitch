@@ -28,6 +28,22 @@ export const apiStageMapSetParams = async (params) => {
 
 export const apiStageMapStart = () => get("startStageMap");
 
+/** {rev, bbox, umPerPx, blocks, full} of the scan's picture on the plate map. */
+export const apiStageMapGetScanPictureInfo = () => get("getScanPictureInfo");
+
+/** The scan's picture: {blob (JPEG, long side <= maxSize px), bbox [x0, y0, x1, y1] µm}. */
+export const apiStageMapGetScanPicture = async (maxSize = 1600) => {
+  const axiosInstance = createAxiosInstance();
+  const response = await axiosInstance.get("/StageMapController/getScanPicture", {
+    params: { maxSize },
+    responseType: "blob",
+  });
+  const bbox = String(response.headers?.["x-scan-bbox"] || "")
+    .split(",")
+    .map(Number);
+  return { blob: response.data, bbox: bbox.length === 4 && bbox.every(Number.isFinite) ? bbox : null };
+};
+
 export const apiStageMapStop = () => get("stopStageMap");
 
 export const apiStageMapSnapTile = () => get("snapStageMapTile");

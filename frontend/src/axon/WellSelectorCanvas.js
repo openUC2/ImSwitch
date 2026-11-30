@@ -18,6 +18,7 @@ import {
   filterRemovedPlannedPoints,
 } from "./experiment-designer/plannedFocusGrid.js";
 import apiPositionerControllerMovePositionerXYZ from "../backendapi/apiPositionerControllerMovePositionerXYZ.js";
+import { apiStageMapGetScanPicture, apiStageMapGetScanPictureInfo } from "../backendapi/apiStageMapController.js";
 import apiPositionerControllerSetStageOffsetAxis from "../backendapi/apiPositionerControllerSetStageOffsetAxis.js";
 import apiPositionerControllerGetDevicePositionAxis from "../backendapi/apiPositionerControllerGetDevicePositionAxis.js";
 
@@ -161,6 +162,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   const overlayImagesRef = useRef({});
   // Stage map tile previews cache, keyed by tile id
   const stageMapTileImagesRef = useRef({});
+  // The scan's picture over the prescan: one decoded bitmap, fetched once per
+  // revision the backend announces (sigScanPictureUpdated), one fetch at a time.
+  const scanPictureRef = useRef({ bitmap: null, bbox: null, rev: -1 });
+  const scanPictureFetch = useRef({ busy: false, wanted: 0 });
 
   // Planned automatic focus-grid points (crosses shown BEFORE measurement so
   // the user can prune them in the Focus Map panel). Mirrors the backend grid
@@ -344,6 +349,45 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     stageMapState.channels,
     runState.scannedTiles,
   ]);
+
+  // The scan's picture: fetched when the backend says it changed, one request
+  // at a time (a newer revision is fetched when it returns), one bitmap kept.
+  const scanPictureRev = runState.scanPicture?.rev ?? 0;
+  const scanPictureHasBox = !!runState.scanPicture?.bbox;
+  useEffect(() => {
+    apiStageMapGetScanPictureInfo()
+      .then((info) => info && dispatch(experimentStateSlice.setScanPicture(info)))
+      .catch(() => {});
+  }, [dispatch]);
+  useEffect(() => {
+    const f = scanPictureFetch.current;
+    f.wanted = scanPictureRev;
+    if (!scanPictureHasBox) {
+      scanPictureRef.current.bitmap?.close?.();
+      scanPictureRef.current = { bitmap: null, bbox: null, rev: scanPictureRev };
+      requestAnimationFrame(() => renderCanvas());
+      return;
+    }
+    if (f.busy) return;
+    f.busy = true;
+    (async () => {
+      try {
+        while (scanPictureRef.current.rev !== f.wanted) {
+          const rev = f.wanted;
+          const { blob, bbox } = await apiStageMapGetScanPicture(1600);
+          const bitmap = bbox ? await createImageBitmap(blob) : null;
+          scanPictureRef.current.bitmap?.close?.();
+          scanPictureRef.current = { bitmap, bbox, rev };
+          requestAnimationFrame(() => renderCanvas());
+        }
+      } catch (e) {
+        scanPictureRef.current.rev = f.wanted; // e.g. 404 before a scan: wait for the next one
+      } finally {
+        f.busy = false;
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scanPictureRev, scanPictureHasBox]);
 
   //##################################################################################
 
@@ -1144,13 +1188,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     ctx.globalAlpha = 0.9;
 
     // Drop decoded bitmaps for tiles that are gone: the cache is one Image per
-    // tile and a long mapping session would otherwise hold them all. The blocks
-    // of a running scan keep their id and count up "rev" when they change, so
-    // the cache key carries both.
-    const keyOf = (t) => (t.rev ? `${t.id}:${t.rev}` : String(t.id));
-    const liveKeys = new Set(tiles.map(keyOf));
-    Object.keys(stageMapTileImagesRef.current).forEach((key) => {
-      if (!liveKeys.has(key)) delete stageMapTileImagesRef.current[key];
+    // tile and a long mapping session would otherwise hold them all.
+    const liveIds = new Set(tiles.map((t) => t.id));
+    Object.keys(stageMapTileImagesRef.current).forEach((id) => {
+      if (!liveIds.has(Number(id))) delete stageMapTileImagesRef.current[id];
     });
 
     tiles.forEach((tile) => {
@@ -1159,13 +1200,12 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       const channel = stageMapState.channels?.[tile.channel || "default"];
       if (channel && channel.visible === false) return;
 
-      const key = keyOf(tile);
-      let cachedImg = stageMapTileImagesRef.current[key];
+      let cachedImg = stageMapTileImagesRef.current[tile.id];
       if (!cachedImg) {
         const img = new Image();
         img.src = `data:image/jpeg;base64,${tile.image}`;
         img.onload = () => {
-          stageMapTileImagesRef.current[key] = img;
+          stageMapTileImagesRef.current[tile.id] = img;
           requestAnimationFrame(() => renderCanvas());
         };
         return; // Skip this tile until its preview is decoded
@@ -1183,6 +1223,25 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       }
     });
 
+    ctx.restore();
+    drawScanPicture(ctx);
+  };
+
+  // The running or last scan over the prescan, only inside the tiles taken
+  // (the picture is a rectangle; outside the tiles it holds nothing).
+  const drawScanPicture = (ctx) => {
+    const { bitmap, bbox } = scanPictureRef.current;
+    const tiles = runState.scannedTiles || [];
+    if (!bitmap || !bbox || tiles.length === 0) return;
+    ctx.save();
+    ctx.beginPath();
+    tiles.forEach((t) => {
+      if (!(t.w > 0 && t.h > 0)) return;
+      ctx.rect(calcPhy2Px(t.x - t.w / 2), calcPhy2Px(t.y - t.h / 2), calcPhy2Px(t.w), calcPhy2Px(t.h));
+    });
+    ctx.clip();
+    const [x0, y0, x1, y1] = bbox;
+    ctx.drawImage(bitmap, calcPhy2Px(x0), calcPhy2Px(y0), calcPhy2Px(x1 - x0), calcPhy2Px(y1 - y0));
     ctx.restore();
   };
 

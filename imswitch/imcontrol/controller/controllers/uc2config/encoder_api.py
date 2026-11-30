@@ -67,8 +67,8 @@ class EncoderApiMixin:
     def _encoderCall(self, axis, fn):
         try:
             return fn(self._axisMotor(), self._axisNode(axis))
-        except Exception as e:
-            self._logger.error(f"Encoder call for axis {axis} failed: {e}")
+        except Exception as e:     # an axis without encoder support: polled, so no error log
+            self._logger.debug(f"Encoder call for axis {axis} failed: {e}")
             return {"status": "error", "message": str(e)}
 
     @APIExport(runOnUIThread=False)

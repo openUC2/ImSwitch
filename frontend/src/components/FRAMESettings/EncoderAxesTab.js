@@ -2,7 +2,7 @@
 // encoder (e.g. the linear encoder on a FRAME's X). Per axis: the mode the
 // slave runs it in, its live feedback, reset, calibration and the latest fault
 // events. Backend: UC2ConfigController encoder endpoints (uc2config/encoder_api.py).
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -31,7 +31,9 @@ import apiCalibrate from "../../backendapi/apiUC2ConfigControllerCalibrateAxisEn
 import apiEvents from "../../backendapi/apiUC2ConfigControllerGetAxisEncoderEvents";
 
 const AXES = ["X", "Y", "Z", "A"];
-const POLL_MS = 2000;
+// Each axis read is ~11 SDO transfers over CAN: poll slowly, and only the
+// axes that answered (Refresh all asks every axis again).
+const POLL_MS = 5000;
 const MODES = [
   { value: 0, name: "OPEN_LOOP", text: "Steps are the position, as without an encoder." },
   { value: 1, name: "MONITOR", text: "Moves open loop, compares with the encoder and reports a deviation. Never corrects." },
@@ -47,17 +49,21 @@ export default function EncoderAxesTab() {
   const [policy, setPolicy] = useState("TRUST_ENCODER");
   const [confirm, setConfirm] = useState(null); // {kind: "mode"|"calibrate", axis, mode}
   const [busy, setBusy] = useState(false);
+  const silent = useRef(new Set()); // axes that did not answer: left out of the polling
 
-  const poll = useCallback(async () => {
+  const poll = useCallback(async (all = false) => {
+    if (all) silent.current.clear();
+    const axes = AXES.filter((a) => !silent.current.has(a));
     const next = {};
-    await Promise.all(AXES.map(async (axis) => {
+    await Promise.all(axes.map(async (axis) => {
       try {
         next[axis] = await apiStatus(axis);
       } catch (e) {
         next[axis] = { status: "error", message: e?.message || String(e) };
       }
+      if (next[axis]?.status === "error") silent.current.add(axis);
     }));
-    setStatus(next);
+    setStatus((prev) => ({ ...prev, ...next }));
     try {
       setEvents((await apiEvents()) || []);
     } catch (e) {
@@ -66,8 +72,8 @@ export default function EncoderAxesTab() {
   }, []);
 
   useEffect(() => {
-    poll();
-    const t = setInterval(poll, POLL_MS);
+    poll(true);
+    const t = setInterval(() => poll(false), POLL_MS);
     return () => clearInterval(t);
   }, [poll]);
 
@@ -179,6 +185,7 @@ export default function EncoderAxesTab() {
       </Paper>
 
       <Box sx={{ display: "flex", gap: 2, alignItems: "flex-start", flexWrap: "wrap", mb: 2 }}>
+        <Button variant="outlined" onClick={() => poll(true)} disabled={busy}>Refresh all</Button>
         <TextField select size="small" label="Reset trusts" value={policy} sx={{ minWidth: 200 }}
           onChange={(e) => setPolicy(e.target.value)}>
           {POLICIES.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}

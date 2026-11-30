@@ -271,12 +271,14 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
                     self._collisionLatched = True
                     self._collisionRequiresHoming = True
                     if self._collisionArmed:
-                        # Cut bus power AND stop motors immediately.
+                        # Cut bus power AND stop motors immediately. The master
+                        # may have cut it already ("stopped": its own stop).
                         self.setBusPower(enable=False)
-                        stopped = self._stopAllMotors()
+                        stopped = self._stopAllMotors() or bool(event.get("stopped"))
                         self.__logger.warning(
                             f"COLLISION detected (filtered={event.get('filtered')}) — "
-                            f"bus power cut, motors stopped: {stopped}")
+                            f"bus power cut{' by the master' if event.get('stopped') else ''}, "
+                            f"motors stopped: {stopped}")
                     else:
                         self.__logger.warning(
                             f"COLLISION detected (filtered={event.get('filtered')}) — "
@@ -647,6 +649,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         latches until resetCollisionAlarm() is called.
         """
         self._collisionArmed = bool(arm)
+        self._armFirmwareCollisionStop(self._collisionArmed)   # the master's own stop too
         self.__logger.info(f"Collision auto-stop {'ARMED' if self._collisionArmed else 'disarmed'}")
         state = self._collisionStateDict()
         self.sigCollisionStatusUpdate.emit(state)

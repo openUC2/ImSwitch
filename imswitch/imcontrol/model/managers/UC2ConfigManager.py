@@ -268,6 +268,17 @@ class UC2ConfigManager(SignalInterface):
         """Detection mode: 'auto' (adaptive, parameter-free) or 'manual'."""
         return self.ESP32.gpio.set_mode(mode, node=node)
 
+    def setCollisionAutoStop(self, enabled):
+        """Arm the CAN master's own collision stop (it cuts bus power on a trip,
+        without the host). Returns the board's answer, or None when the
+        firmware/uc2rest has no such switch."""
+        gpio = self.ESP32.gpio
+        if hasattr(gpio, "set_autostop"):
+            return gpio.set_autostop(bool(enabled))
+        if hasattr(gpio, "_act"):          # uc2rest before set_autostop
+            return gpio._act(autostop=1 if enabled else 0)
+        return None
+
     def calibrateCollisionReference(self, node=None):
         """Slave takes its current rolling mean as the new reference (NVS).
         MANUAL mode only — AUTO tracks the baseline itself."""

@@ -411,6 +411,13 @@ const CollisionDetectionTab = () => {
               }
               label="Arm auto-stop: a collision cuts bus power and stops ALL motors"
             />
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+              {status?.autostop === undefined
+                ? "The CAN master's own stop: not in this firmware (ImSwitch stops alone)."
+                : status.autostop
+                  ? "The CAN master stops on its own too, without waiting for ImSwitch."
+                  : "The CAN master's own stop is off (it follows this switch)."}
+            </Typography>
 
             {feedback && (
               <Alert severity={feedback.severity} sx={{ mt: 1 }}>

@@ -61,6 +61,16 @@ class CollisionApiMixin:
             self._collisionArmed = True
             self._logger.info(
                 "Collision auto-stop armed at startup (uc2Config.collisionAutoStopOnStart)")
+        self._armFirmwareCollisionStop(self._collisionArmed)
+
+    def _armFirmwareCollisionStop(self, armed: bool):
+        """The CAN master's own stop follows the auto-stop: armed, the master
+        cuts bus power on a trip by itself (uc2-esp32 from 2026-11-30); older
+        firmware ignores it and only ImSwitch's stop acts."""
+        try:
+            self._master.UC2ConfigManager.setCollisionAutoStop(bool(armed))
+        except Exception as e:
+            self._logger.debug(f"Firmware collision stop not set: {e}")
 
     def _collisionProbeActive(self) -> bool:
         thread = getattr(self, "_collisionProbeThread", None)

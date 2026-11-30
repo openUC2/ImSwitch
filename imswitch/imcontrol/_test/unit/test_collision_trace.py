@@ -47,3 +47,18 @@ def test_the_sampler_stops_when_nobody_asks():
     n = len(reads)
     time.sleep(0.15)
     assert len(reads) == n and c._traceThread is None
+
+
+def test_the_masters_own_stop_follows_the_auto_stop_setting():
+    calls = []
+    c = CollisionApiMixin()
+    c._logger = logging.getLogger("test")
+    c._master = types.SimpleNamespace(UC2ConfigManager=types.SimpleNamespace(
+        getGpioStatus=dict, setCollisionAutoStop=calls.append))
+    c._setupInfo = types.SimpleNamespace(
+        uc2Config=types.SimpleNamespace(collisionAutoStopOnStart=True))
+    c._collisionArmed = c._collisionLatched = c._collisionRequiresHoming = False
+    c._initCollisionApi()
+    assert c._collisionArmed is True and calls == [True]      # armed at start: the master too
+    c._armFirmwareCollisionStop(False)
+    assert calls == [True, False]

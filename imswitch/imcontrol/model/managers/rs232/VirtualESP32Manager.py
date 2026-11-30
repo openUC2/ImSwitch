@@ -523,6 +523,10 @@ class _CollisionSensor:
         self.baseline, self.trip = None, False
         return {"gpio": self.get_status()}
 
+    def set_autostop(self, enabled, timeout=1):
+        self.autostop = bool(enabled)
+        return {"autostop": int(self.autostop)}
+
     def calibrate(self, node=None, timeout=1):
         x = self._value()
         if self.mode == 0:

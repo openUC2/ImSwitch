@@ -21,6 +21,7 @@ import StopIcon from "@mui/icons-material/Stop";
 import apiPositionerControllerStartZStageSync from "../../backendapi/apiPositionerControllerStartZStageSync";
 import apiPositionerControllerCancelZStageSync from "../../backendapi/apiPositionerControllerCancelZStageSync";
 import apiPositionerControllerGetZStageSyncState from "../../backendapi/apiPositionerControllerGetZStageSyncState";
+import ZLiftLevelingPanel from "./ZLiftLevelingPanel";
 
 // How often to poll the backend for Z-sync progress (no websocket signal).
 const POLL_INTERVAL_MS = 2000;
@@ -215,6 +216,7 @@ const ZStageSyncTab = () => {
           </Paper>
         </Grid>
       </Grid>
+      <ZLiftLevelingPanel />
     </Box>
   );
 };

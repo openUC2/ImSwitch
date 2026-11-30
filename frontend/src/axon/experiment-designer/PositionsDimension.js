@@ -72,6 +72,11 @@ const PositionsDimension = () => {
   const fileInputRef = useRef();
 
   const experimentState = useSelector(experimentSlice.getExperimentState);
+  const flatPv = experimentState.parameterValue || {};
+  const glassSpot =
+    flatPv.flatField && flatPv.flatFieldX != null && flatPv.flatFieldY != null
+      ? { x: flatPv.flatFieldX, y: flatPv.flatFieldY }
+      : null;
   const positionState = useSelector(positionSlice.getPositionState);
   const skipClearConfirm = useSelector(experimentUISlice.getSkipClearPositionsConfirm);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
@@ -339,6 +344,38 @@ const PositionsDimension = () => {
               Clear All
             </Button>
           </Box>
+          {glassSpot && (
+            // "Detect tissue" sets a clear-glass spot and switches the shading
+            // (flat-field) reference on: the run first takes 9 fields there.
+            // Shown here, since it moves the stage like a position would.
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                mb: 1,
+                px: 1,
+                py: 0.5,
+                border: `1px dashed ${theme.palette.info.main}`,
+                borderRadius: 1,
+              }}
+            >
+              <Typography variant="body2" sx={{ flex: 1 }}>
+                Before the scan: shading reference on clear glass at X {Math.round(glassSpot.x)},
+                Y {Math.round(glassSpot.y)} µm (9 fields, 150 µm apart)
+              </Typography>
+              <Tooltip title="Move the stage to the glass spot (XY)">
+                <IconButton size="small" onClick={() => handleGoto({ ...glassSpot, name: "the glass spot" })}>
+                  <MyLocationIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="No shading reference in this run (Output → Flat-field turns it on again)">
+                <IconButton size="small" onClick={() => dispatch(experimentSlice.setFlatField(false))}>
+                  <DeleteIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            </Box>
+          )}
           <Box
             sx={{
               maxHeight: 320,

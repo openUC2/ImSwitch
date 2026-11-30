@@ -697,7 +697,9 @@ Confirm before calling:
   `calibrateCollisionReference`, `setCollisionMode`, `armCollisionProtection`,
   `resetCollisionAlarm`, `confirmSafeHoming`, `setBusPower`, `rezeroCollisionSensor`,
   `setCollisionProtectionOnStart(enabled)` (arms the auto-stop at every start; setup
-  `uc2Config.collisionAutoStopOnStart`, off by default). The collision sensor (GPIO board, CAN
+  `uc2Config.collisionAutoStopOnStart`, off by default). Arming also arms the CAN master's own
+  stop (`/gpio_act {"autostop":1}`: the master cuts bus power on a trip by itself; events then
+  carry `"stopped":1`). The collision sensor (GPIO board, CAN
   node 60): AUTO trips when the deviation passes 6σ kept between threshold/2 and threshold, for
   `sensitivity` readings; MANUAL at threshold from a fixed reference
 - `getCollisionTrace(since)` — the sensor over time for the live graph (reads it at 5 Hz only

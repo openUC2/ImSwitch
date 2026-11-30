@@ -34,14 +34,16 @@ import apiUC2ConfigControllerCalibrateCollisionReference from "../../backendapi/
 import apiUC2ConfigControllerArmCollisionProtection from "../../backendapi/apiUC2ConfigControllerArmCollisionProtection";
 import apiUC2ConfigControllerResetCollisionAlarm from "../../backendapi/apiUC2ConfigControllerResetCollisionAlarm";
 import apiUC2ConfigControllerConfirmSafeHoming from "../../backendapi/apiUC2ConfigControllerConfirmSafeHoming";
+import CollisionProbePanel from "./CollisionProbePanel";
 
 /**
  * CollisionDetectionTab — microscope collision sensor (GPIO CAN slave)
  *
  * Two detection modes on the slave:
- *  - AUTO (default, recommended): adaptive baseline + robust-sigma z-score.
- *    Parameter-free — tracks a slowly drifting background and trips on a fast
- *    deflection. No calibration.
+ *  - AUTO (default, recommended): adaptive baseline + robust-sigma z-score,
+ *    capped at the threshold — tracks a slowly drifting background and trips
+ *    on a deflection larger than min(6σ, threshold). No calibration needed;
+ *    the contact probe below measures a threshold.
  *  - MANUAL: fixed reference +/- threshold, needs calibrating to the idle level.
  *
  * Collision events are pushed async over CAN and reach the frontend via the
@@ -177,7 +179,11 @@ const CollisionDetectionTab = () => {
   const threshold = status?.threshold;
   const tripped = collisionTrip || !!status?.trip;
   // AUTO trip band ≈ max(K·sigma, floor); K=10, floor=40 in firmware.
-  const autoBand = sigma !== undefined ? Math.max(10 * sigma, 40) : undefined;
+  // the firmware's AUTO band: min(max(6σ, 30), threshold); threshold 0 = no cap
+  const autoBand =
+    sigma !== undefined
+      ? Math.min(Math.max(6 * sigma, 30), threshold > 0 ? Math.max(threshold, 30) : Infinity)
+      : undefined;
 
   return (
     <Box>
@@ -342,7 +348,7 @@ const CollisionDetectionTab = () => {
             {isAuto && (
               <Typography variant="caption" color="text.secondary" sx={{ mt: 2, display: "block" }}>
                 Automatic mode needs no calibration — the baseline and noise
-                scale adapt continuously.
+                scale adapt continuously; the threshold caps the trip band.
               </Typography>
             )}
           </Paper>
@@ -355,24 +361,28 @@ const CollisionDetectionTab = () => {
               {isAuto ? "Protection" : "Detection settings"}
             </Typography>
 
+            <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
+              <Grid item xs={8}>
+                <TextField
+                  label="Threshold (ADC counts)"
+                  type="number"
+                  size="small"
+                  fullWidth
+                  value={thresholdInput}
+                  onChange={(e) => setThresholdInput(e.target.value)}
+                  helperText={isAuto
+                    ? "A deviation this large always trips (cap of the 6σ band; 0 = no cap)"
+                    : "Allowed deviation from the reference"}
+                />
+              </Grid>
+              <Grid item xs={4}>
+                <Button variant="outlined" onClick={handleApplyThreshold} disabled={busy || thresholdInput === ""} fullWidth>
+                  Apply
+                </Button>
+              </Grid>
+            </Grid>
             {!isAuto && (
               <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
-                <Grid item xs={8}>
-                  <TextField
-                    label="Threshold (ADC counts)"
-                    type="number"
-                    size="small"
-                    fullWidth
-                    value={thresholdInput}
-                    onChange={(e) => setThresholdInput(e.target.value)}
-                    helperText="Allowed deviation from the reference"
-                  />
-                </Grid>
-                <Grid item xs={4}>
-                  <Button variant="outlined" onClick={handleApplyThreshold} disabled={busy || thresholdInput === ""} fullWidth>
-                    Apply
-                  </Button>
-                </Grid>
                 <Grid item xs={8}>
                   <TextField
                     label="Sensitivity (samples)"
@@ -412,6 +422,10 @@ const CollisionDetectionTab = () => {
           </Paper>
         </Grid>
       </Grid>
+
+      <Box sx={{ mt: 2 }}>
+        <CollisionProbePanel armed={collisionArmedLive} />
+      </Box>
 
       {/* ── Crash popup ─────────────────────────────────────────────── */}
       <Dialog open={crashDialogOpen} onClose={() => setCrashDialogOpen(false)}>

@@ -216,6 +216,10 @@ class UC2ConfigInfo:
     """ Repository whose releases firmwareRelease refers to. None =
     youseetoo/uc2-esp32. """
 
+    collisionAutoStopOnStart: bool = False
+    """ Arm the collision auto-stop when ImSwitch starts (experimental): a
+    trip of the collision sensor then cuts bus power and stops all motors. """
+
 
 @dataclass(frozen=False)
 class SIMInfo:

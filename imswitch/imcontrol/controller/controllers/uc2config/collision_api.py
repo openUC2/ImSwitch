@@ -1,0 +1,160 @@
+"""UC2ConfigController endpoints for the collision sensor (experimental).
+
+The sensor sits on the GPIO board (CAN node 60) and reports a collision when
+the objective holder is pushed, by the slide or stage plate (Z) or the side of
+the stage (X/Y). Mixed into UC2ConfigController, this file adds:
+
+* the contact probe (model/collision_probe.py): with a protective cap on the
+  objective, one axis steps slowly towards a boundary until the sensor reports
+  contact, then returns; the result recommends the board's threshold and gives
+  the contact position. Moves are relative and go through the stage manager,
+  so the stage's travel limits apply. Start it only after asking: it drives
+  the objective into contact on purpose;
+* re-zeroing the sensor (AUTO mode starts its baseline again);
+* whether the auto-stop is armed when ImSwitch starts, kept in the setup as
+  uc2Config.collisionAutoStopOnStart (off by default).
+"""
+import threading
+from typing import Optional
+
+from pydantic import BaseModel
+
+from imswitch.imcommon.model import APIExport
+from imswitch.imcontrol.controller.busy import busy_reasons
+from imswitch.imcontrol.model.collision_probe import CollisionProbe, ProbeParams
+
+
+class CollisionProbeRequest(BaseModel):
+    axis: str = "Z"
+    direction: int = 1           # +1 / -1: the side of the boundary
+    stepUm: float = 5.0          # one step; the probe stops within one step of contact
+    maxTravelUm: float = 500.0   # give up without contact after this
+    pushUm: float = 10.0         # travel past contact that measures the response
+    settleS: float = 0.15
+    idleS: float = 5.0           # rest-level measurement before moving
+    readsPerStep: int = 3
+    positionerName: Optional[str] = None
+
+
+class CollisionApiMixin:
+
+    def _initCollisionApi(self):
+        self._collisionProbe = None
+        self._collisionProbeThread = None
+        self._collisionProbeLock = threading.Lock()
+        info = getattr(self._setupInfo, "uc2Config", None)
+        if bool(getattr(info, "collisionAutoStopOnStart", False)):
+            self._collisionArmed = True
+            self._logger.info(
+                "Collision auto-stop armed at startup (uc2Config.collisionAutoStopOnStart)")
+
+    def _probePositioner(self, name=None):
+        manager = self._master.positionersManager
+        names = manager.getAllDeviceNames()
+        if not names:
+            raise RuntimeError("no positioner")
+        return manager[name if name in names else names[0]]
+
+    @APIExport(requestType="POST")
+    def startCollisionProbe(self, request: CollisionProbeRequest) -> dict:
+        """Probe a boundary with the collision sensor (protective cap on the
+        objective!). Steps ``axis`` by ``stepUm`` µm towards ``direction``
+        until contact, up to ``maxTravelUm``, pushes ``pushUm`` further and
+        moves back to the start. Runs in the background; poll
+        getCollisionProbeStatus, end it with stopCollisionProbe. Refused while
+        another job drives the microscope, a collision is latched or the
+        sensor does not answer. Ask before starting it on hardware."""
+        with self._collisionProbeLock:
+            if self._collisionProbeThread is not None and self._collisionProbeThread.is_alive():
+                return {"status": "error", "message": "a probe is already running"}
+            reasons = busy_reasons(self._master, self._logger)
+            if reasons:
+                return {"status": "error", "message": "busy: " + ", ".join(reasons)}
+            if self._collisionLatched:
+                return {"status": "error",
+                        "message": "a collision is latched: reset the alarm first"}
+            try:
+                params = ProbeParams(**request.model_dump(exclude={"positionerName"})).checked()
+                stage = self._probePositioner(request.positionerName)
+            except Exception as e:
+                return {"status": "error", "message": str(e)}
+            if "filtered" not in (self._master.UC2ConfigManager.getGpioStatus() or {}):
+                return {"status": "error", "message": "the collision sensor does not answer"}
+
+            def move_rel(axis, um):
+                stage.move(value=um, axis=axis, is_absolute=False, is_blocking=True)
+
+            probe = CollisionProbe(
+                read=lambda: self._master.UC2ConfigManager.getGpioStatus() or {},
+                move_rel=move_rel, position=lambda axis: float(stage.getPosition()[axis]))
+            self._collisionProbe = probe
+
+            def run():
+                result = probe.run(params)
+                self._logger.info(f"Collision probe: {result.status} {result.message}")
+                self.sigCollisionStatusUpdate.emit(self._collisionStateDict())
+
+            self._collisionProbeThread = threading.Thread(
+                target=run, name="CollisionProbe", daemon=True)
+            self._collisionProbeThread.start()
+            return {"status": "started", "params": params.__dict__}
+
+    @APIExport(runOnUIThread=False)
+    def getCollisionProbeStatus(self) -> dict:
+        """State of the last probe: status (rest, approach, push, retract,
+        contact, no_contact, stopped, tripped, error), rest level and noise
+        (counts), contactPosition (user frame µm), countsPerUm, the
+        recommended threshold and every step's sample. {"status": "idle"}
+        before the first probe."""
+        probe = self._collisionProbe
+        if probe is None:
+            return {"status": "idle"}
+        out = probe.result.to_dict()
+        thread = self._collisionProbeThread
+        out["running"] = bool(thread is not None and thread.is_alive())
+        return out
+
+    @APIExport(runOnUIThread=False)
+    def stopCollisionProbe(self) -> dict:
+        """End a running probe after the current step; the axis moves back."""
+        probe = self._collisionProbe
+        if probe is None:
+            return {"status": "idle"}
+        probe.stop.set()
+        return {"status": "stopping"}
+
+    @APIExport(runOnUIThread=False)
+    def rezeroCollisionSensor(self) -> dict:
+        """AUTO: start the sensor's baseline again at the current level (MANUAL:
+        the reference := rolling mean). For after a collision or a remount
+        left the sensor at a new rest value. Do it collision-free."""
+        try:
+            return {"status": "ok",
+                    "response": self._master.UC2ConfigManager.calibrateCollisionReference()}
+        except Exception as e:
+            self._logger.error(f"rezeroCollisionSensor failed: {e}")
+            return {"status": "error", "message": str(e)}
+
+    @APIExport(runOnUIThread=False)
+    def getCollisionProtectionOnStart(self) -> dict:
+        """Whether the auto-stop is armed when ImSwitch starts (experimental)."""
+        info = getattr(self._setupInfo, "uc2Config", None)
+        return {"enabled": bool(getattr(info, "collisionAutoStopOnStart", False))}
+
+    @APIExport(runOnUIThread=False)
+    def setCollisionProtectionOnStart(self, enabled: bool = False) -> dict:
+        """Arm the auto-stop at every start (experimental, off by default);
+        saved in the setup JSON as uc2Config.collisionAutoStopOnStart. Does
+        not change the current arm state (armCollisionProtection does)."""
+        import imswitch.imcontrol.model.configfiletools as configfiletools
+        from imswitch.imcontrol.model.SetupInfo import UC2ConfigInfo
+        try:
+            if self._setupInfo.uc2Config is None:
+                self._setupInfo.uc2Config = UC2ConfigInfo()
+            self._setupInfo.uc2Config.collisionAutoStopOnStart = bool(enabled)
+            options, _ = configfiletools.loadOptions()
+            configfiletools.saveSetupInfo(options, self._setupInfo)
+        except Exception as e:
+            self._logger.error(f"Could not save collisionAutoStopOnStart: {e}", exc_info=True)
+            return {"status": "error", "message": f"Could not save the setting: {e}"}
+        return {"enabled": bool(enabled)}

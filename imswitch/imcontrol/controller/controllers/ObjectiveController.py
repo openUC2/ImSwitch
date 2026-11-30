@@ -55,6 +55,7 @@ class ObjectiveController(LiveUpdatedController):
         self._pendingTargetSlot: Optional[int] = None
         self._isMovingObjective: bool = False
         self._lastMoveError: Optional[str] = None
+        self._lastFocusError: Optional[str] = None  # Z leveling of the last switch
         self._lastMoveStartedAt: Optional[float] = None
         self._lastMoveCompletedAt: Optional[float] = None
         self._lastCompletedRequestId: Optional[int] = None
@@ -438,26 +439,22 @@ class ObjectiveController(LiveUpdatedController):
                 self._logger.info(f"Moving to objective slot {slot} ({self._objectiveNames[slot]}), skipZ={skipZ}")
                 self._rememberCameraSettings(self._currentObjective)
 
-                # Calculate Z delta if needed (before changing slot)
+                # Z delta: difference of the two stored foci (before changing slot)
                 z_delta = 0
                 if not skipZ and self._currentObjective is not None and self._currentObjective in [0, 1]:
-                    # Calculate Z delta: difference between target z position and current z position
                     current_z = self._zPositions[self._currentObjective] if self._currentObjective < len(self._zPositions) else 0
                     target_z = self._zPositions[slot] if slot < len(self._zPositions) else 0
                     z_delta = target_z - current_z
                     self._logger.debug(f"Z delta: {z_delta} µm (from z{self._currentObjective}={current_z} to z{slot}={target_z})")
-                    # Apply Z focus adjustment if needed
-                    if  z_delta != 0 and self._positioner is not None:
-                        try:
-                            self._logger.info(f"Applying Z focus adjustment: {z_delta} µm")
-                            self._positioner.move(
-                                value=z_delta,
-                                axis="Z",
-                                is_absolute=False,  # Relative movement for Z
-                                is_blocking=False
-                            )
-                        except Exception as e:
-                            self._logger.error(f"Failed to apply Z focus adjustment: {e}", exc_info=True)
+                # Away from the sample before the turret turns, towards it only
+                # after: the incoming objective never sweeps in closer to the
+                # sample than its own focus, and a wrong stored focus difference
+                # ends in an axial approach (which the crash sensor sees) rather
+                # than a sideways one.
+                towards = z_delta * self._zTowardsSample() > 0
+                if z_delta and not towards:
+                    self._moveFocusBy(z_delta)
+                if not skipZ and self._currentObjective in [0, 1]:
                     # parcentricity: keep the same sample point centred
                     offs = getattr(self._setupInfo.objective, "xyOffsets", None) or [[0, 0], [0, 0]]
                     for i, ax in enumerate(("X", "Y")):
@@ -469,6 +466,8 @@ class ObjectiveController(LiveUpdatedController):
                 success = self._moveMotorToSlot(slot)
                 if not success and self._hasMotor:
                     last_error = f"Failed to move objective motor to slot {slot}"
+                elif z_delta and towards:
+                    self._moveFocusBy(z_delta)
 
         # no turret motor (virtual or manual turret): a valid slot counts as reached
         success = success or (not self._hasMotor and last_error is None)
@@ -488,6 +487,28 @@ class ObjectiveController(LiveUpdatedController):
                     self._lastCompletedSlot = slot
                 else:
                     self._lastMoveError = last_error or "objective_move_failed"
+
+    def _zTowardsSample(self):
+        """+1/-1: the Z direction towards the sample. The homed Z sits at its end
+        stop clear of the sample, so the sample lies at -homeDirectionZ (the rule
+        of FrameCalibrationController._zIn; FRAME: homes to -Z, +Z to the slide)."""
+        hp = (getattr(self._positioner, "homeParams", None) or {}).get("Z") or {}
+        d = hp.get("direction")
+        return -1 if d is None or float(d) > 0 else 1
+
+    def _moveFocusBy(self, z_delta):
+        """Blocking relative Z move by the focus difference of two objectives.
+        A refused or failed move (e.g. a travel limit) is logged and kept in
+        ``_lastFocusError``; the turret switch itself still counts."""
+        self._lastFocusError = None
+        if self._positioner is None:
+            return
+        try:
+            self._logger.info(f"Applying Z focus adjustment: {z_delta} µm")
+            self._positioner.move(value=z_delta, axis="Z", is_absolute=False, is_blocking=True)
+        except Exception as e:
+            self._lastFocusError = f"Z focus adjustment of {z_delta:.1f} µm failed: {e}"
+            self._logger.error(self._lastFocusError, exc_info=True)
 
     def _arriveAt(self, slot):
         """The turret is at ``slot``: pixel size, and that lens's camera settings."""
@@ -880,6 +901,8 @@ class ObjectiveController(LiveUpdatedController):
             "availableObjectivesNames": list(self._objectiveNames),
             "availableObjectivesPositions": list(self._objectivePositions),
             "availableObjectiveZPositions": list(self._zPositions),
+            # the Z leveling of the last switch was refused or failed (None: fine)
+            "lastFocusError": self._lastFocusError,
             # camera exposure (ms) and gain each slot was last used with (None: unknown)
             "availableObjectiveExposures": self._configManager.exposures,
             "availableObjectiveGains": self._configManager.gains,

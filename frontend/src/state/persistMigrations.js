@@ -5,7 +5,7 @@
 // stored copies along once, when PERSIST_VERSION goes up.
 import { wellLayoutDevelopment } from "../axon/WellSelectorUtils.js";
 
-export const PERSIST_VERSION = 1;
+export const PERSIST_VERSION = 2;
 
 const cloneLayout = (layout) => ({
   ...layout,
@@ -46,5 +46,15 @@ export const migrations = {
       next.wellSelectorState = { ...state.wellSelectorState, areaSelectSnakescan: true };
     }
     return next;
+  },
+  // 2026-11-30, second FRAME test: the XY scan speed defaults to 80000; a
+  // stored 0 ("this instrument", 20000 without a setup value) becomes 80000.
+  2: (state) => {
+    const exp = state?.experimentState;
+    if (!exp || Number(exp.parameterValue?.speed) > 0) return state;
+    return {
+      ...state,
+      experimentState: { ...exp, parameterValue: { ...exp.parameterValue, speed: 80000 } },
+    };
   },
 };

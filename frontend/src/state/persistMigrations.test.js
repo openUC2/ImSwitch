@@ -35,6 +35,16 @@ describe("persisted state migration 1 (FRAME defaults)", () => {
   it("copes with a state that has none of these slices", () => {
     expect(migrations[1]({ themeState: {} })).toEqual({ themeState: {} });
     expect(migrations[1](undefined)).toBeUndefined();
-    expect(PERSIST_VERSION).toBe(1);
+    expect(PERSIST_VERSION).toBe(2);
+  });
+});
+
+describe("persisted state migration 2 (scan speed)", () => {
+  it("turns a stored 'instrument speed' 0 into 80000 and keeps a chosen speed", () => {
+    const zero = { experimentState: { parameterValue: { speed: 0, is_snakescan: true } } };
+    expect(migrations[2](zero).experimentState.parameterValue).toEqual({ speed: 80000, is_snakescan: true });
+    const chosen = { experimentState: { parameterValue: { speed: 40000 } } };
+    expect(migrations[2](chosen)).toBe(chosen);
+    expect(migrations[2]({})).toEqual({});
   });
 });

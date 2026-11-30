@@ -73,7 +73,9 @@ const initialExperimentState = {
     // hand-picked planes from zStackOffsets (Individual Slices / Table tabs).
     zStackMode: "range",
     zStackOffsets: [], // relative µm offsets, used when zStackMode === "individual"
-    speed: 0, // 0 = this instrument's tested speed (setup experiment.scanSpeedXY)
+    // XY scan speed in stage units (UC2/ESP32: steps/s; 80000 = 25 mm/s at
+    // 0.3125 µm/step); 0 = this instrument's tested speed (setup experiment.scanSpeedXY)
+    speed: 80000,
     z_speed: 5000,
     // Stage acceleration (steps/s²) for the scan. Applied to XY and Z moves.
     acceleration: 1000000,

@@ -5,7 +5,7 @@
 // stored copies along once, when PERSIST_VERSION goes up.
 import { wellLayoutDevelopment } from "../axon/WellSelectorUtils.js";
 
-export const PERSIST_VERSION = 3;
+export const PERSIST_VERSION = 4;
 
 const cloneLayout = (layout) => ({
   ...layout,
@@ -65,6 +65,16 @@ export const migrations = {
     return {
       ...state,
       experimentState: { ...exp, parameterValue: { ...exp.parameterValue, ome_pyramid: false } },
+    };
+  },
+  // 2026-11-30: the shading reference on glass is opt-in; "Detect tissue" used
+  // to switch it on by itself, so a stored "on" is switched off once.
+  4: (state) => {
+    const exp = state?.experimentState;
+    if (!exp?.parameterValue?.flatField) return state;
+    return {
+      ...state,
+      experimentState: { ...exp, parameterValue: { ...exp.parameterValue, flatField: false } },
     };
   },
 };

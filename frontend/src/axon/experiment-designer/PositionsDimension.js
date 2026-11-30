@@ -74,7 +74,7 @@ const PositionsDimension = () => {
   const experimentState = useSelector(experimentSlice.getExperimentState);
   const flatPv = experimentState.parameterValue || {};
   const glassSpot =
-    flatPv.flatField && flatPv.flatFieldX != null && flatPv.flatFieldY != null
+    flatPv.flatFieldX != null && flatPv.flatFieldY != null
       ? { x: flatPv.flatFieldX, y: flatPv.flatFieldY }
       : null;
   const positionState = useSelector(positionSlice.getPositionState);
@@ -345,9 +345,10 @@ const PositionsDimension = () => {
             </Button>
           </Box>
           {glassSpot && (
-            // "Detect tissue" sets a clear-glass spot and switches the shading
-            // (flat-field) reference on: the run first takes 9 fields there.
-            // Shown here, since it moves the stage like a position would.
+            // "Detect tissue" remembers a clear-glass spot for a shading
+            // (flat-field) reference. With the switch on, the run first takes
+            // 9 fields there; shown here since it moves the stage like a
+            // position would. Off by default.
             <Box
               sx={{
                 display: "flex",
@@ -360,17 +361,32 @@ const PositionsDimension = () => {
                 borderRadius: 1,
               }}
             >
-              <Typography variant="body2" sx={{ flex: 1 }}>
-                Before the scan: shading reference on clear glass at X {Math.round(glassSpot.x)},
-                Y {Math.round(glassSpot.y)} µm (9 fields, 150 µm apart)
-              </Typography>
+              <FormControlLabel
+                sx={{ flex: 1, mr: 0 }}
+                control={
+                  <Checkbox size="small" checked={!!flatPv.flatField}
+                    onChange={(e) => dispatch(experimentSlice.setFlatField(e.target.checked))} />
+                }
+                label={
+                  <Typography variant="body2">
+                    Shading reference on clear glass before the scan, at X {Math.round(glassSpot.x)},
+                    Y {Math.round(glassSpot.y)} µm (9 fields)
+                  </Typography>
+                }
+              />
               <Tooltip title="Move the stage to the glass spot (XY)">
                 <IconButton size="small" onClick={() => handleGoto({ ...glassSpot, name: "the glass spot" })}>
                   <MyLocationIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
-              <Tooltip title="No shading reference in this run (Output → Flat-field turns it on again)">
-                <IconButton size="small" onClick={() => dispatch(experimentSlice.setFlatField(false))}>
+              <Tooltip title="Take the glass spot here, where the stage is">
+                <IconButton size="small"
+                  onClick={() => dispatch(experimentSlice.setFlatFieldSpot({ x: positionState.x, y: positionState.y }))}>
+                  <AddLocationIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Forget the glass spot">
+                <IconButton size="small" onClick={() => dispatch(experimentSlice.setFlatFieldSpot(null))}>
                   <DeleteIcon fontSize="small" />
                 </IconButton>
               </Tooltip>

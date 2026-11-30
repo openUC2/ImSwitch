@@ -597,10 +597,10 @@ const WellSelectorComponent = () => {
         const drop = replacedByTissue(experimentState.pointList, slots);
         drop.sort((a, b) => b - a).forEach((index) => dispatch(experimentSlice.removePoint(index)));
         points.forEach((p) => dispatch(experimentSlice.createPoint(p)));
-        if (blank) {
-          dispatch(experimentSlice.setFlatFieldSpot(blank));
-          dispatch(experimentSlice.setFlatField(true));
-        }
+        // The clear-glass spot is remembered for a shading reference; taking one
+        // (9 fields there before the scan) is the operator's choice, in the
+        // positions list or Output → Flat-field.
+        if (blank) dispatch(experimentSlice.setFlatFieldSpot(blank));
         // The regions' focus points only count with the focus map on.
         const focusPoints = points.reduce((n, p) => n + (p.focusPoints?.length || 0), 0);
         if (focusPoints) dispatch(focusMapSlice.setFocusMapEnabled(true));

@@ -35,7 +35,7 @@ describe("persisted state migration 1 (FRAME defaults)", () => {
   it("copes with a state that has none of these slices", () => {
     expect(migrations[1]({ themeState: {} })).toEqual({ themeState: {} });
     expect(migrations[1](undefined)).toBeUndefined();
-    expect(PERSIST_VERSION).toBe(3);
+    expect(PERSIST_VERSION).toBe(4);
   });
 });
 
@@ -54,5 +54,14 @@ describe("persisted state migration 3 (no pyramid)", () => {
     const on = { experimentState: { parameterValue: { ome_pyramid: true, speed: 80000 } } };
     expect(migrations[3](on).experimentState.parameterValue).toEqual({ ome_pyramid: false, speed: 80000 });
     expect(migrations[3]({ themeState: {} })).toEqual({ themeState: {} });
+  });
+});
+
+describe("persisted state migration 4 (glass reference opt-in)", () => {
+  it("switches a stored shading reference off and keeps the spot", () => {
+    const on = { experimentState: { parameterValue: { flatField: true, flatFieldX: 5, flatFieldY: 6 } } };
+    expect(migrations[4](on).experimentState.parameterValue).toEqual({ flatField: false, flatFieldX: 5, flatFieldY: 6 });
+    const off = { experimentState: { parameterValue: { flatField: false } } };
+    expect(migrations[4](off)).toBe(off);
   });
 });

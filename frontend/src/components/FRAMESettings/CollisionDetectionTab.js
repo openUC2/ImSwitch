@@ -35,7 +35,7 @@ import apiUC2ConfigControllerArmCollisionProtection from "../../backendapi/apiUC
 import apiUC2ConfigControllerResetCollisionAlarm from "../../backendapi/apiUC2ConfigControllerResetCollisionAlarm";
 import apiUC2ConfigControllerConfirmSafeHoming from "../../backendapi/apiUC2ConfigControllerConfirmSafeHoming";
 import CollisionProbePanel from "./CollisionProbePanel";
-import CollisionTracePlot from "./CollisionTracePlot";
+import CollisionTracePlot, { limits } from "./CollisionTracePlot";
 
 /**
  * CollisionDetectionTab — microscope collision sensor (GPIO CAN slave)
@@ -179,10 +179,7 @@ const CollisionDetectionTab = () => {
   const tripped = collisionTrip || !!status?.trip;
   // AUTO trip band ≈ max(K·sigma, floor); K=10, floor=40 in firmware.
   // the firmware's AUTO band: min(max(6σ, 30), threshold); threshold 0 = no cap
-  const autoBand =
-    sigma !== undefined
-      ? Math.min(Math.max(6 * sigma, 30), threshold > 0 ? Math.max(threshold, 30) : Infinity)
-      : undefined;
+  const autoBand = sigma !== undefined ? limits({ mode: 0, sigma, threshold }).trip : undefined;
 
   return (
     <Box>
@@ -374,7 +371,7 @@ const CollisionDetectionTab = () => {
                   value={thresholdInput}
                   onChange={(e) => setThresholdInput(e.target.value)}
                   helperText={isAuto
-                    ? "A deviation this large always trips (cap of the 6σ band; 0 = no cap)"
+                    ? "The trip band stays between half of this and this (6σ in between). Raise it if moving the turret trips"
                     : "Allowed deviation from the reference"}
                 />
               </Grid>
@@ -384,26 +381,24 @@ const CollisionDetectionTab = () => {
                 </Button>
               </Grid>
             </Grid>
-            {!isAuto && (
-              <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
-                <Grid item xs={8}>
-                  <TextField
-                    label="Sensitivity (samples)"
-                    type="number"
-                    size="small"
-                    fullWidth
-                    value={sensitivityInput}
-                    onChange={(e) => setSensitivityInput(e.target.value)}
-                    helperText="Consecutive samples @50 Hz to confirm (spike rejection)"
-                  />
-                </Grid>
-                <Grid item xs={4}>
-                  <Button variant="outlined" onClick={handleApplySensitivity} disabled={busy || sensitivityInput === ""} fullWidth>
-                    Apply
-                  </Button>
-                </Grid>
+            <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
+              <Grid item xs={8}>
+                <TextField
+                  label="Sensitivity (samples)"
+                  type="number"
+                  size="small"
+                  fullWidth
+                  value={sensitivityInput}
+                  onChange={(e) => setSensitivityInput(e.target.value)}
+                  helperText="Consecutive readings (50/s) beyond the band to trip: a brief jolt, e.g. the turret starting, does not count"
+                />
               </Grid>
-            )}
+              <Grid item xs={4}>
+                <Button variant="outlined" onClick={handleApplySensitivity} disabled={busy || sensitivityInput === ""} fullWidth>
+                  Apply
+                </Button>
+              </Grid>
+            </Grid>
 
             <FormControlLabel
               control={

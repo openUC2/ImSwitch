@@ -14,15 +14,17 @@ const PANEL_H = 140;
 const PAD_L = 46;
 const PAD_R = 8;
 
-// The board's AUTO band: min(max(6σ, 30), threshold); clear at 5σ (capped at 5/6).
+// The board's AUTO band: 6σ, kept between threshold/2 and threshold (30
+// counts at least); clear at 5σ, between half the floor and 5/6 of the cap.
 export const limits = (s) => {
   const thr = Number(s.threshold) || 0;
   if (Number(s.mode) === 1) return { trip: thr, clear: thr };
   const sigma = Number(s.sigma) || 0;
+  const floor = thr > 0 ? Math.max(30, Math.floor(thr / 2)) : 30;
   const cap = thr > 0 ? Math.max(thr, 30) : Infinity;
   return {
-    trip: Math.min(Math.max(6 * sigma, 30), cap),
-    clear: Math.min(Math.max(5 * sigma, 15), cap * (5 / 6)),
+    trip: Math.min(Math.max(6 * sigma, floor), cap),
+    clear: Math.min(Math.max(5 * sigma, floor / 2), cap * (5 / 6)),
   };
 };
 

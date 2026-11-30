@@ -698,7 +698,8 @@ Confirm before calling:
   `resetCollisionAlarm`, `confirmSafeHoming`, `setBusPower`, `rezeroCollisionSensor`,
   `setCollisionProtectionOnStart(enabled)` (arms the auto-stop at every start; setup
   `uc2Config.collisionAutoStopOnStart`, off by default). The collision sensor (GPIO board, CAN
-  node 60): AUTO trips at min(6σ, threshold), MANUAL at threshold from a fixed reference
+  node 60): AUTO trips when the deviation passes 6σ kept between threshold/2 and threshold, for
+  `sensitivity` readings; MANUAL at threshold from a fixed reference
 - `getCollisionTrace(since)` — the sensor over time for the live graph (reads it at 5 Hz only
   while called, stops 10 s after the last call) plus the status with the crash state
 - Contact probe (**ask first**: it drives the objective into contact on purpose, cap on):

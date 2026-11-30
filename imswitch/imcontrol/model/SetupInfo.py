@@ -216,6 +216,10 @@ class UC2ConfigInfo:
     """ Repository whose releases firmwareRelease refers to. None =
     youseetoo/uc2-esp32. """
 
+    axisNodes: Optional[Dict[str, int]] = None
+    """ CAN node of each axis' motor slave for the encoder endpoints, e.g.
+    {"X": 11}. None = the firmware defaults A=10, X=11, Y=12, Z=13. """
+
     collisionAutoStopOnStart: bool = False
     """ Arm the collision auto-stop when ImSwitch starts (experimental): a
     trip of the collision sensor then cuts bus power and stops all motors. """

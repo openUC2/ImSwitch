@@ -10,6 +10,7 @@ from imswitch.imcontrol.model.aufgaben.storage import save_image
 from .uc2config.can_network_api import CanNetworkApiMixin
 from .uc2config.display_api import DisplayApiMixin
 from .uc2config.collision_api import CollisionApiMixin
+from .uc2config.encoder_api import EncoderApiMixin
 
 
 # Forklift pallet upgrade (openUC2 OS): host units from the openUC2/os-rpi pallet
@@ -48,7 +49,7 @@ def _one_frame(image):
     return image if image.ndim == 2 or image.shape[-1] == 3 else image[0]
 
 class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin,
-                          ImConWidgetController):
+                          EncoderApiMixin, ImConWidgetController):
     """Linked to UC2ConfigWidget."""
 
     sigUC2SerialReadMessage = Signal(str)
@@ -59,6 +60,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
     sigCameraTrigger = Signal(object)  # Emits camera trigger events from hardware
     sigBusStatusUpdate = Signal(object)  # Emits CAN-bus power / emergency-stop status changes
     sigCollisionStatusUpdate = Signal(object)  # Emits collision-detector events/state (GPIO slave)
+    sigAxisEncoderEvent = Signal(object)  # axis fault (STALL, LOST_STEPS, ...) of an encoder axis
     sigPtzEvent = Signal(object)  # Emits PTZ keyboard key events + the action they triggered
     sigFirmwareUpdatesAvailable = Signal(object)  # checkFirmwareUpdates result of the check after connect
 
@@ -95,6 +97,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         self._lastCollisionEvent = None
         self.registerCollisionCallback()
         self._initCollisionApi()   # contact probe; arms the auto-stop if the setup says so
+        self._initEncoderApi()     # encoder axes: modes, feedback, fault events
 
         # PTZ keyboard bridge (CAN node 61): map discrete key events (presets,
         # AUX, iris) to microscope functions. The action table (name->callable)

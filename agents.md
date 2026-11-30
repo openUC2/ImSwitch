@@ -591,9 +591,12 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   refused, like `startStageMap`, while an experiment, job, recording or
   calibration runs (`controller/busy.py`). A live map left running is stopped
   (`stoppedLiveMap`); `startWellplateExperiment` and `findSample` stop it too
-  (`busy.stop_live_map`). Colour cameras give colour strips. While a scan runs, each tile is
-  painted into 2 mm blocks (`model/scan_mosaic.py`, 4 µm/px) that appear as stage-map tiles of
-  kind `scan` over the prescan (`paintScanTile`, not an endpoint)
+  (`busy.stop_live_map`). Colour cameras give colour strips. Placing a line runs on a worker while
+  the stage drives the next; each line logs "to line, sweep, then" times
+- While a scan runs, each tile is painted at 10 µm/px into a capped mosaic (`model/scan_mosaic.py`);
+  `sigScanPictureUpdated {rev, bbox}` (at most every 3 s) tells the plate map to fetch
+  `getScanPicture(maxSize)` (one JPEG, extent in the `X-Scan-Bbox` header) / `getScanPictureInfo`.
+  A new prescan or `clearStageMap` clears it
 - `detectTissue(request{slides, overlap, odThreshold, rejectInk, …})` (POST) — tissue on the
   prescanned slides (`model/tissue_detection.py`): per slide regions (outlines, tiles, focus
   points, `scanPolygon`, stage µm), pen ink (colour only) and a clear-glass spot; moves
@@ -696,6 +699,8 @@ Confirm before calling:
   `setCollisionProtectionOnStart(enabled)` (arms the auto-stop at every start; setup
   `uc2Config.collisionAutoStopOnStart`, off by default). The collision sensor (GPIO board, CAN
   node 60): AUTO trips at min(6σ, threshold), MANUAL at threshold from a fixed reference
+- `getCollisionTrace(since)` — the sensor over time for the live graph (reads it at 5 Hz only
+  while called, stops 10 s after the last call) plus the status with the crash state
 - Contact probe (**ask first**: it drives the objective into contact on purpose, cap on):
   `startCollisionProbe(request{axis, direction, stepUm, maxTravelUm, pushUm, …})` (POST),
   `getCollisionProbeStatus`, `stopCollisionProbe` (`model/collision_probe.py`); steps towards the

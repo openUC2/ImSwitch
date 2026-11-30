@@ -445,7 +445,10 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
   Without skipZ it moves Z by the difference of the stored foci (`z0`/`z1`): measure both on
   the same spot first, a stale difference drives the high magnification into the slide. The
   turret keeps each objective's camera exposure and gain (`objective.exposures`/`gains`,
-  `getstatus` → `availableObjectiveExposures`) and sets them on arrival
+  `getstatus` → `availableObjectiveExposures`) and sets them on arrival. Z moves away from the
+  sample before the turret turns and towards it only after (sample side: −homeDirectionZ),
+  blocking; a refused Z move shows in `getstatus` → `lastFocusError`. `saveCurrentZPosition(slot)`
+  stores the current Z as that objective's focus (Live View: "Store focus")
 - `calibrateObjective(homeDirection, homePolarity)` — **ask first**
 - `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`
 - `setPositions(x0, x1, z0, z1, isBlocking)`, `setObjectivePosition(slot, position)`,
@@ -491,7 +494,12 @@ Running:
   stitched image (not the individual tiles) by the reference of its objective and light, or by
   a fresh one taken at `flatFieldX/Y` first; the reference goes into the run folder
 - `parameterValue.speed = 0` uses the setup's `experiment.scanSpeedXY` (the stage's tested
-  speed, stage units; 20000 without it)
+  speed, stage units; 20000 without it); `parameterValue.ome_pyramid = false` leaves out the
+  2x/4x/8x levels of the stitched canvas (the long last step of a large scan); a `None` entry in
+  `exposureTimes`/`gains` keeps the camera's value
+- `getZLiftLeveling(group_id, liftSpacingMm=178, adjustPitchUm=500)` — the focus map's tilt as the
+  height difference of the FRAME's two Z lifts (`model/z_leveling.py`); moves nothing. Above 50 µm:
+  `startZStageSync`, then measure again
 
 useq-schema MDA:
 
@@ -583,7 +591,9 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   refused, like `startStageMap`, while an experiment, job, recording or
   calibration runs (`controller/busy.py`). A live map left running is stopped
   (`stoppedLiveMap`); `startWellplateExperiment` and `findSample` stop it too
-  (`busy.stop_live_map`). Colour cameras give colour strips
+  (`busy.stop_live_map`). Colour cameras give colour strips. While a scan runs, each tile is
+  painted into 2 mm blocks (`model/scan_mosaic.py`, 4 µm/px) that appear as stage-map tiles of
+  kind `scan` over the prescan (`paintScanTile`, not an endpoint)
 - `detectTissue(request{slides, overlap, odThreshold, rejectInk, …})` (POST) — tissue on the
   prescanned slides (`model/tissue_detection.py`): per slide regions (outlines, tiles, focus
   points, `scanPolygon`, stage µm), pen ink (colour only) and a clear-glass spot; moves
@@ -682,7 +692,18 @@ Confirm before calling:
   `setTMCSettingsForAxis`, `setGlobalMotorSettings`, `applyMotorSettingsToDevice`
 - Safety: `setCollisionThreshold`, `setCollisionSensitivity`, `setCollisionReference`,
   `calibrateCollisionReference`, `setCollisionMode`, `armCollisionProtection`,
-  `resetCollisionAlarm`, `confirmSafeHoming`, `setBusPower`
+  `resetCollisionAlarm`, `confirmSafeHoming`, `setBusPower`, `rezeroCollisionSensor`,
+  `setCollisionProtectionOnStart(enabled)` (arms the auto-stop at every start; setup
+  `uc2Config.collisionAutoStopOnStart`, off by default). The collision sensor (GPIO board, CAN
+  node 60): AUTO trips at min(6σ, threshold), MANUAL at threshold from a fixed reference
+- Contact probe (**ask first**: it drives the objective into contact on purpose, cap on):
+  `startCollisionProbe(request{axis, direction, stepUm, maxTravelUm, pushUm, …})` (POST),
+  `getCollisionProbeStatus`, `stopCollisionProbe` (`model/collision_probe.py`); steps towards the
+  boundary until the sensor deviates, pushes `pushUm`, always moves back; recommends the threshold
+- Encoder axes: `getAxisEncoderStatus(axis)`, `getAxisEncoderEvents()` (reads);
+  `setAxisEncoderMode(axis, mode)` (0 OPEN_LOOP, 1 MONITOR, 2 CORRECT, 3 SERVO; 2 and 3 move the
+  axis on their own: **ask first**), `resetAxisEncoder(axis, policy)`, `calibrateAxisEncoder(axis)`
+  (**moves the axis**). CAN node per axis A=10, X=11, Y=12, Z=13 or `uc2Config.axisNodes`
 - Transport: `reconnect(port, baudrate)`, `setSerialConfig(port, baudrate, persist)`,
   `writeSerial(payload)`, `probeDeviceState`
 - Triggers/GPIO: `setDigitalOut`, `setupDigitalOutPin`, `setTrigger(...)`, `sendTrigger`,

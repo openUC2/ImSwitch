@@ -17,16 +17,35 @@ The **Layout** picker has two groups:
 The Opentrons-style labware panel that used to sit above the map is gone: its well patterns,
 condition labels and sub-position grids are now options of the Well tool.
 
+## Three coordinate levels
+
+| Level | What | Set by | Changes |
+|---|---|---|---|
+| Motor steps | the driver's step counter (device frame, µm = steps × `stepsize`) | homing: zero at the end switch | every homing |
+| Stage µm | what ImSwitch shows and moves to: device position minus the stage offset | the FRAME calibration (via step, `setStageOffsetAxis`) | rarely; every stored position moves with it |
+| Plate | where a plate lies on the stage (placement, below) | **Place plate**, SiLA `SetPlateOrigin` | per plate type, any time |
+
+Placing a plate never changes the stage coordinates. On a plate, the plate map's right-click
+"*W* is centred now" places the plate as well. Only on a holder layout (Heidstar, Ropod, ...) does
+right-click "We are here (shift stage coordinates)" rewrite the stage offset, after a confirmation.
+
 ## Map orientation
 
-ImSwitch's plate map draws stage X to the right and stage Y down. On a stage whose origin is at
-the **front right** as seen by the user (FRAME: X runs to the left, Y to the back), the map then
-shows everything turned by 180°: a plate lying A1 back left appears with A1 bottom right.
+ImSwitch's plate map draws stage X to the right and stage Y down: the stage origin is the top
+left corner. Homing should put it where a plate's A1 lies, back left as seen by the user: then
++X runs to the right and +Y towards the user, and plates look on the map the way they lie.
 
-**Layers → "Turned round: stage origin at the bottom right"** turns the map, so plates look the
-way they lie. It is saved for the instrument (`experiment.plateMapRotationDeg` in the setup,
-`setPlateMapRotation`), not per browser. Stage coordinates do not change; only the drawing
-turns, and labels stay upright.
+FRAME setups before December 2026 homed X and Y at the front right (`homeDirectionX/Y: 1`,
+`stepsizeX/Y: -0.3125`), so the map showed every plate turned by 180°. Swapping both
+(`homeDirectionX/Y: -1`, `stepsizeX/Y: 0.3125`) moves the origin back left. Everything measured
+in the old direction is then turned with it: the stage offset and travel limits (run the FRAME
+calibration again), plate placements, saved positions, and the camera calibration (both image
+axes flip: negate the stored matrices, or calibrate again).
+
+For a stage whose origin cannot be moved, **Layers → "Turned round: stage origin at the bottom
+right"** turns the map instead. It is saved for the instrument (`experiment.plateMapRotationDeg`
+in the setup, `setPlateMapRotation`), not per browser. Stage coordinates do not change; only the
+drawing turns, and labels stay upright.
 
 ```mermaid
 flowchart LR
@@ -56,8 +75,9 @@ in its footprint at the stage origin, turned like the map.
 3. Wells larger than the field of view: drive to three points on A1's rim and press **Rim
    point** each time; the circle through them gives A1's centre (and its diameter as a check).
 
-**Go to** drives the stage to where the placement puts a well, to check it. **Forget
-measurement** returns to the default. The placement is saved in the setup
+**Go to** drives the stage to where the placement puts a well, to check it, at the plate map's XY
+speed (the XY speed selector), like a click in Move mode. **Forget measurement** returns to the
+default. The placement is saved in the setup
 (`experiment.platePlacements`), so the map, typed well lists, experiments and SiLA all use the
 same one.
 

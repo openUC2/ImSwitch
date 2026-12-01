@@ -1,3 +1,5 @@
+@import "./styles/variables";
+
 body {
   margin: 0;
 }
@@ -13,5 +15,19 @@ body {
     height: 100%;
     width: 100%;
     max-width: 100%; // Ensure full width
+  }
+}
+
+// Narrow screens: the File Manager fills the content area instead of floating at
+// its 600 px default height in a viewport-high box (half empty on a phone, page
+// scrolling in landscape).
+@include fm-narrow {
+  .app {
+    height: 100%;
+
+    .file-manager-container .file-explorer {
+      height: 100% !important;
+      min-height: 0;
+    }
   }
 }

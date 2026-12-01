@@ -49,6 +49,7 @@ const Actions = ({
       title: "Preview",
       component: <PreviewFileAction filePreviewPath={filePreviewPath} />,
       width: "50%",
+      className: "fm-modal-preview", // full screen on phones
     },
     imagePreview: {
       title: selectedFiles[0]?.name ?? "Image Preview",
@@ -60,6 +61,7 @@ const Actions = ({
         />
       ),
       width: "75%",
+      className: "fm-modal-preview",
     },
   };
 
@@ -82,6 +84,7 @@ const Actions = ({
         show={triggerAction.isActive}
         setShow={triggerAction.close}
         dialogWidth={activeAction.width}
+        className={activeAction.className}
       >
         {activeAction?.component}
       </Modal>

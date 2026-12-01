@@ -138,3 +138,118 @@
 .file-selected {
   background-color: $item-hover-color;
 }
+
+// Narrow screens: 40 px touch targets; the selection bar shows icons only. The
+// actions scroll sideways inside the bar if they ever outgrow it.
+@include fm-narrow {
+  .toolbar {
+    display: flex;
+    align-items: center;
+    height: auto;
+    min-height: 48px;
+    max-height: none;
+    padding: 4px;
+
+    .fm-toolbar,
+    .file-action-container {
+      flex: 1;
+      min-width: 0;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .fm-toolbar > div:first-child,
+    .file-action-container > div {
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+
+      &::-webkit-scrollbar {
+        display: none;
+      }
+    }
+
+    .fm-toolbar > div:last-child,
+    .fm-clear-selection {
+      flex: none;
+    }
+
+    .item-action {
+      flex: none;
+      justify-content: center;
+      min-width: 40px;
+      min-height: 40px;
+      padding: 0 10px;
+      border-radius: 6px;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .icon-only {
+      width: 40px;
+      padding: 0 !important;
+    }
+
+    .item-separator {
+      height: 24px;
+      align-self: center;
+      margin: 0 2px;
+    }
+
+    .file-action.active {
+      color: $primary-color;
+    }
+
+    .toggle-view {
+      z-index: 6;
+
+      ul li {
+        min-height: 40px;
+        padding: 0 20px 0 12px;
+      }
+    }
+  }
+
+  .toolbar.file-selected .file-action:not(.fm-clear-selection) {
+    width: 40px;
+    padding: 0;
+
+    > span {
+      display: none;
+    }
+  }
+
+  // A finger leaves :hover stuck on the last tapped button: keep it readable
+  @media (hover: none) {
+    .toolbar .item-action:not(.active):hover,
+    .toolbar .file-action-container .file-action:not(.active):hover:not(:disabled) {
+      color: #ffffff;
+      text-shadow: none;
+    }
+  }
+}
+
+// Phones: icons only, the selection count without its words
+@include fm-phone {
+  .toolbar {
+    .fm-toolbar .item-action {
+      width: 40px;
+      padding: 0;
+
+      > span {
+        display: none;
+      }
+    }
+
+    .item-separator {
+      display: none;
+    }
+
+    .fm-clear-selection {
+      padding: 0 6px;
+    }
+
+    .fm-selected-label {
+      display: none;
+    }
+  }
+}

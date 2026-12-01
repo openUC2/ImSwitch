@@ -3,7 +3,20 @@ import { FaChevronRight } from "react-icons/fa6";
 import SubMenu from "./SubMenu";
 import "./ContextMenu.scss";
 
-const ContextMenu = ({ filesViewRef, contextMenuRef, menuItems, visible, clickPosition }) => {
+// Distance kept from the screen edges by the narrow-screen menu
+const VIEWPORT_MARGIN = 8;
+
+const clampToViewport = (start, size, viewportSize) =>
+  Math.max(VIEWPORT_MARGIN, Math.min(start, viewportSize - size - VIEWPORT_MARGIN));
+
+const ContextMenu = ({
+  filesViewRef,
+  contextMenuRef,
+  menuItems,
+  visible,
+  clickPosition,
+  isNarrow = false,
+}) => {
   const [left, setLeft] = useState(0);
   const [top, setTop] = useState(0);
   const [activeSubMenuIndex, setActiveSubMenuIndex] = useState(null);
@@ -43,6 +56,22 @@ const ContextMenu = ({ filesViewRef, contextMenuRef, menuItems, visible, clickPo
     }
   };
 
+  // Narrow screens: the menu is fixed to the screen and kept inside it, also when the
+  // file list is shorter than the menu (it scrolls then).
+  const viewportMenuPosition = () => {
+    const { clickX, clickY } = clickPosition;
+    const { width: menuWidth, height: menuHeight } =
+      contextMenuRef.current.getBoundingClientRect();
+    const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    const viewportHeight = window.innerHeight;
+
+    const x = clickX + menuWidth <= viewportWidth - VIEWPORT_MARGIN ? clickX : clickX - menuWidth;
+    const y =
+      clickY + menuHeight <= viewportHeight - VIEWPORT_MARGIN ? clickY : clickY - menuHeight;
+    setLeft(`${clampToViewport(x, menuWidth, viewportWidth)}px`);
+    setTop(`${clampToViewport(y, menuHeight, viewportHeight)}px`);
+  };
+
   const handleContextMenu = (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -54,7 +83,11 @@ const ContextMenu = ({ filesViewRef, contextMenuRef, menuItems, visible, clickPo
 
   useEffect(() => {
     if (visible && contextMenuRef.current) {
-      contextMenuPosition();
+      if (isNarrow) {
+        viewportMenuPosition();
+      } else {
+        contextMenuPosition();
+      }
     } else {
       setTop(0);
       setLeft(0);
@@ -62,13 +95,23 @@ const ContextMenu = ({ filesViewRef, contextMenuRef, menuItems, visible, clickPo
     }
   }, [visible]);
 
+  // Narrow screens open a submenu inline (on tap, not on hover: a menu that moves
+  // under the pointer would open and close it in turn), which makes the menu taller
+  useEffect(() => {
+    if (isNarrow && visible && contextMenuRef.current) viewportMenuPosition();
+    // Only when the submenu opens or closes; the position is computed from scratch
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSubMenuIndex]);
+
   if (visible) {
     return (
       <div
         ref={contextMenuRef}
         onContextMenu={handleContextMenu}
         onClick={(e) => e.stopPropagation()}
-        className={`fm-context-menu ${top ? "visible" : "hidden"}`}
+        className={`fm-context-menu${isNarrow ? " fm-context-menu-viewport" : ""} ${
+          top ? "visible" : "hidden"
+        }`}
         style={{
           top: top,
           left: left,
@@ -84,9 +127,13 @@ const ContextMenu = ({ filesViewRef, contextMenuRef, menuItems, visible, clickPo
                 return (
                   <div key={item.title}>
                     <li
-                      onClick={item.onClick}
+                      onClick={
+                        hasChildren && isNarrow
+                          ? () => setActiveSubMenuIndex(activeSubMenu ? null : index)
+                          : item.onClick
+                      }
                       className={`${item.className ?? ""} ${activeSubMenu ? "active" : ""}`}
-                      onMouseOver={() => handleMouseOver(index)}
+                      onMouseOver={isNarrow ? undefined : () => handleMouseOver(index)}
                     >
                       {item.icon}
                       <span>{item.title}</span>

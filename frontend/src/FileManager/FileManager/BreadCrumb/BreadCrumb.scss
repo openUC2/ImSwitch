@@ -79,3 +79,69 @@
     }
   }
 }
+
+// Narrow screens: one 40 px line that scrolls sideways within itself; long names
+// end in an ellipsis and the current folder (last crumb) gets most of the room.
+@include fm-narrow {
+  .bread-crumb-container {
+    flex: none;
+
+    .breadcrumb {
+      height: 40px;
+      min-height: 40px;
+      max-height: 40px;
+      align-items: center;
+      padding: 0 0 0 12px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+
+      &::-webkit-scrollbar {
+        display: none;
+      }
+
+      .folder-name {
+        flex: none;
+        height: 100%;
+        min-width: 0;
+        max-width: 45%;
+
+        svg {
+          flex: none;
+        }
+
+        .folder-name-text {
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+      }
+
+      > div:last-child > .folder-name {
+        max-width: calc(100% - 7.5rem);
+      }
+
+      .folder-name-btn {
+        flex: none;
+        justify-content: center;
+        min-width: 40px;
+        height: 40px;
+      }
+    }
+  }
+
+  .hidden-folders-container {
+    left: 8px;
+    max-width: calc(100% - 16px);
+    max-height: 50vh;
+    overflow-y: auto;
+
+    li {
+      padding: 10px 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+}

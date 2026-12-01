@@ -202,3 +202,28 @@
     }
   }
 }
+
+// Narrow screens: picture above the details, one scrolling column
+@include fm-narrow {
+  .image-preview-action {
+    padding: 12px;
+
+    .preview-layout {
+      flex-direction: column;
+      max-height: none;
+    }
+
+    .preview-right {
+      width: 100%;
+      min-width: 0;
+      max-height: none;
+      overflow-y: visible;
+    }
+
+    .preview-container,
+    .preview-container .preview-image {
+      max-height: 60vh;
+      max-height: 60dvh;
+    }
+  }
+}

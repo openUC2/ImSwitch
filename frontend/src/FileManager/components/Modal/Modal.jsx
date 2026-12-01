@@ -10,6 +10,7 @@ const Modal = ({
   dialogWidth = "25%",
   contentClassName = "",
   closeButton = true,
+  className = "",
 }) => {
   const modalRef = useRef(null);
 
@@ -30,7 +31,7 @@ const Modal = ({
   return (
     <dialog
       ref={modalRef}
-      className={`fm-modal dialog`}
+      className={`fm-modal dialog${className ? ` ${className}` : ""}`}
       style={{ width: dialogWidth }}
       onKeyDown={handleKeyDown}
     >

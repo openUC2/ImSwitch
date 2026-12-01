@@ -29,4 +29,24 @@ $item-hover-color: rgb(0, 0, 0, 0.05);
   }
 }
 
+// Responsive layout. Keep in sync with NARROW_SCREEN_QUERY in hooks/useMediaQuery.js.
+//   narrow (< 900 px): phones, tablets, the 800 px Pi display. One column: folder
+//                      tree as a drawer, details as a sheet, 40 px touch targets.
+//   phone  (< 600 px): toolbar icons only, list without the date column.
+// From 900 px up the File Manager is the desktop layout, unchanged.
+$fm-narrow-max: 899.98px;
+$fm-phone-max: 599.98px;
+
+@mixin fm-narrow {
+  @media (max-width: $fm-narrow-max) {
+    @content;
+  }
+}
+
+@mixin fm-phone {
+  @media (max-width: $fm-phone-max) {
+    @content;
+  }
+}
+
 //

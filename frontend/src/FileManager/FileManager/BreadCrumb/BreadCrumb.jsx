@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { MdHome, MdMoreHoriz, MdOutlineNavigateNext } from "react-icons/md";
 import { useFileNavigation } from "../../contexts/FileNavigationContext";
+import { useLayout } from "../../contexts/LayoutContext";
 import { useDetectOutsideClick } from "../../hooks/useDetectOutsideClick";
 import "./BreadCrumb.scss";
 
@@ -11,6 +12,7 @@ const BreadCrumb = () => {
   const [showHiddenFolders, setShowHiddenFolders] = useState(false);
 
   const { currentPath, setCurrentPath } = useFileNavigation();
+  const { isNarrow } = useLayout();
   const breadCrumbRef = useRef(null);
   const foldersRef = useRef([]);
   const moreBtnRef = useRef(null);
@@ -61,11 +63,15 @@ const BreadCrumb = () => {
 
   useEffect(() => {
     if (isBreadCrumbOverflowing()) {
-      const hiddenFolder = folders[1];
-      const hiddenFolderWidth = foldersRef.current[1]?.clientWidth;
-      setHiddenFoldersWidth((prev) => [...prev, hiddenFolderWidth]);
-      setHiddenFolders((prev) => [...prev, hiddenFolder]);
-      setFolders((prev) => prev.filter((_, index) => index !== 1));
+      // Fold the folders between Home and the current one into "...", never the
+      // current folder itself: a long name is cut short instead.
+      if (folders.length > 2) {
+        const hiddenFolder = folders[1];
+        const hiddenFolderWidth = foldersRef.current[1]?.clientWidth;
+        setHiddenFoldersWidth((prev) => [...prev, hiddenFolderWidth]);
+        setHiddenFolders((prev) => [...prev, hiddenFolder]);
+        setFolders((prev) => prev.filter((_, index) => index !== 1));
+      }
     } else if (hiddenFolders.length > 0 && checkAvailableSpace() > hiddenFoldersWidth.at(-1)) {
       const newFolders = [folders[0], hiddenFolders.at(-1), ...folders.slice(1)];
       setFolders(newFolders);
@@ -73,6 +79,12 @@ const BreadCrumb = () => {
       setHiddenFoldersWidth((prev) => prev.slice(0, -1));
     }
   }, [isBreadCrumbOverflowing]);
+
+  // Narrow screens: the crumbs scroll sideways; keep the current folder in view
+  useEffect(() => {
+    const breadCrumb = breadCrumbRef.current;
+    if (isNarrow && breadCrumb) breadCrumb.scrollLeft = breadCrumb.scrollWidth;
+  }, [isNarrow, folders]);
 
   return (
     <div className="bread-crumb-container">
@@ -85,7 +97,7 @@ const BreadCrumb = () => {
               ref={(el) => (foldersRef.current[index] = el)}
             >
               {index === 0 ? <MdHome /> : <MdOutlineNavigateNext />}
-              {folder.name}
+              <span className="folder-name-text">{folder.name}</span>
             </span>
             {hiddenFolders?.length > 0 && index === 0 && (
               <button

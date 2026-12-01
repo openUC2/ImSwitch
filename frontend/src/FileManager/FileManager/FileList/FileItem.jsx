@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FaRegFile, FaRegFolderOpen } from "react-icons/fa6";
+import { MdMoreVert } from "react-icons/md";
 import { useFileIcons } from "../../hooks/useFileIcons";
 import CreateFolderAction from "../Actions/CreateFolder/CreateFolder.action";
 import RenameAction from "../Actions/Rename/Rename.action";
@@ -26,6 +27,7 @@ const FileItem = ({
   triggerAction,
   handleContextMenu,
   setLastSelectedFile,
+  showRowMenu = false,
 }) => {
   const [fileSelected, setFileSelected] = useState(false);
   const [lastClickTime, setLastClickTime] = useState(0);
@@ -127,6 +129,23 @@ const FileItem = ({
 
     setLastSelectedFile(file);
     handleContextMenu(e, true);
+  };
+
+  // "More" button (touch screens have no right click): the same menu, opened under it
+  const handleRowMenuClick = (e) => {
+    e.stopPropagation();
+    if (file.isEditing) return;
+
+    if (!fileSelected) {
+      setSelectedFiles([file]);
+    }
+
+    setLastSelectedFile(file);
+    const anchor = e.currentTarget.getBoundingClientRect();
+    handleContextMenu(
+      { preventDefault: () => {}, clientX: anchor.right, clientY: anchor.bottom },
+      true,
+    );
   };
 
   // Selection Checkbox Functions
@@ -276,6 +295,22 @@ const FileItem = ({
             {file?.size > 0 ? getDataSize(file?.size) : ""}
           </div>
         </>
+      )}
+
+      {showRowMenu && (
+        <button
+          type="button"
+          className="fm-row-menu-btn"
+          title="More actions"
+          aria-label={`More actions for ${file.name}`}
+          aria-haspopup="menu"
+          disabled={!!file.isEditing}
+          onClick={handleRowMenuClick}
+          // Enter on the button must not also open the file (row shortcut)
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          <MdMoreVert size={20} />
+        </button>
       )}
 
       {/* Drag Icon & Tooltip Setup */}

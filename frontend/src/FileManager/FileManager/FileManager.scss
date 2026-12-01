@@ -1,5 +1,8 @@
 //@import url("https://fonts.googleapis.com/css2?family=Nunito+Sans:ital,opsz,wght@0,6..12,200..1000;1,6..12,200..1000&display=swap");
 
+// Breakpoint mixins (fm-narrow, fm-phone); the colours below override its palette
+@import "../styles/variables";
+
 // MUI Dark Theme Variables
 $primary-color: #90caf9;
 $secondary-color: #f48fb1;
@@ -165,5 +168,93 @@ svg {
 .file-selcted {
   .select-files {
     width: 40%;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Narrow screens (< 900 px): one column. The folder tree is a drawer over the
+// list, the details a sheet under it, and nothing may widen the page.
+// ---------------------------------------------------------------------------
+@include fm-narrow {
+  .file-explorer {
+    display: flex;
+    flex-direction: column;
+    max-width: 100%;
+    overflow: hidden;
+    // A double tap opens a file: no double-tap zoom, no long-press callout
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+
+    > .toolbar {
+      flex: none;
+    }
+
+    .files-container {
+      position: relative;
+      flex: 1 1 auto;
+      flex-direction: column;
+      min-height: 0;
+      height: auto;
+
+      .navigation-pane {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 5;
+        width: min(85%, 320px);
+        background-color: $surface-color;
+        border-right: 1px solid $border-color;
+        box-shadow: 4px 0 16px rgba(0, 0, 0, 0.5);
+        transform: translateX(-100%);
+        visibility: hidden;
+        transition: transform 0.2s ease, visibility 0.2s;
+
+        &.open {
+          transform: none;
+          visibility: visible;
+        }
+      }
+
+      .fm-drawer-backdrop {
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        left: 0;
+        z-index: 4;
+        background-color: rgba(0, 0, 0, 0.5);
+      }
+
+      // No stacking context here, so the row menu (position: fixed) can cover the
+      // details sheet
+      .folders-preview {
+        display: flex;
+        flex-direction: column;
+        flex: 1 1 auto;
+        width: 100%;
+        min-height: 0;
+        z-index: auto;
+      }
+
+      // Details: a full-width sheet docked under the list
+      .metadata-pane-container {
+        flex: none;
+        width: 100%;
+        min-width: 0;
+        height: 45%;
+        max-height: 420px;
+        z-index: 3;
+        border-top: 1px solid $border-color;
+        border-radius: 12px 12px 0 0;
+        box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.45);
+      }
+    }
+  }
+}
+
+@include fm-phone {
+  .file-explorer .files-container .metadata-pane-container {
+    height: 55%;
   }
 }

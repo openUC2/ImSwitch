@@ -193,3 +193,29 @@
     }
   }
 }
+
+// Narrow screens: the pane is a sheet under the list (FileManager.scss); 40 px targets
+@include fm-narrow {
+  .metadata-pane {
+    border-left: none;
+
+    .metadata-header {
+      min-height: 48px;
+      padding: 4px 4px 4px 14px;
+
+      .metadata-close {
+        justify-content: center;
+        min-width: 40px;
+        min-height: 40px;
+      }
+    }
+
+    .metadata-thumbnail img {
+      max-height: 180px;
+    }
+
+    .collapsible-section .collapsible-header {
+      min-height: 36px;
+    }
+  }
+}

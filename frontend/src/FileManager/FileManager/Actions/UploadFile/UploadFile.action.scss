@@ -136,3 +136,45 @@
         }
     }
 }
+
+// Narrow screens: the picker above the upload list, both full width
+@include fm-narrow {
+    .fm-upload-file,
+    .fm-upload-file.file-selcted {
+        flex-direction: column;
+        gap: 12px;
+        padding: 12px;
+
+        .select-files {
+            width: 100%;
+
+            .draggable-file-input {
+                height: 96px;
+                margin-bottom: 12px;
+            }
+
+            .btn-choose-file label {
+                display: flex;
+                align-items: center;
+                min-height: 40px;
+                padding: 0 1.2rem;
+            }
+        }
+
+        .files-progress {
+            width: 100%;
+
+            ul {
+                height: auto;
+                max-height: 40vh;
+            }
+        }
+    }
+}
+
+// Phones cannot drag files in: just the "Choose File" button
+@include fm-phone {
+    .fm-upload-file .select-files .draggable-file-input {
+        display: none;
+    }
+}

@@ -244,3 +244,179 @@
   width: 100%;
   height: 100%;
 }
+
+// "More" button on every row (rendered on narrow or touch screens only: they have
+// no right click). It opens the same menu as a right click.
+.files.fm-row-menus {
+  .fm-row-menu-btn {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background-color: transparent;
+    color: inherit;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    &:hover,
+    &:focus-visible {
+      background-color: rgba(255, 255, 255, 0.1);
+    }
+
+    &:disabled {
+      opacity: 0.3;
+      cursor: default;
+    }
+  }
+
+  &.grid {
+    .file-item-container {
+      position: relative;
+    }
+
+    .fm-row-menu-btn {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 32px;
+      height: 32px;
+    }
+  }
+
+  &.list .files-header .fm-row-menu-spacer {
+    flex: none;
+    width: 40px;
+  }
+}
+
+// Narrow screens: touch-sized rows; columns that do not fit are dropped, not squeezed
+@include fm-narrow {
+  .files {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 0;
+    overscroll-behavior: contain;
+
+    // No hover on a touch screen to reveal the checkboxes: always show them
+    .file-item .selection-checkbox.hidden {
+      visibility: visible;
+    }
+
+    .fm-checkbox {
+      width: 18px;
+      height: 18px;
+      margin: 0;
+    }
+  }
+
+  .files.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    align-content: start;
+    gap: 6px;
+    padding: 8px;
+
+    .file-item-container {
+      min-width: 0;
+      margin: 0;
+    }
+
+    .file-item {
+      width: 100%;
+
+      .file-name {
+        max-width: calc(100% - 12px);
+      }
+    }
+
+    .empty-folder {
+      grid-column: 1 / -1;
+    }
+  }
+
+  .files.list {
+    padding: 0 0 8px 0;
+
+    .files-header {
+      align-items: center;
+      gap: 0;
+      min-height: 36px;
+      padding: 0;
+
+      .file-select-all {
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: auto;
+      }
+
+      .file-name {
+        padding-left: 28px;
+      }
+
+      .file-date {
+        flex: none;
+        width: 132px;
+      }
+
+      .file-size {
+        flex: none;
+        width: 76px;
+      }
+    }
+
+    .file-item {
+      height: 44px;
+      padding: 0 8px 0 40px;
+
+      .selection-checkbox {
+        left: 11px;
+        top: 50%;
+        transform: translateY(-50%);
+      }
+
+      .rename-file-container.list {
+        top: 50%;
+        right: 8px;
+        left: 64px;
+        width: auto;
+        transform: translateY(-50%);
+
+        .rename-file {
+          max-width: 100%;
+        }
+      }
+    }
+
+    .modified-date {
+      flex: none;
+      width: 132px;
+    }
+
+    .size {
+      flex: none;
+      width: 76px;
+    }
+  }
+}
+
+// Phones: name and size only
+@include fm-phone {
+  .files.list {
+    .files-header .file-date,
+    .modified-date {
+      display: none;
+    }
+
+    .files-header .file-size,
+    .size {
+      width: 68px;
+    }
+  }
+}

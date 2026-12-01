@@ -1,3 +1,5 @@
+@import "../../../styles/variables";
+
 .file-previewer {
     padding: .8em;
     height: 40dvh;
@@ -80,4 +82,44 @@
 
 .video-preview {
     width: -webkit-fill-available;
+}
+
+// Narrow screens: a taller preview, long names wrap
+@include fm-narrow {
+    .file-previewer {
+        height: 60vh;
+        height: 60dvh;
+
+        .audio-preview {
+            width: 100%;
+        }
+
+        .preview-error {
+            text-align: center;
+
+            .file-info {
+                flex-wrap: wrap;
+                justify-content: center;
+
+                .file-name {
+                    max-width: 100%;
+                    overflow-wrap: anywhere;
+                }
+            }
+        }
+    }
+
+    .file-previewer.pdf-previewer {
+        height: 75vh;
+        height: 75dvh;
+    }
+}
+
+// Phones: the dialog is full screen, the preview fills it below the header
+@include fm-phone {
+    .file-previewer,
+    .file-previewer.pdf-previewer {
+        height: calc(100vh - 56px);
+        height: calc(100dvh - 56px);
+    }
 }

@@ -89,3 +89,43 @@
     height: 100%;
   }
 }
+
+// Narrow screens (drawer): 40 px rows, long names end in an ellipsis
+@include fm-narrow {
+  .sb-folders-list {
+    margin: 0 6px;
+
+    .sb-folders-list-item {
+      min-height: 40px;
+      margin-bottom: 2px;
+      padding: 0 8px 0 0;
+
+      // Expand arrow (or its placeholder): a bigger tap area
+      > span:first-child {
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 32px;
+        height: 40px;
+      }
+
+      .sb-folder-details {
+        flex: 1;
+        min-width: 0;
+
+        svg {
+          flex: none;
+        }
+
+        .sb-folder-name {
+          width: auto;
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+      }
+    }
+  }
+}

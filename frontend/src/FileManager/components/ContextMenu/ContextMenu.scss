@@ -95,3 +95,47 @@
   pointer-events: all;
   visibility: visible;
 }
+
+// Narrow screens (class set by ContextMenu.jsx): fixed to the screen and kept inside
+// it, 40 px rows, submenus open inline instead of flying out to the right
+.fm-context-menu.fm-context-menu-viewport {
+  position: fixed;
+  z-index: 1250;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+
+  .file-context-menu-list {
+    font-size: 1em;
+
+    ul {
+      gap: 0;
+
+      li {
+        flex-wrap: wrap;
+        min-height: 40px;
+        padding: 0 14px;
+        -webkit-tap-highlight-color: transparent;
+      }
+
+      li.active {
+        background-color: transparent;
+
+        > .list-expand-icon {
+          transform: rotate(90deg);
+        }
+      }
+    }
+
+    .sub-menu {
+      position: static;
+      flex-basis: 100%;
+      padding: 0 0 4px 18px;
+      border: none;
+      box-shadow: none;
+      background-color: transparent;
+    }
+  }
+}

@@ -1,3 +1,5 @@
+@import "../../styles/variables";
+
 .error-tooltip {
     position: absolute;
     z-index: 1;
@@ -61,5 +63,20 @@
     &::after {
         left: 76%;
         transform: rotate(90deg) scaleX(-1);
+    }
+}
+
+// Narrow screens: under the name field and never wider than the screen
+@include fm-narrow {
+    .error-tooltip,
+    .error-tooltip.left {
+        left: 0;
+        width: min(292px, calc(100vw - 96px));
+    }
+
+    .error-tooltip.left::before,
+    .error-tooltip.top.left::after {
+        left: 11%;
+        transform: none;
     }
 }

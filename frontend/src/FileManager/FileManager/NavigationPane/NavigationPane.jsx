@@ -4,7 +4,8 @@ import { getParentPath } from "../../utils/getParentPath";
 import { useFiles } from "../../contexts/FilesContext";
 import "./NavigationPane.scss";
 
-const NavigationPane = () => {
+// onFolderSelect: called when a folder is picked (the narrow layout closes its drawer)
+const NavigationPane = ({ onFolderSelect }) => {
   const [foldersTree, setFoldersTree] = useState([]);
   const { files } = useFiles();
 
@@ -36,7 +37,7 @@ const NavigationPane = () => {
       {foldersTree?.length > 0 ? (
         <>
           {foldersTree?.map((folder, index) => {
-            return <FolderTree key={index} folder={folder} />;
+            return <FolderTree key={index} folder={folder} onFolderSelect={onFolderSelect} />;
           })}
         </>
       ) : (

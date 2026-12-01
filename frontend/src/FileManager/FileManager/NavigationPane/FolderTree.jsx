@@ -4,7 +4,7 @@ import { FaRegFolder, FaRegFolderOpen } from "react-icons/fa";
 import { MdKeyboardArrowRight } from "react-icons/md";
 import { useFileNavigation } from "../../contexts/FileNavigationContext";
 
-const FolderTree = ({ folder }) => {
+const FolderTree = ({ folder, onFolderSelect }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [isActive, setIsActive] = useState(false);
   const { currentPath, setCurrentPath } = useFileNavigation();
@@ -12,6 +12,7 @@ const FolderTree = ({ folder }) => {
   const handleFolderSwitch = () => {
     setIsActive(true);
     setCurrentPath(folder.path);
+    onFolderSelect?.(folder);
   };
 
   const handleCollapseChange = (e) => {
@@ -61,7 +62,7 @@ const FolderTree = ({ folder }) => {
         <Collapsible open={isOpen}>
           <div className="folder-collapsible">
             {folder.subDirectories.map((item, index) => (
-              <FolderTree key={index} folder={item} />
+              <FolderTree key={index} folder={item} onFolderSelect={onFolderSelect} />
             ))}
           </div>
         </Collapsible>

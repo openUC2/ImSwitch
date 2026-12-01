@@ -20,7 +20,9 @@ const FileList = ({
 }) => {
   const { currentPathFiles } = useFileNavigation();
   const filesViewRef = useRef(null);
-  const { activeLayout } = useLayout();
+  const { activeLayout, isNarrow, isTouch } = useLayout();
+  // No right click on a touch screen: every row gets a "more" button for the same menu
+  const showRowMenu = isNarrow || isTouch;
 
   const {
     emptySelecCtxItems,
@@ -40,11 +42,15 @@ const FileList = ({
   return (
     <div
       ref={filesViewRef}
-      className={`files ${activeLayout}`}
+      className={`files ${activeLayout}${showRowMenu ? " fm-row-menus" : ""}`}
       onContextMenu={handleContextMenu}
       onClick={unselectFiles}
+      // The narrow menu is fixed to the screen: close it rather than leave it behind
+      onScroll={isNarrow && visible ? () => setVisible(false) : undefined}
     >
-      {activeLayout === "list" && <FilesHeader unselectFiles={unselectFiles} />}
+      {activeLayout === "list" && (
+        <FilesHeader unselectFiles={unselectFiles} showRowMenu={showRowMenu} />
+      )}
 
       {currentPathFiles?.length > 0 ? (
         <>
@@ -63,6 +69,7 @@ const FileList = ({
               handleContextMenu={handleContextMenu}
               setVisible={setVisible}
               setLastSelectedFile={setLastSelectedFile}
+              showRowMenu={showRowMenu}
             />
           ))}
         </>
@@ -77,6 +84,7 @@ const FileList = ({
         visible={visible}
         setVisible={setVisible}
         clickPosition={clickPosition}
+        isNarrow={isNarrow}
       />
     </div>
   );

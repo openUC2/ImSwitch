@@ -3,6 +3,7 @@ import { BsCopy, BsFolderPlus, BsGridFill, BsScissors } from "react-icons/bs";
 import { FiRefreshCw } from "react-icons/fi";
 import {
   MdClear,
+  MdOutlineAccountTree,
   MdOutlineDelete,
   MdOutlineFileDownload,
   MdOutlineFileUpload,
@@ -26,12 +27,18 @@ const Toolbar = ({
   triggerAction,
   showMetadataPane,
   onToggleMetadataPane,
+  showFolderDrawer = false,
+  onToggleFolderDrawer,
 }) => {
   const [showToggleViewMenu, setShowToggleViewMenu] = useState(false);
   const { currentFolder } = useFileNavigation();
   const { selectedFiles, setSelectedFiles, handleDownload } = useSelection();
   const { clipBoard, setClipBoard, handleCutCopy, handlePasting } = useClipBoard();
-  const { activeLayout } = useLayout();
+  const { activeLayout, isNarrow } = useLayout();
+
+  // Narrow screens show icons only: name the buttons for tooltips and screen readers
+  const narrowLabel = (text) => (isNarrow ? { title: text, "aria-label": text } : {});
+  const detailsTitle = showMetadataPane ? "Hide details" : "Show details";
 
   // Toolbar Items
   const toolbarLeftItems = [
@@ -58,7 +65,7 @@ const Toolbar = ({
   const toolbarRightItems = [
     {
       icon: <MdOutlineInfo size={18} />,
-      title: showMetadataPane ? "Hide details" : "Show details",
+      title: detailsTitle,
       onClick: onToggleMetadataPane,
       active: showMetadataPane,
     },
@@ -92,11 +99,19 @@ const Toolbar = ({
       <div className="toolbar file-selected">
         <div className="file-action-container">
           <div>
-            <button className="item-action file-action" onClick={() => handleCutCopy(true)}>
+            <button
+              className="item-action file-action"
+              onClick={() => handleCutCopy(true)}
+              {...narrowLabel("Cut")}
+            >
               <BsScissors size={18} />
               <span>Cut</span>
             </button>
-            <button className="item-action file-action" onClick={() => handleCutCopy(false)}>
+            <button
+              className="item-action file-action"
+              onClick={() => handleCutCopy(false)}
+              {...narrowLabel("Copy")}
+            >
               <BsCopy strokeWidth={0.1} size={17} />
               <span>Copy</span>
             </button>
@@ -104,6 +119,7 @@ const Toolbar = ({
               <button
                 className="item-action file-action"
                 onClick={handleFilePasting}
+                {...narrowLabel("Paste")}
                 // disabled={!clipBoard}
               >
                 <FaRegPaste size={18} />
@@ -114,13 +130,18 @@ const Toolbar = ({
               <button
                 className="item-action file-action"
                 onClick={() => triggerAction.show("rename")}
+                {...narrowLabel("Rename")}
               >
                 <BiRename size={19} />
                 <span>Rename</span>
               </button>
             )}
             {!selectedFiles.isDirectory && (
-              <button className="item-action file-action" onClick={handleDownloadItems}>
+              <button
+                className="item-action file-action"
+                onClick={handleDownloadItems}
+                {...narrowLabel("Download")}
+              >
                 <MdOutlineFileDownload size={19} />
                 <span>Download</span>
               </button>
@@ -128,18 +149,35 @@ const Toolbar = ({
             <button
               className="item-action file-action"
               onClick={() => triggerAction.show("delete")}
+              {...narrowLabel("Delete")}
             >
               <MdOutlineDelete size={19} />
               <span>Delete</span>
             </button>
+            {/* Narrow screens: the details sheet is closed by default, open it from here */}
+            {isNarrow && (
+              <button
+                className={`item-action file-action ${showMetadataPane ? "active" : ""}`}
+                onClick={onToggleMetadataPane}
+                aria-pressed={!!showMetadataPane}
+                {...narrowLabel(detailsTitle)}
+              >
+                <MdOutlineInfo size={19} />
+                <span>Details</span>
+              </button>
+            )}
           </div>
           <button
-            className="item-action file-action"
+            className="item-action file-action fm-clear-selection"
             title="Clear selection"
             onClick={() => setSelectedFiles([])}
           >
             <span>
-              {selectedFiles.length} item{selectedFiles.length > 1 && "s"} selected
+              {selectedFiles.length}
+              <span className="fm-selected-label">
+                {" "}
+                item{selectedFiles.length > 1 && "s"} selected
+              </span>
             </span>
             <MdClear size={18} />
           </button>
@@ -153,10 +191,26 @@ const Toolbar = ({
     <div className="toolbar">
       <div className="fm-toolbar">
         <div>
+          {/* Narrow screens: the folder tree is a drawer, opened from here */}
+          {isNarrow && onToggleFolderDrawer && (
+            <button
+              className={`item-action icon-only ${showFolderDrawer ? "active" : ""}`}
+              onClick={onToggleFolderDrawer}
+              aria-expanded={showFolderDrawer}
+              {...narrowLabel(showFolderDrawer ? "Hide folders" : "Show folders")}
+            >
+              <MdOutlineAccountTree size={19} />
+            </button>
+          )}
           {toolbarLeftItems
             .filter((item) => item.permission)
             .map((item, index) => (
-              <button className="item-action" key={index} onClick={item.onClick}>
+              <button
+                className="item-action"
+                key={index}
+                onClick={item.onClick}
+                {...narrowLabel(item.text)}
+              >
                 {item.icon}
                 <span>{item.text}</span>
               </button>

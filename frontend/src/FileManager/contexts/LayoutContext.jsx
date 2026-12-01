@@ -2,7 +2,8 @@ import { createContext, useContext, useState } from "react";
 
 const LayoutContext = createContext();
 
-export const LayoutProvider = ({ children, layout }) => {
+// isNarrow: viewport below 900 px (touch layout); isTouch: the primary pointer is a finger.
+export const LayoutProvider = ({ children, layout, isNarrow = false, isTouch = false }) => {
   const [activeLayout, setActiveLayout] = useState(() => validateLayout(layout));
 
   function validateLayout(layout) {
@@ -11,7 +12,7 @@ export const LayoutProvider = ({ children, layout }) => {
   }
 
   return (
-    <LayoutContext.Provider value={{ activeLayout, setActiveLayout }}>
+    <LayoutContext.Provider value={{ activeLayout, setActiveLayout, isNarrow, isTouch }}>
       {children}
     </LayoutContext.Provider>
   );

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Loader from "../components/Loader/Loader";
 import Toolbar from "./Toolbar/Toolbar";
 import NavigationPane from "./NavigationPane/NavigationPane";
@@ -13,6 +13,11 @@ import { ClipBoardProvider } from "../contexts/ClipboardContext";
 import { LayoutProvider } from "../contexts/LayoutContext";
 import { useTriggerAction } from "../hooks/useTriggerAction";
 import { useColumnResize } from "../hooks/useColumnResize";
+import {
+  COARSE_POINTER_QUERY,
+  NARROW_SCREEN_QUERY,
+  useMediaQuery,
+} from "../hooks/useMediaQuery";
 import PropTypes from "prop-types";
 import {
   dateStringValidator,
@@ -57,6 +62,21 @@ const FileManager = ({
     handleMouseDown,
   } = useColumnResize(20, 80);
 
+  // Narrow screens (< 900 px) get one column: the folder tree is a drawer over the
+  // list and the details a sheet under it, both closed until asked for. They keep
+  // their own state, so the desktop layout comes back as it was.
+  const isNarrow = useMediaQuery(NARROW_SCREEN_QUERY);
+  const isTouch = useMediaQuery(COARSE_POINTER_QUERY);
+  const [showFolderDrawer, setShowFolderDrawer] = useState(false);
+  const [showDetailsSheet, setShowDetailsSheet] = useState(false);
+  const folderDrawerOpen = isNarrow && showFolderDrawer;
+  const detailsVisible = isNarrow ? showDetailsSheet : showMetadataPane;
+  const setDetailsVisible = isNarrow ? setShowDetailsSheet : setShowMetadataPane;
+
+  useEffect(() => {
+    if (!isNarrow) setShowFolderDrawer(false);
+  }, [isNarrow]);
+
   return (
     <main
       className="file-explorer"
@@ -68,15 +88,17 @@ const FileManager = ({
         <FileNavigationProvider initialPath={initialPath}>
           <SelectionProvider onDownload={onDownload}>
             <ClipBoardProvider onPaste={onPaste}>
-              <LayoutProvider layout={layout}>
+              <LayoutProvider layout={layout} isNarrow={isNarrow} isTouch={isTouch}>
                 <Toolbar
                   allowCreateFolder
                   allowUploadFile
                   onLayoutChange={onLayoutChange}
                   onRefresh={onRefresh}
                   triggerAction={triggerAction}
-                  showMetadataPane={showMetadataPane}
-                  onToggleMetadataPane={() => setShowMetadataPane((v) => !v)}
+                  showMetadataPane={detailsVisible}
+                  onToggleMetadataPane={() => setDetailsVisible((v) => !v)}
+                  showFolderDrawer={folderDrawerOpen}
+                  onToggleFolderDrawer={() => setShowFolderDrawer((v) => !v)}
                 />
                 <section
                   ref={containerRef}
@@ -85,25 +107,40 @@ const FileManager = ({
                   className="files-container"
                 >
                   <div
-                    className="navigation-pane"
-                    style={{ width: colSizes.col1 + "%" }}
+                    className={`navigation-pane${folderDrawerOpen ? " open" : ""}`}
+                    style={isNarrow ? undefined : { width: colSizes.col1 + "%" }}
                   >
-                    <NavigationPane />
-                    <div
-                      className={`sidebar-resize ${
-                        isDragging ? "sidebar-dragging" : ""
-                      }`}
-                      onMouseDown={handleMouseDown}
+                    <NavigationPane
+                      onFolderSelect={isNarrow ? () => setShowFolderDrawer(false) : undefined}
                     />
+                    {/* No column resizing in the narrow layout: the tree is a drawer there */}
+                    {!isNarrow && (
+                      <div
+                        className={`sidebar-resize ${
+                          isDragging ? "sidebar-dragging" : ""
+                        }`}
+                        onMouseDown={handleMouseDown}
+                      />
+                    )}
                   </div>
+                  {folderDrawerOpen && (
+                    <div
+                      className="fm-drawer-backdrop"
+                      onClick={() => setShowFolderDrawer(false)}
+                    />
+                  )}
 
                   <div
                     className="folders-preview"
-                    style={{
-                      width: showMetadataPane
-                        ? `calc(${colSizes.col2}% - 280px)`
-                        : colSizes.col2 + "%",
-                    }}
+                    style={
+                      isNarrow
+                        ? undefined
+                        : {
+                            width: showMetadataPane
+                              ? `calc(${colSizes.col2}% - 280px)`
+                              : colSizes.col2 + "%",
+                          }
+                    }
                   >
                     <BreadCrumb />
                     <FileList
@@ -118,10 +155,10 @@ const FileManager = ({
                     />
                   </div>
 
-                  {showMetadataPane && (
+                  {detailsVisible && (
                     <div className="metadata-pane-container">
                       <MetadataPane
-                        onClose={() => setShowMetadataPane(false)}
+                        onClose={() => setDetailsVisible(false)}
                       />
                     </div>
                   )}

@@ -27,29 +27,29 @@ dynamic = ["version"]
 requires-python = ">=3.11"
 dependencies = [
     "setuptools >= 42",
-    "pydantic==2.12.5",  # ome-zarr-models needs >=2.11.5,<2.13
+    "pydantic==2.14.4",  # ome-zarr-models needs >=2.11.5,<2.13
     "coloredlogs >= 15",
     "colour-science >= 0.3",
     "dataclasses-json >= 0.5",
     "h5py >= 2.10",
-    "pyvisa-py==0.4.1",
+    "pyvisa-py==0.8.1",
     "lantzdev >= 0.5.2",
     "luddite >= 1",
     "nidaqmx >= 0.5.7",
-    "numpy==2.1.2",
+    "numpy==2.4.6",
     "packaging >= 19",
     "psutil >= 5.4.8",
     "pyserial >= 3.4",
     "requests >= 2.25",
-    "scikit-image==0.25.2",
+    "scikit-image==0.26.0",
     "Send2Trash >= 1.8",
     "tifffile >= 2020.11.26",
     "dask[complete] >= 2024.8.0",
     "fastapi >= 0.86.0",
     "uvicorn[standard] >= 0.19.0",
-    "matplotlib == 3.9.2",
-    "reportlab>=4,<5",
-    "pypdf>=6,<7",
+    "matplotlib == 3.11.2",
+    "reportlab>=4,<6",
+    "pypdf>=6,<8",
     "aiortc >= 1.9.0",
     "jupyter",
     "python-multipart >= 0.0.5",
@@ -60,7 +60,7 @@ dependencies = [
     "imswitchclient>=0.2.0",
     "psygnal",
     "python-socketio[asyncio]>=5.11,<6", # Used to be: "python-socketio[asyncio]==5.11.4",
-    "jupyterlab==4.2.5",
+    "jupyterlab==4.6.6",
     "python-dateutil >= 2.8.1",
     "zarr>=3.0.0a0",
     "numcodecs>=0.13.1",
@@ -77,18 +77,18 @@ dependencies = [
     # majors move together, so the family is pinned: to the set every stainSTORM
     # app uses (the robots, helsinki_fake_lab), which runs against go.arkitekt.live.
     # A hub of the microscope's own (docs/arkitekt-hub-pi.md) must speak it too.
-    "arkitekt[rekuest,mikro]==19.0.1",
-    "arkitekt-spec==14.1.0",
+    "arkitekt[rekuest,mikro]==19.1.0",
+    "arkitekt-spec==14.2.0",
     "arkitekt-runtime==11.0.0",
     "rekuest==19.1.0",
-    "mikro[xarray]==15.0.0",
+    "mikro[xarray]==15.1.0",
     "fakts[crypto]==6.8.2",
     "koil==3.4.1",
     "kanne==2.6.0",
     "rath==4.2.1",
     "msgpack>=1.0.4",
     "esptool",
-    "av==13.1.0",
+    "av==18.1.1",
     "uc2-rest>=0.2.0.43",  # named stepper ids (axes beyond XYZA)
     # the Deconvolve recipe and worker (ProcessingController). A git URL until it is on PyPI;
     # PyPI refuses uploads that depend on URLs, so change it to "uc2-deconvolution>=0.1" then.

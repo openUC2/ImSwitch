@@ -73,6 +73,17 @@ class FocusMapFromPointsRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # Point / scan-area models
 # ---------------------------------------------------------------------------
+class PlatePlacementRequest(BaseModel):
+    """Wells measured on the stage, to place a plate type (setPlatePlacement). Stage µm."""
+    load_name: str
+    wells: Dict[str, List[float]] = Field(
+        default_factory=dict, description="Well centres the stage was centred over: {'A1': [x, y]}")
+    rim_well: Optional[str] = Field(
+        None, description="Well whose rim the rim_points lie on (its centre is fitted)")
+    rim_points: List[List[float]] = Field(
+        default_factory=list, description="Three stage positions on that well's rim, [[x, y], ...]")
+
+
 class NeighborPoint(BaseModel):
     x: float
     y: float

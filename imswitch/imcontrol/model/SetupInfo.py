@@ -663,6 +663,15 @@ class ExperimentInfo:
     stage's speed units (UC2/ESP32: firmware steps/s; 80000 = 25 mm/s at
     0.3125 µm/step). ``None``: 20000. Set it to what this stage was tested at. """
 
+    plateMapRotationDeg: float = 0.0
+    """ How the plate map shows the stage, in degrees: 0 = stage origin at the top left
+    (X to the right, Y down), 180 = turned round, for a stage whose origin is at the front
+    right as seen by the user (FRAME). A plate measured at one well lies this way. """
+
+    platePlacements: Dict[str, Dict[str, Any]] = field(default_factory=dict)
+    """ Measured plate placements by labware load name (model/labware/placement.py): stage
+    µm of the first well, the plate's angle, the wells measured and when. """
+
 
 @dataclass(frozen=False)
 class ISMInfo:

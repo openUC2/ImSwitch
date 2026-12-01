@@ -579,10 +579,11 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   `external_process` exist only when the setup sets `"aufgaben": {"allowScripts": true}` and are
   ask-first.
 - `getAufgabenWellPlate(load_name, wells, offset_x_um, offset_y_um)` — a useq well-plate plan
-  from ImSwitch labware (same convention: rows towards −Y), for a job's `well_plate` resource.
-  useq plates only rotate: on a stage where rows run towards +Y (the plate map's frame, a FRAME)
-  such a plan is mirrored except at A1, and it ignores the plate placement. Use the plate
-  placement endpoints (§4.8) for where wells are
+  for a job's `well_plate` resource: typed wells ("A1:P24, C, 12, all"), A1 and rotation from the
+  plate placement (§4.8). Jobs read plate plans in the plate map's frame (rows along +Y; useq
+  itself runs them along −Y, `model/aufgaben/plates.py`): the resource's `placement` `stage`
+  (default) takes the wells from the placement when the job runs, `plan` from the plan's A1 and
+  rotation
 
 `WorkflowController` — generic step-based execution engine:
 
@@ -908,6 +909,11 @@ npm run build
   - Handle the "controller not available" case — the API surface varies by setup.
   - The built bundle must be copied/served from the ImSwitch server; the SPA is not deployed
     independently.
+  - The UI size (Settings menu, 80–125 %, `uiPreferencesState.uiScale`, per browser) scales the
+    root font size, the theme spacing and MUI's pixel sizes (`themes/appTheme.js`); fixed sizes
+    of your own follow `theme.uiScale`. Never use CSS `zoom` on the page. A canvas sizes itself
+    from its box (a `ResizeObserver`, not only on state changes) and maps clicks through
+    `getBoundingClientRect`, so maps stay right at any browser zoom and UI size.
 - **Note:** the locally installed `babel` is v5 and useless for syntax checking. Parse-check
   with `esbuild`; build with `craco`. Unix-style env-var prefixes in `package.json` scripts
   fail on Windows `cmd`.

@@ -90,10 +90,12 @@ wells, ranges, rows, columns, `all`) and press **Add wells**. Each well becomes 
 |---|---|
 | Centre | One field at the well's centre |
 | Grid | n × n fields around the centre; the field of the objective in place at Start sets the pitch, with the tiling overlap |
-| Whole well | The well's circle (or rectangle) tiled |
+| Whole well | The well's circle (or rectangle) tiled; **Coverage** (%) scans a centred share of the well's area instead (Squid's well coverage: the radius, or each half side, times √(coverage/100)) |
 
-When the illumination does not light the whole well (the 384-well plate on a FRAME), Centre or
-a small grid avoids dark edge fields. **Condition** labels the wells added (it goes into the
+Under the Coverage field the map shows the size of that area and how many fields the objective
+in place takes for it (first well of the layout, with the tiling overlap). When the
+illumination does not light the whole well (the 384-well plate on a FRAME), a lower coverage,
+Centre or a small grid avoids dark edge fields. **Condition** labels the wells added (it goes into the
 region metadata). Each well is one scan region: one OME-Zarr / stitched image per well.
 
 ## Over HTTP and SiLA
@@ -110,11 +112,25 @@ None of the placement calls moves the stage. SiLA requires a measured placement
 (`PlateNotCalibrated` otherwise); a plate origin taught over SiLA before December 2026
 (`sila2.plateOrigins`) is read as A1's position.
 
-## Not yet
+## Aufgaben jobs
 
-- Aufgaben `getAufgabenWellPlate` builds a useq plate plan, and useq plates only rotate. On a
-  stage where rows run along +Y (the plate map's frame) such a plan is mirrored except at A1, and
-  it does not use the placement.
-- The Stage Map app does not turn with the plate map.
-- Squid-style per-well coverage (a scan size or a fraction of the well) is a grid of n × n fields
-  here.
+A job's `well_plate` resource holds a useq plate plan (plate type, selected wells, A1 and a
+rotation). useq runs a plate's rows towards −Y, the plate map and the FRAME towards +Y; read
+with useq's convention every well but A1 landed mirrored, and no rotation undoes a mirror. Jobs
+therefore place wells like the plate map (`model/aufgaben/plates.py`), as the resource's
+`placement` says:
+
+| `placement` | Wells from |
+|---|---|
+| `stage` (default) | The plate placement of this microscope when the job runs (Place plate, SiLA), else where the plate map draws the plate |
+| `plan` | The plan's `a1_center_xy` and `rotation`, columns along +X and rows along +Y |
+
+`getAufgabenWellPlate(load_name, wells)` fills A1 and the rotation from the placement and takes
+typed wells. In the Aufgaben app the resource has its own editor: plate, wells, where the wells
+are, and the A1 and angle it holds. A whole useq sequence with a plate plan (the `mda` step,
+`importAufgabenUseq`) is placed the same way; the points inside a well keep their offsets.
+
+## Stage Map
+
+The Stage Map app turns with the plate map: when the map is turned round (Layers), the Stage
+Map shows the stage the same way, and double-click, drag and the arrow keys follow it.

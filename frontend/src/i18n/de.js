@@ -13,6 +13,7 @@ const de = {
   "Touchscreen detected": "Touchscreen erkannt",
   "No touchscreen detected": "Kein Touchscreen erkannt",
   "Number pad": "Ziffernblock",
+  "UI size": "Größe der Oberfläche",
 
   // --- illumination colours (also used as dynamic keys, hence lower case) ---
   Red: "Rot",

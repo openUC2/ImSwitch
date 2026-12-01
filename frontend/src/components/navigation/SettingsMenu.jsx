@@ -33,6 +33,7 @@ import {
   Dialpad,
   PowerSettingsNew,
   RestartAlt,
+  FormatSize,
 } from "@mui/icons-material";
 import { useDeveloperMode } from "../../utils/useDeveloperMode";
 
@@ -48,8 +49,10 @@ import {
   getUIPreferences,
   setTouchMode,
   setOnScreenKeypad,
+  setUiScale,
   TRI_STATE,
 } from "../../state/slices/UIPreferencesSlice.js";
+import { UI_SCALES } from "../../themes/appTheme";
 import useDeviceProfile from "../../hooks/useDeviceProfile";
 import ConfirmDialog from "../../mobile/components/ConfirmDialog.jsx";
 import apiUC2ConfigControllerPowerOffHost from "../../backendapi/apiUC2ConfigControllerPowerOffHost";
@@ -387,6 +390,33 @@ const SettingsMenu = ({ onNavigate }) => {
                 sx={{ px: 1, py: 0.25, fontSize: "0.7rem" }}
               >
                 {l.code.toUpperCase()}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
+        </MenuItem>
+
+        {/* UI size - frontend-only, kept per browser. Like the browser's zoom,
+            but canvases are not zoomed, so clicks on the maps stay where they are. */}
+        <MenuItem disableRipple onClick={(e) => e.stopPropagation()}>
+          <ListItemIcon>
+            <FormatSize fontSize="small" />
+          </ListItemIcon>
+          <ListItemText primary={t("UI size")} sx={{ mr: 1 }} />
+          <ToggleButtonGroup
+            size="small"
+            exclusive
+            value={uiPreferences.uiScale || 1}
+            onChange={(e, value) => value && dispatch(setUiScale(value))}
+            aria-label={t("UI size")}
+          >
+            {UI_SCALES.map((scale) => (
+              <ToggleButton
+                key={scale}
+                value={scale}
+                aria-label={`${Math.round(scale * 100)} %`}
+                sx={{ px: 0.75, py: 0.25, fontSize: "0.7rem" }}
+              >
+                {Math.round(scale * 100)}
               </ToggleButton>
             ))}
           </ToggleButtonGroup>

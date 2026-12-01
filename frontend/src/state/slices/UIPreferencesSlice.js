@@ -17,6 +17,9 @@ const initialState = {
   // On-screen number pad for numeric fields (there is no OS keyboard on a
   // kiosk). "auto" = touch UI on a device without its own soft keyboard.
   onScreenKeypad: "auto",
+  // Size of the whole interface (text, spacing, controls), 1 = as designed.
+  // Scales like the browser's zoom but leaves canvases alone (themes/appTheme.js).
+  uiScale: 1,
 };
 
 const uiPreferencesSlice = createSlice({
@@ -31,10 +34,14 @@ const uiPreferencesSlice = createSlice({
         state.onScreenKeypad = action.payload;
       }
     },
+    setUiScale: (state, action) => {
+      const s = Number(action.payload);
+      if (s >= 0.6 && s <= 1.6) state.uiScale = Math.round(s * 100) / 100;
+    },
   },
 });
 
-export const { setTouchMode, setOnScreenKeypad } = uiPreferencesSlice.actions;
+export const { setTouchMode, setOnScreenKeypad, setUiScale } = uiPreferencesSlice.actions;
 export const getUIPreferences = (state) =>
   state.uiPreferencesState || initialState;
 export default uiPreferencesSlice.reducer;

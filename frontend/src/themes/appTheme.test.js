@@ -1,0 +1,62 @@
+import { makeAppTheme, UI_SCALES } from "./appTheme";
+import { darkTheme, lightTheme } from "./index";
+import reducer, { setUiScale } from "../state/slices/UIPreferencesSlice";
+
+describe("UI size", () => {
+  test("100 % is the theme as designed", () => {
+    expect(makeAppTheme({ dark: true, uiScale: 1 })).toBe(darkTheme);
+    expect(makeAppTheme({ dark: false })).toBe(lightTheme);
+    expect(UI_SCALES).toContain(1);
+  });
+
+  test("80 % scales the spacing and the pixel sizes MUI hard-codes", () => {
+    const t = makeAppTheme({ dark: true, uiScale: 0.8 });
+    expect(t.uiScale).toBe(0.8);
+    expect(t.palette.mode).toBe("dark");
+    expect(parseFloat(t.spacing(2))).toBeCloseTo(11.2);
+    const button = t.components.MuiButton.styleOverrides.root;
+    expect(button.padding).toBe("4.8px 11.2px");
+    // rem sizes follow the root font size, which the app scales instead
+    expect(button.fontSize).toBe("0.8rem");
+    // the dark theme's larger slider thumb keeps its proportion
+    expect(t.components.MuiSlider.styleOverrides.thumb.width).toBeCloseTo(19.2);
+    expect(makeAppTheme({ dark: false, uiScale: 0.8 }).components.MuiSlider.styleOverrides.thumb.width)
+      .toBeCloseTo(16);
+  });
+
+  test("labels sit where the scaled inputs put them", () => {
+    const label = makeAppTheme({ dark: false, uiScale: 0.8 }).components.MuiInputLabel.styleOverrides.root;
+    expect(label({ ownerState: { variant: "outlined", size: "small", shrink: false } }).transform).toBe(
+      "translate(11.2px, 7.2px) scale(1)",
+    );
+    expect(label({ ownerState: { variant: "outlined", shrink: true } }).transform).toBe(
+      "translate(11.2px, -7.2px) scale(0.75)",
+    );
+    expect(label({ ownerState: { variant: "standard", formControl: false } })).toEqual({});
+  });
+
+  test("a switch keeps its thumb inside the track", () => {
+    const sw = makeAppTheme({ dark: true, uiScale: 1.25 }).components.MuiSwitch.styleOverrides;
+    expect(sw.switchBase["&.Mui-checked"].transform).toBe("translateX(25px)");
+    const small = sw.root({ ownerState: { size: "small" } });
+    expect(small.width).toBeCloseTo(50);
+    expect(small["& .MuiSwitch-switchBase"]["&.Mui-checked"].transform).toBe("translateX(20px)");
+  });
+
+  test("themes are made once per combination", () => {
+    const a = makeAppTheme({ dark: true, uiScale: 0.9, touch: true });
+    expect(makeAppTheme({ dark: true, uiScale: 0.9, touch: true })).toBe(a);
+    expect(a.components.MuiButton.styleOverrides.root.minHeight).toBe(40); // touch on top
+  });
+
+  test("the preference keeps sensible sizes only", () => {
+    let s = reducer(undefined, { type: "init" });
+    expect(s.uiScale).toBe(1);
+    s = reducer(s, setUiScale(0.8));
+    expect(s.uiScale).toBe(0.8);
+    s = reducer(s, setUiScale(5));
+    expect(s.uiScale).toBe(0.8);
+    s = reducer(s, setUiScale("x"));
+    expect(s.uiScale).toBe(0.8);
+  });
+});

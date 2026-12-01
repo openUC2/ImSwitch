@@ -18,6 +18,8 @@ const TopBar = ({
   onStorageChange,
   // 48 px instead of 64 px: on a 480 px tall touchscreen every row counts.
   dense = false,
+  // Height in px (App: 64 or 48 times the UI size); the content starts below it.
+  height,
 }) => {
   // Get backend connection status
   const uc2State = useSelector(uc2Slice.getUc2State);
@@ -36,13 +38,13 @@ const TopBar = ({
       })}
     >
       <Toolbar
-        variant={dense ? "dense" : "regular"}
+        variant="dense"
         sx={{
           width: "100%",
           display: "flex",
           alignItems: "center",
           px: dense ? 1 : 2,
-          ...(dense && { minHeight: 48 }),
+          minHeight: height ?? (dense ? 48 : 64),
         }}
       >
         <>

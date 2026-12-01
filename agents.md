@@ -468,8 +468,18 @@ Capabilities and setup:
 - `getHardwareParameters()` — `ExperimentWorkflowParams`: illumination sources, ranges,
   synthetic LED-matrix channels. **Start here**; it tells you what an experiment may request.
 - `getDetectorPixelSize()`, `getLabwareList()`, `getLabwareDefinition(load_name, offset_x_um,
-  offset_y_um)` — Opentrons-style labware
+  offset_y_um)` — Opentrons-style labware (wells in the labware's own frame, y towards row A)
 - `selectWellsByPattern(request)` / `applyWellSelectionToExperiment(request)`
+- Plates on the stage (`docs/WELL_PLATES.md`, `model/labware/placement.py`): a plate type's
+  placement = stage µm of its first well + the plate's angle (stage = a1 + R(angle) @ (x − x_A1,
+  y_A1 − y), rows along +Y at 0°). `getPlateLayout(load_name)` — wells in stage µm where it puts
+  them; `setPlatePlacement(request{load_name, wells: {A1: [x, y]}, rim_well, rim_points})` (POST) —
+  measured from centred wells (one: position, keeps the angle; two far apart: also the angle) or
+  three rim points; `getPlatePlacement`, `resetPlatePlacement`, `getPlateWells(load_name, wells)`
+  ("A1, B2:D5, C, 12, all" → stage µm). Saved in the setup (`experiment.platePlacements`), shared
+  with SiLA. `getPlateMapRotation` / `setPlateMapRotation(degrees)` (0 or 180): the plate map turned
+  round for a stage whose origin is at the front right (FRAME); unmeasured plates lie that way.
+  All of these move nothing
 
 Running:
 
@@ -569,7 +579,10 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   `external_process` exist only when the setup sets `"aufgaben": {"allowScripts": true}` and are
   ask-first.
 - `getAufgabenWellPlate(load_name, wells, offset_x_um, offset_y_um)` — a useq well-plate plan
-  from ImSwitch labware (same convention: rows towards −Y), for a job's `well_plate` resource
+  from ImSwitch labware (same convention: rows towards −Y), for a job's `well_plate` resource.
+  useq plates only rotate: on a stage where rows run towards +Y (the plate map's frame, a FRAME)
+  such a plan is mirrored except at A1, and it ignores the plate placement. Use the plate
+  placement endpoints (§4.8) for where wells are
 
 `WorkflowController` — generic step-based execution engine:
 
@@ -780,6 +793,10 @@ saved Aufgaben jobs, the SiLA standard plate hand-over (`LabwareTransferSiteCont
 Lock Controller. `getSiLA2Status` / `releaseWorkcellLock` over HTTP. While a workcell holds the
 lock, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
 is the answer, do not release the lock to get past it unless the user says the workcell is gone.
+Plates: SetPlateOrigin (stage centred over a well) and SetPlateOrientation (over a far well) measure
+the same plate placement as the plate map's Place plate (`experiment.platePlacements`); MoveToWell,
+ImageWells (one field per well) and ScanWells (fields_x × fields_y overlapping fields per well, one
+region each) use it. A taught `sila2.plateOrigins` from before is read as the first well.
 `imswitch-sila-check --host H --port P` calls every SiLA command; `--motion`, `--light`,
 `--teach` (overwrites taught plate origin and loading position) and `--home` add the steps that
 move, light up, write the setup or home: **ask first** before those on hardware.

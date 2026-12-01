@@ -45,7 +45,7 @@ Add `"SiLa2"` to `availableWidgets` and a `sila2` block to the setup JSON:
 | `tls`, `certificateChain`, `privateKey` | off | Serve over TLS; paths to (or PEM text of) the certificate chain and key |
 | `cloudEndpoint`, `cloudPort` | none, `443` | UniteLabs cloud endpoint host name; unset = local network only |
 | `handoverPositionName` | `Stage` | Name of the plate hand-over position |
-| `plateOrigins` | `{}` | Written by SetPlateOrigin: labware load name → `[dx, dy]` µm |
+| `plateOrigins` | `{}` | Before 2026-12: SetPlateOrigin's `[dx, dy]` µm per labware. Read once as the first well's position; plates are now kept in `experiment.platePlacements` (docs/WELL_PLATES.md) |
 
 The loading position is the positioner's `sampleLoadingPosition{X,Y,Z}` (device frame, µm),
 taught with StageController/TeachLoadingPosition or `PositionerController/setSampleLoadingPosition`.
@@ -81,7 +81,7 @@ scheduler can branch on.
 |---|---|
 | `org.openuc2/microscopy/StageController/v1` | Position, LivePosition (2 Hz), TravelLimits, LoadingPosition; MoveTo (XY), MoveFocusTo (Z), MoveBy, MoveToLoadingPosition, TeachLoadingPosition, Home (frame homing, observable), Stop |
 | `org.openuc2/microscopy/ImagingController/v1` | Detectors (cameras that take images), IlluminationSources, Illumination (on/off, intensity, range, units, wavelength), ExposureTimes, Objectives, CurrentObjective; SnapImage (JPEG preview), SaveImage (OME-TIFF in `<data>/SiLA`), SetExposureTime, SetIllumination, SwitchOffIllumination, Autofocus, MoveToObjective (observable) |
-| `org.openuc2/microscopy/ExperimentController/v1` | Labware, CalibratedLabware, ExperimentStatus, LastDataPath, ExperimentSchema; SetPlateOrigin, MoveToWell, ImageWells (observable), StartExperiment (any ImSwitch experiment as JSON), Pause/Resume/StopExperiment |
+| `org.openuc2/microscopy/ExperimentController/v1` | Labware, CalibratedLabware, ExperimentStatus, LastDataPath, ExperimentSchema; SetPlateOrigin, SetPlateOrientation, MoveToWell, ImageWells and ScanWells (observable), StartExperiment (any ImSwitch experiment as JSON), Pause/Resume/StopExperiment |
 | `org.openuc2/microscopy/JobController/v1` | Jobs, JobStatus; RunJob (a saved Aufgaben job by name, observable), AbortJob |
 | `org.silastandard/instruments.labware.transfer/LabwareTransferSiteController/v1` | AvailableHandoverPositions, NumberOfInternalPositions; PrepareForInput, LabwareDelivered, PrepareForOutput, LabwareRemoved |
 | `org.silastandard/core/LockController/v2` | IsLocked; LockServer, UnlockServer |
@@ -132,8 +132,13 @@ than 1 is a validation error.
 1. Jog the stage (ImSwitch UI) to where the gripper can put a plate without touching the
    objective or condenser, then StageController/TeachLoadingPosition. Saved in the setup.
 2. Put a plate of the type on the stage, centre a known well (e.g. A1) in the live view, then
-   ExperimentController/SetPlateOrigin(Labware, Well). Saved per plate type in the setup;
-   CalibratedLabware lists the taught types.
+   ExperimentController/SetPlateOrigin(Labware, Well). For the plate's rotation, centre a well
+   far from it (the last one, e.g. P24) and call SetPlateOrientation(Labware, Well). Saved per
+   plate type in the setup (`experiment.platePlacements`), the same placement the ImSwitch plate
+   map's "Place plate" measures; CalibratedLabware lists the taught types. Wells take names
+   ("B3"), ranges ("A1:B3"), rows ("C") and columns ("12"). ScanWells images a grid of
+   FieldsX × FieldsY fields around each well's centre (the current objective's field, Overlap
+   0–0.9), one OME-Zarr per well; ImageWells takes the centre only.
 
 ### Lock
 
@@ -183,8 +188,8 @@ imswitch-sila-check --discover --name "FRAME 12" --motion --light --intensity 10
 | (none) | Properties, snaps, exposure, refusals, the lock, hand-over sequence checks that move nothing |
 | `--motion` | Small relative moves (50 µm), move to the current position, loading position, MoveToWell, re-selecting the current objective, the hand-over sequence |
 | `--light` | Illumination on at `--intensity` (default 0) |
-| `--motion --light` | Autofocus (±20 µm), ImageWells (A1, A2), RunJob (`--job`, default `autofocus_here_macro`) |
-| `--teach` | SetPlateOrigin (96-well plate, A1 at the current position) and TeachLoadingPosition: overwrites taught values; toggles the server-initiated connection mode and sets it back |
+| `--motion --light` | Autofocus (±20 µm), ImageWells (A1, A2), ScanWells (A1, 2 × 2 fields), RunJob (`--job`, default `autofocus_here_macro`) |
+| `--teach` | SetPlateOrigin (96-well plate, A1 at the current position), with `--motion` SetPlateOrientation at A2, and TeachLoadingPosition: overwrites taught values; toggles the server-initiated connection mode and sets it back |
 | `--home` | Homing (drives every axis to its end switch) |
 
 On a real instrument run it without flags first; add `--motion` and `--light` only with the

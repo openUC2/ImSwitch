@@ -1339,7 +1339,11 @@ class PixelCalibrationClass:
         Free-running acquisition buffers frames asynchronously, so a grab can
         return a frame from before the stage settled. Software trigger removes
         that ambiguity. No-op (returns False) if the detector can't trigger.
+
+        Starts the camera first: with Live View off nothing grabbed and every grab
+        came back None ('NoneType' object has no attribute 'ndim').
         """
+        self._acq = self._parent._master.detectorsManager.startAcquisition()
         det = self._detector
         if not hasattr(det, "snapSync") or not hasattr(det, "setTriggerSource"):
             self._useTriggeredGrab = False
@@ -1355,16 +1359,21 @@ class PixelCalibrationClass:
         return ok
 
     def _end_triggered_acquisition(self):
-        """Restore continuous (free-run) acquisition for the live view."""
-        if not getattr(self, "_useTriggeredGrab", False):
-            return
-        self._useTriggeredGrab = False
-        try:
-            if hasattr(self._detector, "setTriggerSource"):
-                self._detector.setTriggerSource("continuous")
-                self._parent._logger.info("Calibration: camera restored to continuous mode")
-        except Exception as exc:
-            self._parent._logger.warning(f"Could not restore continuous mode: {exc}")
+        """Restore continuous (free-run) acquisition for the live view, release the camera."""
+        if getattr(self, "_useTriggeredGrab", False):
+            self._useTriggeredGrab = False
+            try:
+                if hasattr(self._detector, "setTriggerSource"):
+                    self._detector.setTriggerSource("continuous")
+                    self._parent._logger.info("Calibration: camera restored to continuous mode")
+            except Exception as exc:
+                self._parent._logger.warning(f"Could not restore continuous mode: {exc}")
+        acq, self._acq = getattr(self, "_acq", None), None
+        if acq is not None:
+            try:
+                self._parent._master.detectorsManager.stopAcquisition(acq)
+            except Exception as exc:
+                self._parent._logger.warning(f"Could not release the calibration's camera: {exc}")
 
     # ---------- main routine ----------------------------------------------------
     def calibrate_affine(

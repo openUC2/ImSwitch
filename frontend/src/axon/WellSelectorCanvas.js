@@ -13,7 +13,10 @@ import * as experimentStateSlice from "../state/slices/ExperimentStateSlice.js";
 
 import * as wsUtils from "./WellSelectorUtils.js";
 import * as areaBrush from "./areaBrush.js";
-import { fieldGridPositions, turnCanvasPoint, wellPoint } from "./plateLayout.js";
+import { fieldGridPositions, plateLayoutToWellLayout, turnCanvasPoint, wellPoint } from "./plateLayout.js";
+import apiExperimentControllerSetPlatePlacement from "../backendapi/apiExperimentControllerSetPlatePlacement.js";
+import apiExperimentControllerGetPlateLayout from "../backendapi/apiExperimentControllerGetPlateLayout.js";
+import apiPositionerControllerGetPositions from "../backendapi/apiPositionerControllerGetPositions.js";
 import {
   computePlannedFocusPoints,
   filterRemovedPlannedPoints,
@@ -1605,8 +1608,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   const drawMicroscope = (ctx) => {
     if (positionState?.x == null || positionState?.y == null) return;
     const x = calcPhy2Px(positionState.x);
-    const y = calcPhy2Px(positionState.y);
-    const w = getRasterWidthAsPx();
+    const y = calcPhy2Px(positionState.y);    const w = getRasterWidthAsPx();
     const h = getRasterHeightAsPx();
     ctx.strokeStyle = MAP_COLORS.microscope;
     ctx.lineWidth = 2 / scale;
@@ -2330,22 +2332,47 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       }
     }
 
-    // "We are here" - confirm via dialog, then record the current physical
-    // position as the clicked layout coordinate. The actual offset write
-    // happens in confirmCalibration() once the user agrees; this avoids
-    // accidental destructive clicks.
+    // "We are here". On a plate it places the plate: the clicked well is
+    // centred under the objective now (the sample's frame; the stage keeps its
+    // coordinates). On a holder it shifts the stage coordinates (the stage
+    // offset), after a confirmation, since every stored position moves with it.
     const clickedPhysicalPosition = calcPxPoint2PhyPoint(menuPositionLocal);
-    actionList.push({
-      label: "We are here (calibrate offset)",
-      action: () => {
-        setCalibError("");
-        setCalibConfirm({
-          x: clickedPhysicalPosition.x,
-          y: clickedPhysicalPosition.y,
+    const plateName = experimentState.wellLayout?.labwareLoadName;
+    if (plateName) {
+      const well = wsUtils.findWellsAtPosition(clickedPhysicalPosition, experimentState.wellLayout)[0];
+      const wellId = well?.id || well?.name;
+      if (wellId) {
+        actionList.push({
+          label: `${wellId} is centred now: place the plate`,
+          action: async () => {
+            setShowMenu(false);
+            try {
+              const pos = Object.values((await apiPositionerControllerGetPositions()) || {})[0] || {};
+              await apiExperimentControllerSetPlatePlacement({
+                load_name: plateName,
+                wells: { [wellId]: [Number(pos.X), Number(pos.Y)] },
+              });
+              const data = await apiExperimentControllerGetPlateLayout(plateName);
+              dispatch(experimentSlice.setWellLayout(plateLayoutToWellLayout(data)));
+            } catch (e) {
+              console.error("Place plate", e);
+            }
+          },
         });
-        setShowMenu(false);
-      },
-    });
+      }
+    } else {
+      actionList.push({
+        label: "We are here (shift stage coordinates)",
+        action: () => {
+          setCalibError("");
+          setCalibConfirm({
+            x: clickedPhysicalPosition.x,
+            y: clickedPhysicalPosition.y,
+          });
+          setShowMenu(false);
+        },
+      });
+    }
 
     //return list
     return actionList;
@@ -2482,7 +2509,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
             {calibConfirm ? calibConfirm.y.toFixed(1) : "?"}
             ) um. After this the stage will report exactly that coordinate at
             this physical place. The previously persisted offset will be
-            overwritten.
+            overwritten, and every stored position (saved points, plate
+            placements, transport and loading positions) shifts with it. On a
+            FRAME the calibration wizard measures this offset.
           </DialogContentText>
           {calibError && (
             <DialogContentText sx={{ color: "error.main", mt: 1 }}>

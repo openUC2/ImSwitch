@@ -8,7 +8,9 @@
 // centre. The backend keeps the placement in the setup (setPlatePlacement),
 // shared with well lists and SiLA.
 import React, { useState } from "react";
+import { useSelector } from "react-redux";
 import { Alert, Box, Button, TextField, Typography } from "@mui/material";
+import * as wellSelectorSlice from "../state/slices/WellSelectorSlice.js";
 import apiPositionerControllerGetPositions from "../backendapi/apiPositionerControllerGetPositions.js";
 import apiPositionerControllerMovePositionerXYZ from "../backendapi/apiPositionerControllerMovePositionerXYZ.js";
 import apiExperimentControllerSetPlatePlacement from "../backendapi/apiExperimentControllerSetPlatePlacement.js";
@@ -44,6 +46,10 @@ export default function PlatePlacementBar({ layout, onPlaced }) {
   const [rim, setRim] = useState([]);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null); // { severity, text }
+  // Go to moves like a click on the map: the XY speed selector's value
+  const moveSpeedXY = useSelector(
+    (s) => Number(wellSelectorSlice.getWellSelectorState(s)?.moveCameraSpeedXY) || 20000,
+  );
 
   const stageXY = async () => {
     const all = await apiPositionerControllerGetPositions();
@@ -108,7 +114,7 @@ export default function PlatePlacementBar({ layout, onPlaced }) {
       setNote({ severity: "warning", text: `No well ${name} on this plate.` });
       return;
     }
-    apiPositionerControllerMovePositionerXYZ({ x: w.x, y: w.y, isAbsolute: true, speed: 20000 })
+    apiPositionerControllerMovePositionerXYZ({ x: w.x, y: w.y, isAbsolute: true, speed: moveSpeedXY })
       .catch((e) => setNote({ severity: "error", text: e?.response?.data?.detail || String(e) }));
   };
 

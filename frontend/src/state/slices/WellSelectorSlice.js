@@ -14,8 +14,6 @@ const initialWellSelectorState = {
   brushRadiusUm: 300,        // float: area brush radius in µm
   cameraTargetPosition: { x: 0.0, y: 0.0 },          // float: x position of the camera target 
   savedBoundingBox: null,          // object: bounding box of the selected wells
-  layoutOffsetX: 0.0,          // float: global X offset added to all well layouts in micrometers
-  layoutOffsetY: 0.0,          // float: global Y offset added to all well layouts in micrometers
   // Area select settings
   areaSelectSnakescan: true,  // bool: snake pattern for area select (default on)
   areaSelectOverlap: 0.0,      // float: overlap percentage (0.0 = no overlap, 0.1 = 10% overlap)
@@ -25,10 +23,12 @@ const initialWellSelectorState = {
   // Move Camera mode speed settings (in µm/s)
   moveCameraSpeedXY: 20000,    // float: XY stage speed when clicking in MOVE_CAMERA mode
   moveCameraSpeedZ: 1000,      // float: Z stage speed when clicking in MOVE_CAMERA mode
-  // Labware (Opentrons-style) selection state
-  labwareLoadName: null,       // string|null: currently selected labware loadName
-  selectedWellIds: [],         // array<string>: currently selected well IDs (e.g. ["A1","B3"])
-  conditionLabels: {},         // object<string,string>: well_id -> free-text condition label
+  // Plates: the map turned round (0 | 180, from the setup) and what a picked
+  // well becomes (plateLayout.wellPoint)
+  mapRotationDeg: 0,           // 180: stage origin at the bottom right (FRAME seen from the front)
+  wellScanMode: 'whole',       // 'centre' | 'grid' | 'whole'
+  wellGridFields: 2,           // n for an n x n grid of fields around a well's centre
+  wellCondition: '',           // optional condition label given to picked wells
 };
 
 // Create wellSelectorState slice
@@ -54,10 +54,6 @@ const wellSelectorSlice = createSlice({
     setMouseDownFlag: (state, action) => {
         console.log("setMouseDownFlag");
         state.mouseDownFlag = action.payload;
-    },
-    setShowOverlap: (state, action) => {
-        console.log("setShowOverlap");
-        state.showOverlap = action.payload;	
     },
     setShowOverlap: (state, action) => {
         console.log("setShowOverlap");
@@ -95,20 +91,6 @@ const wellSelectorSlice = createSlice({
     setSavedBoundingBox: (state, action) => {
       state.savedBoundingBox = action.payload;
     },
-    setLayoutOffsetX: (state, action) => {
-      console.log("setLayoutOffsetX");
-      state.layoutOffsetX = action.payload;
-      if(isNaN(state.layoutOffsetX)){
-        state.layoutOffsetX = 0;
-      }
-    },
-    setLayoutOffsetY: (state, action) => {
-      console.log("setLayoutOffsetY");
-      state.layoutOffsetY = action.payload;
-      if(isNaN(state.layoutOffsetY)){
-        state.layoutOffsetY = 0;
-      }
-    },
     setAreaSelectSnakescan: (state, action) => {
       console.log("setAreaSelectSnakescan");
       state.areaSelectSnakescan = action.payload;
@@ -131,39 +113,6 @@ const wellSelectorSlice = createSlice({
         state.cupSelectOverlap = 0;
       }
     },
-    // ── Labware selection actions ──────────────────────────────────────
-    setLabwareLoadName: (state, action) => {
-      state.labwareLoadName = action.payload || null;
-    },
-    setSelectedWellIds: (state, action) => {
-      state.selectedWellIds = Array.isArray(action.payload) ? action.payload : [];
-    },
-    toggleSelectedWellId: (state, action) => {
-      const id = action.payload;
-      if (!id) return;
-      const i = state.selectedWellIds.indexOf(id);
-      if (i >= 0) state.selectedWellIds.splice(i, 1);
-      else state.selectedWellIds.push(id);
-    },
-    clearSelectedWellIds: (state) => {
-      state.selectedWellIds = [];
-    },
-    setConditionLabel: (state, action) => {
-      const { wellId, label } = action.payload || {};
-      if (!wellId) return;
-      if (label == null || label === "") {
-        delete state.conditionLabels[wellId];
-      } else {
-        state.conditionLabels[wellId] = String(label);
-      }
-    },
-    setConditionLabels: (state, action) => {
-      state.conditionLabels =
-        action.payload && typeof action.payload === "object" ? { ...action.payload } : {};
-    },
-    clearConditionLabels: (state) => {
-      state.conditionLabels = {};
-    },
     setMoveCameraSpeedXY: (state, action) => {
       const v = parseFloat(action.payload);
       state.moveCameraSpeedXY = isNaN(v) || v <= 0 ? 20000 : v;
@@ -171,6 +120,21 @@ const wellSelectorSlice = createSlice({
     setMoveCameraSpeedZ: (state, action) => {
       const v = parseFloat(action.payload);
       state.moveCameraSpeedZ = isNaN(v) || v <= 0 ? 1000 : v;
+    },
+    setMapRotationDeg: (state, action) => {
+      state.mapRotationDeg = Number(action.payload) === 180 ? 180 : 0;
+    },
+    setWellScanMode: (state, action) => {
+      state.wellScanMode = ["centre", "grid", "whole"].includes(action.payload)
+        ? action.payload
+        : "whole";
+    },
+    setWellGridFields: (state, action) => {
+      const n = Math.round(Number(action.payload));
+      state.wellGridFields = Number.isFinite(n) ? Math.max(1, Math.min(50, n)) : 2;
+    },
+    setWellCondition: (state, action) => {
+      state.wellCondition = String(action.payload ?? "");
     },
   },
 });
@@ -190,21 +154,16 @@ export const {
   setCameraTargetPosition,
   resetState,
   setSavedBoundingBox,
-  setLayoutOffsetX,
-  setLayoutOffsetY,
   setAreaSelectSnakescan,
   setAreaSelectOverlap,
   setCupSelectShape,
   setCupSelectOverlap,
-  setLabwareLoadName,
-  setSelectedWellIds,
-  toggleSelectedWellId,
-  clearSelectedWellIds,
-  setConditionLabel,
-  setConditionLabels,
-  clearConditionLabels,
   setMoveCameraSpeedXY,
   setMoveCameraSpeedZ,
+  setMapRotationDeg,
+  setWellScanMode,
+  setWellGridFields,
+  setWellCondition,
 } = wellSelectorSlice.actions;
 
 // Selector helper

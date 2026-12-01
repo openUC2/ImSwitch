@@ -497,6 +497,14 @@ const experimentSlice = createSlice({
         areaType: action.payload.areaType,
         groupId: action.payload.groupId,
         wellId: action.payload.wellId,
+        // Plate wells: the labware, an optional condition label and the grid
+        // of fields around the centre ({ nx, ny }, plateLayout.wellPoint),
+        // tiled with the field of view at scan time.
+        labwareLoadName: action.payload.labwareLoadName,
+        conditionLabel: action.payload.conditionLabel,
+        fieldGrid: action.payload.fieldGrid
+          ? { nx: action.payload.fieldGrid.nx, ny: action.payload.fieldGrid.ny }
+          : undefined,
         // Pre-computed scan positions for region-style points (e.g. a freehand
         // polygon) so the whole region is ONE point-list entry / scan group.
         neighborPointList: Array.isArray(action.payload.neighborPointList)
@@ -537,7 +545,9 @@ const experimentSlice = createSlice({
           existing.rectMinusX === newPoint.rectMinusX &&
           existing.rectMinusY === newPoint.rectMinusY &&
           existing.circleRadiusX === newPoint.circleRadiusX &&
-          existing.circleRadiusY === newPoint.circleRadiusY,
+          existing.circleRadiusY === newPoint.circleRadiusY &&
+          (existing.fieldGrid?.nx ?? 1) === (newPoint.fieldGrid?.nx ?? 1) &&
+          (existing.fieldGrid?.ny ?? 1) === (newPoint.fieldGrid?.ny ?? 1),
       );
       if (!isDuplicate) {
         state.pointList.push(newPoint);
@@ -584,6 +594,7 @@ const experimentSlice = createSlice({
           areaType: p.areaType,
           areaId: p.areaId,
           groupId: p.groupId,
+          fieldGrid: p.fieldGrid ? { nx: p.fieldGrid.nx, ny: p.fieldGrid.ny } : undefined,
         };
         const key = `${newPoint.x}|${newPoint.y}|${newPoint.name}`;
         if (!seen.has(key)) {

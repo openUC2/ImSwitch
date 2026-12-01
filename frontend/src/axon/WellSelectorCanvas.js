@@ -13,6 +13,7 @@ import * as experimentStateSlice from "../state/slices/ExperimentStateSlice.js";
 
 import * as wsUtils from "./WellSelectorUtils.js";
 import * as areaBrush from "./areaBrush.js";
+import { fieldGridPositions, turnCanvasPoint, wellPoint } from "./plateLayout.js";
 import {
   computePlannedFocusPoints,
   filterRemovedPlannedPoints,
@@ -150,6 +151,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   // Access global Redux state
   const wellSelectorState = useSelector(wellSelectorSlice.getWellSelectorState);
   const experimentState = useSelector(experimentSlice.getExperimentState);
+  // The map turned round (180°) for a stage whose origin is at the front right
+  // as seen by the user (FRAME), so plates look the way they lie.
+  const mapTurnDeg = wellSelectorState.mapRotationDeg === 180 ? 180 : 0;
   const positionState = useSelector(positionSlice.getPositionState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   const focusMapState = useSelector(focusMapSlice.getFocusMapState);
@@ -405,6 +409,19 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     return pixel / calcPixelToPhysicalRatio();
   };
 
+  // Labels stay readable on a turned map: drawn upright at their anchor.
+  const fillTextUpright = (ctx, text, x, y) => {
+    if (mapTurnDeg !== 180) {
+      ctx.fillText(text, x, y);
+      return;
+    }
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.PI);
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  };
+
   const calcPhyPoint2PxPoint = (point) => ({
     x: point.x * calcPixelToPhysicalRatio(),
     y: point.y * calcPixelToPhysicalRatio(),
@@ -446,7 +463,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       ctx.font = "12px Arial";
       ctx.fillStyle = strokeStyle;
       ctx.textAlign = "center";
-      ctx.fillText(well.name, x, y);
+      fillTextUpright(ctx, well.name, x, y);
     }
   };
 
@@ -591,6 +608,16 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     ctx.stroke(); // Apply the stroke
     ctx.fill();
 
+    //------------ turn the drawing round (Layers: "Stage origin at the bottom
+    // right"); everything below is drawn in stage µm as before and the mouse
+    // is turned back in getLocalMousePosition. The plate outline above stays:
+    // its notch marks where A1 lies on the map.
+    ctx.save();
+    if (mapTurnDeg === 180) {
+      ctx.translate(canvas.width, canvas.height);
+      ctx.rotate(Math.PI);
+    }
+
     //------------ draw raster
     /*
     ctx.strokeStyle = "rgb(230, 230, 230)"; // Grid line color
@@ -671,6 +698,14 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           iX: pos.iX,
           iY: pos.iY,
         }));
+
+      // n x n fields around a well's centre (plateLayout.wellPoint)
+      } else if (itPoint.fieldGrid) {
+        neighborPointList = fieldGridPositions(
+          itPoint,
+          calcPx2Phy(rasterWidthOverlapedPx),
+          calcPx2Phy(rasterHeightOverlapedPx),
+        ).map((pos) => ({ x: calcPhy2Px(pos.x), y: calcPhy2Px(pos.y), iX: pos.iX, iY: pos.iY }));
 
       // Check for new well-based patterns first
       } else if (itPoint.wellMode === "center_only") {
@@ -812,7 +847,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         const regionFont = 11 / scale;
         ctx.font = `${regionFont}px Arial`;
         ctx.fillStyle = MAP_COLORS.scanArea;
-        ctx.fillText(
+        fillTextUpright(
+          ctx,
           `${index} ${itPoint.name || ""}`.trim(),
           Math.min(...xs) - getRasterWidthAsPx() / 2,
           Math.min(...ys) - getRasterHeightAsPx() / 2 - 3 / scale,
@@ -877,7 +913,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       const textWidth = ctx.measureText(index).width;
       const textX = pointCenterXpx - centerWidth / 2 + 2;
       const textY = pointCenterYpx - centerHeight / 2 - 2; // "-2" Adjust for vertical alignment
-      ctx.fillText(index, textX, textY);
+      fillTextUpright(ctx, index, textX, textY);
     });
 
     //------------ tiles already taken in the run (filled = done)
@@ -1093,7 +1129,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     //------------ the brush ring follows the mouse
     drawBrushCursor(ctx);
 
-    //ctx.restore();
+    ctx.restore();
   };
 
   //##################################################################################
@@ -1371,7 +1407,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         ctx.font = "10px sans-serif";
         ctx.textAlign = "left";
         ctx.textBaseline = "bottom";
-        ctx.fillText(`M${idx + 1}`, px + 7, py - 2);
+        fillTextUpright(ctx, `M${idx + 1}`, px + 7, py - 2);
       });
     }
 
@@ -1561,7 +1597,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     ctx.stroke();
     ctx.font = `${10 / scale}px Arial`;
     ctx.fillStyle = MAP_COLORS.glass;
-    ctx.fillText("glass", x + r + 2 / scale, y + 3 / scale);
+    fillTextUpright(ctx, "glass", x + r + 2 / scale, y + 3 / scale);
   };
 
   // The microscope: its field of view and a dot with a white rim at the centre,
@@ -1939,38 +1975,19 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           if (
             isWellInsideSelection(well, mouseDownPosition, mouseMovePosition)
           ) {
-            // A rectangular well (a slide) is imaged as its rectangle; for round
-            // wells the selected cup shape decides.
-            const selectedShape = well.shape === "rectangle"
-              ? Shape.RECTANGLE
-              : wellSelectorState.cupSelectShape === 'circle' ? Shape.CIRCLE : Shape.RECTANGLE;
-            
+            // The well's centre, a grid of fields around it or the whole well
+            // (Well tool options); a slide is imaged as its rectangle.
             dispatch(
-              experimentSlice.createPoint({
-                x: well.x,
-                y: well.y,
-                z: positionState?.z ?? 0,
-                name: well.name,
-                shape: selectedShape,
-                rectPlusX:
-                  selectedShape == Shape.RECTANGLE
-                    ? Math.round((well.width || well.radius * 2) / 2)
-                    : 0,
-                rectPlusY:
-                  selectedShape == Shape.RECTANGLE
-                    ? Math.round((well.height || well.radius * 2) / 2)
-                    : 0,
-                rectMinusX:
-                  selectedShape == Shape.RECTANGLE
-                    ? Math.round((well.width || well.radius * 2) / 2)
-                    : 0,
-                rectMinusY:
-                  selectedShape == Shape.RECTANGLE
-                    ? Math.round((well.height || well.radius * 2) / 2)
-                    : 0,
-                circleRadiusX: selectedShape == Shape.CIRCLE ? (well.radius || Math.min(well.width, well.height) / 2) : 0,
-                circleRadiusY: selectedShape == Shape.CIRCLE ? (well.radius || Math.min(well.width, well.height) / 2) : 0,
-              })
+              experimentSlice.createPoint(
+                wellPoint(well, {
+                  mode: wellSelectorState.wellScanMode || "whole",
+                  grid: wellSelectorState.wellGridFields || 2,
+                  z: positionState?.z ?? 0,
+                  condition: wellSelectorState.wellCondition || "",
+                  loadName: experimentState.wellLayout?.labwareLoadName,
+                  cupShape: wellSelectorState.cupSelectShape,
+                })
+              )
             );
           }
         });
@@ -2241,7 +2258,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     const localX = (canvasX - offset.x) / scale;
     const localY = (canvasY - offset.y) / scale;
 
-    return { x: localX, y: localY };
+    // ...and back from the turned drawing to stage µm order
+    return turnCanvasPoint({ x: localX, y: localY }, canvas.width, canvas.height, mapTurnDeg);
   };
 
   //##################################################################################

@@ -270,6 +270,11 @@ class LabwareMixin:
         return PlatePlacement(a1=(a.x + dx, a.y + dy), angle_deg=self.plateMapRotation(),
                               calibrated=True, method="sila-origin")
 
+    def calibratedPlates(self) -> List[str]:
+        """Load names of the plate types with a measured placement (or an old SiLA origin)."""
+        origins = getattr(getattr(self._setupInfo, "sila2", None), "plateOrigins", None) or {}
+        return sorted(set(self._experimentSetup().platePlacements) | set(origins))
+
     def measurePlatePlacement(self, load_name: str, wells: dict, rim_well: str = None,
                               rim_points=None) -> PlatePlacement:
         """Fit and keep a plate type's placement from well centres measured on the stage

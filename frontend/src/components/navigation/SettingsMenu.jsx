@@ -397,24 +397,26 @@ const SettingsMenu = ({ onNavigate }) => {
 
         {/* UI size - frontend-only, kept per browser. Like the browser's zoom,
             but canvases are not zoomed, so clicks on the maps stay where they are. */}
-        <MenuItem disableRipple onClick={(e) => e.stopPropagation()}>
+        <MenuItem disableRipple onClick={(e) => e.stopPropagation()} sx={{ flexWrap: "wrap" }}>
           <ListItemIcon>
             <FormatSize fontSize="small" />
           </ListItemIcon>
-          <ListItemText primary={t("UI size")} sx={{ mr: 1 }} />
+          <ListItemText primary={`${t("UI size")} (%)`} />
+          {/* eight sizes: a line of their own under the label */}
           <ToggleButtonGroup
             size="small"
             exclusive
             value={uiPreferences.uiScale || 1}
             onChange={(e, value) => value && dispatch(setUiScale(value))}
             aria-label={t("UI size")}
+            sx={{ width: "100%", mt: 0.5 }}
           >
             {UI_SCALES.map((scale) => (
               <ToggleButton
                 key={scale}
                 value={scale}
                 aria-label={`${Math.round(scale * 100)} %`}
-                sx={{ px: 0.75, py: 0.25, fontSize: "0.7rem" }}
+                sx={{ flex: 1, px: 0.25, py: 0.25, fontSize: "0.7rem", minWidth: 0 }}
               >
                 {Math.round(scale * 100)}
               </ToggleButton>

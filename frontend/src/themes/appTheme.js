@@ -18,7 +18,7 @@ import { withTouchOverrides } from "./touchTheme";
  * `theme.uiScale` carries the size for the app's own fixed sizes (top bar,
  * drawer).
  */
-export const UI_SCALES = [0.8, 0.9, 1, 1.1, 1.25];
+export const UI_SCALES = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25];
 
 const px = (v) => `${Math.round(v * 100) / 100}px`;
 

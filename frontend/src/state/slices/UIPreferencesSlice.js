@@ -36,7 +36,7 @@ const uiPreferencesSlice = createSlice({
     },
     setUiScale: (state, action) => {
       const s = Number(action.payload);
-      if (s >= 0.6 && s <= 1.6) state.uiScale = Math.round(s * 100) / 100;
+      if (s >= 0.5 && s <= 1.6) state.uiScale = Math.round(s * 100) / 100;
     },
   },
 });

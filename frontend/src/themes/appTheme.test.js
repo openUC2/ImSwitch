@@ -6,7 +6,7 @@ describe("UI size", () => {
   test("100 % is the theme as designed", () => {
     expect(makeAppTheme({ dark: true, uiScale: 1 })).toBe(darkTheme);
     expect(makeAppTheme({ dark: false })).toBe(lightTheme);
-    expect(UI_SCALES).toContain(1);
+    expect(UI_SCALES).toEqual([0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25]);
   });
 
   test("80 % scales the spacing and the pixel sizes MUI hard-codes", () => {
@@ -58,5 +58,9 @@ describe("UI size", () => {
     expect(s.uiScale).toBe(0.8);
     s = reducer(s, setUiScale("x"));
     expect(s.uiScale).toBe(0.8);
+    s = reducer(s, setUiScale(0.5));
+    expect(s.uiScale).toBe(0.5);
+    s = reducer(s, setUiScale(0.4));
+    expect(s.uiScale).toBe(0.5);
   });
 });

@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useDispatch, useSelector } from "react-redux";
 
 import WellSelectorCanvas, { Mode, MAP_COLORS } from "./WellSelectorCanvas.js";
@@ -19,9 +19,21 @@ import { getParameterRangeState } from "../state/slices/ParameterRangeSlice";
 import apiGetOverviewOverlayData from "../backendapi/apiGetOverviewOverlayData.js";
 import { apiStageMapGetTiles } from "../backendapi/apiStageMapController.js";
 
-import apiDownloadJson from "../backendapi/apiDownloadJson.js";
 import fetchObjectiveControllerGetStatus from "../middleware/fetchObjectiveControllerGetStatus.js";
-import LabwareSelectionPanel from "../components/LabwareSelectionPanel.jsx";
+import apiExperimentControllerGetLabwareList from "../backendapi/apiExperimentControllerGetLabwareList.js";
+import apiExperimentControllerGetPlateLayout from "../backendapi/apiExperimentControllerGetPlateLayout.js";
+import apiExperimentControllerGetPlateMapRotation from "../backendapi/apiExperimentControllerGetPlateMapRotation.js";
+import apiExperimentControllerSetPlateMapRotation from "../backendapi/apiExperimentControllerSetPlateMapRotation.js";
+import apiExperimentControllerGetPlateWells from "../backendapi/apiExperimentControllerGetPlateWells.js";
+import PlatePlacementBar from "./PlatePlacementBar.js";
+import {
+  LABWARE_PREFIX,
+  isLabwareLayout,
+  layoutPickerValue,
+  plateLayoutToWellLayout,
+  wellPoint,
+  coverageScale,
+} from "./plateLayout.js";
 import StrobeSettingsButton from "../components/StrobeSettingsButton.jsx";
 import FindSampleButton from "../components/FindSampleButton.jsx";
 import useDeviceProfile from "../hooks/useDeviceProfile";
@@ -35,6 +47,7 @@ import {
   MenuItem,
   FormControl,
   InputLabel,
+  ListSubheader,
   Checkbox,
   FormControlLabel,
   Menu,
@@ -42,6 +55,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Tooltip as MuiTooltip,
+  InputAdornment,
 } from "@mui/material";
 import PlaceIcon from "@mui/icons-material/Place";
 import HighlightAltIcon from "@mui/icons-material/HighlightAlt";
@@ -119,11 +133,10 @@ const PlateMapLegend = () => (
 );
 
 const WellSelectorComponent = () => {
-  //local state
-  const [wellLayoutFileList] = useState([
-    "image/test.json", //TODO remove test
-    "image/test1.json", //TODO remove test
-  ]);
+  // Plates and slides the backend knows (labware), listed in the layout picker
+  const [labwareList, setLabwareList] = useState([]);
+  // Typed wells for the Well tool ("A1:P24, C, 12")
+  const [wellPattern, setWellPattern] = useState("");
 
   // Anchor of the "Layers" menu (what the map draws)
   const [layersAnchor, setLayersAnchor] = useState(null);
@@ -362,70 +375,95 @@ const WellSelectorComponent = () => {
   //##################################################################################
   // Changing the plate redraws it and KEEPS the points: they are absolute
   // stage micrometers, so a new plate definition does not invalidate their
-  // coordinates. Only the per-point well annotations belonged to the old plate.
-  const handleLayoutChange = (event) => {
-    if (event?.target?.value !== experimentState?.wellLayout?.name) {
-      dispatch(wellSelectorSlice.clearSelectedWellIds());
-      dispatch(wellSelectorSlice.clearConditionLabels());
+  // coordinates.
+  //
+  // A plate (labware) comes from the backend with its wells in stage µm,
+  // where its measured placement puts them (Place plate): loaded again when
+  // the page opens or the map is turned, since SiLA may have placed it since.
+  const loadPlate = useCallback(
+    async (loadName) => {
+      const data = await apiExperimentControllerGetPlateLayout(loadName);
+      dispatch(experimentSlice.setWellLayout(plateLayoutToWellLayout(data)));
+    },
+    [dispatch],
+  );
+
+  useEffect(() => {
+    apiExperimentControllerGetLabwareList()
+      .then((list) => setLabwareList(list))
+      .catch(() => setLabwareList([]));
+    apiExperimentControllerGetPlateMapRotation()
+      .then((r) => dispatch(wellSelectorSlice.setMapRotationDeg(r?.degrees)))
+      .catch(() => {});
+  }, [dispatch]);
+
+  useEffect(() => {
+    const layout = experimentState.wellLayout;
+    if (layout?.labwareLoadName) {
+      loadPlate(layout.labwareLoadName).catch(() => {});
+    } else if (layout?.name === "Wellplate 384") {
+      // the built-in 384 layout before plates came from the labware
+      loadPlate("corning_384_wellplate_112ul_flat").catch(() => {});
     }
-    applyLayoutChange(event);
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wellSelectorState.mapRotationDeg, loadPlate]);
 
-  const applyLayoutChange = (event) => {
-    //select layout
-    let wellLayout; // = wsUtils.wellLayoutDefault;
-
-    // Get current offsets from Redux state
-    const offsetX = wellSelectorState.layoutOffsetX || 0;
-    const offsetY = wellSelectorState.layoutOffsetY || 0;
-
-    //check defaults
-    if (event.target.value === "Blank" || event.target.value === "Default") {
-      wellLayout = wsUtils.wellLayoutDefault;
-    } else if (event.target.value === "Heidstar 4x Histosample") {
-      wellLayout = wsUtils.wellLayoutDevelopment;
-    } else if (event.target.value === "Wellplate 384") {
-      // Generate 384 layout with offsets
-      wellLayout = wsUtils.generateWellLayout384({
-        offsetX: offsetX,
-        offsetY: offsetY,
-      });
-    } else if (event.target.value === "DEP Chip") {
-      // Generate DEP Chip layout with offsets
-      wellLayout = wsUtils.generateWellLayoutDEPChip({
-        offsetX: offsetX,
-        offsetY: offsetY,
-      });
-    } else if (event.target.value === "Ropod") {
-      wellLayout = wsUtils.ropodLayout;
-    } else {
-      //donwload layout
-      apiDownloadJson(event.target.value) // Pass the JSON file path
-        .then((data) => {
-          console.log("apiDownloadJson", data);
-          //handle layout
-          //TODO
-          //set popup
-          if (infoPopupRef.current) {
-            infoPopupRef.current.showMessage("TODO impl me");
-          }
-          console.error(
-            "-----------------------------------------------TODO impl me------------------------------------------------------------",
-          );
-        })
-        .catch((err) => {
-          //handle error if needed
-          console.log(err);
-        });
-
+  const handleLayoutChange = (event) => {
+    const value = event?.target?.value;
+    if (!value) return;
+    if (value.startsWith(LABWARE_PREFIX)) {
+      loadPlate(value.slice(LABWARE_PREFIX.length)).catch((e) =>
+        infoPopupRef.current?.showMessage(`Could not load the plate: ${e?.message || e}`),
+      );
       return;
     }
+    const builtIn = {
+      Blank: wsUtils.wellLayoutDefault,
+      Default: wsUtils.wellLayoutDefault,
+      "Heidstar 4x Histosample": wsUtils.wellLayoutDevelopment,
+      Ropod: wsUtils.ropodLayout,
+      "DEP Chip": wsUtils.generateWellLayoutDEPChip(),
+    }[value];
+    if (builtIn) dispatch(experimentSlice.setWellLayout(builtIn));
+  };
 
-    // Apply offsets to the layout
-    wellLayout = wsUtils.applyLayoutOffset(wellLayout, offsetX, offsetY);
+  // Turning the map round: saved for the instrument (setup), not the browser.
+  const handleToggleMapRotation = async () => {
+    const next = wellSelectorState.mapRotationDeg === 180 ? 0 : 180;
+    try {
+      const r = await apiExperimentControllerSetPlateMapRotation(next);
+      dispatch(wellSelectorSlice.setMapRotationDeg(r?.degrees ?? next));
+    } catch (e) {
+      infoPopupRef.current?.showMessage(`Could not turn the map: ${e?.message || e}`);
+    }
+  };
 
-    //set new layout
-    dispatch(experimentSlice.setWellLayout(wellLayout));
+  // Wells typed in the Well tool ("A1:P24, C, 12") become points like
+  // clicked wells: their centre, a grid around it or the whole well.
+  const handleAddTypedWells = async () => {
+    const layout = experimentState.wellLayout;
+    if (!isLabwareLayout(layout) || !wellPattern.trim()) return;
+    try {
+      const found = await apiExperimentControllerGetPlateWells(layout.labwareLoadName, wellPattern);
+      const byId = new Map((layout.wells || []).map((w) => [w.id, w]));
+      const points = (found?.wells || [])
+        .map((w) => byId.get(w.id) || { ...w, name: w.id, shape: "circle", radius: 0 })
+        .map((well) =>
+          wellPoint(well, {
+            mode: wellSelectorState.wellScanMode || "whole",
+            grid: wellSelectorState.wellGridFields || 2,
+            z: positionState?.z ?? 0,
+            condition: wellSelectorState.wellCondition || "",
+            loadName: layout.labwareLoadName,
+            cupShape: wellSelectorState.cupSelectShape,
+            coverage: wellSelectorState.wellCoverage ?? 100,
+          }),
+        );
+      dispatch(experimentSlice.appendPoints(points));
+      infoPopupRef.current?.showMessage(`${points.length} well(s) added`);
+    } catch (e) {
+      infoPopupRef.current?.showMessage(e?.response?.data?.detail || `No wells: ${e?.message || e}`);
+    }
   };
 
   //##################################################################################
@@ -597,10 +635,10 @@ const WellSelectorComponent = () => {
         const drop = replacedByTissue(experimentState.pointList, slots);
         drop.sort((a, b) => b - a).forEach((index) => dispatch(experimentSlice.removePoint(index)));
         points.forEach((p) => dispatch(experimentSlice.createPoint(p)));
-        if (blank) {
-          dispatch(experimentSlice.setFlatFieldSpot(blank));
-          dispatch(experimentSlice.setFlatField(true));
-        }
+        // The clear-glass spot is remembered for a shading reference; taking one
+        // (9 fields there before the scan) is the operator's choice, in the
+        // positions list or Output → Flat-field.
+        if (blank) dispatch(experimentSlice.setFlatFieldSpot(blank));
         // The regions' focus points only count with the focus map on.
         const focusPoints = points.reduce((n, p) => n + (p.focusPoints?.length || 0), 0);
         if (focusPoints) dispatch(focusMapSlice.setFocusMapEnabled(true));
@@ -680,7 +718,7 @@ const WellSelectorComponent = () => {
       mode: Mode.CUP_SELECT,
       label: "Well",
       icon: <RadioButtonCheckedIcon fontSize="small" />,
-      tip: "Click wells to image each whole well.",
+      tip: "Click or drag over wells: each becomes its centre, a grid of fields around it or the whole well (options under the map).",
     },
     {
       mode: Mode.FREEHAND_DRAW,
@@ -743,6 +781,11 @@ const WellSelectorComponent = () => {
         dispatch(wellSelectorSlice.setShowShape(!wellSelectorState.showShape)),
     },
     {
+      label: "Turned round: stage origin at the bottom right",
+      on: wellSelectorState.mapRotationDeg === 180,
+      toggle: handleToggleMapRotation,
+    },
+    {
       label: "Overview camera image",
       on: overviewRegState.overlayEnabled,
       toggle: handleToggleOverviewOverlay,
@@ -758,12 +801,48 @@ const WellSelectorComponent = () => {
   const xySpeedTooHigh =
     (parseFloat(wellSelectorState.moveCameraSpeedXY) || 0) > Math.max(20000, instrumentSpeed);
 
+  // What an n x n well grid covers with the objective in place now
+  const wellGridSize = (() => {
+    const n = wellSelectorState.wellGridFields || 2;
+    const fx = objectiveState?.fovX;
+    const fy = objectiveState?.fovY;
+    if (!(fx > 0 && fy > 0)) return " ";
+    const ox = experimentState.parameterValue?.overlapWidth || 0;
+    const oy = experimentState.parameterValue?.overlapHeight || 0;
+    const w = (fx + (n - 1) * fx * (1 - ox)) / 1000;
+    const h = (fy + (n - 1) * fy * (1 - oy)) / 1000;
+    return `${w.toFixed(1)} x ${h.toFixed(1)} mm`;
+  })();
+
+  // What a whole-well scan covers at the coverage set: its size and how many
+  // fields the objective in place now takes for it (the first well of the layout).
+  const wellCoverageSize = (() => {
+    const well = (experimentState.wellLayout?.wells || [])[0];
+    if (!well) return " ";
+    const point = wellPoint(well, {
+      mode: "whole",
+      cupShape: wellSelectorState.cupSelectShape,
+      coverage: wellSelectorState.wellCoverage ?? 100,
+    });
+    const round = point.shape === "circle";
+    const size = round
+      ? `Ø ${((2 * point.circleRadiusX) / 1000).toFixed(1)} mm`
+      : `${((2 * point.rectPlusX) / 1000).toFixed(1)} x ${((2 * point.rectPlusY) / 1000).toFixed(1)} mm`;
+    const fx = objectiveState?.fovX;
+    const fy = objectiveState?.fovY;
+    if (!(fx > 0 && fy > 0)) return size;
+    const sx = fx * (1 - (experimentState.parameterValue?.overlapWidth || 0));
+    const sy = fy * (1 - (experimentState.parameterValue?.overlapHeight || 0));
+    if (!(sx > 0 && sy > 0)) return size;
+    const fields = round
+      ? wsUtils.calculateRasterOval(point, sx, sy, point.circleRadiusX, point.circleRadiusY).length
+      : wsUtils.calculateRasterRect(point, sx, sy, point.rectPlusX, point.rectMinusX, point.rectPlusY, point.rectMinusY).length;
+    return `${size}, ${fields} field${fields === 1 ? "" : "s"}`;
+  })();
+
   //##################################################################################
   return (
     <Box sx={{ p: 1 }}>
-      {/* Opentrons-style labware selection (loadName + well chips + condition labels) */}
-      <LabwareSelectionPanel defaultExpanded={false} />
-
       {/* Toolbar: the map tool, the plate layout and what the map shows */}
       <Box
         sx={{
@@ -794,21 +873,27 @@ const WellSelectorComponent = () => {
           <Select
             labelId="wp-layout-label"
             label="Layout"
-            value={experimentState.wellLayout.name}
+            value={layoutPickerValue(experimentState.wellLayout)}
+            renderValue={() => experimentState.wellLayout?.name || ""}
             onChange={handleLayoutChange}
           >
-            {/* hard coded layouts */}
+            <ListSubheader>Holders</ListSubheader>
             <MenuItem value="Blank">Blank</MenuItem>
             <MenuItem value="Heidstar 4x Histosample">4 Slide Heidstar</MenuItem>
             <MenuItem value="Ropod">Ropod</MenuItem>
-            <MenuItem value="Wellplate 384">Wellplate 384</MenuItem>
             <MenuItem value="DEP Chip">DEP Chip (8x6)</MenuItem>
-            {/* online layouts */}
-            {wellLayoutFileList.map((file) => (
-              <MenuItem key={file} value={file}>
-                {file}
+            <ListSubheader>Plates and slides</ListSubheader>
+            {labwareList.map((lw) => (
+              <MenuItem key={lw.load_name} value={`${LABWARE_PREFIX}${lw.load_name}`}>
+                {lw.display_name}
               </MenuItem>
             ))}
+            {isLabwareLayout(experimentState.wellLayout) &&
+              !labwareList.some((lw) => lw.load_name === experimentState.wellLayout.labwareLoadName) && (
+                <MenuItem value={layoutPickerValue(experimentState.wellLayout)} sx={{ display: "none" }}>
+                  {experimentState.wellLayout.name}
+                </MenuItem>
+              )}
           </Select>
         </FormControl>
 
@@ -876,6 +961,14 @@ const WellSelectorComponent = () => {
         </Menu>
       </Box>
 
+      {isLabwareLayout(experimentState.wellLayout) && (
+        <PlatePlacementBar
+          key={experimentState.wellLayout.labwareLoadName}
+          layout={experimentState.wellLayout}
+          onPlaced={() => loadPlate(experimentState.wellLayout.labwareLoadName).catch(() => {})}
+        />
+      )}
+
       <WellSelectorCanvas ref={childRef} style={{}} />
       <PlateMapLegend />
       {joinedAreas.length > 0 && (
@@ -930,6 +1023,71 @@ const WellSelectorComponent = () => {
               }}
               sx={{ width: 140 }}
             />
+          </>
+        )}
+
+        {wellSelectorState.mode === Mode.CUP_SELECT && (
+          <>
+            <ToggleButtonGroup
+              size="small"
+              exclusive
+              value={wellSelectorState.wellScanMode || "whole"}
+              onChange={(e, value) => value && dispatch(wellSelectorSlice.setWellScanMode(value))}
+              aria-label="Per well"
+            >
+              <ToggleButton value="centre" sx={{ px: 1.5 }}>Centre</ToggleButton>
+              <ToggleButton value="grid" sx={{ px: 1.5 }}>Grid</ToggleButton>
+              <ToggleButton value="whole" sx={{ px: 1.5 }}>Whole well</ToggleButton>
+            </ToggleButtonGroup>
+            {wellSelectorState.wellScanMode === "grid" && (
+              <TextField
+                label="Fields per side"
+                type="number"
+                size="small"
+                value={wellSelectorState.wellGridFields ?? 2}
+                onChange={(e) => dispatch(wellSelectorSlice.setWellGridFields(e.target.value))}
+                inputProps={{ min: 1, max: 50, step: 1, "data-keypad-presets": "1,2,3,4,5" }}
+                helperText={wellGridSize}
+                sx={{ width: 150 }}
+              />
+            )}
+            {(wellSelectorState.wellScanMode || "whole") === "whole" && (
+              <TextField
+                label="Coverage"
+                type="number"
+                size="small"
+                value={wellSelectorState.wellCoverage ?? 100}
+                onChange={(e) => dispatch(wellSelectorSlice.setWellCoverage(e.target.value))}
+                inputProps={{ min: 1, max: 100, step: 5, "data-keypad-presets": "10,25,50,75,100" }}
+                InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
+                helperText={wellCoverageSize}
+                title="Share of each well's area to scan, centred in the well (100 % = the whole well)"
+                sx={{ width: 170 }}
+              />
+            )}
+            <TextField
+              label="Condition (optional)"
+              size="small"
+              value={wellSelectorState.wellCondition || ""}
+              onChange={(e) => dispatch(wellSelectorSlice.setWellCondition(e.target.value))}
+              sx={{ width: 170 }}
+            />
+            {isLabwareLayout(experimentState.wellLayout) && (
+              <>
+                <TextField
+                  label="Wells"
+                  size="small"
+                  placeholder="A1:P24, C, 12"
+                  value={wellPattern}
+                  onChange={(e) => setWellPattern(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleAddTypedWells()}
+                  sx={{ width: 170 }}
+                />
+                <Button size="small" variant="outlined" onClick={handleAddTypedWells}>
+                  Add wells
+                </Button>
+              </>
+            )}
           </>
         )}
 

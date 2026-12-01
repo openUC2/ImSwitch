@@ -35,6 +35,25 @@ def test_storage_scanner_is_writable():
         assert scanner.is_writable_directory(tmpfile.name) is False
 
 
+def test_a_read_only_mount_is_not_written_to(monkeypatch):
+    """A read-only mount is not writable, without the test write: on an NTFS drive mounted
+    read-only on macOS that write blocked for good, and ImSwitch never finished starting
+    (2026-12-01)."""
+    from imswitch.imcommon.model import storage_scanner
+    scanner = storage_scanner.StorageScanner()
+
+    class ReadOnly:
+        f_flag = getattr(os, "ST_RDONLY", 1)
+
+    def no_writes(*args, **kwargs):
+        raise AssertionError("tried to write on a read-only mount")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        monkeypatch.setattr(storage_scanner.os, "statvfs", lambda path: ReadOnly())
+        monkeypatch.setattr("builtins.open", no_writes)
+        assert scanner.is_writable_directory(tmpdir) is False
+
+
 def test_storage_scanner_disk_usage():
     """Test disk usage retrieval."""
     from imswitch.imcommon.model.storage_scanner import StorageScanner

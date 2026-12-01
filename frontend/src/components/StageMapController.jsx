@@ -64,10 +64,20 @@ import {
 import * as notificationSlice from "../state/slices/NotificationSlice";
 import * as positionSlice from "../state/slices/PositionSlice";
 import * as stageMapSlice from "../state/slices/StageMapSlice";
+import * as wellSelectorSlice from "../state/slices/WellSelectorSlice";
+import apiExperimentControllerGetPlateMapRotation from "../backendapi/apiExperimentControllerGetPlateMapRotation";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** Screen direction of stage +X and +Y: x right and y down, y up when Y is
+ * flipped, both reversed when the map is turned round like the plate map
+ * (setup experiment.plateMapRotationDeg = 180). */
+export const viewSigns = ({ flipY = false, turn = false } = {}) => ({
+  xs: turn ? -1 : 1,
+  ys: (flipY ? -1 : 1) * (turn ? -1 : 1),
+});
 
 /** Tint a grayscale tile image with a channel color on an offscreen canvas. */
 const makeTintedCanvas = (img, color) => {
@@ -105,7 +115,7 @@ const StageMapController = () => {
   const { tiles, channels, isMapping, status, strobeCalibration } = stageMapState;
 
   // View transform lives in a ref so pan/zoom does not re-render React.
-  const viewRef = useRef({ cx: 0, cy: 0, scale: 0.2, flipY: false, initialized: false });
+  const viewRef = useRef({ cx: 0, cy: 0, scale: 0.2, flipY: false, turn: false, initialized: false });
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
   const imageCacheRef = useRef(new Map()); // tileId -> {img, ready, tintKey, tinted}
@@ -114,6 +124,8 @@ const StageMapController = () => {
 
   const [followStage, setFollowStage] = useState(true);
   const [flipY, setFlipY] = useState(false);
+  // Turned round with the plate map (saved for the instrument, Layers on the plate map)
+  const turn = useSelector(wellSelectorSlice.getWellSelectorState)?.mapRotationDeg === 180;
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [calibratingStrobe, setCalibratingStrobe] = useState(false);
@@ -194,10 +206,17 @@ const StageMapController = () => {
     ctx.fillStyle = isDark ? "#101418" : "#e8eaed";
     ctx.fillRect(0, 0, w, h);
 
-    // stage-coordinate transform: x right, y down (or up when flipY)
-    const ySign = view.flipY ? -1 : 1;
-    const toScreenX = (x) => w / 2 + (x - view.cx) * view.scale;
-    const toScreenY = (y) => h / 2 + ySign * (y - view.cy) * view.scale;
+    // stage-coordinate transform: x right, y down (up when flipY), both turned with the plate map
+    const { xs, ys } = viewSigns(view);
+    const toScreenX = (x) => w / 2 + xs * (x - view.cx) * view.scale;
+    const toScreenY = (y) => h / 2 + ys * (y - view.cy) * view.scale;
+    // Screen box of a stage rectangle centred on (x, y)
+    const screenBox = (x, y, wUm, hUm) => ({
+      left: Math.min(toScreenX(x - wUm / 2), toScreenX(x + wUm / 2)),
+      top: Math.min(toScreenY(y - hUm / 2), toScreenY(y + hUm / 2)),
+      width: wUm * view.scale,
+      height: hUm * view.scale,
+    });
 
     // --- grid (adaptive spacing, in stage µm) ---
     const gridTarget = 80 / view.scale; // ~80 px spacing
@@ -236,18 +255,14 @@ const StageMapController = () => {
         if ((tile.channel || "default") !== channelName) continue;
         const bmp = getTileBitmap(tile, color);
         if (!bmp) continue;
-        const sw = tile.widthUm * view.scale;
-        const sh = tile.heightUm * view.scale;
-        const sx = toScreenX(tile.x - tile.widthUm / 2);
-        // top edge depends on y direction
-        const syTop = view.flipY
-          ? toScreenY(tile.y + tile.heightUm / 2)
-          : toScreenY(tile.y - tile.heightUm / 2);
+        const { left: sx, top: syTop, width: sw, height: sh } = screenBox(
+          tile.x, tile.y, tile.widthUm, tile.heightUm);
         if (sx > w || syTop > h || sx + sw < 0 || syTop + sh < 0) continue;
-        if (view.flipY) {
+        if (xs < 0 || ys < 0) {
+          // the image turns (or mirrors) with the map
           ctx.save();
-          ctx.translate(sx, syTop + sh);
-          ctx.scale(1, -1);
+          ctx.translate(xs < 0 ? sx + sw : sx, ys < 0 ? syTop + sh : syTop);
+          ctx.scale(xs, ys);
           ctx.drawImage(bmp, 0, 0, sw, sh);
           ctx.restore();
         } else {
@@ -261,10 +276,13 @@ const StageMapController = () => {
     const lx = travelLimits.X?.enabled ? travelLimits.X : null;
     const ly = travelLimits.Y?.enabled ? travelLimits.Y : null;
     if (lx || ly) {
-      const left = lx?.min != null ? toScreenX(lx.min) : -1;
-      const right = lx?.max != null ? toScreenX(lx.max) : w + 1;
-      const ya = ly?.min != null ? toScreenY(ly.min) : view.flipY ? h + 1 : -1;
-      const yb = ly?.max != null ? toScreenY(ly.max) : view.flipY ? -1 : h + 1;
+      // an open end runs off the screen on its own side
+      const xa = lx?.min != null ? toScreenX(lx.min) : xs > 0 ? -1 : w + 1;
+      const xb = lx?.max != null ? toScreenX(lx.max) : xs > 0 ? w + 1 : -1;
+      const ya = ly?.min != null ? toScreenY(ly.min) : ys > 0 ? -1 : h + 1;
+      const yb = ly?.max != null ? toScreenY(ly.max) : ys > 0 ? h + 1 : -1;
+      const left = Math.min(xa, xb);
+      const right = Math.max(xa, xb);
       const top = Math.min(ya, yb);
       const bottom = Math.max(ya, yb);
       ctx.fillStyle = isDark ? "rgba(0,0,0,0.45)" : "rgba(0,0,0,0.12)";
@@ -283,17 +301,11 @@ const StageMapController = () => {
     const px = positionState.x ?? 0;
     const py = positionState.y ?? 0;
     if (status.fovX > 0 && status.fovY > 0) {
-      const sw = status.fovX * view.scale;
-      const sh = status.fovY * view.scale;
+      const box = screenBox(px, py, status.fovX, status.fovY);
       ctx.strokeStyle = theme.palette.primary.main;
       ctx.lineWidth = 1.5;
       ctx.setLineDash([6, 4]);
-      ctx.strokeRect(
-        toScreenX(px - status.fovX / 2),
-        view.flipY ? toScreenY(py + status.fovY / 2) : toScreenY(py - status.fovY / 2),
-        sw,
-        sh,
-      );
+      ctx.strokeRect(box.left, box.top, box.width, box.height);
       ctx.setLineDash([]);
     }
     ctx.fillStyle = theme.palette.primary.main;
@@ -332,13 +344,22 @@ const StageMapController = () => {
   // Redraw when data changes
   useEffect(() => {
     requestDraw();
-  }, [tiles, channels, positionState, status, flipY, requestDraw, draw]);
+  }, [tiles, channels, positionState, status, flipY, turn, requestDraw, draw]);
 
-  // Keep viewRef.flipY in sync with UI state
+  // Keep viewRef.flipY / turn in sync with UI state
   useEffect(() => {
     viewRef.current.flipY = flipY;
+    viewRef.current.turn = turn;
     requestDraw();
-  }, [flipY, requestDraw]);
+  }, [flipY, turn, requestDraw]);
+
+  // The plate map's turn is saved for the instrument; read it here too, in
+  // case the WellPlate app has not been opened yet.
+  useEffect(() => {
+    apiExperimentControllerGetPlateMapRotation()
+      .then((r) => dispatch(wellSelectorSlice.setMapRotationDeg(r?.degrees)))
+      .catch(() => {});
+  }, [dispatch]);
 
   // Resize handling
   useEffect(() => {
@@ -412,10 +433,9 @@ const StageMapController = () => {
     const canvas = canvasRef.current;
     const rect = canvas.getBoundingClientRect();
     const view = viewRef.current;
-    const ySign = view.flipY ? -1 : 1;
-    const x = view.cx + (clientX - rect.left - rect.width / 2) / view.scale;
-    const y =
-      view.cy + (ySign * (clientY - rect.top - rect.height / 2)) / view.scale;
+    const { xs, ys } = viewSigns(view);
+    const x = view.cx + (xs * (clientX - rect.left - rect.width / 2)) / view.scale;
+    const y = view.cy + (ys * (clientY - rect.top - rect.height / 2)) / view.scale;
     return { x, y };
   }, []);
 
@@ -433,10 +453,9 @@ const StageMapController = () => {
     (e) => {
       if (!dragRef.current) return;
       const view = viewRef.current;
-      const ySign = view.flipY ? -1 : 1;
-      view.cx = dragRef.current.cx - (e.clientX - dragRef.current.startX) / view.scale;
-      view.cy =
-        dragRef.current.cy - (ySign * (e.clientY - dragRef.current.startY)) / view.scale;
+      const { xs, ys } = viewSigns(view);
+      view.cx = dragRef.current.cx - (xs * (e.clientX - dragRef.current.startX)) / view.scale;
+      view.cy = dragRef.current.cy - (ys * (e.clientY - dragRef.current.startY)) / view.scale;
       if (
         followStage &&
         (Math.abs(e.clientX - dragRef.current.startX) > 3 ||
@@ -504,6 +523,7 @@ const StageMapController = () => {
     fovX: status.fovX,
     fovY: status.fovY,
     flipY,
+    turn,
     isMapping,
     autoSnap: params?.autoSnapEnabled,
     settleS: params?.settleTimeS,
@@ -535,6 +555,7 @@ const StageMapController = () => {
         fovX,
         fovY,
         flipY: flip,
+        turn: turned,
         isMapping: mapping,
         autoSnap,
         settleS,
@@ -543,10 +564,11 @@ const StageMapController = () => {
         notify("Field of view unknown — cannot step by one FOV", "warning");
         return;
       }
-      // Screen-up is -Y in the default orientation and +Y when Y is flipped,
-      // so the stage always steps the way the map visually moves.
-      const dx = dir[0] * fovX;
-      const dy = dir[1] * (flip ? -fovY : fovY);
+      // Screen-up is -Y in the default orientation, +Y when Y is flipped or the
+      // map is turned, so the stage always steps the way the map visually moves.
+      const { xs, ys } = viewSigns({ flipY: flip, turn: turned });
+      const dx = dir[0] * xs * fovX;
+      const dy = dir[1] * ys * fovY;
 
       arrowMoveBusyRef.current = true;
       (async () => {

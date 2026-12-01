@@ -610,6 +610,33 @@ class FocusMapMixin:
         return self.focus_map_manager.to_dict()
 
     @APIExport(requestType="GET")
+    def getZLiftLeveling(self, group_id: Optional[str] = None, liftSpacingMm: float = 178.0,
+                         adjustPitchUm: float = 500.0):
+        """Tilt of a measured focus map, read as the height difference of the
+        FRAME's two Z lifts (178 mm apart along Y). Moves nothing.
+
+        Uses the focus map ``group_id``, else the one with the most points.
+        Returns slopeX/slopeY (µm of focus per mm), liftDifferenceUm (+Y minus
+        -Y), higherLift, adjustTurns (at ``adjustPitchUm`` per turn and the
+        ~1.04 lever) and advice: re-sync the lifts (Z-Stage Sync) above 50 µm,
+        adjust by hand below. See model/z_leveling.py.
+        """
+        from imswitch.imcontrol.model.z_leveling import lift_leveling
+        maps = self.focus_map_manager._maps
+        if group_id is not None:
+            fm = maps.get(group_id)
+        else:
+            fm = max(maps.values(), key=lambda m: len(m.points), default=None)
+        if fm is None or not fm.points:
+            return {"status": "error",
+                    "message": "no focus map with points: measure one first (Focus Map)"}
+        result = lift_leveling([{"x": p.x, "y": p.y, "z": p.z} for p in fm.points],
+                               lift_spacing_mm=float(liftSpacingMm),
+                               adjust_pitch_um=float(adjustPitchUm))
+        result["group_id"] = fm.group_id if hasattr(fm, "group_id") else group_id
+        return result
+
+    @APIExport(requestType="GET")
     def getFocusMapSummary(self):
         """One line per region: which map a run would use, and how good it is.
 

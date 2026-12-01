@@ -79,7 +79,8 @@ def test_focus_map_inside_a_well_loop_and_move_to_surface():
         resources={"plate": plate, "af": AF, "fm": {"kind": "focus_map", "z_offset_um": 2}})
     run = _run(job, hw)
     assert run.state == "finished", run.message
-    assert run.results["back"] == pytest.approx(tilt(9000, -9000) + 2)   # B2, rows go to -Y
+    # B2: rows run along +Y as on the plate map (useq itself would put it at y = -9000)
+    assert run.results["back"] == pytest.approx(tilt(9000, 9000) + 2)
     assert set(run.surfaces["fm"]) == {"A1", "B2"}
 
 

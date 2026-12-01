@@ -34,6 +34,7 @@ from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
 from . import frame_calibration_report as fcr
 from . import frame_calibration_tools as fct
+from .camera_stage_mapping.affine_stage_calibration import signed_scales
 
 _REPORT_DIR = os.path.join(os.path.expanduser("~"), "imswitch_calibrations", "frame_calibration")
 
@@ -706,7 +707,9 @@ class FrameCalibrationController(ImConWidgetController):
             m.update(method="frame_calibration_via_grid", n_inliers=9, rmse_px=r["rmsPx"],
                      rmse_um=r["rmsPx"] * (m["scale_x_um_per_pixel"] + m["scale_y_um_per_pixel"]) / 2,
                      validation_ok=True, validation_message=f"{self._T()['name']}: via tracked on a 3x3 grid")
-            pc.setCalibrationData(detectorName=self._ctx["det"], affineMatrix=fct.affine_for_store(np.asarray(r["J"])),
+            store = fct.affine_for_store(np.asarray(r["J"]))
+            m.update(signed_scales(np.asarray(store)[:, :2]))  # the signs set the image flips
+            pc.setCalibrationData(detectorName=self._ctx["det"], affineMatrix=store,
                                   objectiveId=str(slot), metrics=m)
         self._ctx["saved"] = True
         result = self._summary()

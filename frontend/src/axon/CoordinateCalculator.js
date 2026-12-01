@@ -8,6 +8,7 @@
 
 import * as wsUtils from './WellSelectorUtils';
 import * as areaBrush from "./areaBrush.js";
+import { fieldGridPositions } from "./plateLayout.js";
 
 /**
  * Main function to calculate all scan coordinates from experiment configuration
@@ -49,6 +50,7 @@ export function calculateScanCoordinates(experimentState, objectiveState, wellSe
       pt.x, pt.y, pt.shape,
       pt.rectPlusX, pt.rectPlusY, pt.rectMinusX, pt.rectMinusY,
       pt.circleRadiusX, pt.circleRadiusY,
+      pt.fieldGrid?.nx ?? 1, pt.fieldGrid?.ny ?? 1,
     ].join('|');
     if (seen.has(key)) return false;
     seen.add(key);
@@ -150,6 +152,10 @@ function processScanPoint(point, pointIndex, experimentState, objectiveState, we
     wellId = well.id || well.name;
     areaName = `Well_${wellId}_${pointIndex}`;
     areaType = "well";
+  } else if (point.wellId) {
+    // A well picked on a plate (Well tool or typed): named after the well
+    wellId = point.wellId;
+    areaType = "well";
   }
 
   // Calculate positions based on point shape and mode
@@ -192,6 +198,10 @@ function processScanPoint(point, pointIndex, experimentState, objectiveState, we
         p.iY = Math.round((p.y - minY) / stepY);
       });
     }
+  } else if (point.fieldGrid) {
+    // n x n fields around a well's centre, on the pitch of the current field
+    rawPositions = fieldGridPositions(point, effectiveStepX, effectiveStepY)
+      .map((p) => ({ ...p, z: point.z ?? 0 }));
   } else if (point.shape === "off" || !point.shape) {
     // Single position
     rawPositions = [{
@@ -256,6 +266,8 @@ function processScanPoint(point, pointIndex, experimentState, objectiveState, we
     areaName: areaName,
     areaType: areaType,
     wellId: wellId,
+    ...(point.labwareLoadName ? { labwareLoadName: point.labwareLoadName } : {}),
+    ...(point.conditionLabel ? { conditionLabel: point.conditionLabel } : {}),
     centerPosition: {
       x: point.x,
       y: point.y,

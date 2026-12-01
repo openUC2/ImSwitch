@@ -45,9 +45,9 @@ const DrawerEntry = ({
     <Avatar
       sx={{
         bgcolor: color,
-        width: 24,
-        height: 24,
-        fontSize: 14,
+        width: (theme) => 24 * (theme.uiScale ?? 1),
+        height: (theme) => 24 * (theme.uiScale ?? 1),
+        fontSize: "0.875rem",
       }}
     >
       {avatarText}
@@ -65,7 +65,7 @@ const DrawerEntry = ({
         {...(dataTour ? { "data-tour": dataTour } : {})}
         sx={{
           justifyContent: collapsed ? "center" : "flex-start",
-          minHeight: 48,
+          minHeight: (theme) => 48 * (theme.uiScale ?? 1),
           pl: nested ? 4 : 2, // Left padding: nested=32px, normal=16px
           pr: 2, // Consistent right padding
           // Special styling for collapsible folders - reduced to prevent overflow
@@ -88,7 +88,7 @@ const DrawerEntry = ({
         <ListItemIcon
           sx={{
             color: color || "inherit",
-            minWidth: collapsed ? 0 : 40, // Consistent icon space
+            minWidth: (theme) => (collapsed ? 0 : 40 * (theme.uiScale ?? 1)), // Consistent icon space
             mr: collapsed ? "auto" : 2, // Consistent margin
             justifyContent: "center",
             // Special styling for folder icons - more conservative approach

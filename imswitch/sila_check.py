@@ -169,19 +169,28 @@ async def _plate(c: Check, source: str):
     other = next((n for n in labware if n not in calibrated), "")
     if other:  # refused before anything moves
         await c.call(f, "MoveToWell", Labware=other, Well="A1", expect_error="PlateNotCalibrated")
+        await c.call(f, "SetPlateOrientation", Labware=other, Well="A2",
+                     expect_error="PlateNotCalibrated")
     if plate not in calibrated:
         plate = calibrated[0] if calibrated else ""
     if not plate:
-        for command in ("MoveToWell", "ImageWells"):
+        for command in ("MoveToWell", "SetPlateOrientation", "ImageWells", "ScanWells"):
             c.record(f"{f}.{command}", "skip", "no taught plate origin (--teach teaches one)")
         return
     await c.call(f, "ImageWells", Labware=plate, Wells=[], Illumination=source,
                  Intensity=c.intensity, ExposureTime=20.0, Autofocus=False,
                  expect_error="ValidationError")
+    await c.call(f, "ScanWells", Labware=plate, Wells=["A1"], FieldsX=0, FieldsY=1, Overlap=0.1,
+                 Illumination=source, Intensity=c.intensity, ExposureTime=20.0, Autofocus=False,
+                 expect_error="ValidationError")
     await c.call(f, "MoveToWell", Labware=plate, Well="A2", needs=("motion",))
+    await c.call(f, "SetPlateOrientation", Labware=plate, Well="A2", needs=("motion", "teach"))
     await c.call(f, "MoveToWell", Labware=plate, Well="A1", needs=("motion",))
     await c.call(f, "ImageWells", Labware=plate, Wells=["A1", "A2"], Illumination=source,
                  Intensity=c.intensity, ExposureTime=20.0, Autofocus=False,
+                 needs=("motion", "light"), timeout=600)
+    await c.call(f, "ScanWells", Labware=plate, Wells=["A1"], FieldsX=2, FieldsY=2, Overlap=0.1,
+                 Illumination=source, Intensity=c.intensity, ExposureTime=20.0, Autofocus=False,
                  needs=("motion", "light"), timeout=600)
     if c.allowed["motion"] and c.allowed["light"]:
         await _while_busy(c, plate, source)

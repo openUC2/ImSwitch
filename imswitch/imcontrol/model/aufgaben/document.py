@@ -114,11 +114,18 @@ class PositionsResource(_Model):
 
 
 class WellPlateResource(_Model):
-    """A plate, its alignment and the selected wells (useq ``WellPlatePlan``)."""
+    """A plate, its alignment and the selected wells (useq ``WellPlatePlan``).
+
+    The wells lie in the stage frame of the plate map: columns along +X and rows along
+    +Y at rotation 0 (useq itself runs rows along -Y; ``plates.py``)."""
 
     kind: Literal["well_plate"] = "well_plate"
     plan: useq.WellPlatePlan
     labels: Dict[str, str] = Field(default_factory=dict, description="well name -> label")
+    placement: Literal["stage", "plan"] = Field(
+        "stage", description="stage: wells where this microscope's plate placement puts "
+                             "them (Place plate on the plate map, SiLA SetPlateOrigin) when "
+                             "the job runs; plan: from the plan's a1_center_xy and rotation")
 
 
 class GridResource(_Model):

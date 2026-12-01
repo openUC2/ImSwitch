@@ -21,7 +21,7 @@ from .loader import (
     load_labware_from_dict,
     load_labware_from_file,
 )
-from .selector import WellSelectionPattern, resolve_pattern
+from .selector import WellSelectionPattern, pattern_from_text, resolve_pattern
 from .manager import LabwareManager
 from .generators import generate_sbs_wellplate
 
@@ -37,6 +37,7 @@ __all__ = [
     "load_labware_from_file",
     "WellSelectionPattern",
     "resolve_pattern",
+    "pattern_from_text",
     "LabwareManager",
     "generate_sbs_wellplate",
 ]

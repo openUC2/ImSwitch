@@ -193,29 +193,45 @@ def compute_affine_matrix(pixel_shifts: np.ndarray, stage_shifts: np.ndarray) ->
     inlier_errors = error_norms[inliers]
     rmse = np.sqrt(np.mean(inlier_errors**2))
 
-    # Extract rotation and scale from A using SVD
-    U, singular_values, Vt = np.linalg.svd(A)
-    rotation_deg = np.arctan2(U[1, 0], U[0, 0]) * 180 / np.pi
-    scale_x = singular_values[0]
-    scale_y = singular_values[1]
-
-
-    # store all information in metrics to disk
-
-
     metrics = {
         "rmse_um": rmse,
         "max_error_um": np.max(inlier_errors),
         "mean_error_um": np.mean(inlier_errors),
         "n_inliers": np.sum(inliers),
         "n_outliers": n_outliers,
-        "rotation_deg": rotation_deg,
-        "scale_x_um_per_pixel": scale_x,
-        "scale_y_um_per_pixel": scale_y,
+        **signed_scales(A),
         "condition_number": np.linalg.cond(A)
     }
 
     return affine_matrix, inliers, metrics
+
+
+def signed_scales(A) -> dict:
+    """Signed µm per pixel along the image axes, and the camera's remaining rotation.
+
+    ``A`` is the 2x2 part of a stored calibration (registering shift in px to stage µm,
+    as ``compute_affine_matrix`` fits it). Column j is the stage displacement for one
+    pixel along image axis j: its length is the pixel size, its sign the sign of the
+    diagonal entry. A negative scale is an image flip on that axis (the detector's
+    ``setFlipImage``), so a camera turned by 180° against the stage gets both flips and
+    a mirrored one gets one. ``rotation_deg`` is what is left after those flips: a few
+    degrees for an aligned camera. A camera turned by about 90° cannot be described by
+    flips; its signs are then meaningless.
+
+    The pixel size alone (SVD singular values) has no sign: a stage whose X and Y were
+    both reversed (a FRAME after swapping its home corner) then kept the old flips and
+    every stitched tile was upside down.
+    """
+    A = np.asarray(A, float)[:2, :2]
+    flip = np.where(np.diag(A) < 0, -1.0, 1.0)
+    unflipped = A * flip                      # the calibration seen on flipped frames
+    U, _, Vt = np.linalg.svd(unflipped)
+    R = U @ Vt                                # polar factor: unique even for equal scales
+    return {
+        "scale_x_um_per_pixel": float(flip[0] * np.linalg.norm(A[:, 0])),
+        "scale_y_um_per_pixel": float(flip[1] * np.linalg.norm(A[:, 1])),
+        "rotation_deg": float(np.degrees(np.arctan2(R[1, 0], R[0, 0]))),
+    }
 
 
 

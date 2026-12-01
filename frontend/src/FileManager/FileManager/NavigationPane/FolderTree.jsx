@@ -1,17 +1,25 @@
-import React, { useEffect, useState } from "react";
-import Collapsible from "react-collapsible";
-import { FaRegFolder, FaRegFolderOpen } from "react-icons/fa";
-import { MdKeyboardArrowRight } from "react-icons/md";
+import { useEffect, useState } from "react";
+import { Box, Collapse, List, ListItemButton, ListItemIcon, ListItemText } from "@mui/material";
+import ChevronRightIcon from "@mui/icons-material/ChevronRight";
+import FolderOpenOutlined from "@mui/icons-material/FolderOpenOutlined";
+import FolderOutlined from "@mui/icons-material/FolderOutlined";
 import { useFileNavigation } from "../../contexts/FileNavigationContext";
+import { useLayout } from "../../contexts/LayoutContext";
+import { useUiScale } from "../../hooks/useUiScale";
 
-const FolderTree = ({ folder }) => {
+// One folder of the tree and, expanded, its subfolders. A click opens the folder;
+// the arrow (or the right / left arrow key) expands and collapses it.
+const FolderTree = ({ folder, depth = 0, onFolderSelect }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [isActive, setIsActive] = useState(false);
   const { currentPath, setCurrentPath } = useFileNavigation();
+  const { isNarrow } = useLayout();
+  const uiScale = useUiScale();
+  const isActive = currentPath === folder.path;
+  const hasChildren = folder.subDirectories.length > 0;
 
   const handleFolderSwitch = () => {
-    setIsActive(true);
     setCurrentPath(folder.path);
+    onFolderSelect?.(folder);
   };
 
   const handleCollapseChange = (e) => {
@@ -19,74 +27,88 @@ const FolderTree = ({ folder }) => {
     setIsOpen((prev) => !prev);
   };
 
+  const handleKeyDown = (e) => {
+    if (!hasChildren) return;
+    if (e.key === "ArrowRight" && !isOpen) setIsOpen(true);
+    else if (e.key === "ArrowLeft" && isOpen) setIsOpen(false);
+  };
+
+  // Expand the folders above the open one, also when it was opened from the
+  // list or the breadcrumb
   useEffect(() => {
-    setIsActive(currentPath === folder.path); //Setting isActive to a folder if its path matches currentPath
+    if (currentPath.startsWith(`${folder.path}/`)) setIsOpen(true);
+  }, [currentPath, folder.path]);
 
-    // Auto expand parent folder if its child is accessed via file navigation
-    // Explanation: Checks if the current folder's parent path matches with any folder path i.e. Folder's parent
-    // then expand that parent.
-    const currentPathArray = currentPath.split("/");
-    currentPathArray.pop(); //splits with '/' and pops to remove last element to get current folder's parent path
-    const currentFolderParentPath = currentPathArray.join("/");
-    if (currentFolderParentPath === folder.path) {
-      setIsOpen(true);
-    }
-    //
-  }, [currentPath]);
-
-  if (folder.subDirectories.length > 0) {
-    return (
-      <>
-        <div
-          className={`sb-folders-list-item ${isActive ? "active-list-item" : ""}`}
-          onClick={handleFolderSwitch}
-        >
-          <span onClick={handleCollapseChange}>
-            <MdKeyboardArrowRight
-              size={20}
-              className={`${isOpen ? "folder-rotate-down" : "folder-rotate-right"}`}
-            />
-          </span>
-          <div className="sb-folder-details">
-            {isOpen || isActive ? (
-              <FaRegFolderOpen size={20} className="folder-open-icon" />
-            ) : (
-              <FaRegFolder size={17} className="folder-close-icon" />
-            )}
-            <span className="sb-folder-name" title={folder.name}>
-              {folder.name}
-            </span>
-          </div>
-        </div>
-        <Collapsible open={isOpen}>
-          <div className="folder-collapsible">
-            {folder.subDirectories.map((item, index) => (
-              <FolderTree key={index} folder={item} />
-            ))}
-          </div>
-        </Collapsible>
-      </>
-    );
-  } else {
-    return (
-      <div
-        className={`sb-folders-list-item ${isActive ? "active-list-item" : ""}`}
+  return (
+    <>
+      <ListItemButton
+        selected={isActive}
         onClick={handleFolderSwitch}
+        onKeyDown={handleKeyDown}
+        aria-expanded={hasChildren ? isOpen : undefined}
+        title={folder.name}
+        sx={{
+          pl: 0.5 + depth * 1.75,
+          pr: 1,
+          mx: 0.5,
+          borderRadius: 1,
+          minHeight: isNarrow ? 40 * uiScale : undefined,
+        }}
       >
-        <span className="non-expanable"></span>
-        <div className="sb-folder-details">
-          {isActive ? (
-            <FaRegFolderOpen size={20} className="folder-open-icon" />
+        <Box
+          component="span"
+          onClick={hasChildren ? handleCollapseChange : undefined}
+          aria-hidden
+          sx={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            alignSelf: "stretch",
+            flex: "none",
+            width: isNarrow ? "2rem" : "1.5rem",
+            visibility: hasChildren ? "visible" : "hidden",
+            color: "action.active",
+          }}
+        >
+          <ChevronRightIcon
+            fontSize="small"
+            sx={(theme) => ({
+              transform: isOpen ? "rotate(90deg)" : "none",
+              transition: theme.transitions.create("transform", {
+                duration: theme.transitions.duration.shortest,
+              }),
+            })}
+          />
+        </Box>
+        <ListItemIcon sx={{ minWidth: 0, mr: 1 }}>
+          {isOpen || isActive ? (
+            <FolderOpenOutlined fontSize="small" />
           ) : (
-            <FaRegFolder size={17} className="folder-close-icon" />
+            <FolderOutlined fontSize="small" />
           )}
-          <span className="sb-folder-name" title={folder.name}>
-            {folder.name}
-          </span>
-        </div>
-      </div>
-    );
-  }
+        </ListItemIcon>
+        <ListItemText
+          primary={folder.name}
+          primaryTypographyProps={{ noWrap: true }}
+          sx={{ my: 0, minWidth: 0 }}
+        />
+      </ListItemButton>
+      {hasChildren && (
+        <Collapse in={isOpen} timeout="auto" unmountOnExit>
+          <List dense disablePadding>
+            {folder.subDirectories.map((item) => (
+              <FolderTree
+                key={item.path}
+                folder={item}
+                depth={depth + 1}
+                onFolderSelect={onFolderSelect}
+              />
+            ))}
+          </List>
+        </Collapse>
+      )}
+    </>
+  );
 };
 
 export default FolderTree;

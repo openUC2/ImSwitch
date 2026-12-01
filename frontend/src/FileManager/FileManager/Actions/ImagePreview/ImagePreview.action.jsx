@@ -1,111 +1,16 @@
 import { useEffect, useState } from "react";
+import { Box, Button, CircularProgress, DialogContent, Stack, Typography } from "@mui/material";
+import ContentCopyOutlined from "@mui/icons-material/ContentCopyOutlined";
+import FileDownloadOutlined from "@mui/icons-material/FileDownloadOutlined";
+import LaunchOutlined from "@mui/icons-material/LaunchOutlined";
+import OpenInNewOutlined from "@mui/icons-material/OpenInNewOutlined";
+import ViewInArOutlined from "@mui/icons-material/ViewInArOutlined";
 import { useSelection } from "../../../contexts/SelectionContext";
 import { getFileManagerBaseUrl } from "../../../api/api";
 import { getDataSize } from "../../../utils/getDataSize";
-import {
-  LABEL_MAP,
-  formatValue,
-  formatSimpleValue,
-  groupAcquisitionAttributes,
-} from "../../../utils/metadataFormat";
-import { MdOutlineFileDownload, MdOpenInNew, MdExpandMore, MdChevronRight, MdContentCopy } from "react-icons/md";
-import { FaRegFile } from "react-icons/fa6";
-import { SiImagej } from "react-icons/si";
-import { MdViewInAr } from "react-icons/md";
-import Button from "../../../components/Button/Button";
-import Loader from "../../../components/Loader/Loader";
-import "./ImagePreview.action.scss";
-
-const CollapsibleSection = ({ title, children, defaultOpen = false }) => {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className="collapsible-section">
-      <button className="collapsible-header" onClick={() => setOpen((v) => !v)}>
-        {open ? <MdExpandMore size={16} /> : <MdChevronRight size={16} />}
-        <span>{title}</span>
-      </button>
-      {open && <div className="collapsible-body">{children}</div>}
-    </div>
-  );
-};
-
-const DescriptionBlock = ({ value }) => {
-  let parsed = value;
-  if (typeof value === "string") {
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      return <span className="metadata-value">{value}</span>;
-    }
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    return <span className="metadata-value">{String(parsed)}</span>;
-  }
-
-  const topLevel = {};
-  const nested = {};
-  for (const [k, v] of Object.entries(parsed)) {
-    if (typeof v === "object" && v !== null && !Array.isArray(v)) {
-      nested[k] = v;
-    } else {
-      topLevel[k] = v;
-    }
-  }
-
-  return (
-    <div className="description-block">
-      {Object.keys(topLevel).length > 0 && (
-        <table className="metadata-table">
-          <tbody>
-            {Object.entries(topLevel).map(([k, v]) => (
-              <tr key={k}>
-                <td className="metadata-label">{k}</td>
-                <td className="metadata-value">{formatSimpleValue(v)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {Object.entries(nested).map(([sectionName, sectionData]) => {
-        if (sectionName === "AcquisitionAttributes") {
-          const groups = groupAcquisitionAttributes(sectionData);
-          return (
-            <CollapsibleSection key={sectionName} title={sectionName}>
-              {Object.entries(groups).map(([groupName, entries]) => (
-                <CollapsibleSection key={groupName} title={groupName}>
-                  <table className="metadata-table compact">
-                    <tbody>
-                      {entries.map(({ label, value: v }) => (
-                        <tr key={label}>
-                          <td className="metadata-label">{label}</td>
-                          <td className="metadata-value">{formatSimpleValue(v)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </CollapsibleSection>
-              ))}
-            </CollapsibleSection>
-          );
-        }
-        return (
-          <CollapsibleSection key={sectionName} title={sectionName}>
-            <table className="metadata-table compact">
-              <tbody>
-                {Object.entries(sectionData).map(([k, v]) => (
-                  <tr key={k}>
-                    <td className="metadata-label">{k}</td>
-                    <td className="metadata-value">{formatSimpleValue(v)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </CollapsibleSection>
-        );
-      })}
-    </div>
-  );
-};
+import FileIcon from "../../../components/FileIcon";
+import { DescriptionBlock, MetadataTable, metadataRows } from "../../../components/MetadataTable";
+import { useUiScale } from "../../../hooks/useUiScale";
 
 const ImagePreviewAction = ({ onOpenWithVizarr, onOpenInNapari, triggerAction }) => {
   const { selectedFiles } = useSelection();
@@ -113,6 +18,7 @@ const ImagePreviewAction = ({ onOpenWithVizarr, onOpenInNapari, triggerAction })
   const [hasError, setHasError] = useState(false);
   const [metadata, setMetadata] = useState(null);
   const [metaLoading, setMetaLoading] = useState(false);
+  const uiScale = useUiScale();
 
   const file = selectedFiles[0];
 
@@ -140,9 +46,7 @@ const ImagePreviewAction = ({ onOpenWithVizarr, onOpenInNapari, triggerAction })
   if (!file) return null;
 
   const base = getFileManagerBaseUrl();
-  const thumbUrl = file.thumbnailPath
-    ? `${base}${file.thumbnailPath}?size=1024`
-    : null;
+  const thumbUrl = file.thumbnailPath ? `${base}${file.thumbnailPath}?size=1024` : null;
   const cleanPath = file.path.startsWith("/") ? file.path.slice(1) : file.path;
   const downloadUrl = `${base}/download/${cleanPath}`;
 
@@ -180,29 +84,46 @@ const ImagePreviewAction = ({ onOpenWithVizarr, onOpenInNapari, triggerAction })
     }
   };
 
-  const displayKeys = metadata
-    ? Object.keys(LABEL_MAP).filter(
-        (k) =>
-          metadata[k] != null &&
-          k !== "name" &&
-          k !== "isImage" &&
-          k !== "imageType" &&
-          k !== "description"
-      )
-    : [];
+  const rows = metadata ? metadataRows(metadata) : [];
+  const info = [file.imageType?.toUpperCase(), file.size > 0 && getDataSize(file.size)]
+    .filter(Boolean)
+    .join(" · ");
 
   return (
-    <section className="image-preview-action">
-      <div className="preview-layout">
-        <div className="preview-left">
-          <div className="preview-container">
+    <DialogContent sx={{ p: 1.5 }}>
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: { xs: "column", md: "row" },
+          gap: 2,
+          maxHeight: { md: "70dvh" },
+        }}
+      >
+        <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 1.5 }}>
+          <Box
+            sx={{
+              position: "relative",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              minHeight: 200 * uiScale,
+              maxHeight: "60dvh",
+              overflow: "hidden",
+              border: 1,
+              borderColor: "divider",
+              borderRadius: 1,
+              bgcolor: "background.default",
+            }}
+          >
             {thumbUrl && !hasError ? (
               <>
-                <Loader isLoading={isLoading} />
-                <img
+                {isLoading && (
+                  <CircularProgress size={40 * uiScale} sx={{ position: "absolute" }} />
+                )}
+                <Box
+                  component="img"
                   src={thumbUrl}
                   alt={file.name}
-                  className={`preview-image ${isLoading ? "img-loading" : ""}`}
                   onLoad={() => {
                     setIsLoading(false);
                     setHasError(false);
@@ -211,93 +132,101 @@ const ImagePreviewAction = ({ onOpenWithVizarr, onOpenInNapari, triggerAction })
                     setIsLoading(false);
                     setHasError(true);
                   }}
+                  sx={{
+                    display: "block",
+                    maxWidth: "100%",
+                    maxHeight: "60dvh",
+                    objectFit: "contain",
+                    visibility: isLoading ? "hidden" : "visible",
+                  }}
                 />
               </>
             ) : (
-              <div className="preview-fallback">
-                <FaRegFile size={64} />
-                <span>Preview not available</span>
-              </div>
+              <Stack alignItems="center" spacing={1.5} sx={{ p: 5, color: "text.disabled" }}>
+                <FileIcon file={file} size="4rem" sx={{ color: "inherit" }} />
+                <Typography variant="body2">Preview not available</Typography>
+              </Stack>
             )}
-          </div>
+          </Box>
 
-          <div className="preview-actions">
-            <Button onClick={handleDownload} padding="0.4rem 0.7rem">
-              <div className="action-btn">
-                <MdOutlineFileDownload size={16} />
-                <span>Download</span>
-              </div>
+          <Stack direction="row" spacing={1} useFlexGap flexWrap="wrap">
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<FileDownloadOutlined />}
+              onClick={handleDownload}
+            >
+              Download
             </Button>
-            <Button onClick={handleOpenInTab} padding="0.4rem 0.7rem">
-              <div className="action-btn">
-                <MdOpenInNew size={16} />
-                <span>Open in tab</span>
-              </div>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<OpenInNewOutlined />}
+              onClick={handleOpenInTab}
+            >
+              Open in tab
             </Button>
-            <Button onClick={handleOpenInFiji} padding="0.4rem 0.7rem">
-              <div className="action-btn">
-                <SiImagej size={16} />
-                <span>Fiji</span>
-              </div>
+            <Button
+              size="small"
+              variant="outlined"
+              startIcon={<LaunchOutlined />}
+              onClick={handleOpenInFiji}
+            >
+              Fiji
             </Button>
             {onOpenInNapari && (
-              <Button onClick={handleOpenInNapari} padding="0.4rem 0.7rem">
-                <div className="action-btn">
-                  <MdContentCopy size={16} />
-                  <span>napari</span>
-                </div>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<ContentCopyOutlined />}
+                onClick={handleOpenInNapari}
+              >
+                napari
               </Button>
             )}
             {isZarr && onOpenWithVizarr && (
-              <Button onClick={handleOpenInVizarr} padding="0.4rem 0.7rem" type="secondary">
-                <div className="action-btn">
-                  <MdViewInAr size={16} />
-                  <span>OME-Zarr Viewer</span>
-                </div>
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<ViewInArOutlined />}
+                onClick={handleOpenInVizarr}
+              >
+                OME-Zarr Viewer
               </Button>
             )}
-          </div>
-        </div>
+          </Stack>
+        </Box>
 
-        <div className="preview-right">
-          <div className="preview-meta-header">
-            <span className="preview-filename text-truncate" title={file.name}>
-              {file.name}
-            </span>
-            {file.imageType && (
-              <span className="preview-badge">{file.imageType.toUpperCase()}</span>
-            )}
-          </div>
-
-          {file.size > 0 && (
-            <span className="preview-filesize">{getDataSize(file.size)}</span>
+        <Box
+          sx={{
+            width: { xs: "100%", md: 280 * uiScale },
+            flex: "none",
+            minHeight: 0,
+            overflowY: { md: "auto" },
+            display: "flex",
+            flexDirection: "column",
+            gap: 1,
+            userSelect: "text",
+          }}
+        >
+          <Typography variant="subtitle2" noWrap title={file.name}>
+            {file.name}
+          </Typography>
+          {info && (
+            <Typography variant="caption" color="text.secondary">
+              {info}
+            </Typography>
           )}
-
-          {metaLoading && <span className="preview-meta-loading">Loading metadata...</span>}
-
-          {metadata && displayKeys.length > 0 && (
-            <table className="metadata-table">
-              <tbody>
-                {displayKeys.map((key) => {
-                  const formatted = formatValue(key, metadata[key]);
-                  if (formatted == null) return null;
-                  return (
-                    <tr key={key}>
-                      <td className="metadata-label">{LABEL_MAP[key]}</td>
-                      <td className="metadata-value">{formatted}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          {metaLoading && (
+            <Typography variant="caption" color="text.secondary">
+              Loading metadata...
+            </Typography>
           )}
-
-          {metadata?.description && (
-            <DescriptionBlock value={metadata.description} />
-          )}
-        </div>
-      </div>
-    </section>
+          {rows.length > 0 && <MetadataTable rows={rows} />}
+          {metadata?.description && <DescriptionBlock value={metadata.description} />}
+        </Box>
+      </Box>
+    </DialogContent>
   );
 };
 

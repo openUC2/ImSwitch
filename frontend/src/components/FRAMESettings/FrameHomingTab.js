@@ -243,6 +243,12 @@ const FrameHomingTab = () => {
               bolted on for transport. Save the current pose to store it in the
               config.
             </Typography>
+            <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
+              Kept as motor positions (µm from the home corner), like the loading
+              position: measuring the stage offset again does not move it, and the
+              numbers differ from the stage position shown elsewhere by that offset.
+              Save it again after the home corner was changed.
+            </Typography>
 
             <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
               {["A", "X", "Y", "Z"].map((axis) => (

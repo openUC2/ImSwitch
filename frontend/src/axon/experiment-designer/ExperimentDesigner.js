@@ -409,8 +409,10 @@ const ExperimentDesigner = () => {
         // Conventional channels only; synthetic channels travel separately.
         illumination: defaultSourceNames,
         illuIntensities: filteredIntensities.slice(0, nDefault),
-        exposureTimes: exposureTimes.slice(0, nDefault),
-        gains: gains.slice(0, nDefault),
+        // An unset channel keeps the camera's values: the backend leaves the
+        // exposure alone at <= 0 and the gain at < 0.
+        exposureTimes: exposureTimes.slice(0, nDefault).map((v) => (v == null ? 0 : v)),
+        gains: gains.slice(0, nDefault).map((v) => (v == null ? -1 : v)),
         syntheticChannels: syntheticChannelsPayload,
         resortPointListToSnakeCoordinates: false,
         is_snakescan: wellSelectorState.areaSelectSnakescan,

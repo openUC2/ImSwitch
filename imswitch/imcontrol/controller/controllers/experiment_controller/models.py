@@ -73,6 +73,17 @@ class FocusMapFromPointsRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # Point / scan-area models
 # ---------------------------------------------------------------------------
+class PlatePlacementRequest(BaseModel):
+    """Wells measured on the stage, to place a plate type (setPlatePlacement). Stage µm."""
+    load_name: str
+    wells: Dict[str, List[float]] = Field(
+        default_factory=dict, description="Well centres the stage was centred over: {'A1': [x, y]}")
+    rim_well: Optional[str] = Field(
+        None, description="Well whose rim the rim_points lie on (its centre is fitted)")
+    rim_points: List[List[float]] = Field(
+        default_factory=list, description="Three stage positions on that well's rim, [[x, y], ...]")
+
+
 class NeighborPoint(BaseModel):
     x: float
     y: float
@@ -246,8 +257,9 @@ class ParameterValue(BaseModel):
     # Individual Slices / Table tabs).
     zStackMode: Literal["range", "individual"] = "range"
     zStackOffsets: List[float] = Field(default_factory=list)
-    exposureTimes: Union[List[float], float] = None
-    gains: Union[List[float], float] = None
+    # Per channel; a None entry keeps the camera's current value.
+    exposureTimes: Union[List[Optional[float]], float] = None
+    gains: Union[List[Optional[float]], float] = None
     # XY stage speed of the scan in the stage's own units (UC2/ESP32: firmware
     # steps/s, 80000 = 25 mm/s at 0.3125 µm/step); 0 = the instrument's
     # experiment.scanSpeedXY from the setup (20000 when it has none).
@@ -283,6 +295,11 @@ class ParameterValue(BaseModel):
     ome_write_stitched_tiff: bool = Field(False, description="Whether to write stitched OME-TIFF files")
     ome_write_individual_tiffs: bool = Field(False, description="Whether to write individual TIFF files per frame")
     ome_write_ashlar_stitch: bool = Field(False, description="Whether to run Ashlar stitching after acquisition")
+    ome_pyramid: bool = Field(
+        False,
+        description="Build the resolution pyramid (2x, 4x, 8x levels) of the stitched canvas when "
+                    "the run ends. Off saves that step on large scans; viewers then read full "
+                    "resolution only.")
     flatField: bool = Field(
         False,
         description="Divide the stitched image (OME-Zarr canvas, stitched OME-TIFF, OMERO) by a "

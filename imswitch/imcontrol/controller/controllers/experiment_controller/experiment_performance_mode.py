@@ -820,6 +820,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             write_tiff=False, write_zarr=getattr(self.controller, "_ome_write_zarr", True),
             write_stitched_tiff=False, write_tiff_single=True,
             write_individual_tiffs=getattr(self.controller, "_ome_write_individual_tiffs", False),
+            pyramid=getattr(self.controller, "_ome_pyramid", False),
             min_period=0.1, n_time_points=experiment_params.get("nTimes", 1),
             n_z_planes=self._extract_z_stack_parameters(experiment_params)["nz"],
             n_channels=n_channels, channel_names=channel_names,

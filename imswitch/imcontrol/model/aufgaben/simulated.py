@@ -17,15 +17,18 @@ from .hardware import CAPABILITIES, DerivedImage
 
 class SimulatedMicroscope:
     """``surface(x, y) -> z``: where autofocus finds focus (default: the current Z).
-    ``sample``: bright disks ``(x_um, y_um, radius_um)`` on the stage."""
+    ``sample``: bright disks ``(x_um, y_um, radius_um)`` on the stage.
+    ``plates``: plate name -> {well: (x, y)}, the plate placements this stage knows."""
 
     SAMPLE_SIGNAL = 1000
 
     def __init__(self, capabilities: Optional[Set[str]] = None, frame_shape=(32, 48),
                  pixel_size_um: float = 1.0, sources=("LED", "Laser488"),
                  surface: Optional[Callable[[float, float], float]] = None,
-                 sample: Sequence[Tuple[float, float, float]] = ()):
+                 sample: Sequence[Tuple[float, float, float]] = (),
+                 plates: Optional[Dict[str, Dict[str, Tuple[float, float]]]] = None):
         self.surface = surface
+        self.plates = dict(plates or {})
         self.sample = list(sample)
         self.caps = set(CAPABILITIES) if capabilities is None else set(capabilities)
         self.frame_shape, self.px = frame_shape, pixel_size_um
@@ -72,6 +75,9 @@ class SimulatedMicroscope:
 
     def move_to_named_position(self, name: str) -> None:
         self._call("named_position", name)
+
+    def plate_wells(self, plate: str):
+        return self.plates.get(plate)
 
     # -- light and camera ------------------------------------------------------
     def set_illumination(self, source, intensity=None, on=True) -> None:

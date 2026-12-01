@@ -1,8 +1,10 @@
 import base64
+import collections
 import json
 import os
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -649,6 +651,7 @@ class StageMapController(ImConWidgetController):
 
     sigStageMapTileAdded = Signal(dict)
     sigStageMapTilesRemoved = Signal(dict)
+    sigScanPictureUpdated = Signal(dict)  # {rev, bbox}: the scan picture changed
     sigStageMapStatus = Signal(dict)
 
     MAX_STITCH_PIXELS = 1.2e9  # safety cap for the stitched canvas (bytes ~ 2x for uint16)
@@ -675,6 +678,7 @@ class StageMapController(ImConWidgetController):
         # Ids only ever count up. The frontend keys tiles by id, so an id
         # reused after tiles were removed would be dropped as a duplicate.
         self._nextTileId = 0
+        self._initScanMosaic()   # the running scan's picture on the plate map
         self._sessionPath: Optional[str] = None
         self._startedCamera = False  # mapping started the camera; stopStageMap stops it
 
@@ -855,6 +859,96 @@ class StageMapController(ImConWidgetController):
         excess = len(withPreview) - self.MAX_TILE_PREVIEWS
         for tile in withPreview[:max(0, excess)]:
             tile["preview"] = None
+
+    # ------------------------------------------------------------------ #
+    # The running scan on the plate map
+    # ------------------------------------------------------------------ #
+
+    SCAN_NOTIFY_S = 3.0   # tell the plate map at most this often that the picture changed
+
+    def _initScanMosaic(self):
+        from imswitch.imcontrol.model.scan_mosaic import ScanMosaic
+        self._scanMosaic = ScanMosaic()
+        self._scanLock = threading.Lock()
+        self._scanRev = 0               # counts up with every change the plate map should fetch
+        self._scanLastNotify = 0.0
+        self._scanTimer = None
+
+    def paintScanTile(self, frame: np.ndarray, x: float, y: float, pixelSizeUm: float):
+        """Paint a tile a scan has just taken into the plate-map picture.
+
+        Called by the ExperimentController once per tile (first channel and
+        plane), with the tile centre in stage µm. Cheap: the tile is shrunk to
+        10 µm/px (model/scan_mosaic.py). Nothing is sent per tile; at most every
+        SCAN_NOTIFY_S the plate map gets ``sigScanPictureUpdated`` {rev, bbox}
+        and fetches one picture with getScanPicture."""
+        try:
+            with self._scanLock:
+                if not self._scanMosaic.paint(frame, float(x), float(y), float(pixelSizeUm)):
+                    return
+                self._scanRev += 1
+                due = time.monotonic() - self._scanLastNotify >= self.SCAN_NOTIFY_S
+                if not due and self._scanTimer is None:
+                    # the last tiles of a run still reach the map
+                    self._scanTimer = threading.Timer(self.SCAN_NOTIFY_S, self._notifyScanPicture)
+                    self._scanTimer.daemon = True
+                    self._scanTimer.start()
+            if due:
+                self._notifyScanPicture()
+        except Exception as e:
+            self._logger.debug(f"paintScanTile: {e}")
+
+    def _notifyScanPicture(self):
+        with self._scanLock:
+            self._scanLastNotify = time.monotonic()
+            self._scanTimer = None
+            info = {"rev": self._scanRev, "bbox": self._scanMosaic.bbox_um()}
+        self.sigScanPictureUpdated.emit(info)
+
+    def _resetScanMosaic(self):
+        with self._scanLock:
+            self._scanMosaic.clear()
+            self._scanRev += 1
+        self._notifyScanPicture()
+
+    @APIExport()
+    def getScanPictureInfo(self) -> Dict:
+        """The running or last scan's picture on the plate map: {rev, bbox}
+        (bbox = x0, y0, x1, y1 in stage µm, None before a scan), its
+        resolution and whether tiles were left out at the memory cap."""
+        with self._scanLock:
+            m = self._scanMosaic
+            return {"rev": self._scanRev, "bbox": m.bbox_um(), "umPerPx": m.um_per_px,
+                    "blocks": len(m.blocks), "full": m.full}
+
+    @APIExport()
+    def getScanPicture(self, maxSize: int = 1600):
+        """The scan's picture as one JPEG of its bbox, long side <= maxSize px
+        (404 before a scan). The plate map draws it over the prescan, clipped
+        to the tiles taken."""
+        from fastapi import HTTPException, Response
+        with self._scanLock:
+            composed = self._scanMosaic.compose(max(64, min(int(maxSize), 4096)))
+        if composed is None:
+            raise HTTPException(status_code=404, detail="no scan picture yet")
+        img, bbox = composed
+        if img.ndim == 3 and img.shape[2] == 3 and HAS_CV2:
+            img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
+        if HAS_CV2:
+            ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 80])
+            data = buf.tobytes() if ok else b""
+        else:
+            from PIL import Image
+            import io
+            bio = io.BytesIO()
+            Image.fromarray(img).save(bio, format="JPEG", quality=80)
+            data = bio.getvalue()
+        # the extent of exactly this picture (the scan may have grown since the
+        # signal); exposed so a frontend on another origin can read it
+        return Response(content=data, media_type="image/jpeg", headers={
+            "Cache-Control": "no-store",
+            "X-Scan-Bbox": ",".join(f"{v:.1f}" for v in bbox),
+            "Access-Control-Expose-Headers": "X-Scan-Bbox"})
 
     def _allocTileId(self) -> int:
         with self._tilesLock:
@@ -1052,17 +1146,45 @@ class StageMapController(ImConWidgetController):
             # it was placed with and its tile, to lay out again once it settled.
             loop = {"pinned": pinned, "previous": None, "estimates": []}
             lines = []
+            # Placing a line (strip layout, lag estimate, preview) runs on its own
+            # thread while the stage drives the next one: in the loop it held the
+            # stage still between lines. Lines are placed in order; at most two
+            # wait, so memory stays bounded.
+            placed = {"lagS": lagS}
+            pending = collections.deque()
+
+            def place(sweep, y):
+                t = time.time()
+                placed["lagS"] = self._placeAndKeep(sweep, placed["lagS"], loop, lines,
+                                                    minX, maxX, y)
+                return time.time() - t
+
+            def drain():
+                yDone, future = pending.popleft()
+                self._logger.debug(f"Prescan line y={yDone:.0f}: placed in "
+                                   f"{future.result() * 1000:.0f} ms")
+
+            pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="PrescanPlace")
             y, forward = minY, True
-            while y <= maxY + 1e-6 and not self._shouldStop.is_set():
-                if strobe is not None:
-                    self._prescanStrobedLine(minX, maxX, y, forward, speedX, dx, subsample, strobe)
-                else:
-                    startX, endX = (minX, maxX) if forward else (maxX, minX)
-                    sweep = self._sweepLine(startX, endX, y, speedX, dx, subsample)
-                    if sweep is not None:
-                        lagS = self._placeAndKeep(sweep, lagS, loop, lines, minX, maxX, y)
-                forward = not forward
-                y += dy
+            try:
+                while y <= maxY + 1e-6 and not self._shouldStop.is_set():
+                    if strobe is not None:
+                        self._prescanStrobedLine(minX, maxX, y, forward, speedX, dx, subsample,
+                                                 strobe)
+                    else:
+                        startX, endX = (minX, maxX) if forward else (maxX, minX)
+                        sweep = self._sweepLine(startX, endX, y, speedX, dx, subsample)
+                        if sweep is not None:
+                            while len(pending) >= 2:
+                                drain()
+                            pending.append((y, pool.submit(place, sweep, y)))
+                    forward = not forward
+                    y += dy
+                while pending:
+                    drain()
+            finally:
+                pool.shutdown(wait=True)
+            lagS = placed["lagS"]
             if strobe is None:
                 self._logger.info(f"Prescan lag in use: {lagS * 1000:.0f} ms, "
                                   f"{len(loop['estimates'])} measurement(s) between "
@@ -1276,6 +1398,18 @@ class StageMapController(ImConWidgetController):
     # this long so the end of the line is covered too.
     PRESCAN_TAIL_S = 0.3
 
+    def _toLineStart(self, startX, y, speedX) -> float:
+        """Drive to the start of a line; the seconds it took. One axis at a time:
+        a combined move drives the stage diagonally. On a serpentine the stage
+        already stands at startX, so no X command then."""
+        t = time.time()
+        here = getattr(self._stage, "getPosition", lambda: {})().get("X", None)
+        if here is None or abs(float(here) - startX) > 1.0:
+            self._stage.move(value=startX, axis="X", speed=speedX, is_absolute=True,
+                             is_blocking=True)
+        self._stage.move(value=y, axis="Y", speed=speedX, is_absolute=True, is_blocking=True)
+        return time.time() - t
+
     def _sweepLine(self, startX, endX, y, speedX, dx, subsample) -> Optional[_Sweep]:
         """Drive X once; return the timestamped exposures taken on the way.
 
@@ -1296,9 +1430,7 @@ class StageMapController(ImConWidgetController):
         ``startX``/``endX`` are in travel order; ``_placeSweep`` un-mirrors
         return lines. Returns None when the line yielded nothing usable.
         """
-        # One axis at a time — a combined move drives the stage diagonally.
-        self._stage.move(value=startX, axis="X", speed=speedX, is_absolute=True, is_blocking=True)
-        self._stage.move(value=y, axis="Y", speed=speedX, is_absolute=True, is_blocking=True)
+        tMove = self._toLineStart(startX, y, speedX)
 
         span = abs(endX - startX)
         pixelSize = self._getPixelSizeUm()
@@ -1367,6 +1499,11 @@ class StageMapController(ImConWidgetController):
             self._logger.warning(
                 f"Prescan line y={y:.0f}: {len(samples)} exposures for {wanted} wanted — "
                 f"this camera keeps up to about {fps * dx:.0f} µm/s at this pitch")
+        # where a line's time goes: the move to it, the sweep, and the wait after
+        # the move ended (the tail kept for the camera lag, the "done" message)
+        self._logger.info(
+            f"Prescan line y={y:.0f}: to line {tMove * 1000:.0f} ms, sweep {(t1 - t0):.2f} s, "
+            f"then {(time.time() - t1) * 1000:.0f} ms, {len(samples)} exposures")
 
         return _Sweep(samples, t0, t1, span, pixelSize * subsample, endX >= startX)
 
@@ -2123,8 +2260,10 @@ class StageMapController(ImConWidgetController):
 
         if self._sessionPath is None:
             self._createSession()
-        # A new prescan replaces the old overlay rather than layering on it.
+        # A new prescan replaces the old overlay rather than layering on it,
+        # and the picture of an earlier scan with it (a new slide).
         self._dropTiles("prescan")
+        self._resetScanMosaic()
         self._shouldStop.clear()
         self._prescanThread = threading.Thread(
             target=self._prescanLoop,
@@ -2761,6 +2900,7 @@ class StageMapController(ImConWidgetController):
         self._sessionPath = None
         with self._tilesLock:
             self._tiles = []
+        self._resetScanMosaic()
         self._emitStatus()
         return True
 

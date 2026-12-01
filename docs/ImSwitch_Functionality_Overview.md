@@ -152,6 +152,10 @@
     captures and hardware tasks
   - Focus maps per region or well; tiles follow the focus surface
   - Prescan overview (stage map) and firmware-timed fast stage scan as job steps
+- **Well plates** in the WellPlate app (`docs/WELL_PLATES.md`): every labware plate in the
+  layout picker, placed on the stage once per plate type (A1 and a far well, or three rim
+  points), the map turned round for a stage whose origin is at the front right; wells as
+  centre, n x n grid or whole well; the same placement over SiLA (ScanWells)
 - **Slide scanning** in the WellPlate app (`docs/SLIDE_SCANNER.md`): tissue found on the
   colour prescan (pen ink left out) becomes scan areas with autofocus points on the tissue;
   flat-field (shading) correction from clear glass; one OME-Zarr + OME-TIFF per section
@@ -191,6 +195,8 @@
 - **MJPEG streaming**
 - **Interactive controls for all hardware**
 - **Real-time parameter adjustment**
+- **UI size** (settings menu, 80–125 %, per browser): text, spacing and controls scale; the
+  plate map and Stage Map keep their clicks exact
 
 ### API & Integration
 - **REST HTTP API** for remote control

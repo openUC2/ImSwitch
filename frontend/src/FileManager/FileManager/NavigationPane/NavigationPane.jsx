@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
+import { Box, List, Typography } from "@mui/material";
 import FolderTree from "./FolderTree";
 import { getParentPath } from "../../utils/getParentPath";
 import { useFiles } from "../../contexts/FilesContext";
-import "./NavigationPane.scss";
 
-const NavigationPane = () => {
+// onFolderSelect: called when a folder is picked (the narrow layout closes its drawer)
+const NavigationPane = ({ onFolderSelect }) => {
   const [foldersTree, setFoldersTree] = useState([]);
   const { files } = useFiles();
 
@@ -32,17 +33,19 @@ const NavigationPane = () => {
   }, [files]);
 
   return (
-    <div className="sb-folders-list">
+    <Box className="sb-folders-list" sx={{ flex: 1, minHeight: 0, overflowY: "auto", py: 0.5 }}>
       {foldersTree?.length > 0 ? (
-        <>
-          {foldersTree?.map((folder, index) => {
-            return <FolderTree key={index} folder={folder} />;
-          })}
-        </>
+        <List dense disablePadding component="nav" aria-label="Folders">
+          {foldersTree.map((folder) => (
+            <FolderTree key={folder.path} folder={folder} onFolderSelect={onFolderSelect} />
+          ))}
+        </List>
       ) : (
-        <div className="empty-nav-pane">Nothing here yet</div>
+        <Typography variant="body2" color="text.secondary" sx={{ p: 2, textAlign: "center" }}>
+          Nothing here yet
+        </Typography>
       )}
-    </div>
+    </Box>
   );
 };
 

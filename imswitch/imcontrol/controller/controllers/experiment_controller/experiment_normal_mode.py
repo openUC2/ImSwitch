@@ -367,6 +367,7 @@ class ExperimentNormalMode(ExperimentModeBase):
                 write_tiff_single=False,
                 write_individual_tiffs=self.controller._ome_write_individual_tiffs,
                 write_omero=write_omero,
+                pyramid=getattr(self.controller, "_ome_pyramid", False),
                 min_period=0.1,
                 # One writer per region per timepoint (the "_{t}_" in the file
                 # name), so each holds a single timepoint. Allocating n_times

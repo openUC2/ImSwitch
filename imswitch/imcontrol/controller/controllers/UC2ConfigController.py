@@ -9,6 +9,8 @@ from ..basecontrollers import ImConWidgetController
 from imswitch.imcontrol.model.aufgaben.storage import save_image
 from .uc2config.can_network_api import CanNetworkApiMixin
 from .uc2config.display_api import DisplayApiMixin
+from .uc2config.collision_api import CollisionApiMixin
+from .uc2config.encoder_api import EncoderApiMixin
 
 
 # Forklift pallet upgrade (openUC2 OS): host units from the openUC2/os-rpi pallet
@@ -46,7 +48,8 @@ def _one_frame(image):
     """A camera frame for saving: (Y, X) or RGB (Y, X, 3); a frame stack gives its first."""
     return image if image.ndim == 2 or image.shape[-1] == 3 else image[0]
 
-class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, ImConWidgetController):
+class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin,
+                          EncoderApiMixin, ImConWidgetController):
     """Linked to UC2ConfigWidget."""
 
     sigUC2SerialReadMessage = Signal(str)
@@ -57,6 +60,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, ImConWidgetContro
     sigCameraTrigger = Signal(object)  # Emits camera trigger events from hardware
     sigBusStatusUpdate = Signal(object)  # Emits CAN-bus power / emergency-stop status changes
     sigCollisionStatusUpdate = Signal(object)  # Emits collision-detector events/state (GPIO slave)
+    sigAxisEncoderEvent = Signal(object)  # axis fault (STALL, LOST_STEPS, ...) of an encoder axis
     sigPtzEvent = Signal(object)  # Emits PTZ keyboard key events + the action they triggered
     sigFirmwareUpdatesAvailable = Signal(object)  # checkFirmwareUpdates result of the check after connect
 
@@ -92,6 +96,8 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, ImConWidgetContro
         self._collisionRequiresHoming = False
         self._lastCollisionEvent = None
         self.registerCollisionCallback()
+        self._initCollisionApi()   # contact probe; arms the auto-stop if the setup says so
+        self._initEncoderApi()     # encoder axes: modes, feedback, fault events
 
         # PTZ keyboard bridge (CAN node 61): map discrete key events (presets,
         # AUX, iris) to microscope functions. The action table (name->callable)
@@ -249,19 +255,30 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, ImConWidgetContro
                 tripped = bool(event.get("trip", 0))
                 self._lastCollisionEvent = event
                 stopped = False
-                if tripped:
+                # The contact probe touches on purpose and moves back: its trip
+                # is the measurement, not a crash, unless the auto-stop is armed
+                # (then power is cut and the stage stays: latched as any crash).
+                probeContact = (tripped and not self._collisionArmed
+                                and self._collisionProbeActive())
+                if probeContact:
+                    self.__logger.info(
+                        f"Collision sensor tripped during the contact probe "
+                        f"(filtered={event.get('filtered')}): not latched")
+                elif tripped:
                     # Latch: stays set until the user confirms the situation
                     # is cleared via resetCollisionAlarm(). A crash always
                     # invalidates the stage position → require safe homing.
                     self._collisionLatched = True
                     self._collisionRequiresHoming = True
                     if self._collisionArmed:
-                        # Cut bus power AND stop motors immediately.
+                        # Cut bus power AND stop motors immediately. The master
+                        # may have cut it already ("stopped": its own stop).
                         self.setBusPower(enable=False)
-                        stopped = self._stopAllMotors()
+                        stopped = self._stopAllMotors() or bool(event.get("stopped"))
                         self.__logger.warning(
                             f"COLLISION detected (filtered={event.get('filtered')}) — "
-                            f"bus power cut, motors stopped: {stopped}")
+                            f"bus power cut{' by the master' if event.get('stopped') else ''}, "
+                            f"motors stopped: {stopped}")
                     else:
                         self.__logger.warning(
                             f"COLLISION detected (filtered={event.get('filtered')}) — "
@@ -629,9 +646,17 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, ImConWidgetContro
         """
         Arm/disarm automatic motor stop on collision. While armed, a pushed
         collision event immediately stops ALL positioners; the crash state
-        latches until resetCollisionAlarm() is called.
+        latches until resetCollisionAlarm() is called. Arming is refused
+        (armRefused says why) while the sensor already reports a collision.
         """
+        refusal = self._collisionArmRefusal() if arm else ""
+        if refusal:
+            self.__logger.warning(f"Collision auto-stop not armed: {refusal}")
+            state = dict(self._collisionStateDict(), armRefused=refusal)
+            self.sigCollisionStatusUpdate.emit(state)
+            return state
         self._collisionArmed = bool(arm)
+        self._armFirmwareCollisionStop(self._collisionArmed)   # the master's own stop too
         self.__logger.info(f"Collision auto-stop {'ARMED' if self._collisionArmed else 'disarmed'}")
         state = self._collisionStateDict()
         self.sigCollisionStatusUpdate.emit(state)

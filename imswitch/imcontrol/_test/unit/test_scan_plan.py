@@ -36,6 +36,14 @@ def test_passthrough_collapses_to_one_inert_sentinel():
     assert resolve_channels(_p()).sources == ["default"]
 
 
+
+def test_unset_channel_keeps_the_camera_settings():
+    # The UI sends None for a channel nobody set an exposure/gain for: the camera
+    # stays as it is (exposure <= 0 and gain < 0 are left alone by the setter).
+    plan = resolve_channels(_p(illumination=["LED", "Laser"], illuIntensities=[10, 5],
+                               exposureTimes=[None, 20], gains=[None, 3]))
+    assert plan.exposures == [0, 20] and plan.gains == [-1, 3]
+
 def test_keep_on_setting_overrides_auto():
     assert resolve_channels(_p(illumination=["a"], illuIntensities=[5], keepIlluminationOn="off")).keep_illumination_on is False
     assert resolve_channels(_p(illumination=["a"], illuIntensities=[5])).keep_illumination_on is True

@@ -655,15 +655,11 @@ class ExperimentController(_ImSwitchFeature):
     """
     Image well plates and run ImSwitch experiments.
 
-    The plate position on the stage is taught once per plate type with SetPlateOrigin (stage
-    centred over a known well) and saved in the setup; MoveToWell and ImageWells then address
-    wells by name, e.g. "B3".
+    Where a plate type lies on the stage is taught once and saved on the microscope, shared
+    with the ImSwitch plate map: SetPlateOrigin with the stage centred over a well (A1), then,
+    for the plate's rotation, SetPlateOrientation over a well far from it (the last one).
+    MoveToWell, ImageWells and ScanWells then address wells by name, e.g. "B3".
     """
-
-    def __init__(self, master, origins: dict = None, save=None, **kwargs):
-        super().__init__(master, **kwargs)
-        self._origins = origins if origins is not None else {}  # load name -> [dx, dy] µm
-        self._save = save or (lambda: None)
 
     def _experiment(self):
         return self._controller("Experiment")
@@ -677,22 +673,48 @@ class ExperimentController(_ImSwitchFeature):
         except KeyError:
             raise UnknownDevice(f"No labware '{load_name}'. See Labware.") from None
 
+    def _well_name(self, labware: str, well: str) -> str:
+        name = well.strip().upper()
+        if name not in self._definition(labware).wells:
+            raise UnknownDevice(f"'{labware}' has no well '{well}'.")
+        return name
+
+    def _placement(self, labware: str):
+        """The taught placement of a plate type; PlateNotCalibrated when there is none."""
+        self._definition(labware)
+        placement = self._experiment().platePlacement(labware)
+        if not placement.calibrated:
+            raise PlateNotCalibrated(f"'{labware}' was not taught. Call SetPlateOrigin.")
+        return placement
+
     def _wells(self, labware: str, tokens: list) -> list:
-        """Wells for tokens like "A1" or ranges like "A1:B3", in stage coordinates."""
-        from imswitch.imcontrol.model.labware import WellSelectionPattern, resolve_pattern
-        lab = self._definition(labware)
-        if labware not in self._origins:
-            raise PlateNotCalibrated(f"No plate origin for '{labware}'. Call SetPlateOrigin.")
-        tokens = [t.strip().upper() for t in tokens]
-        ranges = [t for t in tokens if ":" in t]
-        singles = [t for t in tokens if ":" not in t]
-        pattern = WellSelectionPattern(wells=singles or None, ranges=ranges or None)
+        """Wells for names ("A1"), ranges ("A1:B3"), rows ("C") or columns ("5"), as
+        [(well, x, y)] in stage µm, row by row."""
+        self._placement(labware)
         try:
-            wells = resolve_pattern(lab, pattern)
+            return self._experiment().plateWellPositions(labware, list(tokens))
         except ValueError as e:
             raise UnknownDevice(str(e)) from None
-        dx, dy = self._origins[labware]
-        return [(w.id, w.x + dx, w.y + dy) for w in wells]
+
+    def _teach(self, labware: str, wells: dict) -> None:
+        try:
+            self._experiment().measurePlatePlacement(labware, wells)
+        except ValueError as e:
+            raise sila.errors.ValidationError(str(e), "Well") from None
+
+    def _field_um(self) -> tuple:
+        """Camera field in the sample with the current objective, µm (x, y)."""
+        stage_map = self._master.getController("StageMap")
+        try:
+            st = stage_map.getStageMapStatus()
+            if st.fovX > 0 and st.fovY > 0:
+                return float(st.fovX), float(st.fovY)
+        except Exception:
+            pass
+        detectors = self._master.detectorsManager
+        det = detectors[detectors.getCurrentDetectorName()]
+        px = float(getattr(det, "pixelSizeUm", [1, 1, 1])[-1])
+        return float(det.shape[0]) * px, float(det.shape[1]) * px
 
     @sila.UnobservableProperty(errors=[NotAvailable])
     async def get_labware(self) -> list[str]:
@@ -701,32 +723,54 @@ class ExperimentController(_ImSwitchFeature):
 
     @sila.UnobservableProperty()
     async def get_calibrated_labware(self) -> list[str]:
-        """Plate types with a taught plate origin, usable in MoveToWell and ImageWells."""
-        return sorted(self._origins)
+        """Plate types whose position was taught, usable in MoveToWell, ImageWells and
+        ScanWells."""
+        return self._experiment().calibratedPlates()
 
     @sila.UnobservableCommand(errors=[UnknownDevice, NotAvailable])
     async def set_plate_origin(self, labware: str, well: str) -> None:
         """
-        Teach where plates of this type sit: the stage is now centred over the given well.
-        Saved on the microscope, so it survives a restart. Well names are not case sensitive.
+        Teach where plates of this type sit: the stage is now centred over the given well
+        (usually A1). The plate's rotation stays as taught before (SetPlateOrientation), else
+        the plate lies the way the ImSwitch plate map shows it. Saved on the microscope, so it
+        survives a restart. Well names are not case sensitive.
 
         Args:
           Labware: Load name of the plate, see Labware.
           Well: The well the stage is centred over, e.g. "A1".
         """
-        lab = self._definition(labware)
-        w = lab.wells.get(well.strip().upper())
-        if w is None:
-            raise UnknownDevice(f"'{labware}' has no well '{well}'.")
+        name = self._well_name(labware, well)
         pos = await asyncio.to_thread(self._position)
-        self._origins[labware] = [pos.x - w.x, pos.y - w.y]
-        await asyncio.to_thread(self._save)
+        await asyncio.to_thread(self._teach, labware, {name: (pos.x, pos.y)})
+
+    @sila.UnobservableCommand(errors=[UnknownDevice, PlateNotCalibrated, NotAvailable])
+    async def set_plate_orientation(self, labware: str, well: str) -> None:
+        """
+        Measure the plate's rotation on the stage: the stage is now centred over a second
+        well far from the one SetPlateOrigin was taught at, e.g. the last well (P24 on a
+        384-well plate). Call SetPlateOrigin first. Saved on the microscope.
+
+        Args:
+          Labware: Load name of the plate, see CalibratedLabware.
+          Well: The well the stage is centred over, e.g. "P24".
+        """
+        name = self._well_name(labware, well)
+        taught = self._placement(labware).wells
+        if not taught:
+            raise PlateNotCalibrated("Teach the first well with SetPlateOrigin first.")
+        wells = {w: xy for w, xy in taught.items() if w != name}
+        if not wells:
+            raise sila.errors.ValidationError(
+                f"Centre a well far from {name}, the well SetPlateOrigin was taught at.", "Well")
+        pos = await asyncio.to_thread(self._position)
+        wells[name] = (pos.x, pos.y)
+        await asyncio.to_thread(self._teach, labware, wells)
 
     @sila.UnobservableCommand(errors=[UnknownDevice, PlateNotCalibrated, StageLimitReached,
                                       InstrumentBusy, NotAvailable])
     async def move_to_well(self, labware: str, well: str) -> StagePosition:
         """
-        Centre the stage over a well of a plate whose origin was taught with SetPlateOrigin.
+        Centre the stage over a well of a plate whose position was taught (SetPlateOrigin).
 
         Args:
           Labware: Load name of the plate, see CalibratedLabware.
@@ -758,7 +802,7 @@ class ExperimentController(_ImSwitchFeature):
 
         Args:
           Labware: Load name of the plate, see CalibratedLabware.
-          Wells: Wells or ranges, e.g. ["A1", "B2:B4"].
+          Wells: Wells, ranges, rows or columns, e.g. ["A1", "B2:B4", "C", "12"].
           Illumination: Illumination source; empty for the first one.
           Intensity: Intensity in the units of the source.
           ExposureTime: Exposure time per image.
@@ -767,15 +811,67 @@ class ExperimentController(_ImSwitchFeature):
         Returns:
           DataPath: Folder with the images on the microscope.
         """
+        return await self._image_wells(labware, wells, illumination, intensity, exposure_time,
+                                       autofocus, status)
+
+    @sila.ObservableCommand(errors=[UnknownDevice, PlateNotCalibrated, InstrumentBusy,
+                                    NotAvailable])
+    async def scan_wells(
+        self,
+        labware: str,
+        wells: typing.Annotated[list[str], sila.constraints.MinimalElementCount(1)],
+        fields_x: typing.Annotated[int, sila.constraints.MinimalInclusive(1),
+                                   sila.constraints.MaximalInclusive(50)],
+        fields_y: typing.Annotated[int, sila.constraints.MinimalInclusive(1),
+                                   sila.constraints.MaximalInclusive(50)],
+        overlap: typing.Annotated[float, sila.constraints.MinimalInclusive(0.0),
+                                  sila.constraints.MaximalInclusive(0.9)],
+        illumination: str,
+        intensity: float,
+        exposure_time: Millisecond,
+        autofocus: bool,
+        *,
+        status: sila.Status,
+    ) -> str:
+        """
+        Image a grid of FieldsX x FieldsY camera fields around the centre of each well (1 x 1:
+        the centre only), neighbouring fields overlapping by Overlap of a field, as one
+        ImSwitch experiment: one OME-Zarr per well on the microscope. The field is that of the
+        current objective. The illumination is off afterwards and the stage stays at the last
+        well. Progress is an estimate.
+
+        Args:
+          Labware: Load name of the plate, see CalibratedLabware.
+          Wells: Wells, ranges, rows or columns, e.g. ["A1", "B2:B4", "C", "12"].
+          FieldsX: Fields per well along the stage's X axis.
+          FieldsY: Fields per well along the stage's Y axis.
+          Overlap: Overlap of neighbouring fields, 0 to 0.9 of a field.
+          Illumination: Illumination source; empty for the first one.
+          Intensity: Intensity in the units of the source.
+          ExposureTime: Exposure time per image.
+          Autofocus: Run the software autofocus at each well.
+
+        Returns:
+          DataPath: Folder with the images on the microscope.
+        """
+        fx, fy = await asyncio.to_thread(self._field_um)
+        step = (fx * (1.0 - overlap), fy * (1.0 - overlap))
+        return await self._image_wells(labware, wells, illumination, intensity, exposure_time,
+                                       autofocus, status, grid=(fields_x, fields_y, *step))
+
+    async def _image_wells(self, labware, wells, illumination, intensity, exposure_time,
+                           autofocus, status, grid=None) -> str:
         self._refuse_if_busy()
         wells_xy = self._wells(labware, wells)
         source = _pick(illumination, self._master.lasersManager.getAllDeviceNames(),
                        "illumination source")
         experiment = _well_experiment(wells_xy, source, intensity, exposure_time, autofocus,
-                                      labware)
+                                      labware, grid)
         ec = self._experiment()
         await _call(ec.startWellplateExperiment, experiment)
-        seconds = len(wells_xy) * (3.0 + exposure_time / 1000 + (15.0 if autofocus else 0.0))
+        fields = grid[0] * grid[1] if grid else 1
+        seconds = len(wells_xy) * (fields * (3.0 + exposure_time / 1000)
+                                   + (15.0 if autofocus else 0.0))
         try:
             await self._wait_for_experiment(ec, status, seconds)
         finally:
@@ -846,21 +942,29 @@ class ExperimentController(_ImSwitchFeature):
         await _call(self._experiment().resumeExperiment)
 
 
-def _well_experiment(wells_xy, source, intensity, exposure_ms, autofocus, labware):
-    """An Experiment that takes one image at the centre of each well."""
+def _well_experiment(wells_xy, source, intensity, exposure_ms, autofocus, labware, grid=None):
+    """An Experiment imaging each well: its centre, or ``grid`` = (fields x, fields y, step x,
+    step y µm) fields around it, each well one region."""
     from imswitch.imcontrol.controller.controllers.experiment_controller import Experiment
+    from imswitch.imcontrol.model.labware.placement import field_grid
+    points = []
+    for wid, x, y in wells_xy:
+        point = {"name": wid, "x": x, "y": y, "wellId": wid, "labwareLoadName": labware,
+                 "areaType": "well"}
+        if grid and grid[0] * grid[1] > 1:
+            point["neighborPointList"] = [
+                {"x": fx, "y": fy, "iX": ix, "iY": iy}
+                for fx, fy, ix, iy in field_grid((x, y), *grid)]
+        points.append(point)
     return Experiment.model_validate({
-        "name": "SiLA_ImageWells",
+        "name": "SiLA_ScanWells" if grid else "SiLA_ImageWells",
         "parameterValue": {
             "illumination": [source], "illuIntensities": [intensity],
             "exposureTimes": [exposure_ms], "timeLapsePeriod": 0, "numberOfImages": 1,
             "autoFocus": autofocus, "autoFocusMin": -50, "autoFocusMax": 50,
             "autoFocusStepSize": 5, "zStack": False, "zStackMin": 0, "zStackMax": 0,
         },
-        "pointList": [
-            {"name": wid, "x": x, "y": y, "wellId": wid, "labwareLoadName": labware}
-            for wid, x, y in wells_xy
-        ],
+        "pointList": points,
     })
 
 
@@ -1109,15 +1213,14 @@ class LabwareTransferSiteController(_ImSwitchFeature):
         self.labware, self._expected = ("", ""), ""
 
 
-def create_features(master, handover_position_name: str = "Stage", plate_origins=None,
-                    save_setup=None) -> list:
+def create_features(master, handover_position_name: str = "Stage") -> list:
     """The features SiLa2Controller registers, the SiLA standard Lock Controller last."""
     global _lock_feature
     _lock_feature = LockController()
     return [
         StageController(master),
         ImagingController(master),
-        ExperimentController(master, origins=plate_origins, save=save_setup),
+        ExperimentController(master),
         JobController(master),
         LabwareTransferSiteController(master, handover_position_name),
         _lock_feature,

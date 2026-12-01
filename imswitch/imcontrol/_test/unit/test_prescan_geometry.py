@@ -87,6 +87,7 @@ def _sweep_controller(pixel_size, frame_shape, speed, frames_per_s):
 
     c._detector = types.SimpleNamespace(shape=frame_shape, getLatestFrame=latest)
     c._sweepLine = types.MethodType(StageMapController._sweepLine, c)
+    c._toLineStart = types.MethodType(StageMapController._toLineStart, c)
     c._placeSweep = types.MethodType(StageMapController._placeSweep, c)
     c._spreadSamples = types.MethodType(StageMapController._spreadSamples, c)
     c.PRESCAN_TAIL_S = StageMapController.PRESCAN_TAIL_S

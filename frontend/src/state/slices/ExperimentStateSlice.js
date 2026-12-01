@@ -9,6 +9,9 @@ const initialExperimentState = {
   // Tiles taken in the current (or last) run, {x, y, w, h} in stage µm, for
   // the plate map; ``scannedRun`` is the run folder they belong to.
   scannedTiles: [],
+  // The scan's picture on the plate map (StageMapController.sigScanPictureUpdated):
+  // rev counts up when it changed, bbox = [x0, y0, x1, y1] stage µm (null: none)
+  scanPicture: { rev: 0, bbox: null },
   scannedRun: "",
 };
 
@@ -49,6 +52,10 @@ const experimentStateSlice = createSlice({
       state.scannedTiles = [];
       state.scannedRun = "";
     },
+    setScanPicture: (state, action) => {
+      const p = action.payload || {};
+      state.scanPicture = { rev: Number(p.rev) || 0, bbox: p.bbox || null };
+    },
     resetState: (state) => {
       console.log("resetState");
       return { ...initialExperimentState }; // Reset to initial state
@@ -64,6 +71,7 @@ export const {
   setTotalSteps,
   addScannedTile,
   clearScannedTiles,
+  setScanPicture,
   resetState
 } = experimentStateSlice.actions;
 

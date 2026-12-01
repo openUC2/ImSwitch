@@ -24,6 +24,7 @@ import apiPositionerControllerMovePositionerXYZ from "../../backendapi/apiPositi
 
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
 import * as positionSlice from "../../state/slices/PositionSlice";
+import * as wellSelectorSlice from "../../state/slices/WellSelectorSlice";
 import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
 
@@ -72,7 +73,16 @@ const PositionsDimension = () => {
   const fileInputRef = useRef();
 
   const experimentState = useSelector(experimentSlice.getExperimentState);
+  const flatPv = experimentState.parameterValue || {};
+  const glassSpot =
+    flatPv.flatFieldX != null && flatPv.flatFieldY != null
+      ? { x: flatPv.flatFieldX, y: flatPv.flatFieldY }
+      : null;
   const positionState = useSelector(positionSlice.getPositionState);
+  // Goto drives at the plate map's XY speed (the XY speed selector), like a click in Move mode
+  const moveSpeedXY = useSelector(
+    (s) => Number(wellSelectorSlice.getWellSelectorState(s)?.moveCameraSpeedXY) || 20000,
+  );
   const skipClearConfirm = useSelector(experimentUISlice.getSkipClearPositionsConfirm);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [dontAskAgain, setDontAskAgain] = useState(false);
@@ -142,12 +152,12 @@ const PositionsDimension = () => {
       y: point.y,
       ...(includeZ && point.z != null && point.z !== "" ? { z: point.z } : {}),
       isAbsolute: true,
-      speed: 20000,
+      speed: moveSpeedXY,
     }).catch((e) => console.error("Goto failed", e));
     infoPopupRef.current?.showMessage(
       `Moving stage to ${point.name || "position"}${includeZ ? " (incl. Z)" : " (XY only)"}`,
     );
-  }, []);
+  }, [moveSpeedXY]);
 
   const handleRemovePosition = useCallback(
     (index) => dispatch(experimentSlice.removePoint(index)),
@@ -339,6 +349,54 @@ const PositionsDimension = () => {
               Clear All
             </Button>
           </Box>
+          {glassSpot && (
+            // "Detect tissue" remembers a clear-glass spot for a shading
+            // (flat-field) reference. With the switch on, the run first takes
+            // 9 fields there; shown here since it moves the stage like a
+            // position would. Off by default.
+            <Box
+              sx={{
+                display: "flex",
+                alignItems: "center",
+                gap: 1,
+                mb: 1,
+                px: 1,
+                py: 0.5,
+                border: `1px dashed ${theme.palette.info.main}`,
+                borderRadius: 1,
+              }}
+            >
+              <FormControlLabel
+                sx={{ flex: 1, mr: 0 }}
+                control={
+                  <Checkbox size="small" checked={!!flatPv.flatField}
+                    onChange={(e) => dispatch(experimentSlice.setFlatField(e.target.checked))} />
+                }
+                label={
+                  <Typography variant="body2">
+                    Shading reference on clear glass before the scan, at X {Math.round(glassSpot.x)},
+                    Y {Math.round(glassSpot.y)} µm (9 fields)
+                  </Typography>
+                }
+              />
+              <Tooltip title="Move the stage to the glass spot (XY)">
+                <IconButton size="small" onClick={() => handleGoto({ ...glassSpot, name: "the glass spot" })}>
+                  <MyLocationIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Take the glass spot here, where the stage is">
+                <IconButton size="small"
+                  onClick={() => dispatch(experimentSlice.setFlatFieldSpot({ x: positionState.x, y: positionState.y }))}>
+                  <AddLocationIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+              <Tooltip title="Forget the glass spot">
+                <IconButton size="small" onClick={() => dispatch(experimentSlice.setFlatFieldSpot(null))}>
+                  <DeleteIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
+            </Box>
+          )}
           <Box
             sx={{
               maxHeight: 320,

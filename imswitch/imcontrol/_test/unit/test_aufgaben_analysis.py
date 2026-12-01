@@ -194,13 +194,14 @@ def _template(name, hw, **parameters):
 
 
 def test_skip_empty_wells_template():
-    # A1 at (0, 0), columns towards +X, rows towards -Y, 9 mm pitch (96-well)
-    hw = SimulatedMicroscope(frame_shape=(100, 120), sample=[(9000, 0, 8), (18000, -9000, 8)])
+    # A1 at (0, 0), columns towards +X, rows towards +Y as on the plate map, 9 mm pitch
+    # (96-well): cells in A2 and B3
+    hw = SimulatedMicroscope(frame_shape=(100, 120), sample=[(9000, 0, 8), (18000, 9000, 8)])
     run = _template("skip_empty_wells", hw)
     assert run.variables["skipped"] == 4
     stacks = [c for c in hw.calls if c[0] == "snap" and c[3] == 100]   # Laser488 exposure
     assert len(stacks) == 2 * 6                                       # two wells x 6 planes
-    assert {(round(c[2]["X"]), round(c[2]["Y"])) for c in stacks} == {(9000, 0), (18000, -9000)}
+    assert {(round(c[2]["X"]), round(c[2]["Y"])) for c in stacks} == {(9000, 0), (18000, 9000)}
 
 
 def test_stop_after_n_cells_template():

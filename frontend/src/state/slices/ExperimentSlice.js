@@ -73,7 +73,9 @@ const initialExperimentState = {
     // hand-picked planes from zStackOffsets (Individual Slices / Table tabs).
     zStackMode: "range",
     zStackOffsets: [], // relative µm offsets, used when zStackMode === "individual"
-    speed: 0, // 0 = this instrument's tested speed (setup experiment.scanSpeedXY)
+    // XY scan speed in stage units (UC2/ESP32: steps/s; 80000 = 25 mm/s at
+    // 0.3125 µm/step); 0 = this instrument's tested speed (setup experiment.scanSpeedXY)
+    speed: 80000,
     z_speed: 5000,
     // Stage acceleration (steps/s²) for the scan. Applied to XY and Z moves.
     acceleration: 1000000,
@@ -81,8 +83,10 @@ const initialExperimentState = {
     // Tiling behaviour toggles (Tiling tab). Default off.
     returnToOrigin: false, // move stage back to pre-scan XYZ when the scan ends
     overrideZWithCurrentZ: false, // use current stage Z for every position (ignored if focus map active)
-    gains: 0,
-    exposureTimes: 0,
+    // Per channel; null (or a missing entry) = keep what the camera is set to
+    // (the live view, or the objective's stored exposure/gain).
+    gains: [],
+    exposureTimes: [],
     performanceMode: false,
     // Performance mode advanced settings
     performanceTriggerMode: "hardware", // "hardware" (external trigger) or "software" (callback-based)
@@ -98,6 +102,7 @@ const initialExperimentState = {
     flatFieldX: null,
     flatFieldY: null,
     ome_write_individual_tiffs: false,
+    ome_pyramid: false, // 2x/4x/8x levels of the stitched canvas at the end of a run (off for now)
     ome_write_ashlar_stitch: false,
     ashlar_pixel_size: 1.0, // µm/pixel — physical pixel size for Ashlar alignment
     ashlar_pixel_size_user_set: false, // true once the user has manually edited the field
@@ -107,7 +112,7 @@ const initialExperimentState = {
     overlapWidth: 0.0, // 0.0 = no overlap (100% spacing), 0.1 = 10% overlap (90% spacing)
     overlapHeight: 0.0, // 0.0 = no overlap (100% spacing), 0.1 = 10% overlap (90% spacing)
     // Snakescan pattern for tiling
-    is_snakescan: false, // Enable snakescan pattern (alternating row directions)
+    is_snakescan: true, // Snake pattern (alternating row directions), on by default
     // Illumination mode
     keepIlluminationOn: "auto", // "auto" = on for single channel, off for multi | "on" = always keep on | "off" = per-frame toggle
     // Turn illumination off during the wait between timelapse rounds even when
@@ -360,6 +365,9 @@ const experimentSlice = createSlice({
       console.log("setOmeWriteTiff", action.payload);
       state.parameterValue.ome_write_tiff = action.payload;
     },
+    setOmePyramid: (state, action) => {
+      state.parameterValue.ome_pyramid = action.payload;
+    },
     setOmeWriteZarr: (state, action) => {
       console.log("setOmeWriteZarr", action.payload);
       state.parameterValue.ome_write_zarr = action.payload;
@@ -489,6 +497,14 @@ const experimentSlice = createSlice({
         areaType: action.payload.areaType,
         groupId: action.payload.groupId,
         wellId: action.payload.wellId,
+        // Plate wells: the labware, an optional condition label and the grid
+        // of fields around the centre ({ nx, ny }, plateLayout.wellPoint),
+        // tiled with the field of view at scan time.
+        labwareLoadName: action.payload.labwareLoadName,
+        conditionLabel: action.payload.conditionLabel,
+        fieldGrid: action.payload.fieldGrid
+          ? { nx: action.payload.fieldGrid.nx, ny: action.payload.fieldGrid.ny }
+          : undefined,
         // Pre-computed scan positions for region-style points (e.g. a freehand
         // polygon) so the whole region is ONE point-list entry / scan group.
         neighborPointList: Array.isArray(action.payload.neighborPointList)
@@ -529,7 +545,9 @@ const experimentSlice = createSlice({
           existing.rectMinusX === newPoint.rectMinusX &&
           existing.rectMinusY === newPoint.rectMinusY &&
           existing.circleRadiusX === newPoint.circleRadiusX &&
-          existing.circleRadiusY === newPoint.circleRadiusY,
+          existing.circleRadiusY === newPoint.circleRadiusY &&
+          (existing.fieldGrid?.nx ?? 1) === (newPoint.fieldGrid?.nx ?? 1) &&
+          (existing.fieldGrid?.ny ?? 1) === (newPoint.fieldGrid?.ny ?? 1),
       );
       if (!isDuplicate) {
         state.pointList.push(newPoint);
@@ -576,6 +594,7 @@ const experimentSlice = createSlice({
           areaType: p.areaType,
           areaId: p.areaId,
           groupId: p.groupId,
+          fieldGrid: p.fieldGrid ? { nx: p.fieldGrid.nx, ny: p.fieldGrid.ny } : undefined,
         };
         const key = `${newPoint.x}|${newPoint.y}|${newPoint.name}`;
         if (!seen.has(key)) {
@@ -707,6 +726,7 @@ export const {
   setPerformanceTPostMs,
   setOmeWriteTiff,
   setOmeWriteZarr,
+  setOmePyramid,
   setOmeWriteStitchedTiff,
   setFlatField,
   setFlatFieldSpot,

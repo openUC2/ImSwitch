@@ -100,9 +100,16 @@ def test_sensors_follow_the_model(client):
 
 
 def test_unmodelled_setters_refuse(client):
-    assert client.gpio.get_status() == {}
+    assert client.ptz.get_status() == {}
     with pytest.raises(NotImplementedError):
-        client.gpio.set_threshold(5)
+        client.ptz.set_mapping(5)
+
+
+def test_collision_sensor_rests_and_takes_settings(client):
+    status = client.gpio.get_status()
+    assert status["trip"] == 0 and abs(status["filtered"] - 1800) < 60
+    assert client.gpio.set_threshold(250)["gpio"]["threshold"] == 250
+    assert client.gpio.set_mode("manual")["gpio"]["mode"] == 1
 
 
 def test_uc2config_manager_uses_it():

@@ -11,7 +11,7 @@ anything.
 
 from ..basecontrollers import ImConWidgetController
 from imswitch.imcommon.model import initLogger, APIExport
-from imswitch.imcontrol.model import configfiletools, workcell_lock
+from imswitch.imcontrol.model import workcell_lock
 
 try:
     from .sila2.features import create_features, lock_active
@@ -32,9 +32,7 @@ class SiLa2Controller(ImConWidgetController):
             self._logger.info("SiLA2 disabled (unitelabs-cdk missing or sila2 not enabled).")
             return
         info = manager.info
-        self._features = create_features(self._master, info.handoverPositionName,
-                                         plate_origins=info.plateOrigins,
-                                         save_setup=self._save_setup)
+        self._features = create_features(self._master, info.handoverPositionName)
         for feature in self._features:
             manager.register_feature(feature)
         workcell_lock.set_lock_state(self._lock_holder)
@@ -47,11 +45,6 @@ class SiLa2Controller(ImConWidgetController):
         # Read without the property: it would signal the server's event loop from this thread.
         feature = self._feature("lock")
         return "SiLA client lock" if lock_active(getattr(feature, "_lock", None)) else ""
-
-    def _save_setup(self) -> None:
-        """Write the setup JSON (the sila2 block changed, e.g. a taught plate origin)."""
-        options, _ = configfiletools.loadOptions()
-        configfiletools.saveSetupInfo(options, self._setupInfo)
 
     def closeEvent(self):
         workcell_lock.set_lock_state(None)
@@ -68,7 +61,7 @@ class SiLa2Controller(ImConWidgetController):
         """SiLA 2 server state: enabled, running, last error, configuration (name, UUID, host,
         port, tls, discovery, cloud endpoint), whether a workcell holds the lock, the plate on
         the stage as the hand-over feature knows it (type and id, empty when none) and the
-        taught plate origins."""
+        plate types whose position was taught (ExperimentController.platePlacement)."""
         manager = getattr(self._master, "sila2Manager", None)
         if manager is None:
             return {"enabled": False, "running": False}
@@ -80,8 +73,14 @@ class SiLa2Controller(ImConWidgetController):
             "config": manager.get_config(),
             "locked": bool(self._lock_holder()),
             "labwareOnStage": list(site.labware) if site else ["", ""],
-            "plateOrigins": dict(manager.info.plateOrigins) if manager.info else {},
+            "calibratedPlates": self._calibratedPlates(),
+            "plateOrigins": dict(manager.info.plateOrigins) if manager.info else {},  # before 12-01
         }
+
+    def _calibratedPlates(self) -> list:
+        experiment = self._master.getController("Experiment") if hasattr(
+            self._master, "getController") else None
+        return experiment.calibratedPlates() if experiment is not None else []
 
     @APIExport(requestType="POST")
     def releaseWorkcellLock(self) -> dict:

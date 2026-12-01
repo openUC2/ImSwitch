@@ -11,6 +11,7 @@ import ReadNoiseCalibrationTab from "./FRAMESettings/ReadNoiseCalibrationTab";
 import ExtendedObjectiveController from "./ObjectiveController";
 import OpticalFlowTab from "./FRAMESettings/OpticalFlowTab";
 import CollisionDetectionTab from "./FRAMESettings/CollisionDetectionTab";
+import EncoderAxesTab from "./FRAMESettings/EncoderAxesTab";
 import { selectHasController } from "../state/slices/BackendCapabilitiesSlice";
 
 /**
@@ -70,6 +71,7 @@ const FRAMESettings = () => {
         )}
         <Tab value="opticalFlow" label="Optical Flow Alignment" />
         <Tab value="collision" label="Collision Detection" />
+        <Tab value="encoders" label="Encoder Axes" />
       </Tabs>
 
       <Box sx={{ mt: 2 }}>
@@ -85,6 +87,7 @@ const FRAMESettings = () => {
         )}
         {selectedTab === "opticalFlow" && <OpticalFlowTab />}
         {selectedTab === "collision" && <CollisionDetectionTab />}
+        {selectedTab === "encoders" && <EncoderAxesTab />}
       </Box>
     </Box>
   );

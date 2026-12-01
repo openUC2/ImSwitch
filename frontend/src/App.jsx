@@ -2,9 +2,10 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 
 // ImSwitch Themes
-import { darkTheme, lightTheme } from "./themes";
-import { withTouchOverrides } from "./themes/touchTheme";
+import { darkTheme } from "./themes";
+import { makeAppTheme } from "./themes/appTheme";
 import useDeviceProfile from "./hooks/useDeviceProfile";
+import { getUIPreferences } from "./state/slices/UIPreferencesSlice";
 import TouchKeypadHost from "./components/touch/TouchKeypadHost.jsx";
 
 import AboutPage from "./components/AboutPage.js";
@@ -93,7 +94,6 @@ import { downloadFile } from "./FileManager/api/downloadFileAPI.js";
 import { copyItemAPI, moveItemAPI } from "./FileManager/api/fileTransferAPI.js";
 import { getAllFilesAPI } from "./FileManager/api/getAllFilesAPI.js";
 import { renameAPI } from "./FileManager/api/renameAPI.js";
-import "./FileManager/App.scss";
 import FileManager from "./FileManager/FileManager/FileManager.jsx";
 
 import {
@@ -192,7 +192,9 @@ function App() {
   // content the space (dense top bar, collapsed drawer).
   const deviceProfile = useDeviceProfile();
   const { touchUI, compactLayout } = deviceProfile;
-  const topBarHeight = compactLayout ? 48 : 64;
+  // UI size (Settings menu): the app's own fixed sizes follow it as well.
+  const uiScale = useSelector(getUIPreferences).uiScale || 1;
+  const topBarHeight = Math.round((compactLayout ? 48 : 64) * uiScale);
 
   // Hook to detect mobile screens
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
@@ -234,11 +236,11 @@ function App() {
     ? isMobile
       ? "100%"
       : navOverlay
-        ? 280
-        : 240
+        ? Math.round(280 * uiScale)
+        : Math.round(240 * uiScale)
     : navOverlay
       ? 0
-      : 90; // Collapsed sidebar width on desktop
+      : Math.round(90 * uiScale); // Collapsed sidebar width on desktop
   // An overlay drawer floats above the content instead of pushing it.
   const contentOffset = navOverlay ? 0 : drawerWidth;
 
@@ -636,8 +638,7 @@ function App() {
     );
   }
 
-  const baseTheme = isDarkMode ? darkTheme : lightTheme;
-  const appTheme = touchUI ? withTouchOverrides(baseTheme) : baseTheme;
+  const appTheme = makeAppTheme({ dark: isDarkMode, uiScale, touch: touchUI });
 
   return (
     <PWAProvider>
@@ -649,6 +650,10 @@ function App() {
           <OnboardingTour selectedPlugin={selectedPlugin} />
           <FirmwareUpdatePrompt />
           <CssBaseline />
+          {uiScale !== 1 && (
+            // Everything given in rem (all text and icons) follows the root font size.
+            <GlobalStyles styles={{ html: { fontSize: `${uiScale * 100}%` } }} />
+          )}
           {touchUI && (
             <GlobalStyles
               styles={{
@@ -739,6 +744,7 @@ function App() {
               onSettingsNavigate={handlePluginChange} // Pass existing navigation handler
               onStorageChange={handleStorageChange}
               dense={compactLayout}
+              height={topBarHeight}
             />
 
             <Box
@@ -829,40 +835,31 @@ function App() {
                 <LaserSettingsController />
               )}
               {selectedPlugin === "FileManager" && (
-                <div
-                  className="app"
-                  style={{ width: "100%", maxWidth: "100%" }}
-                >
-                  <div
-                    className="file-manager-container"
-                    style={{ width: "100%", maxWidth: "100%" }}
-                  >
-                    <FileManager
-                      key={`fm-${storageRefreshKey}`} // Force remount on storage change
-                      baseUrl={`${hostIP}:${apiPort}/imswitch/api`}
-                      files={files}
-                      fileUploadConfig={fileUploadConfig}
-                      isLoading={isLoading}
-                      onCreateFolder={handleCreateFolder}
-                      onFileUploading={handleFileUploading}
-                      onFileUploaded={handleFileUploaded}
-                      onPaste={handlePaste}
-                      onRename={handleRename}
-                      onDownload={handleDownload}
-                      onFileOpen={handleOpenWithImJoy}
-                      onOpenWithVizarr={handleOpenWithVizarr}
-                      onOpenInNapari={handleOpenInNapari}
-                      onDelete={handleDelete}
-                      onRefresh={handleRefresh}
-                      layout="list"
-                      enableFilePreview
-                      maxFileSize={10485760}
-                      filePreviewPath={`${hostIP}:${apiPort}/imswitch/api`}
-                      acceptedFileTypes=".txt, .png, .jpg, .jpeg, .pdf, .doc, .docx, .exe, .js, .csv"
-                      initialPath={fileManagerInitialPath}
-                    />
-                  </div>
-                </div>
+                // Fills the content area (its default size is 100 % of it)
+                <FileManager
+                  key={`fm-${storageRefreshKey}`} // Force remount on storage change
+                  baseUrl={`${hostIP}:${apiPort}/imswitch/api`}
+                  files={files}
+                  fileUploadConfig={fileUploadConfig}
+                  isLoading={isLoading}
+                  onCreateFolder={handleCreateFolder}
+                  onFileUploading={handleFileUploading}
+                  onFileUploaded={handleFileUploaded}
+                  onPaste={handlePaste}
+                  onRename={handleRename}
+                  onDownload={handleDownload}
+                  onFileOpen={handleOpenWithImJoy}
+                  onOpenWithVizarr={handleOpenWithVizarr}
+                  onOpenInNapari={handleOpenInNapari}
+                  onDelete={handleDelete}
+                  onRefresh={handleRefresh}
+                  layout="list"
+                  enableFilePreview
+                  maxFileSize={10485760}
+                  filePreviewPath={`${hostIP}:${apiPort}/imswitch/api`}
+                  acceptedFileTypes=".txt, .png, .jpg, .jpeg, .pdf, .doc, .docx, .exe, .js, .csv"
+                  initialPath={fileManagerInitialPath}
+                />
               )}
               {selectedPlugin === "VizarrViewer" && (
                 <Box sx={{ width: "100%", height: `calc(100vh - ${topBarHeight}px)` }}>

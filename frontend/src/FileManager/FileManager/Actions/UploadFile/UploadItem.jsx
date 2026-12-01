@@ -1,13 +1,12 @@
-import { AiOutlineClose } from "react-icons/ai";
-import Progress from "../../../components/Progress/Progress";
-import { getFileExtension } from "../../../utils/getFileExtension";
-import { useFileIcons } from "../../../hooks/useFileIcons";
-import { FaRegFile } from "react-icons/fa6";
 import { useEffect, useRef, useState } from "react";
+import { Box, IconButton, LinearProgress, ListItem, Tooltip, Typography } from "@mui/material";
+import CheckCircleOutline from "@mui/icons-material/CheckCircleOutline";
+import CloseIcon from "@mui/icons-material/Close";
+import ReplayIcon from "@mui/icons-material/Replay";
+import FileIcon from "../../../components/FileIcon";
 import { getDataSize } from "../../../utils/getDataSize";
-import { FaRegCheckCircle } from "react-icons/fa";
-import { IoMdRefresh } from "react-icons/io";
 import { useFiles } from "../../../contexts/FilesContext";
+import { useUiScale } from "../../../hooks/useUiScale";
 
 const UploadItem = ({
   index,
@@ -22,9 +21,9 @@ const UploadItem = ({
   const [isUploaded, setIsUploaded] = useState(false);
   const [isCanceled, setIsCanceled] = useState(false);
   const [uploadFailed, setUploadFailed] = useState(false);
-  const fileIcons = useFileIcons(33);
   const xhrRef = useRef();
   const { onError } = useFiles();
+  const uiScale = useUiScale();
 
   const handleUploadError = (xhr) => {
     setUploadProgress(0);
@@ -51,7 +50,7 @@ const UploadItem = ({
           };
         }
         return file;
-      })
+      }),
     );
 
     setUploadFailed(true);
@@ -144,7 +143,7 @@ const UploadItem = ({
             };
           }
           return file;
-        })
+        }),
       );
       fileUpload({ ...fileData, error: false });
       setIsCanceled(false);
@@ -156,43 +155,62 @@ const UploadItem = ({
   if (!!fileData.removed) {
     return null;
   }
-  //
+
+  const status = isCanceled
+    ? "Canceled"
+    : fileData.error || (isUploaded ? "Completed" : `${uploadProgress}% done`);
+  const stopLabel = fileData.error ? "Remove" : "Abort upload";
 
   return (
-    <li>
-      <div className="file-icon">
-        {fileIcons[getFileExtension(fileData.file?.name)] ?? <FaRegFile size={33} />}
-      </div>
-      <div className="file">
-        <div className="file-details">
-          <div className="file-info">
-            <span className="file-name text-truncate" title={fileData.file?.name}>
-              {fileData.file?.name}
-            </span>
-            <span className="file-size">{getDataSize(fileData.file?.size)}</span>
-          </div>
+    <ListItem disableGutters divider sx={{ gap: 1.5, alignItems: "flex-start" }}>
+      <FileIcon file={{ name: fileData.file?.name }} size="2rem" />
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+          <Typography
+            variant="body2"
+            noWrap
+            title={fileData.file?.name}
+            sx={{ flex: 1, minWidth: 0 }}
+          >
+            {fileData.file?.name}
+          </Typography>
+          <Typography variant="caption" color="text.secondary" sx={{ flex: "none" }}>
+            {getDataSize(fileData.file?.size)}
+          </Typography>
           {isUploaded ? (
-            <FaRegCheckCircle color="#5c5bb1" title="Uploaded" />
+            <CheckCircleOutline color="success" fontSize="small" titleAccess="Uploaded" />
           ) : isCanceled || uploadFailed ? (
-            <IoMdRefresh className="retry-upload" title="Retry" onClick={handleRetry} />
+            <Tooltip title="Retry">
+              <IconButton size="small" onClick={handleRetry}>
+                <ReplayIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           ) : (
-            <div
-              className="rm-file"
-              title={`${!!fileData.error ? "Remove" : "Abort Upload"}`}
-              onClick={!!fileData.error ? () => handleFileRemove(index) : handleAbortUpload}
-            >
-              <AiOutlineClose />
-            </div>
+            <Tooltip title={stopLabel}>
+              <IconButton
+                size="small"
+                onClick={fileData.error ? () => handleFileRemove(index) : handleAbortUpload}
+              >
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           )}
-        </div>
-        <Progress
-          percent={uploadProgress}
-          isCanceled={isCanceled}
-          isCompleted={isUploaded}
-          error={fileData.error}
-        />
-      </div>
-    </li>
+        </Box>
+        {!fileData.error && (
+          <LinearProgress
+            variant="determinate"
+            value={uploadProgress}
+            sx={{ my: 0.5, height: 4 * uiScale, borderRadius: 1 }}
+          />
+        )}
+        <Typography
+          variant="caption"
+          color={isCanceled || fileData.error ? "error" : "text.secondary"}
+        >
+          {status}
+        </Typography>
+      </Box>
+    </ListItem>
   );
 };
 

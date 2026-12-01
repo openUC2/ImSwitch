@@ -96,16 +96,21 @@ def test_useq_import_and_export(api_server):
 
 
 def test_well_plate_plan_from_imswitch_labware(api_server):
+    # The plan puts A1 where the plate map draws it (no placement measured here) and reads
+    # rows along +Y, as the plate map does.
     name = "corning_96_wellplate_360ul_flat"
     plan = api_server.get(f"{API}/getAufgabenWellPlate", params={
-        "load_name": name, "wells": "A1,B3", "offset_x_um": 1000, "offset_y_um": 500}).json()
-    labware = api_server.get("/imswitch/api/ExperimentController/getLabwareDefinition", params={
-        "load_name": name, "offset_x_um": 1000, "offset_y_um": 500}).json()
-    a1, b3 = labware["wells"]["A1"], labware["wells"]["B3"]
-    assert plan["a1_center_xy"] == [a1["x"], a1["y"]] and plan["selected_wells"] == [[0, 1], [0, 2]]
+        "load_name": name, "wells": "A1, B3", "offset_x_um": 1000, "offset_y_um": 500}).json()
+    wells = api_server.get("/imswitch/api/ExperimentController/getPlateWells", params={
+        "load_name": name, "wells": "A1, B3"}).json()["wells"]
+    a1, b3 = wells
+    assert plan["a1_center_xy"] == pytest.approx([a1["x"] + 1000, a1["y"] + 500])
+    assert plan["selected_wells"] == [[0, 1], [0, 2]]
     spacing = plan["plate"]["well_spacing"]
     assert b3["x"] - a1["x"] == pytest.approx(2 * spacing[0] * 1000)
-    assert a1["y"] - b3["y"] == pytest.approx(spacing[1] * 1000)       # rows run towards -Y
+    assert b3["y"] - a1["y"] == pytest.approx(spacing[1] * 1000)       # rows run along +Y
+    every = api_server.get(f"{API}/getAufgabenWellPlate", params={"load_name": name}).json()
+    assert len(every["selected_wells"][0]) == 96
     missing = api_server.get(f"{API}/getAufgabenWellPlate", params={"load_name": "nope"})
     assert missing.status_code == 404
 

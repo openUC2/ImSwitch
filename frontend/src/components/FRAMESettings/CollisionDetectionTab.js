@@ -34,14 +34,17 @@ import apiUC2ConfigControllerCalibrateCollisionReference from "../../backendapi/
 import apiUC2ConfigControllerArmCollisionProtection from "../../backendapi/apiUC2ConfigControllerArmCollisionProtection";
 import apiUC2ConfigControllerResetCollisionAlarm from "../../backendapi/apiUC2ConfigControllerResetCollisionAlarm";
 import apiUC2ConfigControllerConfirmSafeHoming from "../../backendapi/apiUC2ConfigControllerConfirmSafeHoming";
+import CollisionProbePanel from "./CollisionProbePanel";
+import CollisionTracePlot, { limits } from "./CollisionTracePlot";
 
 /**
  * CollisionDetectionTab — microscope collision sensor (GPIO CAN slave)
  *
  * Two detection modes on the slave:
- *  - AUTO (default, recommended): adaptive baseline + robust-sigma z-score.
- *    Parameter-free — tracks a slowly drifting background and trips on a fast
- *    deflection. No calibration.
+ *  - AUTO (default, recommended): adaptive baseline + robust-sigma z-score,
+ *    capped at the threshold — tracks a slowly drifting background and trips
+ *    on a deflection larger than min(6σ, threshold). No calibration needed;
+ *    the contact probe below measures a threshold.
  *  - MANUAL: fixed reference +/- threshold, needs calibrating to the idle level.
  *
  * Collision events are pushed async over CAN and reach the frontend via the
@@ -49,7 +52,6 @@ import apiUC2ConfigControllerConfirmSafeHoming from "../../backendapi/apiUC2Conf
  * stops all motors; recovery requires reset (restores power) + a safe frame
  * homing, tracked by requiresHoming.
  */
-const POLL_INTERVAL_MS = 1000;
 const MODE_AUTO = 0;
 const MODE_MANUAL = 1;
 
@@ -82,28 +84,27 @@ const CollisionDetectionTab = () => {
   const isAuto = mode === MODE_AUTO;
 
   // ── Poll ─────────────────────────────────────────────────────────────
-  const pollStatus = useCallback(async () => {
-    try {
-      const s = await apiUC2ConfigControllerGetGpioStatus();
-      if (s && typeof s === "object" && !s.message) {
-        setStatus(s);
-        setPollError(null);
-        setThresholdInput((p) => (p === "" ? String(s.threshold ?? "") : p));
-        setSensitivityInput((p) => (p === "" ? String(s.sensitivity ?? "") : p));
-      } else if (s && s.message) {
-        setPollError(s.message);
-      }
-    } catch (error) {
-      setPollError(String(error));
+  const applyStatus = useCallback((s) => {
+    if (s && typeof s === "object" && !s.message) {
+      setStatus(s);
+      setPollError(null);
+      setThresholdInput((p) => (p === "" ? String(s.threshold ?? "") : p));
+      setSensitivityInput((p) => (p === "" ? String(s.sensitivity ?? "") : p));
+    } else if (s && s.message) {
+      setPollError(s.message);
     }
   }, []);
 
-  useEffect(() => {
-    if (pollingPaused) return undefined;
-    pollStatus();
-    const t = setInterval(pollStatus, POLL_INTERVAL_MS);
-    return () => clearInterval(t);
-  }, [pollStatus, pollingPaused]);
+  // One read after an action; the live graph below keeps the status current
+  // (it reads the sensor at 5 Hz while this tab is open, a second poll here
+  // would double the CAN traffic).
+  const pollStatus = useCallback(async () => {
+    try {
+      applyStatus(await apiUC2ConfigControllerGetGpioStatus());
+    } catch (error) {
+      setPollError(String(error));
+    }
+  }, [applyStatus]);
 
   // ── Actions ──────────────────────────────────────────────────────────
   const withBusy = async (fn, successMsg) => {
@@ -148,13 +149,19 @@ const CollisionDetectionTab = () => {
       `Sensitivity set to ${sensitivityInput} samples`,
     );
 
-  const handleArmToggle = (event) =>
-    withBusy(
-      () => apiUC2ConfigControllerArmCollisionProtection(event.target.checked),
-      event.target.checked
+  const handleArmToggle = (event) => {
+    const arm = event.target.checked;
+    return withBusy(
+      async () => {
+        const res = await apiUC2ConfigControllerArmCollisionProtection(arm);
+        // Refused while the sensor already reports a collision (no new edge would come)
+        if (arm && res?.armRefused) throw new Error(`Not armed: ${res.armRefused}`);
+      },
+      arm
         ? "Auto-stop ARMED — a collision cuts bus power and stops all motors"
         : "Auto-stop disarmed",
     );
+  };
 
   const handleResetAlarm = () =>
     withBusy(async () => {
@@ -177,7 +184,8 @@ const CollisionDetectionTab = () => {
   const threshold = status?.threshold;
   const tripped = collisionTrip || !!status?.trip;
   // AUTO trip band ≈ max(K·sigma, floor); K=10, floor=40 in firmware.
-  const autoBand = sigma !== undefined ? Math.max(10 * sigma, 40) : undefined;
+  // the firmware's AUTO band: min(max(6σ, 30), threshold); threshold 0 = no cap
+  const autoBand = sigma !== undefined ? limits({ mode: 0, sigma, threshold }).trip : undefined;
 
   return (
     <Box>
@@ -248,6 +256,10 @@ const CollisionDetectionTab = () => {
           <ToggleButton value={MODE_MANUAL}>Manual</ToggleButton>
         </ToggleButtonGroup>
       </Box>
+
+      <Paper sx={{ p: 2, mb: 2 }}>
+        <CollisionTracePlot paused={pollingPaused} onStatus={applyStatus} />
+      </Paper>
 
       <Grid container spacing={2}>
         {/* ── Live values ───────────────────────────────────────────── */}
@@ -342,7 +354,7 @@ const CollisionDetectionTab = () => {
             {isAuto && (
               <Typography variant="caption" color="text.secondary" sx={{ mt: 2, display: "block" }}>
                 Automatic mode needs no calibration — the baseline and noise
-                scale adapt continuously.
+                scale adapt continuously; the threshold caps the trip band.
               </Typography>
             )}
           </Paper>
@@ -355,42 +367,44 @@ const CollisionDetectionTab = () => {
               {isAuto ? "Protection" : "Detection settings"}
             </Typography>
 
-            {!isAuto && (
-              <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
-                <Grid item xs={8}>
-                  <TextField
-                    label="Threshold (ADC counts)"
-                    type="number"
-                    size="small"
-                    fullWidth
-                    value={thresholdInput}
-                    onChange={(e) => setThresholdInput(e.target.value)}
-                    helperText="Allowed deviation from the reference"
-                  />
-                </Grid>
-                <Grid item xs={4}>
-                  <Button variant="outlined" onClick={handleApplyThreshold} disabled={busy || thresholdInput === ""} fullWidth>
-                    Apply
-                  </Button>
-                </Grid>
-                <Grid item xs={8}>
-                  <TextField
-                    label="Sensitivity (samples)"
-                    type="number"
-                    size="small"
-                    fullWidth
-                    value={sensitivityInput}
-                    onChange={(e) => setSensitivityInput(e.target.value)}
-                    helperText="Consecutive samples @50 Hz to confirm (spike rejection)"
-                  />
-                </Grid>
-                <Grid item xs={4}>
-                  <Button variant="outlined" onClick={handleApplySensitivity} disabled={busy || sensitivityInput === ""} fullWidth>
-                    Apply
-                  </Button>
-                </Grid>
+            <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
+              <Grid item xs={8}>
+                <TextField
+                  label="Threshold (ADC counts)"
+                  type="number"
+                  size="small"
+                  fullWidth
+                  value={thresholdInput}
+                  onChange={(e) => setThresholdInput(e.target.value)}
+                  helperText={isAuto
+                    ? "The trip band stays between half of this and this (6σ in between). Raise it if moving the turret trips"
+                    : "Allowed deviation from the reference"}
+                />
               </Grid>
-            )}
+              <Grid item xs={4}>
+                <Button variant="outlined" onClick={handleApplyThreshold} disabled={busy || thresholdInput === ""} fullWidth>
+                  Apply
+                </Button>
+              </Grid>
+            </Grid>
+            <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
+              <Grid item xs={8}>
+                <TextField
+                  label="Sensitivity (samples)"
+                  type="number"
+                  size="small"
+                  fullWidth
+                  value={sensitivityInput}
+                  onChange={(e) => setSensitivityInput(e.target.value)}
+                  helperText="Consecutive readings (50/s) beyond the band to trip: a brief jolt, e.g. the turret starting, does not count"
+                />
+              </Grid>
+              <Grid item xs={4}>
+                <Button variant="outlined" onClick={handleApplySensitivity} disabled={busy || sensitivityInput === ""} fullWidth>
+                  Apply
+                </Button>
+              </Grid>
+            </Grid>
 
             <FormControlLabel
               control={
@@ -403,6 +417,13 @@ const CollisionDetectionTab = () => {
               }
               label="Arm auto-stop: a collision cuts bus power and stops ALL motors"
             />
+            <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
+              {status?.autostop === undefined
+                ? "The CAN master's own stop: not in this firmware (ImSwitch stops alone)."
+                : status.autostop
+                  ? "The CAN master stops on its own too, without waiting for ImSwitch."
+                  : "The CAN master's own stop is off (it follows this switch)."}
+            </Typography>
 
             {feedback && (
               <Alert severity={feedback.severity} sx={{ mt: 1 }}>
@@ -412,6 +433,10 @@ const CollisionDetectionTab = () => {
           </Paper>
         </Grid>
       </Grid>
+
+      <Box sx={{ mt: 2 }}>
+        <CollisionProbePanel armed={collisionArmedLive} />
+      </Box>
 
       {/* ── Crash popup ─────────────────────────────────────────────── */}
       <Dialog open={crashDialogOpen} onClose={() => setCrashDialogOpen(false)}>

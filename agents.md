@@ -299,7 +299,7 @@ setup declares its hardware.
 | `getHomingStatus()` / `dismissHomingRecommendation()` | |
 | `startFrameHoming` / `cancelFrameHoming` / `getFrameHomingState` | Full-frame homing routine |
 | `moveToSampleLoadingPosition(positionerName, speed, is_blocking)` | **Ask first** |
-| `moveToTransportPosition` / `getTransportPosition` / `setTransportPosition` | **Ask first** |
+| `moveToTransportPosition` / `getTransportPosition` / `setTransportPosition` | **Ask first**. Motor positions (device frame), like the loading position; "save current" takes the motor positions |
 | `setMotorsEnabled(positionerName, is_enabled)` / `enalbeMotors(enable, enableauto)` | Note the upstream typo in the second name |
 | `getStageOffsetAxis` / `setStageOffsetAxis` / `resetStageOffsetAxis` | User-frame ↔ device-frame offset |
 | `getStageTravelLimits()` | Per positioner and axis `{min, max, enabled}` in the user frame; moves outside an enabled range are refused (409, `sigStageLimit`) |
@@ -307,13 +307,13 @@ setup declares its hardware.
 | `startStageScan(xstart, xstep, nx, ystart, ystep, ny, tsettle)` (POST) / `stopStageScan` | Firmware-timed raster |
 | `startZStageSync` / `cancelZStageSync` / `getZStageSyncState` | |
 
-**Coordinate frames.** ImSwitch reports positions in a *user frame* = device frame + stage
-offset. `getPositionerPositions` gives the user frame; `getDevicePositionAxis` gives the raw
+**Coordinate frames.** ImSwitch reports positions in a *user frame* = device frame − stage
+offset (`ESP32StageManager.getPosition`; an absolute move adds the offset back). `getPositionerPositions` gives the user frame; `getDevicePositionAxis` gives the raw
 device frame. Absolute moves are interpreted in the user frame. If the two disagree,
 investigate the offset before moving.
 
 **Travel limits.** `min<ax>` / `max<ax>` / `limit<ax>enabled` (setup managerProperties, measured for X/Y by
-the FRAME calibration step `travel`) are in the **device frame**. A move outside them returns **409** with the
+the FRAME calibration step `travel`) are in the **device frame**, like the loading and the transport position. A move outside them returns **409** with the
 reason and a `sigStageLimit` toast; a jog stops at the limit. Homing, transport, sample loading and firmware
 stage scans are not checked. A 409 is the answer — do not disable the limit to get past it.
 
@@ -445,7 +445,10 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
   Without skipZ it moves Z by the difference of the stored foci (`z0`/`z1`): measure both on
   the same spot first, a stale difference drives the high magnification into the slide. The
   turret keeps each objective's camera exposure and gain (`objective.exposures`/`gains`,
-  `getstatus` → `availableObjectiveExposures`) and sets them on arrival
+  `getstatus` → `availableObjectiveExposures`) and sets them on arrival. Turret and Z go in one
+  blocking `ZA` move where the stage has it (ESP32 stage), else Z then A; a refused Z still
+  switches the turret and shows in `getstatus` → `lastFocusError`. `saveCurrentZPosition(slot)`
+  stores the current Z as that objective's focus (Live View: "Store focus")
 - `calibrateObjective(homeDirection, homePolarity)` — **ask first**
 - `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`
 - `setPositions(x0, x1, z0, z1, isBlocking)`, `setObjectivePosition(slot, position)`,
@@ -465,8 +468,18 @@ Capabilities and setup:
 - `getHardwareParameters()` — `ExperimentWorkflowParams`: illumination sources, ranges,
   synthetic LED-matrix channels. **Start here**; it tells you what an experiment may request.
 - `getDetectorPixelSize()`, `getLabwareList()`, `getLabwareDefinition(load_name, offset_x_um,
-  offset_y_um)` — Opentrons-style labware
+  offset_y_um)` — Opentrons-style labware (wells in the labware's own frame, y towards row A)
 - `selectWellsByPattern(request)` / `applyWellSelectionToExperiment(request)`
+- Plates on the stage (`docs/WELL_PLATES.md`, `model/labware/placement.py`): a plate type's
+  placement = stage µm of its first well + the plate's angle (stage = a1 + R(angle) @ (x − x_A1,
+  y_A1 − y), rows along +Y at 0°). `getPlateLayout(load_name)` — wells in stage µm where it puts
+  them; `setPlatePlacement(request{load_name, wells: {A1: [x, y]}, rim_well, rim_points})` (POST) —
+  measured from centred wells (one: position, keeps the angle; two far apart: also the angle) or
+  three rim points; `getPlatePlacement`, `resetPlatePlacement`, `getPlateWells(load_name, wells)`
+  ("A1, B2:D5, C, 12, all" → stage µm). Saved in the setup (`experiment.platePlacements`), shared
+  with SiLA. `getPlateMapRotation` / `setPlateMapRotation(degrees)` (0 or 180): the plate map turned
+  round for a stage whose origin is at the front right (FRAME); unmeasured plates lie that way.
+  All of these move nothing
 
 Running:
 
@@ -491,7 +504,12 @@ Running:
   stitched image (not the individual tiles) by the reference of its objective and light, or by
   a fresh one taken at `flatFieldX/Y` first; the reference goes into the run folder
 - `parameterValue.speed = 0` uses the setup's `experiment.scanSpeedXY` (the stage's tested
-  speed, stage units; 20000 without it)
+  speed, stage units; 20000 without it); `parameterValue.ome_pyramid = true` adds the 2x/4x/8x
+  levels to the stitched canvas (off by default: the long last step of a large scan); a `None` entry in
+  `exposureTimes`/`gains` keeps the camera's value
+- `getZLiftLeveling(group_id, liftSpacingMm=178, adjustPitchUm=500)` — the focus map's tilt as the
+  height difference of the FRAME's two Z lifts (`model/z_leveling.py`); moves nothing. Above 50 µm:
+  `startZStageSync`, then measure again
 
 useq-schema MDA:
 
@@ -561,7 +579,11 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   `external_process` exist only when the setup sets `"aufgaben": {"allowScripts": true}` and are
   ask-first.
 - `getAufgabenWellPlate(load_name, wells, offset_x_um, offset_y_um)` — a useq well-plate plan
-  from ImSwitch labware (same convention: rows towards −Y), for a job's `well_plate` resource
+  for a job's `well_plate` resource: typed wells ("A1:P24, C, 12, all"), A1 and rotation from the
+  plate placement (§4.8). Jobs read plate plans in the plate map's frame (rows along +Y; useq
+  itself runs them along −Y, `model/aufgaben/plates.py`): the resource's `placement` `stage`
+  (default) takes the wells from the placement when the job runs, `plan` from the plan's A1 and
+  rotation
 
 `WorkflowController` — generic step-based execution engine:
 
@@ -583,7 +605,12 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   refused, like `startStageMap`, while an experiment, job, recording or
   calibration runs (`controller/busy.py`). A live map left running is stopped
   (`stoppedLiveMap`); `startWellplateExperiment` and `findSample` stop it too
-  (`busy.stop_live_map`). Colour cameras give colour strips
+  (`busy.stop_live_map`). Colour cameras give colour strips. Placing a line runs on a worker while
+  the stage drives the next; each line logs "to line, sweep, then" times
+- While a scan runs, each tile is painted at 10 µm/px into a capped mosaic (`model/scan_mosaic.py`);
+  `sigScanPictureUpdated {rev, bbox}` (at most every 3 s) tells the plate map to fetch
+  `getScanPicture(maxSize)` (one JPEG, extent in the `X-Scan-Bbox` header) / `getScanPictureInfo`.
+  A new prescan or `clearStageMap` clears it
 - `detectTissue(request{slides, overlap, odThreshold, rejectInk, …})` (POST) — tissue on the
   prescanned slides (`model/tissue_detection.py`): per slide regions (outlines, tiles, focus
   points, `scanPolygon`, stage µm), pen ink (colour only) and a clear-glass spot; moves
@@ -682,7 +709,23 @@ Confirm before calling:
   `setTMCSettingsForAxis`, `setGlobalMotorSettings`, `applyMotorSettingsToDevice`
 - Safety: `setCollisionThreshold`, `setCollisionSensitivity`, `setCollisionReference`,
   `calibrateCollisionReference`, `setCollisionMode`, `armCollisionProtection`,
-  `resetCollisionAlarm`, `confirmSafeHoming`, `setBusPower`
+  `resetCollisionAlarm`, `confirmSafeHoming`, `setBusPower`, `rezeroCollisionSensor`,
+  `setCollisionProtectionOnStart(enabled)` (arms the auto-stop at every start; setup
+  `uc2Config.collisionAutoStopOnStart`, off by default). Arming also arms the CAN master's own
+  stop (`/gpio_act {"autostop":1}`: the master cuts bus power on a trip by itself; events then
+  carry `"stopped":1`). The collision sensor (GPIO board, CAN
+  node 60): AUTO trips when the deviation passes 6σ kept between threshold/2 and threshold, for
+  `sensitivity` readings; MANUAL at threshold from a fixed reference
+- `getCollisionTrace(since)` — the sensor over time for the live graph (reads it at 5 Hz only
+  while called, stops 10 s after the last call) plus the status with the crash state
+- Contact probe (**ask first**: it drives the objective into contact on purpose, cap on):
+  `startCollisionProbe(request{axis, direction, stepUm, maxTravelUm, pushUm, …})` (POST),
+  `getCollisionProbeStatus`, `stopCollisionProbe` (`model/collision_probe.py`); steps towards the
+  boundary until the sensor deviates, pushes `pushUm`, always moves back; recommends the threshold
+- Encoder axes: `getAxisEncoderStatus(axis)`, `getAxisEncoderEvents()` (reads);
+  `setAxisEncoderMode(axis, mode)` (0 OPEN_LOOP, 1 MONITOR, 2 CORRECT, 3 SERVO; 2 and 3 move the
+  axis on their own: **ask first**), `resetAxisEncoder(axis, policy)`, `calibrateAxisEncoder(axis)`
+  (**moves the axis**). CAN node per axis A=10, X=11, Y=12, Z=13 or `uc2Config.axisNodes`
 - Transport: `reconnect(port, baudrate)`, `setSerialConfig(port, baudrate, persist)`,
   `writeSerial(payload)`, `probeDeviceState`
 - Triggers/GPIO: `setDigitalOut`, `setupDigitalOutPin`, `setTrigger(...)`, `sendTrigger`,
@@ -751,6 +794,10 @@ saved Aufgaben jobs, the SiLA standard plate hand-over (`LabwareTransferSiteCont
 Lock Controller. `getSiLA2Status` / `releaseWorkcellLock` over HTTP. While a workcell holds the
 lock, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
 is the answer, do not release the lock to get past it unless the user says the workcell is gone.
+Plates: SetPlateOrigin (stage centred over a well) and SetPlateOrientation (over a far well) measure
+the same plate placement as the plate map's Place plate (`experiment.platePlacements`); MoveToWell,
+ImageWells (one field per well) and ScanWells (fields_x × fields_y overlapping fields per well, one
+region each) use it. A taught `sila2.plateOrigins` from before is read as the first well.
 `imswitch-sila-check --host H --port P` calls every SiLA command; `--motion`, `--light`,
 `--teach` (overwrites taught plate origin and loading position) and `--home` add the steps that
 move, light up, write the setup or home: **ask first** before those on hardware.
@@ -862,6 +909,11 @@ npm run build
   - Handle the "controller not available" case — the API surface varies by setup.
   - The built bundle must be copied/served from the ImSwitch server; the SPA is not deployed
     independently.
+  - The UI size (Settings menu, 80–125 %, `uiPreferencesState.uiScale`, per browser) scales the
+    root font size, the theme spacing and MUI's pixel sizes (`themes/appTheme.js`); fixed sizes
+    of your own follow `theme.uiScale`. Never use CSS `zoom` on the page. A canvas sizes itself
+    from its box (a `ResizeObserver`, not only on state changes) and maps clicks through
+    `getBoundingClientRect`, so maps stay right at any browser zoom and UI size.
 - **Note:** the locally installed `babel` is v5 and useless for syntax checking. Parse-check
   with `esbuild`; build with `craco`. Unix-style env-var prefixes in `package.json` scripts
   fail on Windows `cmd`.

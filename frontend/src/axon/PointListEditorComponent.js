@@ -5,6 +5,7 @@ import { useDispatch, useSelector } from "react-redux";
 
 import * as experimentSlice from "../state/slices/ExperimentSlice";
 import * as positionSlice from "../state/slices/PositionSlice.js";
+import * as wellSelectorSlice from "../state/slices/WellSelectorSlice.js";
 
 import apiPositionerControllerMovePositionerXYZ from "../backendapi/apiPositionerControllerMovePositionerXYZ.js";
 
@@ -39,6 +40,10 @@ const PointListEditorComponent = () => {
   // Access global Redux state
   const experimentState = useSelector(experimentSlice.getExperimentState);
   const positionState = useSelector(positionSlice.getPositionState);
+  // The plate map's move speed (the XY speed selector), so Goto moves like a click on the map
+  const moveSpeedXY = useSelector(
+    (s) => Number(wellSelectorSlice.getWellSelectorState(s)?.moveCameraSpeedXY) || 20000,
+  );
   //console.log("PointListEditorComponent", experimentState);
   //console.log("PointListEditorComponent", experimentState.pointList);
 
@@ -104,7 +109,7 @@ const PointListEditorComponent = () => {
       // Only move Z when the user explicitly asked for it (Goto incl. Z).
       ...(includeZ && z != null ? { z } : {}),
       isAbsolute: true,
-      speed: 20000,
+      speed: moveSpeedXY,
     })
       .then((positionerResponse) => {
         console.log("apiPositionerControllerMovePositionerXYZ", positionerResponse);

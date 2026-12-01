@@ -723,7 +723,7 @@ class PositionerController(ImConWidgetController):
 
     @APIExport(runOnUIThread=False)
     def getTransportPosition(self, positionerName: Optional[str] = None):
-        """Return the stored transportation position (A/X/Y/Z)."""
+        """Return the stored transportation position (A/X/Y/Z), motor positions (device µm)."""
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         manager = self._master.positionersManager[positionerName]
@@ -737,8 +737,10 @@ class PositionerController(ImConWidgetController):
                              y: Optional[float] = None, z: Optional[float] = None):
         """Store the transportation position and persist it to the setup JSON.
 
-        With ``useCurrent=True`` the current stage pose is snapshotted; otherwise
-        the provided ``a``/``x``/``y``/``z`` values are used.
+        The transport position is kept in motor positions (device frame, µm), like the
+        loading position: measuring the stage offset again does not move it. With
+        ``useCurrent=True`` the current motor positions are taken; otherwise the provided
+        ``a``/``x``/``y``/``z`` values, device µm.
         """
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]

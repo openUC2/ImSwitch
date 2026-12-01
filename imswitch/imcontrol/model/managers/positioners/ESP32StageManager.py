@@ -316,8 +316,9 @@ class ESP32StageManager(PositionerManager):
 
     @property
     def combinedAxes(self):
-        """Firmware moves X/Y (and X/Y/Z) as one coordinated motion."""
-        return ["XY", "XYZ"]
+        """Firmware moves X/Y (and X/Y/Z) as one coordinated motion; Z/A
+        together for an objective switch (turret and focus arrive together)."""
+        return ["XY", "XYZ", "ZA"]
 
     def move(self, value=0, axis="X", is_absolute=False, is_blocking=True, acceleration=None, speed=None, isEnable=None, timeout=gTIMEOUT, is_reduced=True):
         '''
@@ -908,16 +909,21 @@ class ESP32StageManager(PositionerManager):
         return dict(self.transportPositions)
 
     def setTransportPositions(self, positions=None):
-        """Set the transport position.
+        """Set the transport position, in motor positions (device frame, µm).
 
-        If ``positions`` is None the current stage pose is snapshotted; otherwise
-        the provided per-axis values are used (missing axes are left unchanged).
-        Returns the updated transport position dict.
+        It belongs to the machine, like the loading position and the travel limits: it does
+        not move when the stage offset is measured again, and moveToTransportPosition and the
+        frame homing drive there in that frame. (Until 2026-12 the current pose was stored in
+        stage µm, so a move there landed one stage offset away.) ``positions`` None takes the
+        current motor positions; otherwise the given per-axis values, device µm (missing axes
+        are left unchanged). Returns the updated transport position dict.
         """
         if positions is None:
-            current = self.getPosition()
+            current = self.getPosition()      # stage µm = device - offset
             for ax in self._axes:
-                self.transportPositions[ax] = float(current.get(ax, self.transportPositions.get(ax, 0)))
+                if ax in current:
+                    offset = float(self.getStageOffsetAxis(ax))
+                    self.transportPositions[ax] = float(current[ax]) + offset
         else:
             for ax in self._axes:
                 if positions.get(ax) is not None:

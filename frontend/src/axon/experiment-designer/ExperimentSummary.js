@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { useSelector } from "react-redux";
-import { Box, Typography, Divider, Chip } from "@mui/material";
+import { useDispatch, useSelector } from "react-redux";
+import { Box, Typography, Divider, Chip, MenuItem, TextField } from "@mui/material";
 import { useTheme, alpha } from "@mui/material/styles";
 import LocationOnIcon from "@mui/icons-material/LocationOn";
 import TuneIcon from "@mui/icons-material/Tune";
@@ -144,7 +144,7 @@ export const computeSummary = ({
     
     // Calculate estimates
     const avgExposureMs = Array.isArray(params.exposureTimes)
-      ? params.exposureTimes.reduce((a, b) => a + b, 0) / params.exposureTimes.length
+      ? params.exposureTimes.reduce((a, b) => a + (b ?? 100), 0) / params.exposureTimes.length
       : params.exposureTimes || 100;
     
     const moveTimePerPositionMs = 500; // Estimated stage move time
@@ -210,6 +210,38 @@ export const computeSummary = ({
  * - Estimated duration
  * - Estimated data size
  */
+// The XY scan speed, where it is seen before every start (it sets most of a
+// scan's duration). Same value as the Tiling tab's XY speed and the plate
+// map's move speed. Stage units: UC2/ESP32 steps/s, 80000 = 25 mm/s at 0.3125 µm/step.
+const SCAN_SPEEDS = [10000, 20000, 40000, 60000, 80000, 100000];
+const ScanSpeedSelect = () => {
+  const dispatch = useDispatch();
+  const speed = useSelector((s) => Number(s.experimentState?.parameterValue?.speed) || 0);
+  const options = SCAN_SPEEDS.includes(speed) || speed === 0 ? SCAN_SPEEDS : [...SCAN_SPEEDS, speed].sort((a, b) => a - b);
+  return (
+    <Tooltip title="XY speed between tiles (stage steps/s; 80000 = 25 mm/s on a FRAME). Faster scans, more vibration at each stop.">
+      <TextField
+        select
+        size="small"
+        label="XY speed"
+        value={speed}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          dispatch(experimentSlice.setSpeed(v));
+          if (v > 0) dispatch(wellSelectorSlice.setMoveCameraSpeedXY(v));
+        }}
+        sx={{ minWidth: 120 }}
+        InputProps={{ sx: { fontSize: "0.8rem" } }}
+      >
+        <MenuItem value={0}>instrument</MenuItem>
+        {options.map((v) => (
+          <MenuItem key={v} value={v}>{v.toLocaleString()}</MenuItem>
+        ))}
+      </TextField>
+    </Tooltip>
+  );
+};
+
 const ExperimentSummary = () => {
   const theme = useTheme();
   
@@ -310,6 +342,8 @@ const ExperimentSummary = () => {
       
       <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
       
+      <ScanSpeedSelect />
+
       <SummaryStat
         icon={TimerIcon}
         label="Est. Duration"

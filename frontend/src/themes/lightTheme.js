@@ -5,7 +5,7 @@ import { createTheme } from "@mui/material/styles";
  * Material-UI theme configuration for light mode
  * Follows Copilot Instructions for generic UI components
  */
-export const lightTheme = createTheme({
+export const lightThemeOptions = {
   palette: {
     mode: "light",
   },
@@ -78,4 +78,6 @@ export const lightTheme = createTheme({
       `,
     },
   },
-});
+};
+
+export const lightTheme = createTheme(lightThemeOptions);

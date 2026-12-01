@@ -41,6 +41,7 @@ from imswitch.imcontrol.controller.controllers.camera_stage_mapping.affine_stage
     high_pass_fft_template,
     displacement_from_template,
     fit_backlash_1d,
+    signed_scales,
 )
 
 from ..basecontrollers import LiveUpdatedController
@@ -1123,35 +1124,26 @@ class PixelCalibrationController(LiveUpdatedController):
                 "success": False,
                 "error": "Pixel shifts are collinear — the four points don't span both axes.",
             }
-        A = A_T.T  # 2×2
-
-        # SVD decomposition — same extraction as compute_affine_matrix
-        U, singular_values, Vt = np.linalg.svd(A)
-        rotation_deg = float(np.degrees(np.arctan2(U[1, 0], U[0, 0])))
-        scale_x = float(singular_values[0])
-        scale_y = float(singular_values[1])
-
-        # Encode reflection (flip) via determinant sign.
-        # det(A) < 0 means the mapping includes a mirror.
-        det_A = float(np.linalg.det(A))
-        if det_A < 0:
-            scale_y = -scale_y
-
-        # Build 2×3 affine matrix (zero translation — we measured shifts, not positions)
-        affine_matrix = [
-            [float(A[0, 0]), float(A[0, 1]), 0.0],
-            [float(A[1, 0]), float(A[1, 1]), 0.0],
-        ]
+        A = A_T.T  # 2×2, maps the content displacement to stage µm
 
         # Quality: with exactly 2 data points the fit is exact (RMSE = 0)
         predicted = pixel_shifts @ A.T
         residuals = stage_shifts - predicted
         rmse = float(np.sqrt(np.mean(np.sum(residuals ** 2, axis=1))))
 
+        # Store it like calibrateStageAffine does: that one maps the registering shift
+        # (minus the content displacement), so the same camera gets the same matrix,
+        # signs and flips from either workflow.
+        A = -A
+        det_A = float(np.linalg.det(A))
+        # Build 2×3 affine matrix (zero translation — we measured shifts, not positions)
+        affine_matrix = [
+            [float(A[0, 0]), float(A[0, 1]), 0.0],
+            [float(A[1, 0]), float(A[1, 1]), 0.0],
+        ]
+
         metrics = {
-            "scale_x_um_per_pixel": scale_x,
-            "scale_y_um_per_pixel": scale_y,
-            "rotation_deg": rotation_deg,
+            **signed_scales(A),
             "rmse_um": rmse,
             "quality": "manual",
             "method": "manual_four_point",
@@ -1347,7 +1339,11 @@ class PixelCalibrationClass:
         Free-running acquisition buffers frames asynchronously, so a grab can
         return a frame from before the stage settled. Software trigger removes
         that ambiguity. No-op (returns False) if the detector can't trigger.
+
+        Starts the camera first: with Live View off nothing grabbed and every grab
+        came back None ('NoneType' object has no attribute 'ndim').
         """
+        self._acq = self._parent._master.detectorsManager.startAcquisition()
         det = self._detector
         if not hasattr(det, "snapSync") or not hasattr(det, "setTriggerSource"):
             self._useTriggeredGrab = False
@@ -1363,16 +1359,21 @@ class PixelCalibrationClass:
         return ok
 
     def _end_triggered_acquisition(self):
-        """Restore continuous (free-run) acquisition for the live view."""
-        if not getattr(self, "_useTriggeredGrab", False):
-            return
-        self._useTriggeredGrab = False
-        try:
-            if hasattr(self._detector, "setTriggerSource"):
-                self._detector.setTriggerSource("continuous")
-                self._parent._logger.info("Calibration: camera restored to continuous mode")
-        except Exception as exc:
-            self._parent._logger.warning(f"Could not restore continuous mode: {exc}")
+        """Restore continuous (free-run) acquisition for the live view, release the camera."""
+        if getattr(self, "_useTriggeredGrab", False):
+            self._useTriggeredGrab = False
+            try:
+                if hasattr(self._detector, "setTriggerSource"):
+                    self._detector.setTriggerSource("continuous")
+                    self._parent._logger.info("Calibration: camera restored to continuous mode")
+            except Exception as exc:
+                self._parent._logger.warning(f"Could not restore continuous mode: {exc}")
+        acq, self._acq = getattr(self, "_acq", None), None
+        if acq is not None:
+            try:
+                self._parent._master.detectorsManager.stopAcquisition(acq)
+            except Exception as exc:
+                self._parent._logger.warning(f"Could not release the calibration's camera: {exc}")
 
     # ---------- main routine ----------------------------------------------------
     def calibrate_affine(

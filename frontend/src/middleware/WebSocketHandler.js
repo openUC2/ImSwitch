@@ -785,6 +785,9 @@ const WebSocketHandler = () => {
         // A tile of the running experiment is taken: {x, y, w, h (stage µm), t, run}
         const tile = dataJson.args?.p0;
         if (tile) dispatch(experimentStateSlice.addScannedTile(tile));
+      } else if (dataJson.name === "sigScanPictureUpdated") {
+        // The scan's picture changed: {rev, bbox}; the plate map fetches it once
+        dispatch(experimentStateSlice.setScanPicture(dataJson.args?.p0));
       } else if (dataJson.name === "sigExperimentImageUpdate") {
         console.log("sigExperimentImageUpdate", dataJson);
 

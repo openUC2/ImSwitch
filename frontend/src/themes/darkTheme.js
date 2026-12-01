@@ -6,7 +6,7 @@ import { createTheme } from "@mui/material/styles";
  * Optimized for low-light microscopy environments
  * Follows Copilot Instructions for generic UI components
  */
-export const darkTheme = createTheme({
+export const darkThemeOptions = {
   palette: {
     mode: "dark",
   },
@@ -89,4 +89,6 @@ export const darkTheme = createTheme({
       `,
     },
   },
-});
+};
+
+export const darkTheme = createTheme(darkThemeOptions);

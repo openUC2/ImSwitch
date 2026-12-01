@@ -12,7 +12,7 @@ function DrawerHeader({ sidebarVisible, setSidebarVisible, isMobile }) {
         justifyContent: sidebarVisible ? "space-between" : "center",
         px: 2,
         py: 1.5,
-        minHeight: 64,
+        minHeight: 64 * (theme.uiScale ?? 1),
         borderBottom: `1px solid ${theme.palette.divider}`,
         background: theme.palette.background.paper,
         zIndex: 2,
@@ -21,7 +21,7 @@ function DrawerHeader({ sidebarVisible, setSidebarVisible, isMobile }) {
       <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
         <Avatar
           src={`${process.env.PUBLIC_URL}/logo192.png`}
-          sx={{ width: 36, height: 36 }}
+          sx={{ width: 36 * (theme.uiScale ?? 1), height: 36 * (theme.uiScale ?? 1) }}
         />
         {sidebarVisible && (
           <Typography

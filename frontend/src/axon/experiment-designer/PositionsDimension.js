@@ -24,6 +24,7 @@ import apiPositionerControllerMovePositionerXYZ from "../../backendapi/apiPositi
 
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
 import * as positionSlice from "../../state/slices/PositionSlice";
+import * as wellSelectorSlice from "../../state/slices/WellSelectorSlice";
 import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
 
@@ -78,6 +79,10 @@ const PositionsDimension = () => {
       ? { x: flatPv.flatFieldX, y: flatPv.flatFieldY }
       : null;
   const positionState = useSelector(positionSlice.getPositionState);
+  // Goto drives at the plate map's XY speed (the XY speed selector), like a click in Move mode
+  const moveSpeedXY = useSelector(
+    (s) => Number(wellSelectorSlice.getWellSelectorState(s)?.moveCameraSpeedXY) || 20000,
+  );
   const skipClearConfirm = useSelector(experimentUISlice.getSkipClearPositionsConfirm);
   const [clearDialogOpen, setClearDialogOpen] = useState(false);
   const [dontAskAgain, setDontAskAgain] = useState(false);
@@ -147,12 +152,12 @@ const PositionsDimension = () => {
       y: point.y,
       ...(includeZ && point.z != null && point.z !== "" ? { z: point.z } : {}),
       isAbsolute: true,
-      speed: 20000,
+      speed: moveSpeedXY,
     }).catch((e) => console.error("Goto failed", e));
     infoPopupRef.current?.showMessage(
       `Moving stage to ${point.name || "position"}${includeZ ? " (incl. Z)" : " (XY only)"}`,
     );
-  }, []);
+  }, [moveSpeedXY]);
 
   const handleRemovePosition = useCallback(
     (index) => dispatch(experimentSlice.removePoint(index)),

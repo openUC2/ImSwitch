@@ -68,6 +68,15 @@ class StorageScanner:
         """
         if not path or not os.path.isdir(path):
             return False
+        # Ask the file system first: on a read-only mount (an NTFS drive on macOS) the test
+        # write below can block for good, and with it ImSwitch's start.
+        try:
+            if os.statvfs(path).f_flag & getattr(os, "ST_RDONLY", 1):
+                return False
+        except (OSError, AttributeError):
+            pass
+        if not os.access(path, os.W_OK):
+            return False
         try:
             test_file = os.path.join(path, ".write_test")
             with open(test_file, "w") as f:

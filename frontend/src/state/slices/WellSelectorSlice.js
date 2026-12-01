@@ -28,6 +28,7 @@ const initialWellSelectorState = {
   mapRotationDeg: 0,           // 180: stage origin at the bottom right (FRAME seen from the front)
   wellScanMode: 'whole',       // 'centre' | 'grid' | 'whole'
   wellGridFields: 2,           // n for an n x n grid of fields around a well's centre
+  wellCoverage: 100,           // % of a well's area a whole-well scan covers (Squid's coverage)
   wellCondition: '',           // optional condition label given to picked wells
 };
 
@@ -136,6 +137,10 @@ const wellSelectorSlice = createSlice({
     setWellCondition: (state, action) => {
       state.wellCondition = String(action.payload ?? "");
     },
+    setWellCoverage: (state, action) => {
+      const c = Number(action.payload);
+      state.wellCoverage = Number.isFinite(c) ? Math.max(1, Math.min(100, c)) : 100;
+    },
   },
 });
 
@@ -164,6 +169,7 @@ export const {
   setWellScanMode,
   setWellGridFields,
   setWellCondition,
+  setWellCoverage,
 } = wellSelectorSlice.actions;
 
 // Selector helper

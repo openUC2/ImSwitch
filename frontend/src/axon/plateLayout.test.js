@@ -7,6 +7,7 @@ import {
   plateLayoutToWellLayout,
   turnCanvasPoint,
   wellPoint,
+  coverageScale,
 } from "./plateLayout";
 
 // A 2 x 3 corner of a plate as getPlateLayout sends it (stage µm)
@@ -71,6 +72,31 @@ describe("what a well becomes", () => {
       shape: "rectangle", rectPlusX: 1650, rectMinusY: 1650 });
     const slot = plateLayoutToWellLayout(backend).wells[5];
     expect(wellPoint(slot, { mode: "whole" })).toMatchObject({ shape: "rectangle", rectPlusX: 1500, rectPlusY: 1000 });
+  });
+});
+
+describe("coverage", () => {
+  // Squid's well coverage: a centred share of the well's area, so the radius
+  // (or each half side) shrinks with the square root of the share.
+  const round = { id: "A1", x: 0, y: 0, shape: "circle", radius: 1650 };
+  const square = { id: "A1", x: 0, y: 0, shape: "rectangle", width: 3400, height: 3400 };
+
+  test("100 % is the whole well", () => {
+    expect(wellPoint(round, { mode: "whole", coverage: 100 })).toMatchObject({ circleRadiusX: 1650 });
+    expect(coverageScale()).toBe(1);
+  });
+
+  test("a quarter of the area is half the radius", () => {
+    expect(wellPoint(round, { mode: "whole", coverage: 25 })).toMatchObject({
+      circleRadiusX: 825, circleRadiusY: 825 });
+    expect(wellPoint(square, { mode: "whole", coverage: 25 })).toMatchObject({
+      shape: "rectangle", rectPlusX: 850, rectMinusY: 850 });
+  });
+
+  test("stays between 1 and 100 %", () => {
+    expect(coverageScale(400)).toBe(1);
+    expect(coverageScale(0.01)).toBeCloseTo(0.1);
+    expect(wellPoint(round, { mode: "centre", coverage: 25 }).circleRadiusX).toBeUndefined();
   });
 });
 

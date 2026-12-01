@@ -2005,6 +2005,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
                   condition: wellSelectorState.wellCondition || "",
                   loadName: experimentState.wellLayout?.labwareLoadName,
                   cupShape: wellSelectorState.cupSelectShape,
+                  coverage: wellSelectorState.wellCoverage ?? 100,
                 })
               )
             );

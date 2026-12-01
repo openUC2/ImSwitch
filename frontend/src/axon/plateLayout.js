@@ -60,13 +60,26 @@ export function farWell(layout) {
 export const WELL_SCAN_MODES = Object.freeze({
   CENTRE: "centre", // one field at the centre
   GRID: "grid", // n x n fields around the centre
-  WHOLE: "whole", // the whole well, tiled
+  WHOLE: "whole", // the whole well (or a centred share of its area), tiled
 });
+
+/** Size factor of a centred scan that covers ``coverage`` % of a well's area
+ * (Squid's well coverage): the radius, or each half side, times sqrt(c/100). */
+export const coverageScale = (coverage = 100) =>
+  Math.sqrt(Math.max(1, Math.min(100, Number(coverage) || 100)) / 100);
 
 /** The point a well becomes (stage µm). */
 export function wellPoint(
   well,
-  { mode = WELL_SCAN_MODES.WHOLE, grid = 2, z = 0, condition = "", loadName, cupShape = "circle" } = {},
+  {
+    mode = WELL_SCAN_MODES.WHOLE,
+    grid = 2,
+    z = 0,
+    condition = "",
+    loadName,
+    cupShape = "circle",
+    coverage = 100,
+  } = {},
 ) {
   const base = {
     x: well.x,
@@ -84,9 +97,10 @@ export function wellPoint(
     return n === 1 ? { ...base, shape: "" } : { ...base, shape: "", fieldGrid: { nx: n, ny: n } };
   }
   const shape = well.shape === "rectangle" ? "rectangle" : cupShape === "circle" ? "circle" : "rectangle";
-  const halfX = Math.round((well.width || well.radius * 2) / 2);
-  const halfY = Math.round((well.height || well.radius * 2) / 2);
-  const radius = well.radius || Math.min(well.width, well.height) / 2;
+  const k = coverageScale(coverage);
+  const halfX = Math.round(((well.width || well.radius * 2) / 2) * k);
+  const halfY = Math.round(((well.height || well.radius * 2) / 2) * k);
+  const radius = Math.round((well.radius || Math.min(well.width, well.height) / 2) * k);
   const rect = shape === "rectangle";
   return {
     ...base,

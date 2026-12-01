@@ -32,6 +32,7 @@ import {
   layoutPickerValue,
   plateLayoutToWellLayout,
   wellPoint,
+  coverageScale,
 } from "./plateLayout.js";
 import StrobeSettingsButton from "../components/StrobeSettingsButton.jsx";
 import FindSampleButton from "../components/FindSampleButton.jsx";
@@ -54,6 +55,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Tooltip as MuiTooltip,
+  InputAdornment,
 } from "@mui/material";
 import PlaceIcon from "@mui/icons-material/Place";
 import HighlightAltIcon from "@mui/icons-material/HighlightAlt";
@@ -454,6 +456,7 @@ const WellSelectorComponent = () => {
             condition: wellSelectorState.wellCondition || "",
             loadName: layout.labwareLoadName,
             cupShape: wellSelectorState.cupSelectShape,
+            coverage: wellSelectorState.wellCoverage ?? 100,
           }),
         );
       dispatch(experimentSlice.appendPoints(points));
@@ -811,6 +814,32 @@ const WellSelectorComponent = () => {
     return `${w.toFixed(1)} x ${h.toFixed(1)} mm`;
   })();
 
+  // What a whole-well scan covers at the coverage set: its size and how many
+  // fields the objective in place now takes for it (the first well of the layout).
+  const wellCoverageSize = (() => {
+    const well = (experimentState.wellLayout?.wells || [])[0];
+    if (!well) return " ";
+    const point = wellPoint(well, {
+      mode: "whole",
+      cupShape: wellSelectorState.cupSelectShape,
+      coverage: wellSelectorState.wellCoverage ?? 100,
+    });
+    const round = point.shape === "circle";
+    const size = round
+      ? `Ø ${((2 * point.circleRadiusX) / 1000).toFixed(1)} mm`
+      : `${((2 * point.rectPlusX) / 1000).toFixed(1)} x ${((2 * point.rectPlusY) / 1000).toFixed(1)} mm`;
+    const fx = objectiveState?.fovX;
+    const fy = objectiveState?.fovY;
+    if (!(fx > 0 && fy > 0)) return size;
+    const sx = fx * (1 - (experimentState.parameterValue?.overlapWidth || 0));
+    const sy = fy * (1 - (experimentState.parameterValue?.overlapHeight || 0));
+    if (!(sx > 0 && sy > 0)) return size;
+    const fields = round
+      ? wsUtils.calculateRasterOval(point, sx, sy, point.circleRadiusX, point.circleRadiusY).length
+      : wsUtils.calculateRasterRect(point, sx, sy, point.rectPlusX, point.rectMinusX, point.rectPlusY, point.rectMinusY).length;
+    return `${size}, ${fields} field${fields === 1 ? "" : "s"}`;
+  })();
+
   //##################################################################################
   return (
     <Box sx={{ p: 1 }}>
@@ -1020,6 +1049,20 @@ const WellSelectorComponent = () => {
                 inputProps={{ min: 1, max: 50, step: 1, "data-keypad-presets": "1,2,3,4,5" }}
                 helperText={wellGridSize}
                 sx={{ width: 150 }}
+              />
+            )}
+            {(wellSelectorState.wellScanMode || "whole") === "whole" && (
+              <TextField
+                label="Coverage"
+                type="number"
+                size="small"
+                value={wellSelectorState.wellCoverage ?? 100}
+                onChange={(e) => dispatch(wellSelectorSlice.setWellCoverage(e.target.value))}
+                inputProps={{ min: 1, max: 100, step: 5, "data-keypad-presets": "10,25,50,75,100" }}
+                InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
+                helperText={wellCoverageSize}
+                title="Share of each well's area to scan, centred in the well (100 % = the whole well)"
+                sx={{ width: 170 }}
               />
             )}
             <TextField

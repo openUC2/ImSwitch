@@ -326,6 +326,23 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   });
   const renderFrameRef = useRef(0);
   useEffect(() => () => cancelAnimationFrame(renderFrameRef.current), []);
+  // The canvas takes its size from its box only when it repaints. A window
+  // resize, the browser's zoom or another UI size change that box without a
+  // state change: until the next repaint the old drawing was stretched over
+  // the new box and every click landed off by the stretch.
+  useEffect(() => {
+    const box = canvasRef.current?.parentElement;
+    if (!box || typeof ResizeObserver === "undefined") return undefined;
+    const observer = new ResizeObserver(() => {
+      if (renderFrameRef.current) return;
+      renderFrameRef.current = requestAnimationFrame(() => {
+        renderFrameRef.current = 0;
+        if (canvasRef.current) renderCanvasRef.current?.();
+      });
+    });
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     // Draw canvas content when state changed
     if (renderFrameRef.current) return;

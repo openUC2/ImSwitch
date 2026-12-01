@@ -646,8 +646,15 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """
         Arm/disarm automatic motor stop on collision. While armed, a pushed
         collision event immediately stops ALL positioners; the crash state
-        latches until resetCollisionAlarm() is called.
+        latches until resetCollisionAlarm() is called. Arming is refused
+        (armRefused says why) while the sensor already reports a collision.
         """
+        refusal = self._collisionArmRefusal() if arm else ""
+        if refusal:
+            self.__logger.warning(f"Collision auto-stop not armed: {refusal}")
+            state = dict(self._collisionStateDict(), armRefused=refusal)
+            self.sigCollisionStatusUpdate.emit(state)
+            return state
         self._collisionArmed = bool(arm)
         self._armFirmwareCollisionStop(self._collisionArmed)   # the master's own stop too
         self.__logger.info(f"Collision auto-stop {'ARMED' if self._collisionArmed else 'disarmed'}")

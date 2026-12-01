@@ -62,3 +62,20 @@ def test_the_masters_own_stop_follows_the_auto_stop_setting():
     assert c._collisionArmed is True and calls == [True]      # armed at start: the master too
     c._armFirmwareCollisionStop(False)
     assert calls == [True, False]
+
+
+def test_arming_is_refused_while_the_sensor_reports_a_collision():
+    calls = []
+    c = CollisionApiMixin()
+    c._logger = logging.getLogger("test")
+    reading = {"trip": 1, "deviation": 670}
+    c._master = types.SimpleNamespace(UC2ConfigManager=types.SimpleNamespace(
+        getGpioStatus=lambda: dict(reading), setCollisionAutoStop=calls.append))
+    c._setupInfo = types.SimpleNamespace(
+        uc2Config=types.SimpleNamespace(collisionAutoStopOnStart=True))
+    c._collisionArmed = c._collisionLatched = c._collisionRequiresHoming = False
+    c._initCollisionApi()
+    assert c._collisionArmed is False and calls == [False]     # not armed at start
+    assert "670" in c._collisionArmRefusal()
+    reading["trip"] = 0
+    assert c._collisionArmRefusal() == ""

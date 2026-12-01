@@ -149,13 +149,19 @@ const CollisionDetectionTab = () => {
       `Sensitivity set to ${sensitivityInput} samples`,
     );
 
-  const handleArmToggle = (event) =>
-    withBusy(
-      () => apiUC2ConfigControllerArmCollisionProtection(event.target.checked),
-      event.target.checked
+  const handleArmToggle = (event) => {
+    const arm = event.target.checked;
+    return withBusy(
+      async () => {
+        const res = await apiUC2ConfigControllerArmCollisionProtection(arm);
+        // Refused while the sensor already reports a collision (no new edge would come)
+        if (arm && res?.armRefused) throw new Error(`Not armed: ${res.armRefused}`);
+      },
+      arm
         ? "Auto-stop ARMED — a collision cuts bus power and stops all motors"
         : "Auto-stop disarmed",
     );
+  };
 
   const handleResetAlarm = () =>
     withBusy(async () => {

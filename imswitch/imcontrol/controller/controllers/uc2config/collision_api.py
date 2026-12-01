@@ -58,10 +58,28 @@ class CollisionApiMixin:
         self._traceThread = None
         info = getattr(self._setupInfo, "uc2Config", None)
         if bool(getattr(info, "collisionAutoStopOnStart", False)):
-            self._collisionArmed = True
-            self._logger.info(
-                "Collision auto-stop armed at startup (uc2Config.collisionAutoStopOnStart)")
+            refusal = self._collisionArmRefusal()
+            if refusal:
+                self._logger.warning(f"Collision auto-stop NOT armed at startup: {refusal}")
+            else:
+                self._collisionArmed = True
+                self._logger.info(
+                    "Collision auto-stop armed at startup (uc2Config.collisionAutoStopOnStart)")
         self._armFirmwareCollisionStop(self._collisionArmed)
+
+    def _collisionArmRefusal(self) -> str:
+        """Why arming would protect nothing, else ''. The board reports a collision once, on
+        the trip edge: while it already reports one (e.g. the objective was re-seated and the
+        rest level moved), a new collision gives no new event and nothing would stop."""
+        try:
+            st = self._master.UC2ConfigManager.getGpioStatus() or {}
+        except Exception:
+            return ""
+        if not st.get("trip"):
+            return ""
+        return (f"the collision sensor reports a collision now (deviation {st.get('deviation')} "
+                "counts): a new one would not be reported. Check the objective, then re-zero "
+                "the sensor and arm again.")
 
     def _armFirmwareCollisionStop(self, armed: bool):
         """The CAN master's own stop follows the auto-stop: armed, the master

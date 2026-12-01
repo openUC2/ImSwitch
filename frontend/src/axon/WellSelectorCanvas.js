@@ -2529,8 +2529,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
             this physical place. The previously persisted offset will be
             overwritten, and every position stored in stage coordinates (saved
             points, plate placements, focus maps) then names another place. The
-            travel limits and the loading position are kept in motor positions
-            and stay. On a FRAME the calibration wizard measures this offset.
+            travel limits, the loading and the transport position are kept in
+            motor positions and stay. On a FRAME the calibration wizard measures
+            this offset.
           </DialogContentText>
           {calibError && (
             <DialogContentText sx={{ color: "error.main", mt: 1 }}>

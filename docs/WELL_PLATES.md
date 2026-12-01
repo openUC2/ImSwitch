@@ -22,7 +22,7 @@ condition labels and sub-position grids are now options of the Well tool.
 | Level | What | Set by | Changes |
 |---|---|---|---|
 | Motor steps | the driver's step counter (device frame, µm = steps × `stepsize`) | homing: zero at the end switch | every homing |
-| Stage µm | what ImSwitch shows and moves to: device position minus the stage offset | the FRAME calibration (via step, `setStageOffsetAxis`) | rarely; every stored position moves with it |
+| Stage µm | what ImSwitch shows and moves to: device position minus the stage offset | the FRAME calibration (via step, `setStageOffsetAxis`) | rarely; every position stored in stage µm then names another place. Travel limits, the loading and the transport position are kept in motor positions and stay |
 | Plate | where a plate lies on the stage (placement, below) | **Place plate**, SiLA `SetPlateOrigin` | per plate type, any time |
 
 Placing a plate never changes the stage coordinates. On a plate, the plate map's right-click
@@ -35,12 +35,13 @@ ImSwitch's plate map draws stage X to the right and stage Y down: the stage orig
 left corner. Homing should put it where a plate's A1 lies, back left as seen by the user: then
 +X runs to the right and +Y towards the user, and plates look on the map the way they lie.
 
-FRAME setups before December 2026 homed X and Y at the front right (`homeDirectionX/Y: 1`,
-`stepsizeX/Y: -0.3125`), so the map showed every plate turned by 180°. Swapping both
+A FRAME setup that homes X and Y at the front right (`homeDirectionX/Y: 1`,
+`stepsizeX/Y: -0.3125`, as the bundled FRAME setups do) shows every plate turned by 180°. Swapping both
 (`homeDirectionX/Y: -1`, `stepsizeX/Y: 0.3125`) moves the origin back left. Everything measured
 in the old direction is then turned with it: the stage offset and travel limits (run the FRAME
-calibration again), plate placements, saved positions, and the camera calibration (both image
-axes flip: negate the stored matrices, or calibrate again).
+calibration again), plate placements, saved positions, the transport and loading positions
+(save them again), and the camera calibration (both image axes flip: negate the stored
+matrices, or calibrate again).
 
 For a stage whose origin cannot be moved, **Layers → "Turned round: stage origin at the bottom
 right"** turns the map instead. It is saved for the instrument (`experiment.plateMapRotationDeg`

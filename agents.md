@@ -299,7 +299,7 @@ setup declares its hardware.
 | `getHomingStatus()` / `dismissHomingRecommendation()` | |
 | `startFrameHoming` / `cancelFrameHoming` / `getFrameHomingState` | Full-frame homing routine |
 | `moveToSampleLoadingPosition(positionerName, speed, is_blocking)` | **Ask first** |
-| `moveToTransportPosition` / `getTransportPosition` / `setTransportPosition` | **Ask first** |
+| `moveToTransportPosition` / `getTransportPosition` / `setTransportPosition` | **Ask first**. Motor positions (device frame), like the loading position; "save current" takes the motor positions |
 | `setMotorsEnabled(positionerName, is_enabled)` / `enalbeMotors(enable, enableauto)` | Note the upstream typo in the second name |
 | `getStageOffsetAxis` / `setStageOffsetAxis` / `resetStageOffsetAxis` | User-frame ↔ device-frame offset |
 | `getStageTravelLimits()` | Per positioner and axis `{min, max, enabled}` in the user frame; moves outside an enabled range are refused (409, `sigStageLimit`) |
@@ -313,7 +313,7 @@ device frame. Absolute moves are interpreted in the user frame. If the two disag
 investigate the offset before moving.
 
 **Travel limits.** `min<ax>` / `max<ax>` / `limit<ax>enabled` (setup managerProperties, measured for X/Y by
-the FRAME calibration step `travel`) are in the **device frame**. A move outside them returns **409** with the
+the FRAME calibration step `travel`) are in the **device frame**, like the loading and the transport position. A move outside them returns **409** with the
 reason and a `sigStageLimit` toast; a jog stops at the limit. Homing, transport, sample loading and firmware
 stage scans are not checked. A 409 is the answer — do not disable the limit to get past it.
 

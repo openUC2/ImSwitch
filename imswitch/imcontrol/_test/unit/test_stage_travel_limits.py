@@ -154,3 +154,23 @@ def test_limits_reported_in_the_user_frame():
     limits = PositionerManager.getTravelLimitsUser(p)
     assert limits["X"] == {"min": -1000.0, "max": 89000.0, "enabled": True}
     assert limits["Z"] == {"min": None, "max": None, "enabled": False}
+
+
+def test_the_transport_position_is_kept_in_motor_positions():
+    # "Save current" stored stage µm, while the move there and the frame homing drive motor
+    # positions, so the stage went one stage offset away (2026-12-01: 0.7 mm in X and 1.2 mm in
+    # Y on a FRAME). It is kept in motor positions now, like the loading position.
+    stage, parent, _ = stage_with_signal()
+    stage.stageOffsetPositions.update({"X": -725.0, "Y": 1156.0})
+    parent.positions.update({1: 275, 2: 3156, 3: 0, 0: 0})      # motor X, Y, Z, A
+    here = stage.getPosition()
+    assert (here["X"], here["Y"]) == pytest.approx((1000, 2000))  # stage µm
+    saved = stage.setTransportPositions(None)
+    assert (saved["X"], saved["Y"]) == pytest.approx((275, 3156))
+    stage.moveToTransportPosition(override_endstop_z=False)
+    xy = {s["stepperid"]: s for p in parent.sent if "motor" in p for s in p["motor"]["steppers"]
+          if s["stepperid"] in (1, 2) and "position" in s}
+    assert xy[1]["position"] == 275 and xy[2]["position"] == 3156
+    assert xy[1]["isabs"] and xy[2]["isabs"]
+    # typed values are motor positions too
+    assert stage.setTransportPositions({"X": 500.0})["X"] == 500.0

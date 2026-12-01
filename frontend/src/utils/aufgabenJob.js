@@ -287,6 +287,12 @@ export const RESOURCE_TEMPLATES = {
   autofocus: { kind: "autofocus", mode: "software", range_um: 50, step_um: 5 },
   regions: { kind: "regions", regions: [] },
   focus_map: { kind: "focus_map", method: "spline" },
+  // useq's own 96-well plate until a plate of this microscope is picked
+  well_plate: {
+    kind: "well_plate",
+    placement: "stage",
+    plan: { plate: "96-well", a1_center_xy: [0, 0], selected_wells: [[0], [0]] },
+  },
 };
 
 // Rename a resource and every "@name" reference to it in node parameters.

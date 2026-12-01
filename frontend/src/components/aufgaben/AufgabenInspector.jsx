@@ -26,6 +26,8 @@ import {
   TableRow,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
@@ -34,6 +36,8 @@ import ExpandLessIcon from "@mui/icons-material/ExpandLess";
 
 import * as A from "../../state/slices/AufgabenSlice";
 import apiPositionerControllerGetPositions from "../../backendapi/apiPositionerControllerGetPositions";
+import apiExperimentControllerGetLabwareList from "../../backendapi/apiExperimentControllerGetLabwareList";
+import { apiAufgabenGetWellPlate } from "../../backendapi/apiAufgabenController";
 import {
   RESOURCE_TEMPLATES,
   catalogById,
@@ -370,6 +374,114 @@ const PositionsEditor = ({ resource, onChange }) => {
   );
 };
 
+// Names of a plan's selected wells ("A1, B3"), to ask for the same wells again.
+const selectedWellNames = (plan) => {
+  const [rows, cols] = plan?.selected_wells || [[], []];
+  return rows
+    .map((r, i) => (r < 26 ? `${String.fromCharCode(65 + r)}${cols[i] + 1}` : null))
+    .filter(Boolean)
+    .join(", ");
+};
+
+// A plate type from this microscope's labware and the wells to visit. The wells
+// are placed as on the plate map (columns along +X, rows along +Y): by default
+// where Place plate or SiLA measured the plate when the job runs.
+const WellPlateEditor = ({ resource, onChange }) => {
+  const t = useT();
+  const [plates, setPlates] = useState([]);
+  const [wells, setWells] = useState("");
+  const [error, setError] = useState("");
+  const plan = resource.plan || {};
+  const plateName = typeof plan.plate === "string" ? plan.plate : plan.plate?.name || "";
+  const loadName =
+    plates.find((p) => p.load_name === plateName || p.display_name === plateName)?.load_name || "";
+  const count = (plan.selected_wells?.[0] || []).length;
+  const placement = resource.placement || "stage";
+
+  useEffect(() => {
+    apiExperimentControllerGetLabwareList()
+      .then((list) => setPlates(list))
+      .catch(() => setPlates([]));
+  }, []);
+
+  const fetchPlan = async (name, text) => {
+    if (!name) return;
+    try {
+      const next = await apiAufgabenGetWellPlate(name, text || "all");
+      onChange({ ...resource, plan: next });
+      setError("");
+    } catch (e) {
+      setError(e?.response?.data?.detail || e?.message || String(e));
+    }
+  };
+
+  return (
+    <Stack spacing={1}>
+      <TextField
+        select
+        size="small"
+        label={t("Plate")}
+        value={loadName}
+        onChange={(e) => fetchPlan(e.target.value, wells || selectedWellNames(plan))}
+        helperText={!loadName && plateName ? `${plateName} (${t("not in this microscope's labware")})` : " "}
+      >
+        {plates.map((p) => (
+          <MenuItem key={p.load_name} value={p.load_name}>
+            {p.display_name || p.load_name}
+          </MenuItem>
+        ))}
+      </TextField>
+      <TextField
+        size="small"
+        label={t("Wells")}
+        placeholder="A1:P24, C, 12, all"
+        value={wells}
+        onChange={(e) => setWells(e.target.value)}
+        onBlur={() => wells.trim() && fetchPlan(loadName, wells)}
+        onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
+        helperText={`${count} ${t("wells selected")}`}
+        disabled={!loadName}
+      />
+      <Box>
+        <Typography variant="caption" color="text.secondary" component="div">
+          {t("Where the wells are")}
+        </Typography>
+        <ToggleButtonGroup
+          size="small"
+          exclusive
+          value={placement}
+          onChange={(e, value) => value && onChange({ ...resource, placement: value })}
+        >
+          <ToggleButton value="stage">{t("Plate placement")}</ToggleButton>
+          <ToggleButton value="plan">{t("A1 and angle below")}</ToggleButton>
+        </ToggleButtonGroup>
+        <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.5 }}>
+          {placement === "stage"
+            ? t("When the job runs, the wells are taken from the plate placement of this microscope (Place plate on the plate map, or SiLA). Without one, the plate lies where the plate map draws it.")
+            : t("The wells are placed from A1 and the angle stored here, columns along +X and rows along +Y.")}
+        </Typography>
+      </Box>
+      <Stack direction="row" spacing={1} alignItems="center">
+        <Typography variant="body2" sx={{ fontVariantNumeric: "tabular-nums" }}>
+          A1 ({Math.round(plan.a1_center_xy?.[0] ?? 0)}, {Math.round(plan.a1_center_xy?.[1] ?? 0)}) µm,{" "}
+          {Number(plan.rotation || 0).toFixed(2)}°
+        </Typography>
+        <Button size="small" disabled={!loadName} onClick={() => fetchPlan(loadName, wells || selectedWellNames(plan))}>
+          {t("Take from the plate placement")}
+        </Button>
+      </Stack>
+      <JsonField
+        label={t("Labels")}
+        value={resource.labels || {}}
+        minRows={1}
+        helperText={t('Well -> label, e.g. {"B3": "drug"}; a well loop can visit one label only')}
+        onChange={(value) => onChange({ ...resource, labels: value || {} })}
+      />
+      {error && <Alert severity="error">{error}</Alert>}
+    </Stack>
+  );
+};
+
 const CaptureEditor = ({ resource, sources, onChange }) => {
   const t = useT();
   const channels = resource.channels || [];
@@ -440,6 +552,7 @@ const KIND_HELP = {
   autofocus: "How autofocus searches: mode software (image sharpness) or hardware (focus lock), Z range and step in µm.",
   capture: "One image per channel: light source, exposure (ms) and intensity in the source's own units.",
   positions: "Stage positions in µm.",
+  well_plate: "A plate type and the wells to visit, placed as on the plate map: columns along +X, rows along +Y.",
   regions: "Rectangles in stage µm; usually filled by a step such as Regions from overview.",
   focus_map: "A focus surface fitted to measured points: spline, rbf or constant.",
 };
@@ -495,7 +608,8 @@ const ResourceBody = ({ resource, sources, onChange }) => {
       )}
       {kind === "positions" && <PositionsEditor resource={resource} onChange={onChange} />}
       {kind === "capture" && <CaptureEditor resource={resource} sources={sources} onChange={onChange} />}
-      {kind !== "positions" && kind !== "capture" && <PlanForm resource={resource} onChange={onChange} />}
+      {kind === "well_plate" && <WellPlateEditor resource={resource} onChange={onChange} />}
+      {!["positions", "capture", "well_plate"].includes(kind) && <PlanForm resource={resource} onChange={onChange} />}
     </Box>
   );
 };

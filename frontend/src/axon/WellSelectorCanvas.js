@@ -2527,9 +2527,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
             {calibConfirm ? calibConfirm.y.toFixed(1) : "?"}
             ) um. After this the stage will report exactly that coordinate at
             this physical place. The previously persisted offset will be
-            overwritten, and every stored position (saved points, plate
-            placements, transport and loading positions) shifts with it. On a
-            FRAME the calibration wizard measures this offset.
+            overwritten, and every position stored in stage coordinates (saved
+            points, plate placements, focus maps) then names another place. The
+            travel limits and the loading position are kept in motor positions
+            and stay. On a FRAME the calibration wizard measures this offset.
           </DialogContentText>
           {calibError && (
             <DialogContentText sx={{ color: "error.main", mt: 1 }}>

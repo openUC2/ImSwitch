@@ -195,6 +195,8 @@
 - **MJPEG streaming**
 - **Interactive controls for all hardware**
 - **Real-time parameter adjustment**
+- **UI size** (settings menu, 80–125 %, per browser): text, spacing and controls scale; the
+  plate map and Stage Map keep their clicks exact
 
 ### API & Integration
 - **REST HTTP API** for remote control

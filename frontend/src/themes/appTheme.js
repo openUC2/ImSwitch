@@ -44,7 +44,13 @@ export function scaledOptions(options, s) {
     spacing: 7 * s,
     components: {
       MuiButton: {
-        styleOverrides: { root: { padding: `${px(6 * s)} ${px(14 * s)}`, minWidth: 64 * s } },
+        styleOverrides: {
+          root: { padding: `${px(6 * s)} ${px(14 * s)}`, minWidth: 64 * s },
+          // A button's start / end icon
+          iconSizeSmall: { "& > *:nth-of-type(1)": { fontSize: 18 * s } },
+          iconSizeMedium: { "& > *:nth-of-type(1)": { fontSize: 20 * s } },
+          iconSizeLarge: { "& > *:nth-of-type(1)": { fontSize: 22 * s } },
+        },
       },
       MuiIconButton: {
         styleOverrides: {
@@ -149,7 +155,16 @@ export function scaledOptions(options, s) {
       MuiTableCell: {
         styleOverrides: {
           root: { padding: 16 * s },
-          sizeSmall: { padding: `${px(6 * s)} ${px(16 * s)}` },
+          sizeSmall: {
+            padding: `${px(6 * s)} ${px(16 * s)}`,
+            "&.MuiTableCell-paddingCheckbox": {
+              width: px(24 * s),
+              padding: `0 ${px(12 * s)} 0 ${px(16 * s)}`,
+            },
+          },
+          // MUI applies these after root and sizeSmall: padding="checkbox" / "none" stay
+          paddingCheckbox: { width: px(48 * s), padding: `0 0 0 ${px(4 * s)}` },
+          paddingNone: { padding: 0 },
         },
       },
       MuiSwitch: {

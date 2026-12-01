@@ -2399,7 +2399,7 @@
   },
   "WellPlateResource": {
    "additionalProperties": false,
-   "description": "A plate, its alignment and the selected wells (useq ``WellPlatePlan``).",
+   "description": "A plate, its alignment and the selected wells (useq ``WellPlatePlan``).\n\nThe wells lie in the stage frame of the plate map: columns along +X and rows along\n+Y at rotation 0 (useq itself runs rows along -Y; ``plates.py``).",
    "properties": {
     "kind": {
      "const": "well_plate",
@@ -2414,6 +2414,16 @@
      "description": "well name -> label",
      "title": "Labels",
      "type": "object"
+    },
+    "placement": {
+     "default": "stage",
+     "description": "stage: wells where this microscope's plate placement puts them (Place plate on the plate map, SiLA SetPlateOrigin) when the job runs; plan: from the plan's a1_center_xy and rotation",
+     "enum": [
+      "stage",
+      "plan"
+     ],
+     "title": "Placement",
+     "type": "string"
     },
     "plan": {
      "$ref": "#/$defs/WellPlatePlan"

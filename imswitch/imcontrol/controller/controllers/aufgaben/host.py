@@ -183,6 +183,25 @@ class ImSwitchMicroscope:
     def home(self, axis: str) -> None:
         self._exp.mStage.doHome(axis=axis, isBlocking=True)
 
+    def plate_wells(self, plate: str) -> Optional[Dict[str, Tuple[float, float]]]:
+        """Stage µm of a plate type's wells where its placement puts them: measured with Place
+        plate or SiLA, else where the plate map draws the plate. ``plate`` is the labware
+        name or its display name (the name a useq plate made from ImSwitch labware carries)."""
+        from imswitch.imcontrol.model.labware.placement import stage_wells
+        exp = self._get("Experiment")
+        manager = getattr(exp, "labware_manager", None)
+        if manager is None:
+            return None
+        names = {plate} | {d["load_name"] for d in manager.list_summaries()
+                           if d.get("display_name") == plate}
+        for load_name in names:
+            try:
+                lab = manager.get(load_name)
+            except KeyError:
+                continue
+            return stage_wells(lab, exp.platePlacement(load_name))
+        return None
+
     def move_to_named_position(self, name: str) -> None:
         if name != "loading":
             raise NotImplementedError(f"named position {name!r}")

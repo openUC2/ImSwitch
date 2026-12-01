@@ -97,6 +97,12 @@ class Microscope(Protocol):
         """Field of view (width, height) of the detector at the current objective."""
         ...
 
+    # -- plates (optional) -----------------------------------------------------
+    def plate_wells(self, plate: str) -> Optional[Dict[str, Tuple[float, float]]]:
+        """Stage µm of every well centre of a plate type (labware name) where this
+        microscope's plate placement puts it; None for a plate type it does not know."""
+        ...
+
     # -- focus and objective -------------------------------------------------
     def autofocus(self, mode: str, range_um: float, step_um: float, algorithm: str,
                   settle_s: float, max_attempts: int) -> Optional[float]:

@@ -189,32 +189,40 @@ class AufgabenController(ImConWidgetController):
     @APIExport()
     def getAufgabenWellPlate(self, load_name: str, wells: str = "", offset_x_um: float = 0.0,
                              offset_y_um: float = 0.0) -> dict:
-        """A useq well-plate plan for ImSwitch labware, in stage µm.
+        """A useq well-plate plan for ImSwitch labware, where the plate lies on the stage (µm).
 
         Args:
             load_name: Labware name (getLabwareList); it must have a regular well grid.
-            wells: Comma-separated well names (A1,B3); empty selects every well.
-            offset_x_um: Stage X of the labware origin, as in getLabwareDefinition.
-            offset_y_um: Stage Y of the labware origin.
+            wells: Typed wells ("A1, B2:D5, C, 12, all"); empty selects every well.
+            offset_x_um: Shift of the plate along X from where it lies, µm (usually 0).
+            offset_y_um: Shift of the plate along Y, µm.
 
-        Returns the plan as JSON, ready for a job's well_plate resource. Rows run
-        towards -Y and columns towards +X in both ImSwitch labware and useq.
+        A1 and the rotation come from the plate's placement on this microscope (Place plate
+        on the plate map, SiLA SetPlateOrigin), else from where the plate map draws the
+        plate. Returns the plan as JSON, ready for a job's well_plate resource, which reads
+        it in the plate map's frame: columns along +X, rows along +Y at rotation 0 (useq
+        itself runs rows along -Y, so other useq tools would mirror it).
         """
         import useq
+        from imswitch.imcontrol.model.labware import pattern_from_text, resolve_pattern
         manager = self._labware()
         if manager is None or load_name not in self._plates:
             raise HTTPException(status_code=404,
                                 detail=f"No labware {load_name!r} with a regular well grid")
-        lab = manager.get_with_offset(load_name, offset_x_um, offset_y_um)
-        names = [w.strip() for w in wells.split(",") if w.strip()] or lab.well_names_flat
-        unknown = [w for w in names if w not in lab.wells]
-        if unknown:
-            raise HTTPException(status_code=422, detail=f"Unknown wells: {unknown}")
-        rows = [lab.rows.index(lab.wells[w].row) for w in names]
-        cols = [lab.columns.index(lab.wells[w].column) for w in names]
-        a1 = lab.wells[f"{lab.rows[0]}{lab.columns[0]}"]
-        plan = useq.WellPlatePlan(plate=load_name, a1_center_xy=(a1.x, a1.y),
-                                  selected_wells=(rows, cols))
+        lab = manager.get(load_name)
+        try:
+            chosen = resolve_pattern(lab, pattern_from_text(wells or "all"))
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e)) from e
+        if not chosen:
+            raise HTTPException(status_code=422, detail=f"No wells match {wells!r}")
+        placement = self._master.getController("Experiment").platePlacement(load_name)
+        plan = useq.WellPlatePlan(
+            plate=load_name,
+            a1_center_xy=(placement.a1[0] + offset_x_um, placement.a1[1] + offset_y_um),
+            rotation=placement.angle_deg,
+            selected_wells=([lab.rows.index(w.row) for w in chosen],
+                            [lab.columns.index(w.column) for w in chosen]))
         return plan.model_dump(mode="json")
 
     @APIExport(requestType="POST")

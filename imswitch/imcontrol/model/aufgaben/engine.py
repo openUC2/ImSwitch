@@ -33,6 +33,7 @@ from .control import CONTROL_SPECS, MOVING_LOOPS, POSITION_LOOPS
 from .document import CaptureChannel, Job, Node, Retry, map_expressions, resource_ref
 from .focus_map import FocusMap
 from .hardware import DerivedImage, Frame, Microscope
+from .plates import image_position_shifts, well_centres
 from .registry import FRAME_STEPS, REGISTRY, TaskSpec
 from .storage import FrameInfo, ImageSpec, NgffImage
 from .validate import FROM_KEY, Report, validate
@@ -551,14 +552,23 @@ class Run:
                  for i, pos in enumerate(p.source)]
         self._xy_loop(node, "p", items, p)
 
+    def _plate_wells(self, node, plan) -> List[dict]:
+        """The selected wells of a plate parameter in stage µm (``plates.well_centres``)."""
+        ref = resource_ref(node.params.get("plate"))
+        resource = self.job.resources.get(ref) if ref else None
+        mode = getattr(resource, "placement", "stage")
+        wells, source = well_centres(plan, mode, getattr(self.hw, "plate_wells", None))
+        if mode == "stage" and source == "plan":
+            self._log(f"{node.id}: no plate placement for {plan.plate.name!r} on this "
+                      "microscope; wells from the plan's A1 and rotation")
+        return wells
+
     def _do_loop_wells(self, node, p):
         ref = resource_ref(node.params.get("plate"))
         labels = self.job.resources[ref].labels if ref else {}
-        items = []
-        for pos, (row, col) in zip(p.plate.selected_well_positions, p.plate.selected_well_indices):
-            if p.label is None or labels.get(pos.name) == p.label:
-                items.append({"name": pos.name, "x": pos.x, "y": pos.y, "z": None,
-                              "row": int(row), "col": int(col), "label": labels.get(pos.name)})
+        items = [{**w, "z": None, "label": labels.get(w["name"])}
+                 for w in self._plate_wells(node, p.plate)
+                 if p.label is None or labels.get(w["name"]) == p.label]
         self._xy_loop(node, "p", items, p)
 
     def _do_loop_regions(self, node, p):
@@ -820,7 +830,7 @@ class Run:
             raise RuntimeError(f"focus map {name!r} has no surface for {group!r}")
         return surfaces[group].interpolate(x, y)
 
-    def _focus_targets(self, p) -> Dict[str, list]:
+    def _focus_targets(self, node, p) -> Dict[str, list]:
         """Measurement points per surface group: (x, y, z or None)."""
         def grid(r: dict) -> list:
             bounds = {"minX": r["min_x"], "maxX": r["max_x"], "minY": r["min_y"],
@@ -833,7 +843,7 @@ class Run:
         if p.regions:
             return {r.name: grid(r.model_dump()) for r in p.regions}
         if p.plate:
-            return {"default": [(w.x, w.y, None) for w in p.plate.selected_well_positions]}
+            return {"default": [(w["x"], w["y"], None) for w in self._plate_wells(node, p.plate)]}
         loop = self._innermost(*POSITION_LOOPS)
         if loop is None:
             raise ValueError("create_focus_map needs points, regions, a plate or an enclosing "
@@ -848,7 +858,7 @@ class Run:
               if k in self.tasks["autofocus"].params_model.model_fields}
         surfaces = self.surfaces.setdefault(name, {})
         result = {"groups": {}, "measured": 0, "failed": 0}
-        for group, points in self._focus_targets(p).items():
+        for group, points in self._focus_targets(node, p).items():
             fmap = FocusMap(group_id=group, method=p.focus_map.method,
                             z_offset=p.focus_map.z_offset_um)
             for x, y, z in points:
@@ -916,10 +926,19 @@ class Run:
         seq, start = p.sequence, time.monotonic()
         sizes = dict(seq.sizes)
         names = [c.config for c in seq.channels] or ["default"]
+        # A plate plan: useq's well positions are mirrored on this stage (plates.py)
+        shifts = image_position_shifts(seq.stage_positions, getattr(self.hw, "plate_wells", None)) \
+            if isinstance(seq.stage_positions, useq.WellPlatePlan) else []
         for event in seq:
             self._checkpoint()
             if event.min_start_time:
                 self._wait(start + event.min_start_time - time.monotonic())
+            p_index = event.index.get("p")
+            if shifts and p_index is not None and event.x_pos is not None and \
+                    event.y_pos is not None and p_index < len(shifts):
+                dx, dy = shifts[p_index]
+                event = event.model_copy(update={"x_pos": event.x_pos + dx,
+                                                 "y_pos": event.y_pos + dy})
             target = {k: v for k, v in (("X", event.x_pos), ("Y", event.y_pos),
                                         ("Z", event.z_pos)) if v is not None}
             if target:

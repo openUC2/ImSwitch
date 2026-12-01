@@ -307,8 +307,8 @@ setup declares its hardware.
 | `startStageScan(xstart, xstep, nx, ystart, ystep, ny, tsettle)` (POST) / `stopStageScan` | Firmware-timed raster |
 | `startZStageSync` / `cancelZStageSync` / `getZStageSyncState` | |
 
-**Coordinate frames.** ImSwitch reports positions in a *user frame* = device frame + stage
-offset. `getPositionerPositions` gives the user frame; `getDevicePositionAxis` gives the raw
+**Coordinate frames.** ImSwitch reports positions in a *user frame* = device frame − stage
+offset (`ESP32StageManager.getPosition`; an absolute move adds the offset back). `getPositionerPositions` gives the user frame; `getDevicePositionAxis` gives the raw
 device frame. Absolute moves are interpreted in the user frame. If the two disagree,
 investigate the offset before moving.
 

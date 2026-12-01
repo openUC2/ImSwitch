@@ -52,7 +52,8 @@ taught with StageController/TeachLoadingPosition or `PositionerController/setSam
 
 `GET /imswitch/api/SiLa2Controller/getSiLA2Status` reports whether the server runs, its UUID and
 address, the last error, the lock, the plate on the stage (type and id as the robot announced
-it) and the taught plate origins.
+it), the plate types with a measured placement (`calibratedPlates`) and, from setups before
+December 2026, the old `plateOrigins`.
 
 Network: the workcell needs to reach the port (gRPC over TCP) and, for discovery, mDNS
 (UDP 5353 multicast). Guest Wi-Fi, VPNs and VLANs often block multicast; connect by address then.
@@ -71,8 +72,9 @@ there once it is connected to the tenant. ImSwitch's own HTTP API has Swagger at
 
 ## Features
 
-All positions are µm in the ImSwitch user frame (the frame of `getPositionerPositions`), except
-the loading position (device frame, like the setup). Every handler runs its ImSwitch call in a
+All positions are µm in the ImSwitch user frame (the frame of `getPositionerPositions`), the
+LoadingPosition property too: the setup keeps the loading position in the device frame, and the
+server converts it with the current stage offset. Every handler runs its ImSwitch call in a
 worker thread and goes through the same controllers as the HTTP API, so stage travel limits and
 the "something else is running" refusals apply. Refusals are defined execution errors a
 scheduler can branch on.

@@ -132,4 +132,28 @@ def resolve_pattern(
     return [labware.wells[wid] for wid in labware.well_names_flat if wid in selected]
 
 
-__all__ = ["WellSelectionPattern", "resolve_pattern"]
+def pattern_from_text(text) -> WellSelectionPattern:
+    """A pattern from typed tokens: a well "B3", a range "A1:C3" (or "A1-C3"), a row "B",
+    a column "12" or "all", separated by commas, semicolons or spaces. ``text`` is a
+    string or a list of tokens."""
+    tokens = text if isinstance(text, (list, tuple)) else re.split(r"[,;\s]+", text or "")
+    wells, ranges, rows, columns, every = [], [], [], [], False
+    for raw in tokens:
+        t = str(raw).strip().upper()
+        if not t:
+            continue
+        if t in ("ALL", "*"):
+            every = True
+        elif ":" in t or "-" in t:
+            ranges.append(t.replace("-", ":"))
+        elif t.isdigit():
+            columns.append(int(t))
+        elif t.isalpha():
+            rows.append(t)
+        else:
+            wells.append(t)
+    return WellSelectionPattern(wells=wells or None, ranges=ranges or None, rows=rows or None,
+                                columns=columns or None, all=every)
+
+
+__all__ = ["WellSelectionPattern", "resolve_pattern", "pattern_from_text"]

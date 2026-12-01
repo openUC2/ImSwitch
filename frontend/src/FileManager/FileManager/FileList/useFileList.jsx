@@ -1,9 +1,20 @@
-import { BiRename, BiSelectMultiple } from "react-icons/bi";
-import { BsCopy, BsFolderPlus, BsGrid, BsScissors } from "react-icons/bs";
-import { FaListUl, FaRegFile, FaRegPaste } from "react-icons/fa6";
-import { FiRefreshCw } from "react-icons/fi";
-import { MdOutlineDelete, MdOutlineFileDownload, MdOutlineFileUpload, MdOpenWith, MdViewInAr, MdContentCopy } from "react-icons/md";
-import { PiFolderOpen } from "react-icons/pi";
+import ContentCopyOutlined from "@mui/icons-material/ContentCopyOutlined";
+import ContentCutOutlined from "@mui/icons-material/ContentCutOutlined";
+import ContentPasteOutlined from "@mui/icons-material/ContentPasteOutlined";
+import CreateNewFolderOutlined from "@mui/icons-material/CreateNewFolderOutlined";
+import DeleteOutlined from "@mui/icons-material/DeleteOutlined";
+import DriveFileRenameOutlineOutlined from "@mui/icons-material/DriveFileRenameOutlineOutlined";
+import FileDownloadOutlined from "@mui/icons-material/FileDownloadOutlined";
+import FileUploadOutlined from "@mui/icons-material/FileUploadOutlined";
+import FolderOpenOutlined from "@mui/icons-material/FolderOpenOutlined";
+import GridViewOutlined from "@mui/icons-material/GridViewOutlined";
+import InsertDriveFileOutlined from "@mui/icons-material/InsertDriveFileOutlined";
+import OpenWithOutlined from "@mui/icons-material/OpenWithOutlined";
+import RefreshOutlined from "@mui/icons-material/RefreshOutlined";
+import SelectAllOutlined from "@mui/icons-material/SelectAllOutlined";
+import TerminalOutlined from "@mui/icons-material/TerminalOutlined";
+import ViewInArOutlined from "@mui/icons-material/ViewInArOutlined";
+import ViewListOutlined from "@mui/icons-material/ViewListOutlined";
 import { useClipBoard } from "../../contexts/ClipboardContext";
 import { useEffect, useState } from "react";
 import { useSelection } from "../../contexts/SelectionContext";
@@ -30,7 +41,7 @@ const useFileList = (onRefresh, enableFilePreview, triggerAction, onFileOpen, on
   const [selectedFileIndexes, setSelectedFileIndexes] = useState([]);
   const [visible, setVisible] = useState(false);
   const [isSelectionCtx, setIsSelectionCtx] = useState(false);
-  const [clickPosition, setClickPosition] = useState({ clickX: 0, clickY: 0 });
+  const [clickPosition, setClickPosition] = useState({ clickX: 0, clickY: 0, alignRight: false });
   const [lastSelectedFile, setLastSelectedFile] = useState(null);
 
   const { clipBoard, setClipBoard, handleCutCopy, handlePasting } = useClipBoard();
@@ -125,12 +136,11 @@ const useFileList = (onRefresh, enableFilePreview, triggerAction, onFileOpen, on
   const emptySelecCtxItems = [
     {
       title: "View",
-      icon: activeLayout === "grid" ? <BsGrid size={18} /> : <FaListUl size={18} />,
-      onClick: () => {},
+      divider: true,
       children: [
         {
           title: "Grid",
-          icon: <BsGrid size={18} />,
+          icon: <GridViewOutlined fontSize="small" />,
           selected: activeLayout === "grid",
           onClick: () => {
             setActiveLayout("grid");
@@ -139,7 +149,7 @@ const useFileList = (onRefresh, enableFilePreview, triggerAction, onFileOpen, on
         },
         {
           title: "List",
-          icon: <FaListUl size={18} />,
+          icon: <ViewListOutlined fontSize="small" />,
           selected: activeLayout === "list",
           onClick: () => {
             setActiveLayout("list");
@@ -150,24 +160,24 @@ const useFileList = (onRefresh, enableFilePreview, triggerAction, onFileOpen, on
     },
     {
       title: "Refresh",
-      icon: <FiRefreshCw size={18} />,
+      icon: <RefreshOutlined fontSize="small" />,
       onClick: handleRefresh,
       divider: true,
     },
     {
       title: "New folder",
-      icon: <BsFolderPlus size={18} />,
+      icon: <CreateNewFolderOutlined fontSize="small" />,
       onClick: handleCreateNewFolder,
     },
     {
       title: "Upload",
-      icon: <MdOutlineFileUpload size={18} />,
+      icon: <FileUploadOutlined fontSize="small" />,
       onClick: handleUpload,
       divider: true,
     },
     {
       title: "Select all",
-      icon: <BiSelectMultiple size={18} />,
+      icon: <SelectAllOutlined fontSize="small" />,
       onClick: handleselectAllFiles,
     },
   ];
@@ -175,65 +185,70 @@ const useFileList = (onRefresh, enableFilePreview, triggerAction, onFileOpen, on
   const selecCtxItems = [
     {
       title: "Open",
-      icon: lastSelectedFile?.isDirectory ? <PiFolderOpen size={20} /> : <FaRegFile size={16} />,
+      icon: lastSelectedFile?.isDirectory ? (
+        <FolderOpenOutlined fontSize="small" />
+      ) : (
+        <InsertDriveFileOutlined fontSize="small" />
+      ),
       onClick: handleFileOpen,
       divider: true,
     },
     {
       title: "Open with ImJoy",
-      icon: <MdOpenWith size={18} />,
+      icon: <OpenWithOutlined fontSize="small" />,
       onClick: handleOpenWithImJoy,
       hidden: !canOpenWithImJoy(lastSelectedFile) || selectedFiles.length > 1,
       divider: !canOpenWithVizarr(lastSelectedFile),
     },
     {
       title: "Open in OME-Zarr Viewer",
-      icon: <MdViewInAr size={18} />,
+      icon: <ViewInArOutlined fontSize="small" />,
       onClick: handleOpenWithVizarr,
       hidden: !canOpenWithVizarr(lastSelectedFile) || selectedFiles.length > 1 || !onOpenWithVizarr,
       divider: !onOpenInNapari,
     },
     {
       title: "Open in napari",
-      icon: <MdContentCopy size={17} />,
+      // napari opens it from a command to copy (App.jsx), not from the browser
+      icon: <TerminalOutlined fontSize="small" />,
       onClick: handleOpenInNapari,
       hidden: !onOpenInNapari || selectedFiles.length > 1,
       divider: true,
     },
     {
       title: "Cut",
-      icon: <BsScissors size={19} />,
+      icon: <ContentCutOutlined fontSize="small" />,
       onClick: () => handleMoveOrCopyItems(true),
     },
     {
       title: "Copy",
-      icon: <BsCopy strokeWidth={0.1} size={17} />,
+      icon: <ContentCopyOutlined fontSize="small" />,
       onClick: () => handleMoveOrCopyItems(false),
       divider: !lastSelectedFile?.isDirectory,
     },
     {
       title: "Paste",
-      icon: <FaRegPaste size={18} />,
+      icon: <ContentPasteOutlined fontSize="small" />,
       onClick: handleFilePasting,
-      className: `${clipBoard ? "" : "disable-paste"}`,
+      disabled: !clipBoard,
       hidden: !lastSelectedFile?.isDirectory,
       divider: true,
     },
     {
       title: "Rename",
-      icon: <BiRename size={19} />,
+      icon: <DriveFileRenameOutlineOutlined fontSize="small" />,
       onClick: handleRenaming,
       hidden: selectedFiles.length > 1,
     },
     {
       title: "Download",
-      icon: <MdOutlineFileDownload size={18} />,
+      icon: <FileDownloadOutlined fontSize="small" />,
       onClick: handleDownloadItems,
       hidden: lastSelectedFile?.isDirectory,
     },
     {
       title: "Delete",
-      icon: <MdOutlineDelete size={19} />,
+      icon: <DeleteOutlined fontSize="small" />,
       onClick: handleDelete,
     },
   ];
@@ -271,9 +286,11 @@ const useFileList = (onRefresh, enableFilePreview, triggerAction, onFileOpen, on
     setSelectedFiles((prev) => (prev.length > 0 ? [] : prev));
   };
 
+  // e: a contextmenu event, or { clientX, clientY, alignRight } of a row's "more"
+  // button (the menu then opens under it, right-aligned)
   const handleContextMenu = (e, isSelection = false) => {
-    e.preventDefault();
-    setClickPosition({ clickX: e.clientX, clickY: e.clientY });
+    e.preventDefault?.();
+    setClickPosition({ clickX: e.clientX, clickY: e.clientY, alignRight: !!e.alignRight });
     setIsSelectionCtx(isSelection);
     !isSelection && unselectFiles();
     setVisible(true);

@@ -94,7 +94,6 @@ import { downloadFile } from "./FileManager/api/downloadFileAPI.js";
 import { copyItemAPI, moveItemAPI } from "./FileManager/api/fileTransferAPI.js";
 import { getAllFilesAPI } from "./FileManager/api/getAllFilesAPI.js";
 import { renameAPI } from "./FileManager/api/renameAPI.js";
-import "./FileManager/App.scss";
 import FileManager from "./FileManager/FileManager/FileManager.jsx";
 
 import {
@@ -836,40 +835,31 @@ function App() {
                 <LaserSettingsController />
               )}
               {selectedPlugin === "FileManager" && (
-                <div
-                  className="app"
-                  style={{ width: "100%", maxWidth: "100%" }}
-                >
-                  <div
-                    className="file-manager-container"
-                    style={{ width: "100%", maxWidth: "100%" }}
-                  >
-                    <FileManager
-                      key={`fm-${storageRefreshKey}`} // Force remount on storage change
-                      baseUrl={`${hostIP}:${apiPort}/imswitch/api`}
-                      files={files}
-                      fileUploadConfig={fileUploadConfig}
-                      isLoading={isLoading}
-                      onCreateFolder={handleCreateFolder}
-                      onFileUploading={handleFileUploading}
-                      onFileUploaded={handleFileUploaded}
-                      onPaste={handlePaste}
-                      onRename={handleRename}
-                      onDownload={handleDownload}
-                      onFileOpen={handleOpenWithImJoy}
-                      onOpenWithVizarr={handleOpenWithVizarr}
-                      onOpenInNapari={handleOpenInNapari}
-                      onDelete={handleDelete}
-                      onRefresh={handleRefresh}
-                      layout="list"
-                      enableFilePreview
-                      maxFileSize={10485760}
-                      filePreviewPath={`${hostIP}:${apiPort}/imswitch/api`}
-                      acceptedFileTypes=".txt, .png, .jpg, .jpeg, .pdf, .doc, .docx, .exe, .js, .csv"
-                      initialPath={fileManagerInitialPath}
-                    />
-                  </div>
-                </div>
+                // Fills the content area (its default size is 100 % of it)
+                <FileManager
+                  key={`fm-${storageRefreshKey}`} // Force remount on storage change
+                  baseUrl={`${hostIP}:${apiPort}/imswitch/api`}
+                  files={files}
+                  fileUploadConfig={fileUploadConfig}
+                  isLoading={isLoading}
+                  onCreateFolder={handleCreateFolder}
+                  onFileUploading={handleFileUploading}
+                  onFileUploaded={handleFileUploaded}
+                  onPaste={handlePaste}
+                  onRename={handleRename}
+                  onDownload={handleDownload}
+                  onFileOpen={handleOpenWithImJoy}
+                  onOpenWithVizarr={handleOpenWithVizarr}
+                  onOpenInNapari={handleOpenInNapari}
+                  onDelete={handleDelete}
+                  onRefresh={handleRefresh}
+                  layout="list"
+                  enableFilePreview
+                  maxFileSize={10485760}
+                  filePreviewPath={`${hostIP}:${apiPort}/imswitch/api`}
+                  acceptedFileTypes=".txt, .png, .jpg, .jpeg, .pdf, .doc, .docx, .exe, .js, .csv"
+                  initialPath={fileManagerInitialPath}
+                />
               )}
               {selectedPlugin === "VizarrViewer" && (
                 <Box sx={{ width: "100%", height: `calc(100vh - ${topBarHeight}px)` }}>

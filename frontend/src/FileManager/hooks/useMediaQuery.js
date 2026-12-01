@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 
 // Below 900 px the File Manager uses its narrow (touch) layout: folder tree as a
-// drawer, details as a sheet, a "more" button on every row. Keep in sync with
-// $fm-narrow-max in styles/_variables.scss.
+// drawer, details as a sheet, a "more" button on every row. The same edge as MUI's
+// `md` breakpoint, which the sx styles use for what differs only in CSS.
 export const NARROW_SCREEN_QUERY = "(max-width: 899.98px)";
+
+// Below 600 px (phones, MUI's `sm`): toolbar icons only, previews full screen.
+export const PHONE_SCREEN_QUERY = "(max-width: 599.98px)";
 
 // A finger is the primary pointer (phone, tablet): there is no right click, so
 // the rows get their "more" button at any width.

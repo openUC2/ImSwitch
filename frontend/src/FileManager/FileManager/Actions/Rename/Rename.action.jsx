@@ -1,24 +1,26 @@
-import React, { useEffect, useRef, useState } from "react";
-import Button from "../../../components/Button/Button";
-import { IoWarningOutline } from "react-icons/io5";
+import { useEffect, useRef, useState } from "react";
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+} from "@mui/material";
+import WarningAmberOutlined from "@mui/icons-material/WarningAmberOutlined";
 import { useDetectOutsideClick } from "../../../hooks/useDetectOutsideClick";
-import Modal from "../../../components/Modal/Modal";
 import { getFileExtension } from "../../../utils/getFileExtension";
-import NameInput from "../../../components/NameInput/NameInput";
-import ErrorTooltip from "../../../components/ErrorTooltip/ErrorTooltip";
+import NameInput from "../../../components/NameInput";
 import { useFileNavigation } from "../../../contexts/FileNavigationContext";
 import { useLayout } from "../../../contexts/LayoutContext";
 import { validateApiCallback } from "../../../utils/validateApiCallback";
 
 const maxNameLength = 220;
 
-const RenameAction = ({ filesViewRef, file, onRename, triggerAction }) => {
+const RenameAction = ({ file, onRename, triggerAction }) => {
   const [renameFile, setRenameFile] = useState(file?.name);
   const [renameFileWarning, setRenameFileWarning] = useState(false);
-  const [fileRenameError, setFileRenameError] = useState(false);
   const [renameErrorMessage, setRenameErrorMessage] = useState("");
-  const [errorXPlacement, setErrorXPlacement] = useState("right");
-  const [errorYPlacement, setErrorYPlacement] = useState("bottom");
   const { currentPathFiles, setCurrentPathFiles } = useFileNavigation();
   const { activeLayout } = useLayout();
 
@@ -42,41 +44,38 @@ const RenameAction = ({ filesViewRef, file, onRename, triggerAction }) => {
     if (invalidCharsRegex.test(e.key)) {
       e.preventDefault();
       setRenameErrorMessage(
-        "A file name can't contain any of the following characters: \\ / : * ? \" < > |"
+        "A file name can't contain any of the following characters: \\ / : * ? \" < > |",
       );
-      setFileRenameError(true);
     } else {
-      setFileRenameError(false);
+      setRenameErrorMessage("");
     }
   };
 
   // Auto hide error message after 7 seconds
   useEffect(() => {
-    if (fileRenameError) {
-      const autoHideError = setTimeout(() => {
-        setFileRenameError(false);
-        setRenameErrorMessage("");
-      }, 7000);
-
+    if (renameErrorMessage) {
+      const autoHideError = setTimeout(() => setRenameErrorMessage(""), 7000);
       return () => clearTimeout(autoHideError);
     }
-  }, [fileRenameError]);
-  //
+  }, [renameErrorMessage]);
+
+  const stopEditing = () => {
+    setCurrentPathFiles((prev) =>
+      prev.map((f) => {
+        if (f.key === file.key) {
+          f.isEditing = false;
+        }
+        return f;
+      }),
+    );
+    triggerAction.close();
+  };
 
   function handleFileRenaming(isConfirmed) {
     if (renameFile === "" || renameFile === file.name) {
-      setCurrentPathFiles((prev) =>
-        prev.map((f) => {
-          if (f.key === file.key) {
-            f.isEditing = false;
-          }
-          return f;
-        })
-      );
-      triggerAction.close();
+      stopEditing();
       return;
     } else if (currentPathFiles.some((file) => file.name === renameFile)) {
-      setFileRenameError(true);
       setRenameErrorMessage(`This destination already contains a folder named '${renameFile}'.`);
       outsideClick.setIsClicked(false);
       return;
@@ -88,7 +87,7 @@ const RenameAction = ({ filesViewRef, file, onRename, triggerAction }) => {
         return;
       }
     }
-    setFileRenameError(false);
+    setRenameErrorMessage("");
     validateApiCallback(onRename, "onRename", file, renameFile);
     setCurrentPathFiles((prev) => prev.filter((f) => f.key !== file.key)); // Todo: Should only filter on success API call
     triggerAction.close();
@@ -108,28 +107,6 @@ const RenameAction = ({ filesViewRef, file, onRename, triggerAction }) => {
 
   useEffect(() => {
     focusName();
-
-    // Dynamic Error Message Placement based on available space
-    if (outsideClick.ref?.current) {
-      const errorMessageWidth = 292 + 8 + 8 + 5; // 8px padding on left and right + additional 5px for gap
-      const errorMessageHeight = 56 + 20 + 10 + 2; // 20px :before height
-      const filesContainer = filesViewRef.current;
-      const filesContainerRect = filesContainer.getBoundingClientRect();
-      const renameInputContainer = outsideClick.ref.current;
-      const renameInputContainerRect = renameInputContainer.getBoundingClientRect();
-
-      const rightAvailableSpace = filesContainerRect.right - renameInputContainerRect.left;
-      rightAvailableSpace > errorMessageWidth
-        ? setErrorXPlacement("right")
-        : setErrorXPlacement("left");
-
-      const bottomAvailableSpace =
-        filesContainerRect.bottom -
-        (renameInputContainerRect.top + renameInputContainer.clientHeight);
-      bottomAvailableSpace > errorMessageHeight
-        ? setErrorYPlacement("bottom")
-        : setErrorYPlacement("top");
-    }
   }, []);
 
   useEffect(() => {
@@ -142,72 +119,59 @@ const RenameAction = ({ filesViewRef, file, onRename, triggerAction }) => {
   return (
     <>
       <NameInput
-        nameInputRef={outsideClick.ref}
+        inputRef={outsideClick.ref}
         maxLength={maxNameLength}
         value={renameFile}
         onChange={(e) => {
           setRenameFile(e.target.value);
-          setFileRenameError(false);
+          setRenameErrorMessage("");
         }}
         onKeyDown={handleValidateFolderRename}
         onClick={(e) => e.stopPropagation()}
-        {...(activeLayout === "list" && { rows: 1 })}
+        error={renameErrorMessage}
+        multiline={activeLayout === "grid"}
       />
-      {fileRenameError && (
-        <ErrorTooltip
-          message={renameErrorMessage}
-          xPlacement={errorXPlacement}
-          yPlacement={errorYPlacement}
-        />
-      )}
 
-      <Modal
-        heading={"Rename"}
-        show={renameFileWarning}
-        setShow={setRenameFileWarning}
-        dialogWidth={"25vw"}
-        closeButton={false}
+      <Dialog
+        open={renameFileWarning}
+        // Escape goes back to the name field
+        onClose={(_, reason) => {
+          if (reason === "backdropClick") return;
+          setRenameFileWarning(false);
+          outsideClick.setIsClicked(false);
+        }}
+        maxWidth="xs"
+        PaperProps={{ ref: warningModalRef }}
       >
-        <div className="fm-rename-folder-container" ref={warningModalRef}>
-          <div className="fm-rename-folder-input">
-            <div className="fm-rename-warning">
-              <IoWarningOutline size={70} color="orange" />
-              <div>
-                If you change a file name extension, the file might become unusable. Are you sure
-                you want to change it?
-              </div>
-            </div>
-          </div>
-          <div className="fm-rename-folder-action">
-            <Button
-              type="secondary"
-              onClick={() => {
-                setCurrentPathFiles((prev) =>
-                  prev.map((f) => {
-                    if (f.key === file.key) {
-                      f.isEditing = false;
-                    }
-                    return f;
-                  })
-                );
-                setRenameFileWarning(false);
-                triggerAction.close();
-              }}
-            >
-              No
-            </Button>
-            <Button
-              type="danger"
-              onClick={() => {
-                setRenameFileWarning(false);
-                handleFileRenaming(true);
-              }}
-            >
-              Yes
-            </Button>
-          </div>
-        </div>
-      </Modal>
+        <DialogTitle>Rename</DialogTitle>
+        <DialogContent sx={{ display: "flex", gap: 2, alignItems: "flex-start" }}>
+          <WarningAmberOutlined color="warning" sx={{ fontSize: "2.5rem", flex: "none" }} />
+          <DialogContentText>
+            If you change a file name extension, the file might become unusable. Are you sure you
+            want to change it?
+          </DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button
+            onClick={() => {
+              setRenameFileWarning(false);
+              stopEditing();
+            }}
+          >
+            No
+          </Button>
+          <Button
+            variant="contained"
+            color="warning"
+            onClick={() => {
+              setRenameFileWarning(false);
+              handleFileRenaming(true);
+            }}
+          >
+            Yes
+          </Button>
+        </DialogActions>
+      </Dialog>
     </>
   );
 };

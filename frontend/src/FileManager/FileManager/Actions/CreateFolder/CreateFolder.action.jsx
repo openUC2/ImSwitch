@@ -1,20 +1,16 @@
 import { useEffect, useState } from "react";
 import { useDetectOutsideClick } from "../../../hooks/useDetectOutsideClick";
 import { duplicateNameHandler } from "../../../utils/duplicateNameHandler";
-import NameInput from "../../../components/NameInput/NameInput";
-import ErrorTooltip from "../../../components/ErrorTooltip/ErrorTooltip";
+import NameInput from "../../../components/NameInput";
 import { useFileNavigation } from "../../../contexts/FileNavigationContext";
 import { useLayout } from "../../../contexts/LayoutContext";
 import { validateApiCallback } from "../../../utils/validateApiCallback";
 
 const maxNameLength = 220;
 
-const CreateFolderAction = ({ filesViewRef, file, onCreateFolder, triggerAction }) => {
+const CreateFolderAction = ({ file, onCreateFolder, triggerAction }) => {
   const [folderName, setFolderName] = useState(file.name);
-  const [folderNameError, setFolderNameError] = useState(false);
   const [folderErrorMessage, setFolderErrorMessage] = useState("");
-  const [errorXPlacement, setErrorXPlacement] = useState("right");
-  const [errorYPlacement, setErrorYPlacement] = useState("bottom");
   const outsideClick = useDetectOutsideClick((e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -25,9 +21,8 @@ const CreateFolderAction = ({ filesViewRef, file, onCreateFolder, triggerAction 
   // Folder name change handler function
   const handleFolderNameChange = (e) => {
     setFolderName(e.target.value);
-    setFolderNameError(false);
+    setFolderErrorMessage("");
   };
-  //
 
   // Validate folder name and call "onCreateFolder" function
   const handleValidateFolderName = (e) => {
@@ -38,7 +33,7 @@ const CreateFolderAction = ({ filesViewRef, file, onCreateFolder, triggerAction 
       return;
     }
 
-    if (e.key === 'Escape') {
+    if (e.key === "Escape") {
       e.preventDefault();
       triggerAction.close();
       setCurrentPathFiles((prev) => prev.filter((f) => f.key !== file.key));
@@ -48,27 +43,20 @@ const CreateFolderAction = ({ filesViewRef, file, onCreateFolder, triggerAction 
     if (invalidCharsRegex.test(e.key)) {
       e.preventDefault();
       setFolderErrorMessage(
-        "A file name can't contain any of the following characters: \\ / : * ? \" < > |"
+        "A file name can't contain any of the following characters: \\ / : * ? \" < > |",
       );
-      setFolderNameError(true);
     } else {
-      setFolderNameError(false);
       setFolderErrorMessage("");
     }
   };
 
   // Auto hide error message after 7 seconds
   useEffect(() => {
-    if (folderNameError) {
-      const autoHideError = setTimeout(() => {
-        setFolderNameError(false);
-        setFolderErrorMessage("");
-      }, 7000);
-
+    if (folderErrorMessage) {
+      const autoHideError = setTimeout(() => setFolderErrorMessage(""), 7000);
       return () => clearTimeout(autoHideError);
     }
-  }, [folderNameError]);
-  //
+  }, [folderErrorMessage]);
 
   function handleFolderCreating() {
     let newFolderName = folderName.trim();
@@ -80,7 +68,6 @@ const CreateFolderAction = ({ filesViewRef, file, onCreateFolder, triggerAction 
 
     if (alreadyExists) {
       setFolderErrorMessage(`This destination already contains a folder named '${newFolderName}'.`);
-      setFolderNameError(true);
       outsideClick.ref.current?.focus();
       outsideClick.ref.current?.select();
       outsideClick.setIsClicked(false);
@@ -95,35 +82,12 @@ const CreateFolderAction = ({ filesViewRef, file, onCreateFolder, triggerAction 
     setCurrentPathFiles((prev) => prev.filter((f) => f.key !== file.key));
     triggerAction.close();
   }
-  //
 
   // Folder name text selection upon visible
   useEffect(() => {
     outsideClick.ref.current?.focus();
     outsideClick.ref.current?.select();
-
-    // Dynamic Error Message Placement based on available space
-    if (outsideClick.ref?.current) {
-      const errorMessageWidth = 292 + 8 + 8 + 5; // 8px padding on left and right + additional 5px for gap
-      const errorMessageHeight = 56 + 20 + 10 + 2; // 20px :before height
-      const filesContainer = filesViewRef.current;
-      const filesContainerRect = filesContainer.getBoundingClientRect();
-      const nameInputContainer = outsideClick.ref.current;
-      const nameInputContainerRect = nameInputContainer.getBoundingClientRect();
-
-      const rightAvailableSpace = filesContainerRect.right - nameInputContainerRect.left;
-      rightAvailableSpace > errorMessageWidth
-        ? setErrorXPlacement("right")
-        : setErrorXPlacement("left");
-
-      const bottomAvailableSpace =
-        filesContainerRect.bottom - (nameInputContainerRect.top + nameInputContainer.clientHeight);
-      bottomAvailableSpace > errorMessageHeight
-        ? setErrorYPlacement("bottom")
-        : setErrorYPlacement("top");
-    }
   }, []);
-  //
 
   useEffect(() => {
     if (outsideClick.isClicked) {
@@ -132,24 +96,16 @@ const CreateFolderAction = ({ filesViewRef, file, onCreateFolder, triggerAction 
   }, [outsideClick.isClicked]);
 
   return (
-    <>
-      <NameInput
-        nameInputRef={outsideClick.ref}
-        maxLength={maxNameLength}
-        value={folderName}
-        onChange={handleFolderNameChange}
-        onKeyDown={handleValidateFolderName}
-        onClick={(e) => e.stopPropagation()}
-        {...(activeLayout === "list" && { rows: 1 })}
-      />
-      {folderNameError && (
-        <ErrorTooltip
-          message={folderErrorMessage}
-          xPlacement={errorXPlacement}
-          yPlacement={errorYPlacement}
-        />
-      )}
-    </>
+    <NameInput
+      inputRef={outsideClick.ref}
+      maxLength={maxNameLength}
+      value={folderName}
+      onChange={handleFolderNameChange}
+      onKeyDown={handleValidateFolderName}
+      onClick={(e) => e.stopPropagation()}
+      error={folderErrorMessage}
+      multiline={activeLayout === "grid"}
+    />
   );
 };
 

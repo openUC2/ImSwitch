@@ -1,12 +1,14 @@
-import { useEffect, useState } from "react";
-import Modal from "../../components/Modal/Modal";
+import { Box, Dialog, DialogTitle, IconButton } from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
 import DeleteAction from "./Delete/Delete.action";
 import UploadFileAction from "./UploadFile/UploadFile.action";
 import PreviewFileAction from "./PreviewFile/PreviewFile.action";
 import ImagePreviewAction from "./ImagePreview/ImagePreview.action";
 import { useSelection } from "../../contexts/SelectionContext";
+import { useLayout } from "../../contexts/LayoutContext";
 import { useShortcutHandler } from "../../hooks/useShortcutHandler";
 
+// The actions that open a dialog (new folder and rename are edited in the list)
 const Actions = ({
   fileUploadConfig,
   onFileUploading,
@@ -20,8 +22,8 @@ const Actions = ({
   onOpenWithVizarr,
   onOpenInNapari,
 }) => {
-  const [activeAction, setActiveAction] = useState(null);
   const { selectedFiles } = useSelection();
+  const { isPhone } = useLayout();
 
   // Triggers all the keyboard shortcuts based actions
   useShortcutHandler(triggerAction, onRefresh);
@@ -38,18 +40,18 @@ const Actions = ({
           onFileUploaded={onFileUploaded}
         />
       ),
-      width: "35%",
+      maxWidth: "sm",
     },
     delete: {
       title: "Delete",
       component: <DeleteAction triggerAction={triggerAction} onDelete={onDelete} />,
-      width: "25%",
+      maxWidth: "xs",
     },
     previewFile: {
-      title: "Preview",
+      title: selectedFiles[0]?.name ?? "Preview",
       component: <PreviewFileAction filePreviewPath={filePreviewPath} />,
-      width: "50%",
-      className: "fm-modal-preview", // full screen on phones
+      maxWidth: "md",
+      preview: true, // full screen on phones
     },
     imagePreview: {
       title: selectedFiles[0]?.name ?? "Image Preview",
@@ -60,36 +62,39 @@ const Actions = ({
           triggerAction={triggerAction}
         />
       ),
-      width: "75%",
-      className: "fm-modal-preview",
+      maxWidth: "lg",
+      preview: true,
     },
   };
 
-  useEffect(() => {
-    if (triggerAction.isActive) {
-      const actionType = triggerAction.actionType;
-      if (actionType === "previewFile") {
-        actionTypes[actionType].title = selectedFiles?.name ?? "Preview";
-      }
-      setActiveAction(actionTypes[actionType]);
-    } else {
-      setActiveAction(null);
-    }
-  }, [triggerAction.isActive]);
+  const activeAction = triggerAction.isActive && actionTypes[triggerAction.actionType];
+  if (!activeAction) return null;
 
-  if (activeAction) {
-    return (
-      <Modal
-        heading={activeAction.title}
-        show={triggerAction.isActive}
-        setShow={triggerAction.close}
-        dialogWidth={activeAction.width}
-        className={activeAction.className}
-      >
-        {activeAction?.component}
-      </Modal>
-    );
-  }
+  return (
+    <Dialog
+      open
+      // Escape and the close button close it; a click beside it does not (an
+      // upload in progress would lose its list)
+      onClose={(_, reason) => reason !== "backdropClick" && triggerAction.close()}
+      maxWidth={activeAction.maxWidth}
+      fullWidth
+      fullScreen={isPhone && !!activeAction.preview}
+    >
+      <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1, py: 1, pr: 1 }}>
+        <Box
+          component="span"
+          title={activeAction.title}
+          sx={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+        >
+          {activeAction.title}
+        </Box>
+        <IconButton size="small" aria-label="Close" onClick={() => triggerAction.close()}>
+          <CloseIcon fontSize="small" />
+        </IconButton>
+      </DialogTitle>
+      {activeAction.component}
+    </Dialog>
+  );
 };
 
 export default Actions;

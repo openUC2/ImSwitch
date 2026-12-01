@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { FaRegFile, FaRegFolderOpen } from "react-icons/fa6";
-import { MdMoreVert } from "react-icons/md";
-import { useFileIcons } from "../../hooks/useFileIcons";
+import {
+  Box,
+  Checkbox,
+  IconButton,
+  Portal,
+  TableCell,
+  TableRow,
+  Typography,
+} from "@mui/material";
+import { alpha } from "@mui/material/styles";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
+import FileIcon from "../../components/FileIcon";
 import CreateFolderAction from "../Actions/CreateFolder/CreateFolder.action";
 import RenameAction from "../Actions/Rename/Rename.action";
 import { getDataSize } from "../../utils/getDataSize";
@@ -10,11 +19,17 @@ import { useFileNavigation } from "../../contexts/FileNavigationContext";
 import { useSelection } from "../../contexts/SelectionContext";
 import { useClipBoard } from "../../contexts/ClipboardContext";
 import { useLayout } from "../../contexts/LayoutContext";
-import Checkbox from "../../components/Checkbox/Checkbox";
-import { getFileManagerBaseUrl } from "../../api/api";
+import { useUiScale } from "../../hooks/useUiScale";
+import { columnSx } from "./FilesHeader";
 
-const dragIconSize = 50;
+// A tile's background when selected (+ hover): the same as MUI's selected table rows
+const selectedBackground = (theme, hover = false) =>
+  alpha(
+    theme.palette.primary.main,
+    theme.palette.action.selectedOpacity + (hover ? theme.palette.action.hoverOpacity : 0),
+  );
 
+// One file or folder: a table row in the list layout, a tile in the grid layout.
 const FileItem = ({
   index,
   file,
@@ -22,7 +37,6 @@ const FileItem = ({
   onRename,
   enableFilePreview,
   onFileOpen,
-  filesViewRef,
   selectedFileIndexes,
   triggerAction,
   handleContextMenu,
@@ -31,24 +45,18 @@ const FileItem = ({
 }) => {
   const [fileSelected, setFileSelected] = useState(false);
   const [lastClickTime, setLastClickTime] = useState(0);
-  const [checkboxClassName, setCheckboxClassName] = useState("hidden");
-  const [dropZoneClass, setDropZoneClass] = useState("");
+  const [isDropZone, setIsDropZone] = useState(false);
   const [tooltipPosition, setTooltipPosition] = useState(null);
-  const [thumbError, setThumbError] = useState(false);
 
-  // Reset the thumbnail fallback when this slot is reused for a different file.
-  useEffect(() => setThumbError(false), [file.path]);
-
-  const { activeLayout } = useLayout();
-  const iconSize = activeLayout === "grid" ? 48 : 20;
-  const fileIcons = useFileIcons(iconSize);
+  const { activeLayout, isNarrow, isTouch } = useLayout();
+  const uiScale = useUiScale();
   const { setCurrentPath, currentPathFiles } = useFileNavigation();
   const { setSelectedFiles } = useSelection();
-  const { clipBoard, handleCutCopy, setClipBoard, handlePasting } =
-    useClipBoard();
+  const { clipBoard, handleCutCopy, setClipBoard, handlePasting } = useClipBoard();
   const dragIconRef = useRef(null);
-  const dragIcons = useFileIcons(dragIconSize);
 
+  const isList = activeLayout === "list";
+  const highlighted = fileSelected || !!file.isEditing;
   const isFileMoving =
     clipBoard?.isMoving &&
     clipBoard.files.find((f) => f.name === file.name && f.path === file.path);
@@ -142,19 +150,7 @@ const FileItem = ({
 
     setLastSelectedFile(file);
     const anchor = e.currentTarget.getBoundingClientRect();
-    handleContextMenu(
-      { preventDefault: () => {}, clientX: anchor.right, clientY: anchor.bottom },
-      true,
-    );
-  };
-
-  // Selection Checkbox Functions
-  const handleMouseOver = () => {
-    setCheckboxClassName("visible");
-  };
-
-  const handleMouseLeave = () => {
-    !fileSelected && setCheckboxClassName("hidden");
+    handleContextMenu({ clientX: anchor.right, clientY: anchor.bottom, alignRight: true }, true);
   };
 
   const handleCheckboxChange = (e) => {
@@ -168,7 +164,6 @@ const FileItem = ({
 
     setFileSelected(e.target.checked);
   };
-  //
 
   const handleDragStart = (e) => {
     e.dataTransfer.setDragImage(dragIconRef.current, 30, 50);
@@ -185,14 +180,14 @@ const FileItem = ({
     } else {
       setTooltipPosition({ x: e.clientX, y: e.clientY + 12 });
       e.dataTransfer.dropEffect = "copy";
-      setDropZoneClass("file-drop-zone");
+      setIsDropZone(true);
     }
   };
 
   const handleDragLeave = (e) => {
     // To stay in dragging state for the child elements of the target drop-zone
     if (!e.currentTarget.contains(e.relatedTarget)) {
-      setDropZoneClass((prev) => (prev ? "" : prev));
+      setIsDropZone(false);
       setTooltipPosition(null);
     }
   };
@@ -202,143 +197,240 @@ const FileItem = ({
     if (fileSelected || !file.isDirectory) return;
 
     handlePasting(file);
-    setDropZoneClass((prev) => (prev ? "" : prev));
+    setIsDropZone(false);
     setTooltipPosition(null);
   };
 
   useEffect(() => {
     setFileSelected(selectedFileIndexes.includes(index));
-    setCheckboxClassName(
-      selectedFileIndexes.includes(index) ? "visible" : "hidden",
+  }, [selectedFileIndexes, index]);
+
+  const nameEditor =
+    file.isEditing &&
+    (triggerAction.actionType === "createFolder" ? (
+      <CreateFolderAction
+        file={file}
+        onCreateFolder={onCreateFolder}
+        triggerAction={triggerAction}
+      />
+    ) : (
+      <RenameAction file={file} onRename={onRename} triggerAction={triggerAction} />
+    ));
+
+  const checkbox = !file.isEditing && (
+    <Checkbox
+      size="small"
+      className="fm-item-checkbox"
+      checked={fileSelected}
+      onChange={handleCheckboxChange}
+      onClick={(e) => e.stopPropagation()}
+      inputProps={{ "aria-label": `Select ${file.name}` }}
+      sx={[
+        // Compact under a mouse; touch layouts keep the theme's finger-sized box
+        !isNarrow && !isTouch && { p: 0.5 },
+        !isList && { position: "absolute", top: "0.125rem", left: "0.125rem" },
+      ]}
+    />
+  );
+
+  const rowMenuButton = showRowMenu && (
+    <IconButton
+      size="small"
+      className="fm-row-menu-btn"
+      title="More actions"
+      aria-label={`More actions for ${file.name}`}
+      aria-haspopup="menu"
+      disabled={!!file.isEditing}
+      onClick={handleRowMenuClick}
+      // Enter on the button must not also open the file (row shortcut)
+      onKeyDown={(e) => e.stopPropagation()}
+      sx={isList ? undefined : { position: "absolute", top: "0.125rem", right: "0.125rem" }}
+    >
+      <MoreVertIcon fontSize="small" />
+    </IconButton>
+  );
+
+  // While a selection is dragged over a folder: where it goes, next to the pointer.
+  // The drag picture is drawn from the hidden icon below.
+  const dragHelpers = (
+    <>
+      {tooltipPosition && (
+        // In the page body: inside the list (a size container) "fixed" would be
+        // relative to the list, not to the screen
+        <Portal>
+          <Box
+            className="drag-move-tooltip"
+            sx={{
+              position: "fixed",
+              top: tooltipPosition.y,
+              left: tooltipPosition.x,
+              zIndex: "tooltip",
+              pointerEvents: "none",
+              px: 1,
+              py: 0.25,
+              border: 1,
+              borderColor: "divider",
+              borderRadius: 1,
+              bgcolor: "background.paper",
+              color: "text.primary",
+              typography: "caption",
+              whiteSpace: "nowrap",
+            }}
+          >
+            Move to <strong>{file.name}</strong>
+          </Box>
+        </Portal>
+      )}
+      <Box
+        ref={dragIconRef}
+        aria-hidden
+        sx={{
+          position: "absolute",
+          top: -1000,
+          left: -1000,
+          display: "flex",
+          p: 0.5,
+          borderRadius: 1,
+          bgcolor: "primary.main",
+          color: "primary.contrastText",
+        }}
+      >
+        <FileIcon file={file} size="3rem" sx={{ color: "inherit" }} />
+      </Box>
+    </>
+  );
+
+  const itemProps = {
+    className: [
+      "file-item-container",
+      highlighted && "file-selected",
+      isDropZone && "file-drop-zone",
+      isFileMoving && "file-moving",
+    ]
+      .filter(Boolean)
+      .join(" "),
+    tabIndex: 0,
+    title: file.name,
+    onClick: handleFileSelection,
+    onKeyDown: handleOnKeyDown,
+    onContextMenu: handleItemContextMenu,
+    draggable: fileSelected,
+    onDragStart: handleDragStart,
+    onDragEnd: handleDragEnd,
+    onDragEnter: handleDragEnterOver,
+    onDragOver: handleDragEnterOver,
+    onDragLeave: handleDragLeave,
+    onDrop: handleDrop,
+  };
+
+  const stateSx = {
+    cursor: "default",
+    outline: "none",
+    // The checkbox shows on hover and when selected; always where there is no hover
+    "& .fm-item-checkbox": {
+      visibility: highlighted || isNarrow || isTouch ? "visible" : "hidden",
+    },
+    "&:hover .fm-item-checkbox, &:focus-within .fm-item-checkbox": { visibility: "visible" },
+    "&:focus-visible": {
+      outline: (theme) => `2px solid ${theme.palette.primary.main}`,
+      outlineOffset: -2,
+    },
+    ...(isDropZone && {
+      outline: (theme) => `1px dashed ${theme.palette.primary.main}`,
+      outlineOffset: -1,
+    }),
+    ...(isFileMoving && { opacity: 0.5 }),
+  };
+
+  if (isList) {
+    return (
+      <TableRow
+        hover
+        selected={highlighted}
+        {...itemProps}
+        sx={[stateSx, isNarrow && { height: 44 * uiScale }]}
+      >
+        <TableCell padding="none" align="center">
+          {checkbox}
+        </TableCell>
+        <TableCell sx={columnSx.name}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1, minWidth: 0 }}>
+            <FileIcon file={file} thumbnail />
+            {nameEditor || (
+              <Box
+                component="span"
+                className="file-name"
+                sx={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+              >
+                {file.name}
+              </Box>
+            )}
+          </Box>
+          {dragHelpers}
+        </TableCell>
+        <TableCell sx={{ ...columnSx.date, color: "text.secondary" }}>
+          {formatDate(file.modifiedTime || file.updatedAt)}
+        </TableCell>
+        <TableCell align="right" sx={{ ...columnSx.size, color: "text.secondary" }}>
+          {file?.size > 0 ? getDataSize(file.size) : ""}
+        </TableCell>
+        {showRowMenu && (
+          <TableCell padding="none" align="center">
+            {rowMenuButton}
+          </TableCell>
+        )}
+      </TableRow>
     );
-  }, [selectedFileIndexes]);
+  }
 
   return (
-    <div
-      className={`file-item-container ${dropZoneClass} ${
-        fileSelected || !!file.isEditing ? "file-selected" : ""
-      } ${isFileMoving ? "file-moving" : ""}`}
-      tabIndex={0}
-      title={file.name}
-      onClick={handleFileSelection}
-      onKeyDown={handleOnKeyDown}
-      onContextMenu={handleItemContextMenu}
-      onMouseOver={handleMouseOver}
-      onMouseLeave={handleMouseLeave}
-      draggable={fileSelected}
-      onDragStart={handleDragStart}
-      onDragEnd={handleDragEnd}
-      onDragEnter={handleDragEnterOver}
-      onDragOver={handleDragEnterOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
+    <Box
+      {...itemProps}
+      sx={[
+        stateSx,
+        (theme) => ({
+          position: "relative",
+          minWidth: 0,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 0.75,
+          px: 1,
+          pt: 1.75,
+          pb: 1,
+          borderRadius: 1,
+          bgcolor: highlighted ? selectedBackground(theme) : "transparent",
+          "&:hover": {
+            bgcolor: highlighted ? selectedBackground(theme, true) : theme.palette.action.hover,
+          },
+        }),
+      ]}
     >
-      <div className="file-item">
-        {!file.isEditing && (
-          <Checkbox
-            name={file.name}
-            id={file.name}
-            checked={fileSelected}
-            className={`selection-checkbox ${checkboxClassName}`}
-            onChange={handleCheckboxChange}
-            onClick={(e) => e.stopPropagation()}
-          />
-        )}
-        {file.thumbnailPath && !thumbError ? (
-          <img
-            className="file-thumb"
-            style={{ width: iconSize, height: iconSize }}
-            src={`${getFileManagerBaseUrl()}${file.thumbnailPath}?size=128`}
-            alt={file.name}
-            loading="lazy"
-            onError={() => setThumbError(true)}
-          />
-        ) : file.isDirectory ? (
-          <FaRegFolderOpen size={iconSize} />
-        ) : (
-          <>
-            {fileIcons[file.name?.split(".").pop()?.toLowerCase()] ?? (
-              <FaRegFile size={iconSize} />
-            )}
-          </>
-        )}
-
-        {file.isEditing ? (
-          <div className={`rename-file-container ${activeLayout}`}>
-            {triggerAction.actionType === "createFolder" ? (
-              <CreateFolderAction
-                filesViewRef={filesViewRef}
-                file={file}
-                onCreateFolder={onCreateFolder}
-                triggerAction={triggerAction}
-              />
-            ) : (
-              <RenameAction
-                filesViewRef={filesViewRef}
-                file={file}
-                onRename={onRename}
-                triggerAction={triggerAction}
-              />
-            )}
-          </div>
-        ) : (
-          <span className="text-truncate file-name">{file.name}</span>
-        )}
-      </div>
-
-      {activeLayout === "list" && (
-        <>
-          <div className="modified-date">
-            {formatDate(file.modifiedTime || file.updatedAt)}
-          </div>
-          <div className="size">
-            {file?.size > 0 ? getDataSize(file?.size) : ""}
-          </div>
-        </>
-      )}
-
-      {showRowMenu && (
-        <button
-          type="button"
-          className="fm-row-menu-btn"
-          title="More actions"
-          aria-label={`More actions for ${file.name}`}
-          aria-haspopup="menu"
-          disabled={!!file.isEditing}
-          onClick={handleRowMenuClick}
-          // Enter on the button must not also open the file (row shortcut)
-          onKeyDown={(e) => e.stopPropagation()}
-        >
-          <MdMoreVert size={20} />
-        </button>
-      )}
-
-      {/* Drag Icon & Tooltip Setup */}
-      {tooltipPosition && (
-        <div
-          style={{
-            top: `${tooltipPosition.y}px`,
-            left: `${tooltipPosition.x}px`,
+      {checkbox}
+      {rowMenuButton}
+      <FileIcon file={file} size="3rem" thumbnail />
+      {nameEditor ? (
+        <Box sx={{ width: "100%" }}>{nameEditor}</Box>
+      ) : (
+        <Typography
+          variant="body2"
+          className="file-name"
+          sx={{
+            width: "100%",
+            textAlign: "center",
+            lineHeight: 1.3,
+            overflowWrap: "anywhere",
+            overflow: "hidden",
+            display: "-webkit-box",
+            WebkitLineClamp: 2,
+            WebkitBoxOrient: "vertical",
           }}
-          className="drag-move-tooltip"
         >
-          Move to <span className="drop-zone-file-name">{file.name}</span>
-        </div>
+          {file.name}
+        </Typography>
       )}
-
-      <div ref={dragIconRef} className="drag-icon">
-        {file.isDirectory ? (
-          <FaRegFolderOpen size={dragIconSize} />
-        ) : (
-          <>
-            {dragIcons[file.name?.split(".").pop()?.toLowerCase()] ?? (
-              <FaRegFile size={dragIconSize} />
-            )}
-          </>
-        )}
-      </div>
-      {/* Drag Icon & Tooltip Setup */}
-    </div>
+      {dragHelpers}
+    </Box>
   );
 };
 

@@ -1,12 +1,12 @@
-import { useRef } from "react";
+import { Box, Table, TableBody, TableCell, TableRow, Typography } from "@mui/material";
 import FileItem from "./FileItem";
 import { useFileNavigation } from "../../contexts/FileNavigationContext";
 import { useLayout } from "../../contexts/LayoutContext";
-import ContextMenu from "../../components/ContextMenu/ContextMenu";
-import { useDetectOutsideClick } from "../../hooks/useDetectOutsideClick";
+import ContextMenu from "../../components/ContextMenu";
 import useFileList from "./useFileList";
 import FilesHeader from "./FilesHeader";
-import "./FileList.scss";
+
+const EMPTY_FOLDER = "This folder is empty.";
 
 const FileList = ({
   onCreateFolder,
@@ -19,10 +19,10 @@ const FileList = ({
   triggerAction,
 }) => {
   const { currentPathFiles } = useFileNavigation();
-  const filesViewRef = useRef(null);
   const { activeLayout, isNarrow, isTouch } = useLayout();
   // No right click on a touch screen: every row gets a "more" button for the same menu
   const showRowMenu = isNarrow || isTouch;
+  const isList = activeLayout === "list";
 
   const {
     emptySelecCtxItems,
@@ -35,58 +35,99 @@ const FileList = ({
     selectedFileIndexes,
     clickPosition,
     isSelectionCtx,
-  } = useFileList(onRefresh, enableFilePreview, triggerAction, onFileOpen, onOpenWithVizarr, onOpenInNapari);
+  } = useFileList(
+    onRefresh,
+    enableFilePreview,
+    triggerAction,
+    onFileOpen,
+    onOpenWithVizarr,
+    onOpenInNapari,
+  );
 
-  const contextMenuRef = useDetectOutsideClick(() => setVisible(false));
+  const items = currentPathFiles?.map((file, index) => (
+    <FileItem
+      key={index}
+      index={index}
+      file={file}
+      onCreateFolder={onCreateFolder}
+      onRename={onRename}
+      onFileOpen={onFileOpen}
+      enableFilePreview={enableFilePreview}
+      triggerAction={triggerAction}
+      selectedFileIndexes={selectedFileIndexes}
+      handleContextMenu={handleContextMenu}
+      setLastSelectedFile={setLastSelectedFile}
+      showRowMenu={showRowMenu}
+    />
+  ));
+  const isEmpty = !(currentPathFiles?.length > 0);
 
   return (
-    <div
-      ref={filesViewRef}
-      className={`files ${activeLayout}${showRowMenu ? " fm-row-menus" : ""}`}
+    <Box
+      className={`files ${activeLayout}`}
       onContextMenu={handleContextMenu}
       onClick={unselectFiles}
-      // The narrow menu is fixed to the screen: close it rather than leave it behind
-      onScroll={isNarrow && visible ? () => setVisible(false) : undefined}
+      sx={{
+        position: "relative",
+        flex: 1,
+        minHeight: 0,
+        overflow: "auto",
+        overscrollBehavior: "contain",
+        // The list's columns follow its own width (FilesHeader: columnSx)
+        containerType: "inline-size",
+      }}
     >
-      {activeLayout === "list" && (
-        <FilesHeader unselectFiles={unselectFiles} showRowMenu={showRowMenu} />
-      )}
-
-      {currentPathFiles?.length > 0 ? (
-        <>
-          {currentPathFiles.map((file, index) => (
-            <FileItem
-              key={index}
-              index={index}
-              file={file}
-              onCreateFolder={onCreateFolder}
-              onRename={onRename}
-              onFileOpen={onFileOpen}
-              enableFilePreview={enableFilePreview}
-              triggerAction={triggerAction}
-              filesViewRef={filesViewRef}
-              selectedFileIndexes={selectedFileIndexes}
-              handleContextMenu={handleContextMenu}
-              setVisible={setVisible}
-              setLastSelectedFile={setLastSelectedFile}
-              showRowMenu={showRowMenu}
-            />
-          ))}
-        </>
+      {isList ? (
+        <Table size="small" stickyHeader sx={{ tableLayout: "fixed" }}>
+          <FilesHeader unselectFiles={unselectFiles} showRowMenu={showRowMenu} />
+          <TableBody>
+            {isEmpty ? (
+              <TableRow>
+                <TableCell
+                  colSpan={showRowMenu ? 5 : 4}
+                  align="center"
+                  sx={{ py: 4, border: 0, color: "text.secondary" }}
+                >
+                  {EMPTY_FOLDER}
+                </TableCell>
+              </TableRow>
+            ) : (
+              items
+            )}
+          </TableBody>
+        </Table>
       ) : (
-        <div className="empty-folder">This folder is empty.</div>
+        <Box
+          sx={{
+            display: "grid",
+            gridTemplateColumns: `repeat(auto-fill, minmax(${isNarrow ? "6.5rem" : "8.5rem"}, 1fr))`,
+            alignContent: "start",
+            gap: 0.75,
+            p: 1,
+          }}
+        >
+          {isEmpty ? (
+            <Typography
+              variant="body2"
+              color="text.secondary"
+              sx={{ gridColumn: "1 / -1", py: 4, textAlign: "center" }}
+            >
+              {EMPTY_FOLDER}
+            </Typography>
+          ) : (
+            items
+          )}
+        </Box>
       )}
 
       <ContextMenu
-        filesViewRef={filesViewRef}
-        contextMenuRef={contextMenuRef.ref}
-        menuItems={isSelectionCtx ? selecCtxItems : emptySelecCtxItems}
-        visible={visible}
-        setVisible={setVisible}
-        clickPosition={clickPosition}
+        items={isSelectionCtx ? selecCtxItems : emptySelecCtxItems}
+        open={visible}
+        onClose={() => setVisible(false)}
+        position={clickPosition}
         isNarrow={isNarrow}
       />
-    </div>
+    </Box>
   );
 };
 

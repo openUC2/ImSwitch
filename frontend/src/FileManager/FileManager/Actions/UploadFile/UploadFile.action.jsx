@@ -1,13 +1,20 @@
 import { useRef, useState } from "react";
-import Button from "../../../components/Button/Button";
-import { AiOutlineCloudUpload } from "react-icons/ai";
+import {
+  Box,
+  Button,
+  CircularProgress,
+  DialogContent,
+  List,
+  Typography,
+} from "@mui/material";
+import CloudUploadOutlined from "@mui/icons-material/CloudUploadOutlined";
+import FileUploadOutlined from "@mui/icons-material/FileUploadOutlined";
 import UploadItem from "./UploadItem";
-import ReactLoading from "react-loading";
 import { useFileNavigation } from "../../../contexts/FileNavigationContext";
 import { getFileExtension } from "../../../utils/getFileExtension";
 import { getDataSize } from "../../../utils/getDataSize";
 import { useFiles } from "../../../contexts/FilesContext";
-import "./UploadFile.action.scss";
+import { useUiScale } from "../../../hooks/useUiScale";
 
 const UploadFileAction = ({
   fileUploadConfig,
@@ -22,22 +29,17 @@ const UploadFileAction = ({
   const { currentFolder, currentPathFiles } = useFileNavigation();
   const { onError } = useFiles();
   const fileInputRef = useRef(null);
-
-  // To open choose file if the "Choose File" button is focused and Enter key is pressed
-  const handleChooseFileKeyDown = (e) => {
-    if (e.key === "Enter") {
-      fileInputRef.current.click();
-    }
-  };
+  const uiScale = useUiScale();
+  const hasFiles = files.length > 0;
 
   const checkFileError = (file) => {
     if (acceptedFileTypes) {
-        const extError = !acceptedFileTypes.includes(getFileExtension(file.name));
-        if (extError) return "File type is not allowed.";
+      const extError = !acceptedFileTypes.includes(getFileExtension(file.name));
+      if (extError) return "File type is not allowed.";
     }
 
     const fileExists = currentPathFiles.some(
-      (item) => item.name.toLowerCase() === file.name.toLowerCase() && !item.isDirectory
+      (item) => item.name.toLowerCase() === file.name.toLowerCase() && !item.isDirectory,
     );
     if (fileExists) return "File already exists.";
 
@@ -48,7 +50,7 @@ const UploadFileAction = ({
   const setSelectedFiles = (selectedFiles) => {
     selectedFiles = selectedFiles.filter(
       (item) =>
-        !files.some((fileData) => fileData.file.name.toLowerCase() === item.name.toLowerCase())
+        !files.some((fileData) => fileData.file.name.toLowerCase() === item.name.toLowerCase()),
     );
 
     if (selectedFiles.length > 0) {
@@ -98,65 +100,86 @@ const UploadFileAction = ({
     });
   };
 
+  const uploading = Object.values(isUploading).some((fileUploading) => fileUploading);
+
   return (
-    <div className={`fm-upload-file ${files.length > 0 ? "file-selcted" : ""}`}>
-      <div className="select-files">
-        <div
-          className={`draggable-file-input ${isDragging ? "dragging" : ""}`}
-          onDrop={handleDrop}
-          onDragOver={(e) => e.preventDefault()}
-          onDragEnter={() => setIsDragging(true)}
-          onDragLeave={() => setIsDragging(false)}
-        >
-          <div className="input-text">
-            <AiOutlineCloudUpload size={30} />
-            <span>Drag files to upload</span>
-          </div>
-        </div>
-        <div className="btn-choose-file">
-          <Button padding="0" onKeyDown={handleChooseFileKeyDown}>
-            <label htmlFor="chooseFile">Choose File</label>
+    <DialogContent>
+      <Box sx={{ display: "flex", flexDirection: { xs: "column", md: "row" }, gap: 2 }}>
+        <Box sx={{ width: { xs: "100%", md: hasFiles ? "40%" : "100%" }, flex: "none" }}>
+          {/* Phones cannot drag files in: just the button there */}
+          <Box
+            onDrop={handleDrop}
+            onDragOver={(e) => e.preventDefault()}
+            onDragEnter={() => setIsDragging(true)}
+            onDragLeave={() => setIsDragging(false)}
+            sx={{
+              display: { xs: "none", sm: "flex" },
+              flexDirection: "column",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: 1,
+              height: { sm: "6rem", md: "13.75rem" },
+              mb: 2,
+              border: 2,
+              borderStyle: "dashed",
+              borderColor: isDragging ? "primary.main" : "divider",
+              borderRadius: 1,
+              bgcolor: "action.hover",
+              color: "text.secondary",
+              "&:hover": { borderColor: "primary.main" },
+              // The drop events belong to the zone, not to its icon and text
+              "& > *": { pointerEvents: "none" },
+            }}
+          >
+            <CloudUploadOutlined sx={{ fontSize: "2rem" }} />
+            <Typography variant="body2">Drag files to upload</Typography>
+          </Box>
+          <Box sx={{ display: "flex", justifyContent: "center" }}>
+            <Button
+              variant="outlined"
+              startIcon={<FileUploadOutlined />}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              Choose File
+            </Button>
             <input
               ref={fileInputRef}
               type="file"
-              id="chooseFile"
-              className="choose-file-input"
+              hidden
               onChange={handleChooseFile}
               multiple
               accept={acceptedFileTypes}
             />
-          </Button>
-        </div>
-      </div>
-      {files.length > 0 && (
-        <div className="files-progress">
-          <div className="heading">
-            {Object.values(isUploading).some((fileUploading) => fileUploading) ? (
-              <>
-                <h2>Uploading</h2>
-                <ReactLoading type="cylon" color="black" height={18} width={20} />
-              </>
-            ) : (
-              <h2>Completed</h2>
-            )}
-          </div>
-          <ul>
-            {files.map((fileData, index) => (
-              <UploadItem
-                index={index}
-                key={index}
-                fileData={fileData}
-                setFiles={setFiles}
-                fileUploadConfig={fileUploadConfig}
-                setIsUploading={setIsUploading}
-                onFileUploaded={onFileUploaded}
-                handleFileRemove={handleFileRemove}
-              />
-            ))}
-          </ul>
-        </div>
-      )}
-    </div>
+          </Box>
+        </Box>
+        {hasFiles && (
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+              <Typography variant="subtitle2">{uploading ? "Uploading" : "Completed"}</Typography>
+              {uploading && <CircularProgress size={14 * uiScale} />}
+            </Box>
+            <List
+              dense
+              disablePadding
+              sx={{ maxHeight: { xs: "40vh", md: "13.75rem" }, overflowY: "auto", mt: 1 }}
+            >
+              {files.map((fileData, index) => (
+                <UploadItem
+                  index={index}
+                  key={index}
+                  fileData={fileData}
+                  setFiles={setFiles}
+                  fileUploadConfig={fileUploadConfig}
+                  setIsUploading={setIsUploading}
+                  onFileUploaded={onFileUploaded}
+                  handleFileRemove={handleFileRemove}
+                />
+              ))}
+            </List>
+          </Box>
+        )}
+      </Box>
+    </DialogContent>
   );
 };
 

@@ -1,97 +1,143 @@
 import { useState } from "react";
+import { Box, Button, CircularProgress, DialogContent, Stack, Typography } from "@mui/material";
+import FileDownloadOutlined from "@mui/icons-material/FileDownloadOutlined";
 import { getFileExtension } from "../../../utils/getFileExtension";
-import Loader from "../../../components/Loader/Loader";
 import { useSelection } from "../../../contexts/SelectionContext";
-import Button from "../../../components/Button/Button";
 import { getDataSize } from "../../../utils/getDataSize";
-import { MdOutlineFileDownload } from "react-icons/md";
-import { useFileIcons } from "../../../hooks/useFileIcons";
-import { FaRegFileAlt } from "react-icons/fa";
-import "./PreviewFile.action.scss";
+import FileIcon from "../../../components/FileIcon";
+import { useUiScale } from "../../../hooks/useUiScale";
 
 const imageExtensions = ["jpg", "jpeg", "png"];
 const videoExtensions = ["mp4", "mov", "avi"];
 const audioExtensions = ["mp3", "wav", "m4a"];
 const iFrameExtensions = ["txt", "pdf"];
+const previewExtensions = [
+  ...imageExtensions,
+  ...videoExtensions,
+  ...audioExtensions,
+  ...iFrameExtensions,
+];
 
 const PreviewFileAction = ({ filePreviewPath }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [hasError, setHasError] = useState(false);
   const { selectedFiles } = useSelection();
-  const fileIcons = useFileIcons(73);
-  const extension = getFileExtension(selectedFiles[0].name)?.toLowerCase();
-  const filePath = `${filePreviewPath}FileManager/download${selectedFiles[0].path}`;
+  const uiScale = useUiScale();
+  const file = selectedFiles[0];
+  const extension = getFileExtension(file.name)?.toLowerCase();
+  const filePath = `${filePreviewPath}FileManager/download${file.path}`;
+  const isPdf = extension === "pdf";
 
-  const handleImageLoad = () => {
-    setIsLoading(false); // Loading is complete
-    setHasError(false); // No error
+  const handleLoad = () => {
+    setIsLoading(false);
+    setHasError(false);
   };
 
-  const handleImageError = () => {
-    setIsLoading(false); // Loading is complete
-    setHasError(true); // Error occurred
+  const handleError = () => {
+    setIsLoading(false);
+    setHasError(true);
   };
 
   const handleDownload = () => {
     window.location.href = filePath;
   };
 
+  const unavailable = hasError || !previewExtensions.includes(extension);
+  // Pictures and documents show once loaded (media players load themselves)
+  const showsWhenLoaded =
+    imageExtensions.includes(extension) || iFrameExtensions.includes(extension);
+
   return (
-    <section className={`file-previewer ${extension === "pdf" ? "pdf-previewer" : ""}`}>
-      {hasError ||
-        (![
-          ...imageExtensions,
-          ...videoExtensions,
-          ...audioExtensions,
-          ...iFrameExtensions,
-        ].includes(extension) && (
-          <div className="preview-error">
-            <span className="error-icon">{fileIcons[extension] ?? <FaRegFileAlt size={73} />}</span>
-            <span className="error-msg">Sorry! Preview is not available for this file.</span>
-            <div className="file-info">
-              <span className="file-name">{selectedFiles[0].name}</span>
-              {selectedFiles[0].size && <span>-</span>}
-              <span className="file-size">{getDataSize(selectedFiles[0].size)}</span>
-            </div>
-            <Button onClick={handleDownload} padding="0.45rem .9rem">
-              <div className="download-btn">
-                <MdOutlineFileDownload size={18} />
-                <span>Download</span>
-              </div>
+    <DialogContent sx={{ display: "flex", p: 1.5 }}>
+      <Box
+        className="file-previewer"
+        sx={{
+          position: "relative",
+          flex: 1,
+          minWidth: 0,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          // Phones show the preview full screen: it fills the dialog there
+          height: {
+            sm: isPdf ? "75dvh" : "60dvh",
+            md: isPdf ? "85dvh" : "40dvh",
+          },
+        }}
+      >
+        {unavailable ? (
+          <Stack alignItems="center" spacing={1.5} sx={{ textAlign: "center", p: 2 }}>
+            <FileIcon file={file} size="4.5rem" sx={{ color: "text.disabled" }} />
+            <Typography variant="subtitle1">
+              Sorry! Preview is not available for this file.
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: "anywhere" }}>
+              {file.name}
+              {file.size > 0 && ` – ${getDataSize(file.size)}`}
+            </Typography>
+            <Button variant="outlined" startIcon={<FileDownloadOutlined />} onClick={handleDownload}>
+              Download
             </Button>
-          </div>
-        ))}
-      {imageExtensions.includes(extension) && (
-        <>
-          <Loader isLoading={isLoading} />
-          <img
-            src={filePath}
-            alt="Preview Unavailable"
-            className={`photo-popup-image ${isLoading ? "img-loading" : ""}`}
-            onLoad={handleImageLoad}
-            onError={handleImageError}
-            loading="lazy"
-          />
-        </>
-      )}
-      {videoExtensions.includes(extension) && (
-        <video src={filePath} className="video-preview" controls autoPlay />
-      )}
-      {audioExtensions.includes(extension) && (
-        <audio src={filePath} controls autoPlay className="audio-preview" />
-      )}
-      {iFrameExtensions.includes(extension) && (
-        <>
-          <iframe
-            src={filePath}
-            onLoad={handleImageLoad}
-            onError={handleImageError}
-            frameBorder="0"
-            className={`photo-popup-iframe ${isLoading ? "img-loading" : ""}`}
-          ></iframe>
-        </>
-      )}
-    </section>
+          </Stack>
+        ) : (
+          <>
+            {isLoading && showsWhenLoaded && (
+              <CircularProgress size={40 * uiScale} sx={{ position: "absolute" }} />
+            )}
+            {imageExtensions.includes(extension) && (
+              <Box
+                component="img"
+                src={filePath}
+                alt="Preview Unavailable"
+                onLoad={handleLoad}
+                onError={handleError}
+                sx={{
+                  maxWidth: "100%",
+                  maxHeight: "100%",
+                  objectFit: "contain",
+                  visibility: isLoading ? "hidden" : "visible",
+                }}
+              />
+            )}
+            {videoExtensions.includes(extension) && (
+              <Box
+                component="video"
+                src={filePath}
+                controls
+                autoPlay
+                sx={{ width: "100%", maxHeight: "100%" }}
+              />
+            )}
+            {audioExtensions.includes(extension) && (
+              <Box
+                component="audio"
+                src={filePath}
+                controls
+                autoPlay
+                sx={{ width: { xs: "100%", sm: "60%" } }}
+              />
+            )}
+            {iFrameExtensions.includes(extension) && (
+              <Box
+                component="iframe"
+                title={file.name}
+                src={filePath}
+                onLoad={handleLoad}
+                onError={handleError}
+                sx={{
+                  width: "100%",
+                  height: "100%",
+                  border: 0,
+                  // Text files bring no background of their own: keep them readable
+                  bgcolor: "common.white",
+                  visibility: isLoading ? "hidden" : "visible",
+                }}
+              />
+            )}
+          </>
+        )}
+      </Box>
+    </DialogContent>
   );
 };
 

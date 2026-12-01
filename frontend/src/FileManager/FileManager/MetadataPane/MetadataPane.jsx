@@ -1,116 +1,21 @@
 import { useEffect, useState } from "react";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
+import CloseIcon from "@mui/icons-material/Close";
 import { useSelection } from "../../contexts/SelectionContext";
+import { useLayout } from "../../contexts/LayoutContext";
 import { getFileManagerBaseUrl } from "../../api/api";
 import { getDataSize } from "../../utils/getDataSize";
 import { formatDate } from "../../utils/formatDate";
-import {
-  LABEL_MAP,
-  formatValue,
-  formatSimpleValue,
-  groupAcquisitionAttributes,
-} from "../../utils/metadataFormat";
-import { FaRegFile, FaRegFolderOpen } from "react-icons/fa6";
-import { MdClose, MdExpandMore, MdChevronRight } from "react-icons/md";
-import "./MetadataPane.scss";
+import FileIcon from "../../components/FileIcon";
+import { DescriptionBlock, MetadataTable, metadataRows } from "../../components/MetadataTable";
+import { useUiScale } from "../../hooks/useUiScale";
 
-const CollapsibleSection = ({ title, children, defaultOpen = false }) => {
-  const [open, setOpen] = useState(defaultOpen);
-  return (
-    <div className="collapsible-section">
-      <button
-        className="collapsible-header"
-        onClick={() => setOpen((v) => !v)}
-      >
-        {open ? <MdExpandMore size={16} /> : <MdChevronRight size={16} />}
-        <span>{title}</span>
-      </button>
-      {open && <div className="collapsible-body">{children}</div>}
-    </div>
-  );
-};
-
-const DescriptionBlock = ({ value }) => {
-  let parsed = value;
-  if (typeof value === "string") {
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      return <span className="metadata-value">{value}</span>;
-    }
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    return <span className="metadata-value">{String(parsed)}</span>;
-  }
-
-  const topLevel = {};
-  const nested = {};
-  for (const [k, v] of Object.entries(parsed)) {
-    if (typeof v === "object" && v !== null && !Array.isArray(v)) {
-      nested[k] = v;
-    } else {
-      topLevel[k] = v;
-    }
-  }
-
-  return (
-    <div className="description-block">
-      {Object.keys(topLevel).length > 0 && (
-        <table className="metadata-table">
-          <tbody>
-            {Object.entries(topLevel).map(([k, v]) => (
-              <tr key={k}>
-                <td className="metadata-label">{k}</td>
-                <td className="metadata-value">{formatSimpleValue(v)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {Object.entries(nested).map(([sectionName, sectionData]) => {
-        if (sectionName === "AcquisitionAttributes") {
-          const groups = groupAcquisitionAttributes(sectionData);
-          return (
-            <CollapsibleSection key={sectionName} title={sectionName}>
-              {Object.entries(groups).map(([groupName, entries]) => (
-                <CollapsibleSection key={groupName} title={groupName}>
-                  <table className="metadata-table compact">
-                    <tbody>
-                      {entries.map(({ label, value: v }) => (
-                        <tr key={label}>
-                          <td className="metadata-label">{label}</td>
-                          <td className="metadata-value">
-                            {formatSimpleValue(v)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </CollapsibleSection>
-              ))}
-            </CollapsibleSection>
-          );
-        }
-        return (
-          <CollapsibleSection key={sectionName} title={sectionName}>
-            <table className="metadata-table compact">
-              <tbody>
-                {Object.entries(sectionData).map(([k, v]) => (
-                  <tr key={k}>
-                    <td className="metadata-label">{k}</td>
-                    <td className="metadata-value">{formatSimpleValue(v)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </CollapsibleSection>
-        );
-      })}
-    </div>
-  );
-};
-
+// Details of the one selected file: its picture, size and date, and for images
+// the metadata the server reads from the file.
 const MetadataPane = ({ onClose }) => {
   const { selectedFiles } = useSelection();
+  const { isNarrow } = useLayout();
+  const uiScale = useUiScale();
   const [metadata, setMetadata] = useState(null);
   const [loading, setLoading] = useState(false);
   const [thumbError, setThumbError] = useState(false);
@@ -148,98 +53,124 @@ const MetadataPane = ({ onClose }) => {
     };
   }, [file?.path]);
 
-  if (!file) {
-    return (
-      <div className="metadata-pane empty">
-        <p>Select a file to view details</p>
-      </div>
-    );
-  }
-
   const thumbUrl =
-    file.thumbnailPath && !thumbError
+    file?.thumbnailPath && !thumbError
       ? `${getFileManagerBaseUrl()}${file.thumbnailPath}?size=512`
       : null;
-
-  const displayKeys = Object.keys(LABEL_MAP).filter(
-    (k) => metadata && metadata[k] != null && k !== "name" && k !== "isImage" && k !== "imageType"
-  );
+  const rows = metadata ? metadataRows(metadata) : [];
+  const modified = file ? formatDate(file.modifiedTime || file.updatedAt) : "";
+  const info = file
+    ? [file.size > 0 && getDataSize(file.size), modified, file.imageType?.toUpperCase()]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
 
   return (
-    <div className="metadata-pane">
-      <div className="metadata-header">
-        <span className="metadata-title text-truncate" title={file.name}>
-          {file.name}
-        </span>
-        <button className="metadata-close" onClick={onClose}>
-          <MdClose size={18} />
-        </button>
-      </div>
+    <Box
+      className={`metadata-pane${file ? "" : " empty"}`}
+      sx={{ height: "100%", display: "flex", flexDirection: "column", minHeight: 0 }}
+    >
+      <Box
+        sx={{
+          flex: "none",
+          display: "flex",
+          alignItems: "center",
+          gap: 1,
+          minHeight: (isNarrow ? 48 : 40) * uiScale,
+          pl: 1.5,
+          pr: 0.5,
+          borderBottom: 1,
+          borderColor: "divider",
+        }}
+      >
+        <Typography
+          variant="subtitle2"
+          noWrap
+          title={file?.name}
+          sx={{ flex: 1, minWidth: 0, color: file ? "text.primary" : "text.secondary" }}
+        >
+          {file ? file.name : "Details"}
+        </Typography>
+        <Tooltip title="Close details">
+          <IconButton size="small" aria-label="Close details" onClick={onClose}>
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      </Box>
 
-      <div className="metadata-body">
-        {thumbUrl ? (
-          <div className="metadata-thumbnail">
-            <img
-              src={thumbUrl}
-              alt={file.name}
-              onError={() => setThumbError(true)}
-            />
-          </div>
+      <Box
+        sx={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: "auto",
+          p: 1.5,
+          display: "flex",
+          flexDirection: "column",
+          gap: 1.5,
+          userSelect: "text",
+        }}
+      >
+        {!file ? (
+          <Typography variant="body2" color="text.secondary" sx={{ m: "auto", textAlign: "center" }}>
+            Select a file to view details
+          </Typography>
         ) : (
-          <div className="metadata-icon">
-            {file.isDirectory ? (
-              <FaRegFolderOpen size={64} />
-            ) : (
-              <FaRegFile size={64} />
-            )}
-          </div>
-        )}
-
-        <div className="metadata-info-basic">
-          {file.size > 0 && (
-            <span className="metadata-size">{getDataSize(file.size)}</span>
-          )}
-          {(file.modifiedTime || file.updatedAt) && (
-            <span className="metadata-date">
-              {formatDate(file.modifiedTime || file.updatedAt)}
-            </span>
-          )}
-          {file.imageType && (
-            <span className="metadata-badge">{file.imageType.toUpperCase()}</span>
-          )}
-        </div>
-
-        {loading && <div className="metadata-loading">Loading metadata...</div>}
-
-        {metadata && displayKeys.length > 0 && (
           <>
-            <table className="metadata-table">
-              <tbody>
-                {displayKeys
-                  .filter((k) => k !== "description")
-                  .map((key) => {
-                    const formatted = formatValue(key, metadata[key]);
-                    if (formatted == null) return null;
-                    return (
-                      <tr key={key}>
-                        <td className="metadata-label">{LABEL_MAP[key]}</td>
-                        <td className="metadata-value">{formatted}</td>
-                      </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
-            {metadata.description && (
-              <DescriptionBlock value={metadata.description} />
+            {thumbUrl ? (
+              <Box
+                sx={{
+                  display: "flex",
+                  justifyContent: "center",
+                  p: 1,
+                  border: 1,
+                  borderColor: "divider",
+                  borderRadius: 1,
+                  bgcolor: "background.default",
+                }}
+              >
+                <Box
+                  component="img"
+                  src={thumbUrl}
+                  alt={file.name}
+                  onError={() => setThumbError(true)}
+                  sx={{
+                    display: "block",
+                    maxWidth: "100%",
+                    maxHeight: (isNarrow ? 180 : 220) * uiScale,
+                    objectFit: "contain",
+                  }}
+                />
+              </Box>
+            ) : (
+              <Box sx={{ display: "flex", justifyContent: "center", py: 2 }}>
+                <FileIcon file={file} size="4rem" sx={{ color: "text.disabled" }} />
+              </Box>
+            )}
+
+            {info && (
+              <Typography variant="caption" color="text.secondary">
+                {info}
+              </Typography>
+            )}
+
+            {loading && (
+              <Typography variant="caption" color="text.secondary" sx={{ textAlign: "center" }}>
+                Loading metadata...
+              </Typography>
+            )}
+
+            {rows.length > 0 && <MetadataTable rows={rows} />}
+            {metadata?.description && <DescriptionBlock value={metadata.description} />}
+
+            {metadata && !loading && rows.length === 0 && !metadata.description && (
+              <Typography variant="caption" color="text.secondary" sx={{ textAlign: "center" }}>
+                No metadata available
+              </Typography>
             )}
           </>
         )}
-
-        {metadata && !loading && displayKeys.length === 0 && (
-          <div className="metadata-empty">No metadata available</div>
-        )}
-      </div>
-    </div>
+      </Box>
+    </Box>
   );
 };
 

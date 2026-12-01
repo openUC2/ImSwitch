@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from "react";
-import Button from "../../../components/Button/Button";
+import { useEffect, useState } from "react";
+import { Button, DialogActions, DialogContent, DialogContentText } from "@mui/material";
 import { useSelection } from "../../../contexts/SelectionContext";
-import "./Delete.action.scss";
 
 const DeleteAction = ({ triggerAction, onDelete }) => {
   const [deleteMsg, setDeleteMsg] = useState("");
@@ -24,17 +23,17 @@ const DeleteAction = ({ triggerAction, onDelete }) => {
   };
 
   return (
-    <div className="file-delete-confirm">
-      <p className="file-delete-confirm-text">{deleteMsg}</p>
-      <div className="file-delete-confirm-actions">
-        <Button type="secondary" onClick={() => triggerAction.close()}>
-          Cancel
-        </Button>
-        <Button type="danger" onClick={handleDeleting}>
+    <>
+      <DialogContent>
+        <DialogContentText sx={{ overflowWrap: "anywhere" }}>{deleteMsg}</DialogContentText>
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={() => triggerAction.close()}>Cancel</Button>
+        <Button variant="contained" color="error" onClick={handleDeleting}>
           Delete
         </Button>
-      </div>
-    </div>
+      </DialogActions>
+    </>
   );
 };
 

@@ -59,7 +59,8 @@ class SiLa2Controller(ImConWidgetController):
     @APIExport(requestType="GET")
     def getSiLA2Status(self) -> dict:
         """SiLA 2 server state: enabled, running, last error, configuration (name, UUID, host,
-        port, tls, discovery, cloud endpoint), whether a workcell holds the lock, the plate on
+        port, tls, discovery, cloud endpoint), each cloud connection ({name, target, connected}),
+        whether a workcell holds the lock, the plate on
         the stage as the hand-over feature knows it (type and id, empty when none) and the
         plate types whose position was taught (ExperimentController.platePlacement)."""
         manager = getattr(self._master, "sila2Manager", None)
@@ -71,6 +72,7 @@ class SiLa2Controller(ImConWidgetController):
             "running": manager.is_running(),
             "error": manager.last_error(),
             "config": manager.get_config(),
+            "cloud": manager.cloud_status(),
             "locked": bool(self._lock_holder()),
             "labwareOnStage": list(site.labware) if site else ["", ""],
             "calibratedPlates": self._calibratedPlates(),

@@ -25,6 +25,21 @@ def test_connector_config():
     assert config.cloud_servers.enabled
     assert config.cloud_servers.endpoints[0].hostname == "abc.unitelabs.io"
     assert config.sila_server.uuid == manager.server_uuid
+    # A URL (the tenant's web address) never connects as a gRPC target: host and port only.
+    config = SiLa2Manager(SiLA2Info(cloudEndpoint="https://abc.unitelabs.io/"))._connector_config()
+    endpoint = config.cloud_servers.endpoints[0]
+    assert (endpoint.hostname, endpoint.port) == ("abc.unitelabs.io", 443)
+
+
+@pytest.mark.parametrize("endpoint, target", [
+    ("abc.unitelabs.io", ("abc.unitelabs.io", 443)),
+    (" abc.unitelabs.io:8443 ", ("abc.unitelabs.io", 8443)),
+    ("https://abc.unitelabs.io/", ("abc.unitelabs.io", 443)),
+    ("grpcs://abc.unitelabs.io:50000/x", ("abc.unitelabs.io", 50000)),
+])
+def test_cloud_target(endpoint, target):
+    from imswitch.imcontrol.model.managers.SiLa2Manager import cloud_target
+    assert cloud_target(endpoint, 443) == target
 
 
 def test_discovery_announces_network_addresses():

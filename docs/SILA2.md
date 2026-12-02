@@ -43,7 +43,7 @@ Add `"SiLa2"` to `availableWidgets` and a `sila2` block to the setup JSON:
 | `serverUUID` | derived | Unset: a UUID derived from host name and port, the same after every restart. Set it when a workcell must find the instrument after a host-name change |
 | `discovery` | `true` | Announce over mDNS, so clients find the server by UUID or name |
 | `tls`, `certificateChain`, `privateKey` | off | Serve over TLS; paths to (or PEM text of) the certificate chain and key |
-| `cloudEndpoint`, `cloudPort` | none, `443` | UniteLabs cloud endpoint host name; unset = local network only |
+| `cloudEndpoint`, `cloudPort` | none, `443` | UniteLabs cloud endpoint host name, `<tenant cloud endpoint UUID>.unitelabs.io` (not the tenant UUID, ask UniteLabs; a URL is reduced to its host and port); unset = local network only. The log shows each attempt (`[sila.server.cloud_server]`), a warning when it is not up 30 s after the start, and `getSiLA2Status` → `cloud` whether it is connected |
 | `handoverPositionName` | `Stage` | Name of the plate hand-over position |
 | `plateOrigins` | `{}` | Before 2026-12: SetPlateOrigin's `[dx, dy]` µm per labware. Read once as the first well's position; plates are now kept in `experiment.platePlacements` (docs/WELL_PLATES.md) |
 

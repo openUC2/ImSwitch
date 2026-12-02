@@ -12,8 +12,9 @@ import logging
 import pathlib
 import socket
 import threading
+import urllib.parse
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from imswitch.imcommon.model import dirtools, initLogger
 from imswitch.imcontrol.model import workcell_lock
@@ -46,6 +47,29 @@ def lan_addresses() -> List[str]:
                 if not (ip.is_loopback or ip.is_link_local):
                     found.add(a.address)
     return sorted(found)
+
+
+def cloud_target(endpoint: str, port: int) -> Tuple[str, int]:
+    """Host and port of a cloud endpoint given as a host name, host:port or URL. gRPC takes
+    host:port only: with "https://<host>/" the channel never connects and reports nothing."""
+    parsed = urllib.parse.urlsplit(endpoint.strip() if "//" in endpoint
+                                   else f"//{endpoint.strip()}")
+    return parsed.hostname or endpoint.strip(), parsed.port or port
+
+
+CLOUD_CHECK_S = 30  # warn when the cloud connection is not up this long after the start
+
+
+class _ToImSwitchLog(logging.Handler):
+    """The SiLA library logs (cloud connection attempts, reconnects, refusals) on the standard
+    'sila' loggers, which ImSwitch does not print; this passes them to the manager's log."""
+
+    def __init__(self, logger):
+        super().__init__(logging.INFO)
+        self._logger = logger
+
+    def emit(self, record):
+        self._logger.log(record.levelno, f"[{record.name}] {record.getMessage()}")
 
 
 def stable_server_uuid(port: int) -> str:
@@ -135,10 +159,15 @@ class SiLa2Manager:
             certificate_chain=i.certificateChain, private_key=i.privateKey,
         )
         cloud = self._saved_cloud_servers()
-        if i.cloudEndpoint and not any(e.hostname == i.cloudEndpoint for e in cloud.endpoints):
-            cloud.endpoints.append(CloudServerConfig(
-                name="setup", hostname=i.cloudEndpoint, port=i.cloudPort, tls=True))
-            cloud.enabled = True
+        if i.cloudEndpoint:
+            host, port = cloud_target(i.cloudEndpoint, i.cloudPort)
+            if host != i.cloudEndpoint:
+                self.__logger.warning(f"sila2.cloudEndpoint should be a host name: using "
+                                      f"'{host}' port {port} from '{i.cloudEndpoint}'")
+            if not any(e.hostname == host for e in cloud.endpoints):
+                cloud.endpoints.append(CloudServerConfig(
+                    name="setup", hostname=host, port=port, tls=True))
+                cloud.enabled = True
         config = ConnectorBaseConfig(sila_server=sila_server, cloud_servers=cloud)
         # Without interfaces the library announces 127.0.0.1 for a server on 0.0.0.0, and
         # clients on other computers (UniteLabs GroundControl) then connect to themselves.
@@ -213,6 +242,10 @@ class SiLa2Manager:
     async def _start_connector(self) -> None:
         if not structlog.is_configured():
             _configure_cdk_logging()
+        sila_log = logging.getLogger("sila")
+        if not any(isinstance(h, _ToImSwitchLog) for h in sila_log.handlers):
+            sila_log.addHandler(_ToImSwitchLog(self.__logger))
+            sila_log.setLevel(logging.INFO)
         app = Connector(self._connector_config())
         for feature in self._features:
             app.register(feature)
@@ -227,6 +260,32 @@ class SiLa2Manager:
         self.__logger.info(f"SiLA2 server '{i.serverName}' {self.server_uuid} on "
                            f"{i.serverHost}:{i.serverPort} (tls={i.tls}, "
                            f"discovery={i.discovery}, cloud={i.cloudEndpoint or 'off'})")
+        if app.config.cloud_servers.enabled and app.cloud_servers:
+            asyncio.get_running_loop().call_later(CLOUD_CHECK_S, self._check_cloud)
+
+    def cloud_status(self) -> List[Dict[str, Any]]:
+        """Each cloud connection: name, target (host:port) and whether it is up."""
+        app = self._connector
+        if app is None:
+            return []
+        return [{"name": name, "target": f"{s._config.hostname}:{s._config.port}",
+                 "connected": bool(getattr(s, "_connected", False))}
+                for name, s in app.cloud_servers.items()]
+
+    def _check_cloud(self) -> None:
+        """Runs on the server loop: a cloud connection that is not up names its channel state
+        (TRANSIENT_FAILURE: host not reachable, wrong name, TLS refused; READY but not
+        connected: the host answers but is not a SiLA cloud endpoint)."""
+        app = self._connector
+        if app is None or self._stopping:
+            return
+        for c in self.cloud_status():
+            if c["connected"]:
+                continue
+            channel = getattr(app.cloud_servers[c["name"]], "_channel", None)
+            state = channel.get_state().name if channel is not None else "no channel"
+            self.__logger.warning(f"SiLA2 cloud '{c['name']}' ({c['target']}) not connected "
+                                  f"{CLOUD_CHECK_S} s after the start, channel {state}")
 
     def _on_start_done(self, task) -> None:
         error = None if task.cancelled() else task.exception()  # read, or asyncio prints it

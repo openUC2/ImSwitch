@@ -90,6 +90,7 @@ class SiLa2Manager:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._server_thread: Optional[threading.Thread] = None
         self._running = False
+        self._stopping = False
         self._error = ""
 
         if not HAS_SILA2:
@@ -186,6 +187,7 @@ class SiLa2Manager:
         if self._server_thread is not None and self._server_thread.is_alive():
             self.__logger.warning("SiLA2 server is already running")
             return
+        self._stopping = False
         self._server_thread = threading.Thread(
             target=self._run_server_loop, daemon=True, name="SiLA2Server")
         self._server_thread.start()
@@ -227,9 +229,12 @@ class SiLa2Manager:
                            f"discovery={i.discovery}, cloud={i.cloudEndpoint or 'off'})")
 
     def _on_start_done(self, task) -> None:
-        if not task.cancelled() and task.exception() is not None:
-            self._error = str(task.exception())
-            self.__logger.error(f"SiLA2 connector: {task.exception()}")
+        error = None if task.cancelled() else task.exception()  # read, or asyncio prints it
+        # stop() closes the cloud channel under the still-running start(), which then ends
+        # with "Channel is closed": that is the shutdown, not an error.
+        if error is not None and not self._stopping:
+            self._error = str(error)
+            self.__logger.error(f"SiLA2 connector: {error}")
 
     def call_soon(self, fn, *args) -> None:
         """Run fn(*args) on the server's event loop (thread-safe); no-op when it is not running."""
@@ -247,6 +252,7 @@ class SiLa2Manager:
         loop, app = self._loop, self._connector
         if loop is None or not loop.is_running():
             return
+        self._stopping = True
         if app is not None:
             try:
                 asyncio.run_coroutine_threadsafe(app.stop(), loop).result(timeout=10)

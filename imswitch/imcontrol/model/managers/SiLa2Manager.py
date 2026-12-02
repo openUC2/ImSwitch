@@ -24,9 +24,11 @@ try:
     from unitelabs.cdk.config import ConnectorBaseConfig, SiLAServerConfig, CloudServerConfig
     from unitelabs.cdk.config.connector_base_config import CloudServersConfig, DiscoveryConfig
     HAS_SILA2 = True
-except ImportError:
+    IMPORT_ERROR = ""
+except ImportError as error:  # also a dependency of unitelabs-cdk that is missing
     Connector = None
     HAS_SILA2 = False
+    IMPORT_ERROR = f"{type(error).__name__}: {error}"
 
 SERVER_TYPE = "Microscope"
 UUID_NAMESPACE = uuid.UUID("6f1b4c59-3d0e-4d3f-9a59-0c2a1b6e5e11")  # openUC2 ImSwitch SiLA servers
@@ -91,8 +93,7 @@ class SiLa2Manager:
         self._error = ""
 
         if not HAS_SILA2:
-            self.__logger.warning("unitelabs-cdk not installed – SiLA2 disabled "
-                                  "(pip install unitelabs-cdk)")
+            self.__logger.warning(f"SiLA2 disabled: unitelabs-cdk does not import ({IMPORT_ERROR})")
         elif setupInfo is None:
             self.__logger.info("No 'sila2' block in the setup – SiLA2 disabled")
 

@@ -17,7 +17,8 @@
                 }
             },
             "forAcquisition": true,
-            "forFocusLock": true
+            "forFocusLock": true,
+            "defaultStreamSettings": {}
         },
         "FocusLock": {
             "analogChannel": null,
@@ -36,7 +37,8 @@
                 }
             },
             "forAcquisition": false,
-            "forFocusLock": true
+            "forFocusLock": true,
+            "defaultStreamSettings": {}
         }
     },
     "lasers": {
@@ -74,18 +76,6 @@
         }
     },
     "LEDs": {},
-    "pumps": {
-        "peristaltic": {
-            "managerName": "VirtualPumpManager",
-            "managerProperties": {"maxRateUlMin": 2000, "speedup": 60}
-        }
-    },
-    "valves": {
-        "inlet": {
-            "managerName": "VirtualValveManager",
-            "managerProperties": {"positions": {"sample": 1, "waste": 0}}
-        }
-    },
     "LEDMatrixs": {},
     "positioners": {
         "VirtualStage": {
@@ -111,7 +101,7 @@
                 "initialSpeed": {
                     "X": 15000,
                     "Y": 15000,
-                    "Z": 15000, 
+                    "Z": 15000,
                     "A": 15000
                 }
             },
@@ -133,6 +123,31 @@
             }
         }
     },
+    "galvoScanners": {},
+    "flimLabs": null,
+    "pumps": {
+        "peristaltic": {
+            "managerName": "VirtualPumpManager",
+            "managerProperties": {
+                "maxRateUlMin": 2000,
+                "speedup": 60
+            }
+        }
+    },
+    "valves": {
+        "inlet": {
+            "managerName": "VirtualValveManager",
+            "managerProperties": {
+                "positions": {
+                    "sample": 1,
+                    "waste": 0
+                }
+            }
+        }
+    },
+    "processing": null,
+    "aufgaben": null,
+    "digitalIO": null,
     "rs232devices": {
         "VirtualMicroscope": {
             "managerName": "VirtualMicroscopeManager",
@@ -159,20 +174,36 @@
                 "humidityPct": 45.0,
                 "lux": 120.0,
                 "digitalIn": {
-                    "1": {"mirrorOut": 1},
-                    "2": {"schedule": [[30, 1], [60, 0]]}
+                    "1": {
+                        "mirrorOut": 1
+                    },
+                    "2": {
+                        "schedule": [
+                            [
+                                30,
+                                1
+                            ],
+                            [
+                                60,
+                                0
+                            ]
+                        ]
+                    }
                 }
             }
         }
     },
+    "mmcoreSettings": null,
     "slm": {
-    "display": "framebuffer",
-    "displayIndex": 0,
-    "width": 1920,
-    "height": 1080,
-    "settleTimeMs": 50,
-    "calibrationDetector": null
+        "display": "framebuffer",
+        "displayIndex": 0,
+        "width": 1920,
+        "height": 1080,
+        "settleTimeMs": 50.0,
+        "calibrationDetector": null
     },
+    "sim": null,
+    "dpc": null,
     "objective": {
         "pixelsizes": [
             1.0,
@@ -194,20 +225,39 @@
             0,
             1
         ],
+        "immersions": [],
+        "zPositions": [
+            0,
+            0
+        ],
+        "exposures": [],
+        "gains": [],
+        "xyOffsets": [
+            [
+                0,
+                0
+            ],
+            [
+                0,
+                0
+            ]
+        ],
         "homeDirection": -1,
         "homePolarity": 1,
         "homeSpeed": 20000,
         "homeAcceleration": 20000,
+        "moveSpeed": 20000,
         "calibrateOnStart": true,
         "active": true
     },
-    "mct": null,
     "nidaq": {
         "timerCounterChannel": null,
         "startTrigger": false
     },
     "roiscan": null,
     "lightsheet": null,
+    "opm": null,
+    "spectrometer": null,
     "webrtc": null,
     "mockxx": null,
     "jetsonnano": null,
@@ -215,7 +265,6 @@
     "Workflow": null,
     "FlowStop": null,
     "Lepmon": null,
-    "Flatfield": null,
     "PixelCalibration": {
         "affineCalibrations": {
             "WidefieldCamera::1": {
@@ -294,8 +343,7 @@
                 1.0,
                 0.0
             ]
-        ],
-        "ObservationCamera": null
+        ]
     },
     "experiment": {
         "omeroServerUrl": "100.111.214.77",
@@ -307,7 +355,34 @@
         "omeroDatasetId": 200,
         "omeroEnabled": true,
         "omeroConnectionTimeout": 30,
-        "omeroUploadTimeout": 600
+        "omeroUploadTimeout": 600,
+        "overviewCameraName": null,
+        "scanSpeedXY": null,
+        "plateMapRotationDeg": 0.0,
+        "platePlacements": {
+            "corning_12_wellplate_6.9ml_flat": {
+                "a1": [
+                    25092.378962339513,
+                    17331.895980546138
+                ],
+                "angle_deg": -0.7805799426918725,
+                "calibrated": true,
+                "method": "wells",
+                "wells": {
+                    "A1": [
+                        24858.280542986424,
+                        17180.39592760181
+                    ],
+                    "C4": [
+                        104057.9185520362,
+                        68435.54487179487
+                    ]
+                },
+                "residual_um": 278.84464489343475,
+                "spacing_scale": 1.0059467581406667,
+                "timestamp": "2026-12-02T10:44:45"
+            }
+        }
     },
     "uc2Config": null,
     "ism": null,
@@ -329,15 +404,51 @@
         "fovCenter": [
             null,
             null
-        ]
+        ],
+        "calibrationData": null,
+        "piKd": 0.0,
+        "setPoint": 0.0,
+        "fovHeight": null,
+        "scaleUmPerUnit": 100.0,
+        "minStepThreshold": 2.0,
+        "safetyMoveLimit": 50.0,
+        "safetyDistanceLimit": 500.0,
+        "safetyMotionActive": false,
+        "integralLimit": 100.0,
+        "outputLowpassAlpha": 0.0,
+        "measLowpassAlpha": 0.0
     },
     "arkitekt": {
         "enabled": true,
         "appName": "imswitch",
-        "redeemToken": "",
         "url": "go.arkitekt.live",
+        "mandateKey": "",
+        "redeemToken": "",
+        "autoConnect": true,
+        "allowInsecureTransport": false,
+        "useMikro": true,
+        "uploadExperiments": false,
+        "deleteAfterUpload": false,
         "syncInAsync": true,
         "deconvolveActionHash": "c58c90edbf6e208e3deafdd6f885553d6e027573f0ddc3b59ced3911f016ef4f"
+    },
+    "sila2": {
+        "enabled": true,
+        "serverName": "OpenUC2 ImSwitch",
+        "serverDescription": "SiLA2 server for OpenUC2 ImSwitch microscope control",
+        "serverHost": "0.0.0.0",
+        "serverPort": 50052,
+        "serverVersion": "0.1.0",
+        "vendorUrl": "https://openuc2.com",
+        "serverUUID": null,
+        "discovery": true,
+        "tls": false,
+        "certificateChain": null,
+        "privateKey": null,
+        "cloudEndpoint": "e3f8769a-5fbc-4064-a262-cc61aa974a11.academic.unitelabs.io",
+        "cloudPort": 443,
+        "handoverPositionName": "Stage",
+        "plateOrigins": {}
     },
     "fovLock": {
         "camera": "WidefieldCamera",
@@ -358,24 +469,17 @@
     "storage": {
         "activeDataPath": "/Users/bene/Downloads/ImSwitchData"
     },
+    "instrument": null,
+    "overviewRegistration": null,
+    "frameCalibration": {},
     "pulseStreamer": {
         "ipAddress": null
     },
-    "pyroServerInfo": {
-        "name": "ImSwitchServer",
-        "host": "0.0.0.0",
-        "port": 54333,
-        "active": false
-    },  
-    "sila2": {
-    "enabled": true,
-    "serverName": "OpenUC2 ImSwitch",
-    "serverDescription": "SiLA2 server for OpenUC2 ImSwitch microscope control",
-    "serverHost": "0.0.0.0",
-    "serverPort": 50052,
-    "serverVersion": "0.1.0",
-    "vendorUrl": "https://openuc2.com"
-  },
+    "rois": {},
+    "ledPresets": {},
+    "defaultLEDPresetForScan": null,
+    "laserPresets": {},
+    "defaultLaserPresetForScan": null,
     "availableWidgets": [
         "Settings",
         "View",
@@ -399,13 +503,23 @@
         "MazeGame",
         "PixelCalibration",
         "Arkitekt",
-        "LiveView", 
+        "LiveView",
         "Composite",
         "InLineHolo",
         "Temperature",
         "OffAxisHoloController",
         "I2CSensor",
-        "Aufgaben", "StageMap", "OPM",
+        "Aufgaben",
+        "StageMap",
+        "OPM",
         "SiLa2"
-    ]
+    ],
+    "mct": null,
+    "Flatfield": null,
+    "pyroServerInfo": {
+        "name": "ImSwitchServer",
+        "host": "0.0.0.0",
+        "port": 54333,
+        "active": false
+    }
 }

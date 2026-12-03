@@ -35,8 +35,10 @@ jobs:
       matrix:
         include:
           - docker-platform: linux/amd64
+            arch: amd64
             gha-runner: ubuntu-24.04
           - docker-platform: linux/arm64
+            arch: arm64
             gha-runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.gha-runner }}
     steps:
@@ -51,6 +53,11 @@ jobs:
           # We fetch tags so that the staged pallet bundle has a record of ancestral tags, for
           # pseudoversion string generation:
           fetch-tags: true
+
+      # Not a failure: a stale docker/requirements-heavy.txt still builds the locked versions, it
+      # only makes the dependency layer (re-downloaded on every uv.lock change) bigger.
+      - name: Check docker/requirements-heavy.txt against uv.lock
+        run: python3 docker/update-heavy-requirements.py --check || echo "::warning title=requirements-heavy.txt is stale::Run python3 docker/update-heavy-requirements.py to move these packages back into their own image layer."
 
       - name: Wait for frontend to build
         id: wait-build-frontend
@@ -141,8 +148,14 @@ jobs:
           pull: true
           platforms: ${{ matrix.docker-platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=build-${{ matrix.docker-platform }}
-          cache-to: type=gha,mode=max,scope=build-${{ matrix.docker-platform }}
+          # The layer cache lives in the registry, not in the 10 GB GitHub Actions cache: when that
+          # evicts the driver/Micro-Manager/dependency layers they are rebuilt with new digests and
+          # every Pi re-downloads ~1.4 GB. Every build reads the master cache; master writes it,
+          # same-repo PRs write their own (buildcache-pr<N>-<arch>) so their later pushes reuse it.
+          cache-from: |
+            type=registry,ref=${{ steps.image_registry_case.outputs.lowercase }}:buildcache-${{ matrix.arch }}
+            ${{ github.event_name == 'pull_request' && format('type=registry,ref={0}:buildcache-pr{1}-{2}', steps.image_registry_case.outputs.lowercase, github.event.pull_request.number, matrix.arch) || '' }}
+          cache-to: ${{ env.PUSH_IMAGE == 'true' && format('type=registry,ref={0}:{1}-{2},mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true', steps.image_registry_case.outputs.lowercase, github.event_name == 'pull_request' && format('buildcache-pr{0}', github.event.pull_request.number) || 'buildcache', matrix.arch) || '' }}
           outputs: type=image,name=${{ steps.image_registry_case.outputs.lowercase }},push-by-digest=true,name-canonical=true,push=${{ env.PUSH_IMAGE }}
           build-args: |
             BUILD_DATE=${{ github.run_id }}

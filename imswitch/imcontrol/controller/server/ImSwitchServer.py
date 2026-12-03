@@ -819,7 +819,8 @@ class ImSwitchServer(Worker):
         that IP. `port` and `path` let the caller rebuild the address against
         whatever host it is already talking to: behind Caddy (Docker) the path
         is proxied on the API port, on a plain local instance Jupyter is only
-        reachable on its own port.
+        reachable on its own port. `token` opens it (Jupyter never runs without one unless
+        the operator set IMSWITCH_JUPYTER_TOKEN to ""); the UI adds it as ?token=.
         """
         from imswitch.config import get_config
         config = get_config()
@@ -831,7 +832,12 @@ class ImSwitchServer(Worker):
         if not isinstance(jupyter_url, str) or not jupyter_url.startswith("http"):
             jupyter_url = f"http://localhost:{config.jupyter_port}{path}"
 
-        return {"url": jupyter_url, "port": config.jupyter_port, "path": path}
+        try:
+            from imswitch.imnotebook.view.notebook_process import jupyter_token
+            token = jupyter_token()
+        except Exception:   # notebook module not installed
+            token = ""
+        return {"url": jupyter_url, "port": config.jupyter_port, "path": path, "token": token}
 
     @api_router.get("/plugins")
     def get_plugins():

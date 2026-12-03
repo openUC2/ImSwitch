@@ -53,8 +53,12 @@
 # -v ~/Downloads:/config
 
 
-# Use an appropriate base image for multi-arch support
-FROM ghcr.io/astral-sh/uv:python3.13-trixie-slim
+# Use an appropriate base image for multi-arch support.
+# The base is pinned to a uv version and digest. Every layer below depends on it, so a new base
+# rebuilds the driver, Micro-Manager and dependency layers (about 1.4 GB per arm64 pull). With the
+# floating tag that happened at every uv release, i.e. every few days. Dependabot (docker group,
+# monthly) moves this pin; merging that bump is the one release a month that changes all layers.
+FROM ghcr.io/astral-sh/uv:0.13.12-python3.13-trixie-slim@sha256:71415039adbf7e27f8a6afcbe1905f20d564858e3e24eadaf83e2f9873e5f884
 
 # Needed for platform detection in install-drivers.sh:
 ARG TARGETPLATFORM

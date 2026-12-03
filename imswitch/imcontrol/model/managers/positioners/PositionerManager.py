@@ -6,7 +6,12 @@ INF = float("inf")
 
 
 class StageLimitError(ValueError):
-    """A move target lies in the no-go area outside an axis' travel limits."""
+    """A move target lies in the no-go area outside an axis' travel limits (reason
+    "travelLimit") or past the focus ceiling (reason "focusCeiling")."""
+
+    def __init__(self, message: str = "", reason: str = "travelLimit"):
+        super().__init__(message)
+        self.reason = reason
 
 
 class PositionerManager(ABC):
@@ -175,14 +180,26 @@ class PositionerManager(ABC):
         self.limitEnabled = {ax: bool(managerProperties.get(f'limit{ax}enabled', False))
                              for ax in axes}
 
+    # Sample-side Z bound (device frame, µm; None = none) and the Z direction toward the
+    # sample (+1 / -1). Set from the setup's sila2 block (focusCeilingZ, zTowardSample); then
+    # every interface is refused a Z target past it.
+    focusCeilingZ = None
+    zTowardSign = 1
+
     def setTravelLimits(self, axis, minPos=None, maxPos=None, enabled=None):
-        """Set an axis' travel limits (device frame, µm; None = unchanged)."""
+        """Set an axis' travel limits (device frame, µm; None = unchanged) and tell listeners
+        (sigTravelLimitsChanged: the SiLA server replaces its constraints)."""
         if minPos is not None:
             self.minPos[axis] = float(minPos)
         if maxPos is not None:
             self.maxPos[axis] = float(maxPos)
         if enabled is not None:
             self.limitEnabled[axis] = bool(enabled)
+        signal = getattr(getattr(self, '_commChannel', None), 'sigTravelLimitsChanged', None)
+        if signal is not None:
+            signal.emit({"positioner": getattr(self, 'name', ''), "axis": axis,
+                         "min": self.minPos.get(axis), "max": self.maxPos.get(axis),
+                         "enabled": bool(self.limitEnabled.get(axis))})
 
     def getTravelLimitsUser(self):
         """{axis: {"min", "max", "enabled"}} in the user frame (what getPosition reports):
@@ -197,16 +214,23 @@ class PositionerManager(ABC):
                           "enabled": bool(self.limitEnabled.get(ax))}
         return limits
 
-    def _limitBlocked(self, message):
+    def _limitBlocked(self, message, reason="travelLimit"):
         comm = getattr(self, '_commChannel', None)
         signal = getattr(comm, 'sigStageLimit', None)
         if signal is not None:
-            signal.emit({"positioner": self.name, "message": message})
-        return StageLimitError(message)
+            signal.emit({"positioner": self.name, "message": message, "reason": reason})
+        return StageLimitError(message, reason)
 
     def checkTravelLimits(self, deviceTargets):
         """Raise StageLimitError (and tell the UI) when a device-frame target
         {axis: µm} lies outside an enabled axis' [min, max]."""
+        ceiling = self.focusCeilingZ
+        target_z = deviceTargets.get("Z")
+        if ceiling is not None and target_z is not None and \
+                (float(target_z) - float(ceiling)) * self.zTowardSign > 0:
+            raise self._limitBlocked(
+                f"{self.name} Z: move refused, target {target_z:.0f} µm (device frame) is past "
+                f"the focus ceiling {ceiling:.0f} µm", reason="focusCeiling")
         for ax, target in deviceTargets.items():
             if not getattr(self, 'limitEnabled', {}).get(ax):
                 continue

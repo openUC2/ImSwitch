@@ -29,6 +29,11 @@ class PositionerMoveResult(BaseModel):
     isBlocking: bool = Field(description="True when the call waited for the motion to finish")
 
 
+def _limit_detail(error) -> dict:
+    """409 detail of a refused move: reason code (travelLimit | focusCeiling) and message."""
+    return {"reason": getattr(error, "reason", "travelLimit"), "message": str(error)}
+
+
 class PositionerController(ImConWidgetController):
     """ Linked to PositionerWidget."""
 
@@ -218,7 +223,7 @@ class PositionerController(ImConWidgetController):
         try:
             self.move(positionerName, axis, sign * step, isAbsolute=False, isBlocking=False)
         except StageLimitError as e:
-            raise HTTPException(status_code=409, detail=str(e))
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
 
     def setSpeed(self, positionerName, axis, speed=(1000, 1000, 1000)):
         if positionerName is None or positionerName == "" or positionerName not in self._master.positionersManager:
@@ -370,7 +375,7 @@ class PositionerController(ImConWidgetController):
         try: # uc2 only
             self.move(positionerName, axis, dist, isAbsolute=isAbsolute, isBlocking=isBlocking, speed=speed)
         except StageLimitError as e:
-            raise HTTPException(status_code=409, detail=str(e))
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
         except Exception as e:
             self.__logger.error(e)
             self.move(positionerName, axis, dist)
@@ -429,7 +434,7 @@ class PositionerController(ImConWidgetController):
             for axis, value in groups:
                 self._moveAxisGroup(manager, axis, value, isAbsolute, isBlocking, speed)
         except StageLimitError as e:
-            raise HTTPException(status_code=409, detail=str(e))
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
 
         return PositionerMoveResult(
             positionerName=positionerName,

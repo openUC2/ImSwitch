@@ -31,7 +31,10 @@ CHECKS = {
     "SLM": ("an SLM sequence acquisition or calibration is running", lambda c: c.isSLMBusy()),
     "FrameCalibration": ("a FRAME calibration is running", lambda c: c.isFrameCalibrationRunning()),
     "Processing": ("a deconvolution is computing on the Pi", lambda c: c.isProcessingBusy()),
+    # WorkcellLock: a SiLA client holds the lock; Handover: a plate hand-over is open
     "SiLa2": ("a lab-automation workcell holds the microscope", lambda c: c.isWorkcellLocked()),
+    "SiLa2:Handover": ("a plate hand-over is open (a robot may reach into the stage)",
+                       lambda c: c.isHandoverOpen()),
 }
 
 
@@ -63,7 +66,8 @@ def busy_reasons(master, logger=None, ignore=(), camera=False) -> list:
     """
     get = getattr(master, "getController", lambda name: None)
     reasons = []
-    for name, (label, predicate) in CHECKS.items():
+    for key, (label, predicate) in CHECKS.items():
+        name = key.split(":")[0]
         controller = get(name) if name not in ignore else None
         if controller is None:
             continue

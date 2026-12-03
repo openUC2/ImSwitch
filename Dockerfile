@@ -53,8 +53,12 @@
 # -v ~/Downloads:/config
 
 
-# Use an appropriate base image for multi-arch support
-FROM ghcr.io/astral-sh/uv:python3.13-trixie-slim
+# Use an appropriate base image for multi-arch support.
+# The base is pinned to a uv version and digest. Every layer below depends on it, so a new base
+# rebuilds the driver, Micro-Manager and dependency layers (about 1.4 GB per arm64 pull). With the
+# floating tag that happened at every uv release, i.e. every few days. Dependabot (docker group,
+# monthly) moves this pin; merging that bump is the one release a month that changes all layers.
+FROM ghcr.io/astral-sh/uv:0.13.12-python3.13-trixie-slim@sha256:71415039adbf7e27f8a6afcbe1905f20d564858e3e24eadaf83e2f9873e5f884
 
 # Needed for platform detection in install-drivers.sh:
 ARG TARGETPLATFORM
@@ -100,6 +104,17 @@ ENV GENICAM_GENTL64_PATH=/opt/VimbaX/cti
 RUN --mount=type=bind,source=docker/build-micromanager.sh,target=/mnt/build/build-micromanager.sh \
     /mnt/build/build-micromanager.sh
 ENV MICROMANAGER_PATH=/opt/micro-manager/lib/micro-manager
+
+# The largest Python packages (pyarrow, scipy, numpy, opencv, ...) get their own layer, pinned with
+# hashes in docker/requirements-heavy.txt (generated from uv.lock by
+# docker/update-heavy-requirements.py). The layer depends only on that file, so a uv.lock change
+# does not rebuild it. The uv sync below keeps a package already installed at the locked version
+# and replaces it when uv.lock has moved on, so a stale file still gives the locked versions.
+RUN \
+  --mount=type=cache,target=/root/.cache/uv \
+  --mount=type=bind,source=docker/requirements-heavy.txt,target=/mnt/build/requirements-heavy.txt \
+  uv pip install --python /opt/imswitch/.venv/bin/python --no-deps --require-hashes \
+    -r /mnt/build/requirements-heavy.txt
 
 # Larger slowly-changing dependencies are installed in a separate container image layer before the
 # rapidly-changing ImSwitch repository:

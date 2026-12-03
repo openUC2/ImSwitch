@@ -27,3 +27,13 @@ docker run -p 8001:8001 openuc2/imswitch:latest
 
 For detailed Docker documentation and configuration options, visit: https://openuc2.github.io/docs/ImSwitch/ImSwitchDocker
 
+
+### Image layers and update size
+A Pi only downloads the layers that changed, so the `Dockerfile` orders them from rarely to often
+changing: base image (pinned by digest, moved monthly by Dependabot), drivers, Micro-Manager, the
+largest Python packages (`docker/requirements-heavy.txt`), the remaining dependencies (`uv.lock`),
+then the ImSwitch source. A source-only change is about 60 MB to download.
+
+`docker/requirements-heavy.txt` is generated from `uv.lock`. When CI warns that it is stale,
+regenerate it with `python3 docker/update-heavy-requirements.py`, ideally together with other
+changes that rebuild the lower layers anyway.

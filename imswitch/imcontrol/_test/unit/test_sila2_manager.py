@@ -77,3 +77,16 @@ def test_workcell_lock_http_rule():
         assert wl.http_refusal(api + "movePositioner") == ""
     finally:
         wl.set_lock_state(None)
+
+
+def test_save_image_name_cannot_leave_the_data_folder():
+    pytest.importorskip("unitelabs.cdk")
+    from imswitch.imcontrol.controller.controllers.sila2.features import safe_file_stem
+    assert safe_file_stem("../../etc/passwd") == "passwd"
+    assert safe_file_stem("..\\..\\boot.ini") == "boot.ini"
+    assert safe_file_stem("/abs/path/img") == "img"
+    assert safe_file_stem("..") == "snap"
+    assert safe_file_stem("") == "snap"
+    assert safe_file_stem("a b/c?d") == "c_d"
+    assert safe_file_stem(".hidden") == "hidden"
+    assert len(safe_file_stem("x" * 300)) == 64

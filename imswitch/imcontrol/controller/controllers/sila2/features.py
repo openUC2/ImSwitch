@@ -376,6 +376,16 @@ def _to_jpeg(frame: np.ndarray, max_size: int) -> tuple:
     return img.size[0], img.size[1], buf.getvalue()
 
 
+def safe_file_stem(name: str, default: str = "snap") -> str:
+    """A client-given name as a plain file name stem: letters, digits, '-', '_' and '.' only,
+    no folder parts and no leading dot, at most 64 characters. A name like "../../x" can then
+    not leave the data folder."""
+    import re
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(name.replace("\\", "/")))
+    stem = stem.lstrip(".")[:64]
+    return stem or default
+
+
 def _data_dir(*parts: str) -> str:
     from imswitch.imcommon.model import dirtools
     path = os.path.join(dirtools.UserFileDirs.getValidatedDataPath(), *parts)
@@ -515,7 +525,7 @@ class ImagingController(_ImSwitchFeature):
         """
         det = self._detector(detector)
         frame = await _call(self._frame, det)
-        return await asyncio.to_thread(self._save, det, frame, name or "snap")
+        return await asyncio.to_thread(self._save, det, frame, safe_file_stem(name))
 
     def _save(self, detector: str, frame: np.ndarray, name: str) -> str:
         from imswitch.imcontrol.model.aufgaben.storage import save_image

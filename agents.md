@@ -789,18 +789,24 @@ can call the declared actions, which move the stage and switch illumination. **A
 binding a real instrument.
 
 `SiLa2Controller` (`docs/SILA2.md`): a SiLA 2 server (UniteLabs CDK, setup block `sila2`, port
-50052) for lab-automation workcells: stage, imaging, objectives, well plates / experiments,
-saved Aufgaben jobs, the SiLA standard plate hand-over (`LabwareTransferSiteController`) and
-Lock Controller. `getSiLA2Status` / `releaseWorkcellLock` over HTTP. While a workcell holds the
-lock, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
+50052) for lab-automation workcells. The interface is the contract in
+`controllers/sila2/fdl/` (13 `com.openuc2` features + 4 SiLA standard ones, agreed with UniteLabs
+2026-12-03; DECISIONS.md, IMPLEMENTATION.md), served unchanged by `controllers/sila2/server/`
+with ImSwitch access in `controllers/sila2/io/` (no SiLA imports there). Change the interface
+only through `fdl/_gen/features.py` + `build.py` and UniteLabs' approval;
+`test_sila2_contract.py` fails when the served definitions drift. All SiLA coordinates are in
+the device frame. Every command that moves, lights or acquires is observable, SINGLE and takes a
+server-wide motion reservation (a second one gets InstrumentBusy); StopAll stops SiLA, HTTP and
+UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json). The `sila2` block also
+holds the policy (`focusCeilingZ`, `zTowardSample`, margins, limits; `io/config.py` refuses an
+invalid value by key); `focusCeilingZ` is enforced by `PositionerManager` for every interface
+(409 detail `{reason: focusCeiling}`). While a SiLA client holds the lock or a plate hand-over is
+open, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
 is the answer, do not release the lock to get past it unless the user says the workcell is gone.
-Plates: SetPlateOrigin (stage centred over a well) and SetPlateOrientation (over a far well) measure
-the same plate placement as the plate map's Place plate (`experiment.platePlacements`); MoveToWell,
-ImageWells (one field per well) and ScanWells (fields_x × fields_y overlapping fields per well, one
-region each) use it. A taught `sila2.plateOrigins` from before is read as the first well.
-`imswitch-sila-check --host H --port P` calls every SiLA command; `--motion`, `--light`,
-`--teach` (overwrites taught plate origin and loading position) and `--home` add the steps that
-move, light up, write the setup or home: **ask first** before those on hardware.
+`getSiLA2Status` / `releaseWorkcellLock` over HTTP. `imswitch-sila-check --host H --port P`
+calls every SiLA command; `--motion`, `--light`, `--teach` (overwrites taught placements, foci
+and the loading position) and `--home` add the steps that move, light up, write the setup or
+home: **ask first** before those on hardware.
 | `StresstestController`, `DebugController`, `DemoController`, `AcceptanceTestController` | Diagnostics and self-test |
 
 ---

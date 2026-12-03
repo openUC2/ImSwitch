@@ -56,6 +56,31 @@ flowchart LR
   S6[S6 optional]
 ```
 
+## Review and interface of 2026-12-03 (UniteLabs hand-over)
+
+UniteLabs reviewed the server and handed over the final interface (13 `com.openuc2` features
+and 4 SiLA standard ones, `imswitch/imcontrol/controller/controllers/sila2/fdl/`). Built on
+branch `feat/sila2-interface`, virtual microscope only.
+
+| Item | Content | Status |
+|---|---|---|
+| LIVE-D15 | JupyterLab ran without token on all interfaces: random token per start, passed to the UI | Done |
+| LIVE-D1 | SaveImage wrote outside the data folder: name sanitised, then SaveImage removed (runs have no paths) | Done |
+| M1 | The lock protected nothing; any read renewed it: LockController v2 enforced on the protected commands, optional while unlocked (D2), monotonic, renewed by the holder's calls and runs | Done |
+| M2, M3 | Motion during a hand-over; diagonal XYZ to the loading position: HandoverInProgress / HTTP 423 / busy key; Z away, XY, then Z | Done |
+| M4 | Failed or stopped runs returned success: runs end with their true state and defined error | Done |
+| M5, M6 | Unobservable, parallel moves; no stop-everything: observable SINGLE moves with a motion reservation; InstrumentController.StopAll | Done |
+| M7 | Results lost after 1 h: `sila2.executionLifetime` (50 h) | Done |
+| M8 to M11 | Light off, autofocus, objective change, busy checks reported success on failure | Done |
+| M13 | Bundled setups connected to one UniteLabs tenant: endpoint removed, test added | Done |
+| Steps 1 to 14 of IMPLEMENTATION.md | Contract in the repo, setup keys, core hooks, io helpers, 17 features, lock, acquisition, data commands, snapshot test in CI | Done (virtual); deviations in DECISIONS.md "Implementation notes" |
+| Step 15 | Measurements and checks on a FRAME | Open (hardware) |
+| D6 to D8 | Answers drafted in DECISIONS.md | To confirm |
+
+The interface also covers S13 to S17 of the session of 2026-12-02 (startup constraints with
+in-place refresh, Set constraints, validation errors, one `Position` property, coordinate lists
+with images).
+
 ## Timeline
 
 | When | What |

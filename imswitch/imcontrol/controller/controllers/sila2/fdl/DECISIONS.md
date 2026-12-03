@@ -582,3 +582,26 @@ The features call ImSwitch controllers with `asyncio.to_thread`. Frame conversio
 > Open question: which CDK changes go into CDK 0.19 (table above). Owner: UniteLabs.
 
 > Open question: defaults of `Retention` `evictable` (24 h) and `sila2.preparedLifetime` (600 s). Suggested answer: accept, then measure SD-card use on a FRAME. Owner: openUC2.
+
+## Answers of openUC2 (D6 to D8 and the board's open questions)
+
+Drafted 2026-12-03 with the implementation, from the code and the bundled FRAME setups. Each answer marked "to confirm" needs openUC2's sign-off; none of them changes the feature definitions.
+
+| ID | Answer | Evidence | Status |
+|---|---|---|---|
+| D6, unit of A | The turret axis A uses the same convention as Z: `stepsizeA` = `stepsizeZ` = 0.3125 on the bundled FRAME setups, so A counts in nominal µm of the drive, like Z. `TurretPosition` reports that ImSwitch value (device frame) and stays out of `StagePosition`, as proposed. Whether the nominal µm are a real travel of the turret is to be measured in step 15. | `FRAME-openuc2-square-plate-38245.json`, `FRAME-berry-muscle.json` | Agreed with the proposal; unit to measure |
+| D7, Z direction | On the FRAME +Z moves the objective toward the sample: `safePositionZHoming` is −5000 µm and `homeDirectionZ` −1 (away from the sample), and `findSample` documents +Z toward the slide. Implemented as setup key `sila2.zTowardSample` (default `positive`) instead of `safeZDirection`: the safe direction is its opposite, and every Z check (ceiling, reference focus, retract) needs the toward direction. A stand with the other direction sets `negative`. | Setups above, `AutofocusController.findSample` | To confirm per FRAME variant on hardware |
+| D8, originator | `com.openuc2` kept, as proposed (vendor URL openuc2.com). | `SetupInfo.SiLA2Info.vendorUrl` | To confirm before the first external release |
+| Frame of `experiment.platePlacements` | The user frame: the plate map and the former `SetPlateOrigin` store stage positions as ImSwitch shows them (device − offset). The server converts placements with the live offset (`io/plates.py`), so SiLA sees device coordinates. An operator re-zero therefore moves a taught plate in device coordinates; storing placements in the device frame would avoid that and is a later ImSwitch change. | `labware_api.measurePlatePlacement`, `PlateController` | Answered; migration open |
+| Defaults of `focusMargin`, `maxRelativeZ`, `focusCeilingZ`, `maxObjectiveFocusDifference` | Implemented with 100 µm, 100 µm, none (required on a real stage: `FocusGuardNotSet` until set) and 3,000 µm. Measure per stand in step 15. | `io/config.py` | Defaults in place; values to measure |
+| "No Name" rule of D3 | Implemented: an empty, duplicate or "No Name" slot name gives the keys "1" to "N". `FRAME-openuc2-square-plate-38245.json` therefore uses "1" and "2". | `io/frames.objective_keys`, `test_sila2_io.py` | Implemented |
+
+## Implementation notes (openUC2, 2026-12-03)
+
+How the code meets this document, and where it deviates. Everything runs on the virtual microscope; nothing was run on a FRAME.
+
+- **The contract is served, not re-described.** The server parses each `.sila.xml` with the server handlers of unitelabs-sila (`Feature.from_definition`) and binds ImSwitch handlers to the parsed commands and properties (`server/loader.py`, `server/binding.py`). Startup values are filled in from the setup before parsing, using the `startup value` comments. A binder refuses to start when an element has no handler. `test_sila2_contract.py` compares the served definitions with these files; the only serializer differences of unitelabs-sila (errors written before data types, descriptions re-wrapped at hyphens) are not structural.
+- **DP3 release gate passed.** After an in-place replacement of the travel bounds, `GetFeatureDefinition` and the gRPC decoder both use the new bound, also inside structures (`test_travel_refresh_replaces_bounds_on_every_copy`). The guarded restart is not needed on unitelabs-sila 0.14.2.
+- **DP7.** The unitelabs client checks the declared affects itself and refuses to call a protected command without the `LockIdentifier` metadata, so unitelabs clients always send it (empty while unlocked); the server-side acceptance of a missing identifier matters for other clients and is tested with a client that sends none.
+- **Acquisition (deviation from step 11.3).** All imaging commands use one software loop (`io/acquisition.py`) instead of `startWellplateExperiment` with a frame listener: every image gets its record and preview after `storage.NgffImage` wrote it, StopRun ends after the current image, and ExperimentController is unchanged. It is slower than the experiment's hardware-timed scans. `ImageWells` stores one OME-Zarr per field with `Well` and `Field` in the records, not the HCS plate layout. `PrepareStitchedImage` places the fields by stage position and pixel size, without registration or flips.
+- **Not yet done.** Runs of jobs get a SiLA run (`PerImageAccess` false); runs started from the UI or HTTP are not indexed (step 5.4.6). `RunSummary.Orientation` and `DataUrl` stay empty. The SiLA settings panel in the UI (roadmap S20) and the hardware steps of step 15 are open.

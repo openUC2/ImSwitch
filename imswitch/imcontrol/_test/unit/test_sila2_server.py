@@ -223,3 +223,100 @@ def test_simulation_mode_is_fixed_by_the_setup():
             assert type(e.value).__name__ == "StartSimulationModeFailed"
             await c.__aexit__(None, None, None)
     run(go())
+
+
+MORE = ONLY + ["ObjectiveController", "IlluminationController", "PlateController",
+               "TeachingService", "HandoverController", "LabwareTransferSiteController",
+               "CameraController", "AutofocusController"]
+HP = {"Position": "Stage", "SubPosition": 1}
+
+
+def make_more(tmp_path):
+    master = FakeMaster()
+    ctx = ServerContext(master, load_policy(SiLA2Info(), virtual_stage=True),
+                        config_dir=str(tmp_path))
+    return master, ctx, build_features(ctx, only=MORE)
+
+
+def test_handover_sequence_blocks_motion_and_moves_z_first(tmp_path):
+    master, ctx, features = make_more(tmp_path)
+
+    async def go():
+        with ServerThread(features) as s:
+            c = await _client(s.port)
+            lts, stage = feat(c, "LabwareTransferSiteController"), feat(c, "StageController")
+            await _run(await lts.commands["PrepareForInput"].execute(parameters={
+                "HandoverPosition": HP, "InternalPosition": 1, "LabwareType": "plate",
+                "LabwareUniqueID": "P1"}))
+            # Z away first (device -3000 = safe), then XY, then Z to the loading height
+            assert [m[0] for m in master.stage.moves] == ["Z", "XY", "Z"]
+            assert master.stage.moves[0][1] == (-3000.0,)
+            assert ctx.handover.state == "ready for input"
+            with pytest.raises(Exception) as e:
+                await stage.commands["MoveTo"].execute(
+                    parameters={"X": 1000.0, "Y": 0.0, "RetractFocus": False})
+            assert type(e.value).__name__ == "HandoverInProgress"
+            await _run(await lts.commands["LabwareDelivered"].execute(
+                parameters={"HandoverPosition": HP}))
+            assert ctx.handover.state == "idle" and ctx.handover.labware["LabwareUniqueId"] == "P1"
+            with pytest.raises(Exception) as e:   # plate still on the stage
+                await lts.commands["PrepareForInput"].execute(parameters={
+                    "HandoverPosition": HP, "InternalPosition": 1, "LabwareType": "plate",
+                    "LabwareUniqueID": "P2"})
+            assert type(e.value).__name__ == "InvalidCommandSequence"
+            assert "stage occupied" in str(e.value)
+            assert ctx.handover.last_error["Reason"] == "stage occupied"
+            await c.__aexit__(None, None, None)
+    run(go())
+
+
+def test_open_handover_comes_back_as_recovery(tmp_path):
+    master, ctx, _ = make_more(tmp_path)
+    ctx.handover.set("ready for output")
+    again = ServerContext(master, ctx.policy, config_dir=str(tmp_path))
+    assert again.handover.state == "recovery required"
+
+
+def test_illumination_cap_and_switch_off(tmp_path):
+    master, ctx, features = make_more(tmp_path)
+    ctx.policy.max_intensity_percent["LED"] = 50.0
+
+    async def go():
+        with ServerThread(features) as s:
+            c = await _client(s.port)
+            ill = feat(c, "IlluminationController")
+            with pytest.raises(Exception) as e:
+                await ill.commands["SetIllumination"].execute(
+                    parameters={"Source": "LED", "Intensity": 80.0, "MaximumOnTime": 5.0})
+            assert type(e.value).__name__ == "ValidationError"
+            r = await ill.commands["SetIllumination"].execute(
+                parameters={"Source": "LED", "Intensity": 40.0, "MaximumOnTime": 0.3})
+            assert master.lasersManager["LED"].enabled
+            assert master.lasersManager["LED"].power == pytest.approx(0.4 * 1023)
+            assert r["OffAt"] is not None
+            await asyncio.sleep(0.6)
+            assert not master.lasersManager["LED"].enabled   # timer switched it off
+            report = (await ill.commands["SwitchOffAll"].execute(parameters={}))["Report"]
+            assert report == [{"Source": "LED", "Off": True, "Message": ""}]
+            await c.__aexit__(None, None, None)
+    run(go())
+
+
+def test_focus_correction_needs_both_foci_taught(tmp_path):
+    master, ctx, features = make_more(tmp_path)
+
+    async def go():
+        with ServerThread(features) as s:
+            c = await _client(s.port)
+            obj = feat(c, "ObjectiveController")
+            with pytest.raises(Exception) as e:
+                await obj.commands["MoveToObjective"].execute(
+                    parameters={"Objective": "20x", "FocusCorrection": True})
+            assert type(e.value).__name__ == "ObjectiveFocusNotTaught"
+            assert ctx.motion.holder() is None
+            r = await _run(await obj.commands["MoveToObjective"].execute(
+                parameters={"Objective": "20x", "FocusCorrection": False}))
+            assert r["Slot"] == 2 and r["FocusCorrected"] is False
+            assert master.stage.getPosition()["Z"] == -3000.0     # left at the safe Z
+            await c.__aexit__(None, None, None)
+    run(go())

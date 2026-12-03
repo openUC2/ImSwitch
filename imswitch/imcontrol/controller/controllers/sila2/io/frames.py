@@ -63,3 +63,10 @@ def objective_index(key: str, names: Sequence[str]) -> int:
 
 def finite(values: Iterable[float]) -> bool:
     return all(isinstance(v, (int, float)) and math.isfinite(v) for v in values)
+
+
+def immersion(na: float) -> str:
+    """The usual immersion of an objective with this NA (SiLA wire values)."""
+    if not na:
+        return "unknown"
+    return "oil" if na >= 1.25 else "water" if na >= 0.95 else "air"

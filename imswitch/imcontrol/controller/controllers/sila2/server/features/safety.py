@@ -25,8 +25,7 @@ def reference_focus(ctx) -> Optional[float]:
     if index is None:
         return None
     load_name = labware_load_name(ctx)
-    plate = (getattr(ctx.setup_info, "plateFocus", None) or {}).get(load_name, {}) \
-        if load_name else {}
+    plate = ctx.plates.plate_focus().get(load_name, {}) if load_name else {}
     if str(index + 1) in plate:
         return float(plate[str(index + 1)])
     return objective.stored_focus(index)

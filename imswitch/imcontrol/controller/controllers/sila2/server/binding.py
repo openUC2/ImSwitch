@@ -274,6 +274,8 @@ class FeatureImpl:
         for code in (error.code,) + FALLBACKS.get(error.code, ()):
             if code in declared:
                 return declared[code](str(error))
+        if "InvalidCommandSequence" in declared:   # standard hand-over: cause as prefix
+            return declared["InvalidCommandSequence"](f"{error.code}: {error}")
         return UndefinedExecutionError(f"{error.code}: {error}")
 
     def _bind_property(self, spec, getter) -> None:

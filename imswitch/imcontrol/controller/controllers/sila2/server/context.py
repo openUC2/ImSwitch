@@ -11,6 +11,7 @@ from ..io import activity
 from ..io.devices import CameraIO, LightIO
 from ..io.handover_state import HandoverState
 from ..io.motion import MotionReservation
+from ..io.plates import PlatesIO
 from ..io.stage import ObjectiveIO, StageIO
 from .lock import LockState
 
@@ -40,6 +41,7 @@ class ServerContext:
         self.setup_info = setup_info
         self.logger = logger or logging.getLogger("sila2")
         self.micro = Microscope(master, policy, self.logger)
+        self.plates = PlatesIO(master, self.micro.stage, setup_info)
         self.lock = LockState()
         self.handover = HandoverState(os.path.join(config_dir, "sila2_handover.json")
                                       if config_dir else None)

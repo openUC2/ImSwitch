@@ -68,6 +68,12 @@ class MotionReservation:
                 self._token = None
                 self._waiters.notify_all()
 
+    def current(self, owner: str) -> Optional[Token]:
+        """The token ``owner`` reserved and has not released (the body's view)."""
+        with self._lock:
+            t = self._token
+            return t if t is not None and t.owner == owner else None
+
     def holder(self) -> Optional[str]:
         with self._lock:
             self._expire_unclaimed()

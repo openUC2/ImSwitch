@@ -11,6 +11,7 @@ from typing import Dict, Iterable, List, Mapping, Sequence, Tuple
 
 AXES = ("X", "Y", "Z")
 NO_NAME = "no name"
+WIDE = 1_000_000.0   # µm: bounds of an axis without limits (validators refuse on a real stage)
 
 
 def device_to_user(position: Mapping[str, float], offset: Mapping[str, float]) -> Dict[str, float]:

@@ -78,6 +78,10 @@ class StopIncomplete(SilaIOError):
     code = "StopIncomplete"
 
 
+class ObjectiveFailed(SilaIOError):
+    code = "ObjectiveChangeFailed"
+
+
 class CameraNotReady(SilaIOError):
     code = "CameraNotReady"
 

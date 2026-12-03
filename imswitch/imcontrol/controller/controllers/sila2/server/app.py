@@ -95,6 +95,14 @@ def build_features(ctx, only: Optional[List[str]] = None) -> Dict[str, object]:
     """Parse, bind and return {identifier: framework feature}; LockController last."""
     ctx.registry = ConstraintRegistry()
     ctx.startup = startup_values(ctx)
+    if ctx.runs is None and ctx.data_dir:
+        from ..io.acquisition import Engine
+        from ..io.runs import RunIndex
+        ctx.runs = RunIndex(ctx.data_dir, ctx.policy)
+        ctx.engine = Engine(ctx.micro, ctx.runs, ctx.policy, logger=ctx.logger)
+    if ctx.runs is not None and getattr(ctx, "prepared", None) is None:
+        from ..io.prepared import PreparedStore
+        ctx.prepared = PreparedStore(ctx.runs.root, ctx.policy.prepared_lifetime)
     features, impls = {}, {}
     for identifier in ORDER:
         if only is not None and identifier not in only and identifier != "LockController":

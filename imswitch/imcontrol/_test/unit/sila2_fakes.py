@@ -4,6 +4,8 @@ import socket
 import threading
 import time
 
+import numpy as np
+
 
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 
@@ -128,14 +130,69 @@ class FakeObjective:
         return {"success": True}
 
 
+class _Param:
+    def __init__(self, value, lo, hi):
+        self.value, self.valueMin, self.valueMax = value, lo, hi
+
+
+class FakeDetector:
+    forAcquisition = True
+    isPlaceholder = False
+    isRGB = False
+    bitDepth = 12
+    supportedBinnings = [1, 2]
+    binning = 1
+    fullShape = shape = (96, 128)
+    pixelSizeUm = [1, 0.5, 0.5]
+
+    def __init__(self, name="Cam"):
+        self.name = name
+        self.parameters = {"exposure": _Param(10.0, 0.1, 1000.0), "gain": _Param(0.0, 0, 20)}
+
+
+class FakeSettings:
+    def __init__(self, master):
+        self._m = master
+
+    def setDetectorExposureTime(self, detectorName=None, exposureTime=None):
+        self._m.detectorsManager[detectorName].parameters["exposure"].value = exposureTime
+
+    def setDetectorGain(self, detectorName=None, gain=0):
+        self._m.detectorsManager[detectorName].parameters["gain"].value = gain
+
+    def setDetectorBinning(self, detectorName=None, binning=1):
+        self._m.detectorsManager[detectorName].binning = binning
+        return {"success": True}
+
+    def getDetectorCurrentTriggerType(self, detectorName=None):
+        return "Continuous"
+
+    def setDetectorTriggerType(self, detectorName=None, triggerType="Continuous"):
+        pass
+
+
+class FakeRecording:
+    def __init__(self, master, delay=0.0):
+        self._m, self.delay, self.snaps = master, delay, 0
+
+    def snapNumpy(self):
+        time.sleep(self.delay)
+        self.snaps += 1
+        rng = np.random.default_rng(self.snaps)
+        frame = rng.integers(0, 4095, size=(96, 128)).astype(np.uint16)
+        return {n: frame for n in self._m.detectorsManager.getAllDeviceNames()}
+
+
 class FakeMaster:
-    def __init__(self, move_time=0.0):
+    def __init__(self, move_time=0.0, snap_delay=0.0):
         self.stage = FakeStage(move_time)
         self.positionersManager = FakeManager({"Stage": self.stage})
         self.lasersManager = FakeManager({"LED": FakeLaser("LED")})
-        self.detectorsManager = FakeManager({})
+        self.detectorsManager = FakeManager({"Cam": FakeDetector()})
         self.controllers = {"Positioner": FakePositioner(),
-                            "Objective": FakeObjective(self.stage)}
+                            "Objective": FakeObjective(self.stage),
+                            "Settings": FakeSettings(self),
+                            "Recording": FakeRecording(self, snap_delay)}
 
     def getController(self, name):
         return self.controllers.get(name)

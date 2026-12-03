@@ -38,11 +38,8 @@ def apply_channel(micro, detector: str, ch: dict, others_off: bool = True) -> fl
 
 def record(micro, ch: dict, native: Optional[float]) -> dict:
     """ChannelRecord of a channel as used."""
-    wavelength = micro.light.wavelength(ch["Illumination"]) \
-        if ch["Illumination"] in micro.light.names() else None
-    return {"Illumination": ch["Illumination"][:128], "Intensity": float(ch["Intensity"]),
-            "NativeIntensity": float(native or 0.0), "ExposureTime": float(ch["ExposureTime"]),
-            "Gain": float(ch["Gain"]), "ExcitationWavelength": [wavelength] if wavelength else []}
+    from ...io.acquisition import channel_record
+    return channel_record(micro, ch, native)
 
 
 def not_while_acquiring(ctx) -> None:

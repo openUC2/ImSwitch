@@ -89,11 +89,15 @@ class AutofocusControllerImpl(FeatureImpl):
             await self.io(self.micro.light.all_off)
         if self.micro.stage.stop_event.is_set() or st.get("state") == "aborted":
             raise Stopped("Stop ended the autofocus.")
-        if st.get("state") != "finished":
-            raise Refused(f"The focus sweep ended as {st.get('state')}.", code="AutofocusFailed")
+        quality = st.get("lastQuality")
+        quality = quality if isinstance(quality, dict) else {"contrast": quality or 0.0}
+        if st.get("state") != "finished" or quality.get("is_valid") is False:
+            warnings = "; ".join(quality.get("warnings") or [])
+            raise Refused(f"The focus sweep ended as {st.get('state')}"
+                          f"{': ' + warnings if warnings else ''}.", code="AutofocusFailed")
         z = (await self.io(self.micro.stage.position))["Z"]
         return {"Result": {"FocusPosition": round(z, 3),
-                           "Metric": float(st.get("lastQuality") or 0.0),
+                           "Metric": float(quality.get("contrast") or 0.0),
                            "PlanesMeasured": max(1, planes)}}
 
     @command("FindSample", motion=True)

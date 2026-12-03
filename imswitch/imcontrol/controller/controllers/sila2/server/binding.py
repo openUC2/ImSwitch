@@ -331,7 +331,9 @@ class SharedPoller:
 
     async def subscribe(self):
         q = asyncio.Queue(maxsize=1)
-        if self._has_last:
+        if self._task is None:      # nobody polled meanwhile: the cached value may be stale
+            self._has_last = False
+        elif self._has_last:
             q.put_nowait(self._last)
         self._queues.add(q)
         if self._task is None:

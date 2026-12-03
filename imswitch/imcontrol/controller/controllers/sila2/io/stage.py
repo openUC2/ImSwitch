@@ -101,6 +101,8 @@ class StageIO:
         if self.policy.safe_z is not None:
             return float(self.policy.safe_z)
         b = self.bounds("Z")
+        if b is None and self.policy.virtual_stage:
+            return self.position()["Z"]   # a simulated stage: retracting is a no-op
         if b is None:
             raise NotAvailable("No safe Z: set sila2.safeZ or the Z travel limits.")
         return b[0] if self.policy.toward_sign > 0 else b[1]
@@ -339,7 +341,12 @@ class ObjectiveIO:
         if index is None:
             raise NotAvailable("No objective in the beam.")
         reply = self.controller.saveCurrentZPosition(index)
-        if not reply.get("success"):
-            raise MotionFailed(str(reply.get("error", "could not store the focus")))
+        if not reply.get("success"):   # no turret positioner: store the stage Z directly
+            z_user = self._stage.user_position()["Z"]
+            try:
+                self.controller.setPositions(**{f"z{index}": z_user})
+            except Exception as e:
+                raise MotionFailed(f"Could not store the focus: {reply.get('error')}; {e}") \
+                    from None
         self.taught[index] = (time.time(), labware_uid)
         return self.stored_focus(index)

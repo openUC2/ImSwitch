@@ -24,12 +24,12 @@ LOCK = ROOT / "uv.lock"
 OUT = ROOT / "docker" / "requirements-heavy.txt"
 
 # The largest packages in the image's venv (installed size, arm64), all with wheels for
-# linux/arm64 and linux/amd64. Only packages from uv.lock; anything listed here must stay
-# installable without a compiler, because this layer has none.
+# linux/arm64 and linux/amd64. Only packages that `uv sync` installs without extras: anything else
+# (e.g. tensorstore, which build-micromanager.sh brings in with pymmcore-plus) would end up in two
+# layers. Anything listed here must stay installable without a compiler, because this layer has none.
 HEAVY = [
     "pyarrow",
     "scipy",
-    "tensorstore",
     "pandas",
     "scikit-learn",
     "opencv-contrib-python-headless",

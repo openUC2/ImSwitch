@@ -105,6 +105,17 @@ RUN --mount=type=bind,source=docker/build-micromanager.sh,target=/mnt/build/buil
     /mnt/build/build-micromanager.sh
 ENV MICROMANAGER_PATH=/opt/micro-manager/lib/micro-manager
 
+# The largest Python packages (pyarrow, scipy, numpy, opencv, ...) get their own layer, pinned with
+# hashes in docker/requirements-heavy.txt (generated from uv.lock by
+# docker/update-heavy-requirements.py). The layer depends only on that file, so a uv.lock change
+# does not rebuild it. The uv sync below keeps a package already installed at the locked version
+# and replaces it when uv.lock has moved on, so a stale file still gives the locked versions.
+RUN \
+  --mount=type=cache,target=/root/.cache/uv \
+  --mount=type=bind,source=docker/requirements-heavy.txt,target=/mnt/build/requirements-heavy.txt \
+  uv pip install --python /opt/imswitch/.venv/bin/python --no-deps --require-hashes \
+    -r /mnt/build/requirements-heavy.txt
+
 # Larger slowly-changing dependencies are installed in a separate container image layer before the
 # rapidly-changing ImSwitch repository:
 RUN \

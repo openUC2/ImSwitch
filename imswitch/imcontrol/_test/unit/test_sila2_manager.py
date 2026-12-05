@@ -77,3 +77,4 @@ def test_workcell_lock_http_rule():
         assert wl.http_refusal(api + "movePositioner") == ""
     finally:
         wl.set_lock_state(None)
+

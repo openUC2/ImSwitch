@@ -445,7 +445,7 @@
         "tls": false,
         "certificateChain": null,
         "privateKey": null,
-        "cloudEndpoint": "e3f8769a-5fbc-4064-a262-cc61aa974a11.academic.unitelabs.io",
+        "cloudEndpoint": null,
         "cloudPort": 443,
         "handoverPositionName": "Stage",
         "plateOrigins": {}

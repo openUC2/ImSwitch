@@ -179,12 +179,17 @@ export const APP_REGISTRY = {
     id: "wellSelector",
     name: "Multi-dimensional acquisition",
     description:
-      "Plan XYZ, time and channel acquisitions on well plates, slides and samples: pick wells or positions, tile, z-stack and run.",
+      "Plan XYZ, time and channel acquisitions on well plates, slides and samples: pick wells or positions, tile, z-stack and run. Also the histology slide scanner: detect tissue, prescan, scan whole slides.",
     category: APP_CATEGORIES.APPS,
     icon: GridOnIcon,
     enabled: false,
     essential: false,
-    keywords: ["well", "plate", "multiwell", "selection", "screening", "mda", "acquisition", "slide", "tiling"],
+    // the app card shows the first four as tags: histology users must see that this is their scanner
+    keywords: [
+      "histology", "slide scanner", "well plate", "mda",
+      "tissue", "pathology", "whole slide", "wsi", "section", "stain", "h&e",
+      "well", "plate", "multiwell", "selection", "screening", "acquisition", "slide", "tiling",
+    ],
     pluginId: "WellPlate",
   },
 

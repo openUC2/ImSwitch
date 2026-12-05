@@ -317,6 +317,14 @@ the FRAME calibration step `travel`) are in the **device frame**, like the loadi
 reason and a `sigStageLimit` toast; a jog stops at the limit. Homing, transport, sample loading and firmware
 stage scans are not checked. A 409 is the answer — do not disable the limit to get past it.
 
+**Manual moves during a run.** While an experiment, Aufgaben job, workflow, stage-map prescan, FRAME
+calibration, focus-lock calibration, OPM scan, autofocus / find sample, frame homing or Z-stage sync drives the
+stage, the HTTP move endpoints (`busy.MANUAL_MOTION`: moves, jogs, steps, homing, loading/transport position,
+offsets, `StageMapController/gotoStagePosition`, `ObjectiveController/moveToObjective`) return **409**
+`{reason: "busy"}` with a `sigStageLimit` toast. Stops, jog stops and reads stay open; a paused run or one
+waiting for the user (FRAME "focus with the Z buttons") lets moves through. `getStageMotionLock()` says
+whether and why. The run's own moves are in-process calls and pass.
+
 ### 4.2 Cameras and detectors — `SettingsController`
 
 | Function | Notes |
@@ -636,7 +644,8 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   `get_config_paths()`, `update_config_paths(config_path, data_path, persist)`
 
 File manager (plain FastAPI routes, not `@APIExport`) under `/imswitch/api/FileManager/…`:
-list (a `*.zarr` store is one folder, its chunks are not listed), `datasets` (OME-Zarr stores and
+list (`?path&offset&limit`: one folder level, newest first, one page; the folder's entry count in
+the `X-Total-Count` header; a `*.zarr` store is one entry), `datasets` (OME-Zarr stores and
 OME-TIFF files, for the viewer), `folder` (POST), `upload`, `download/{path}`, rename, copy/move,
 delete, `tiffzarr/{file}/{key}` (a TIFF read as a Zarr v2 store, one tile per chunk; the OME-Zarr
 viewer opens OME-TIFF through it). `/imswitch/data/…` serves the data folder as it is now, also
@@ -789,18 +798,24 @@ can call the declared actions, which move the stage and switch illumination. **A
 binding a real instrument.
 
 `SiLa2Controller` (`docs/SILA2.md`): a SiLA 2 server (UniteLabs CDK, setup block `sila2`, port
-50052) for lab-automation workcells: stage, imaging, objectives, well plates / experiments,
-saved Aufgaben jobs, the SiLA standard plate hand-over (`LabwareTransferSiteController`) and
-Lock Controller. `getSiLA2Status` / `releaseWorkcellLock` over HTTP. While a workcell holds the
-lock, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
+50052) for lab-automation workcells. The interface is the contract in
+`controllers/sila2/fdl/` (13 `com.openuc2` features + 4 SiLA standard ones, agreed with UniteLabs
+2026-12-03; DECISIONS.md, IMPLEMENTATION.md), served unchanged by `controllers/sila2/server/`
+with ImSwitch access in `controllers/sila2/io/` (no SiLA imports there). Change the interface
+only through `fdl/_gen/features.py` + `build.py` and UniteLabs' approval;
+`test_sila2_contract.py` fails when the served definitions drift. All SiLA coordinates are in
+the device frame. Every command that moves, lights or acquires is observable, SINGLE and takes a
+server-wide motion reservation (a second one gets InstrumentBusy); StopAll stops SiLA, HTTP and
+UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json). The `sila2` block also
+holds the policy (`focusCeilingZ`, `zTowardSample`, margins, limits; `io/config.py` refuses an
+invalid value by key); `focusCeilingZ` is enforced by `PositionerManager` for every interface
+(409 detail `{reason: focusCeiling}`). While a SiLA client holds the lock or a plate hand-over is
+open, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
 is the answer, do not release the lock to get past it unless the user says the workcell is gone.
-Plates: SetPlateOrigin (stage centred over a well) and SetPlateOrientation (over a far well) measure
-the same plate placement as the plate map's Place plate (`experiment.platePlacements`); MoveToWell,
-ImageWells (one field per well) and ScanWells (fields_x × fields_y overlapping fields per well, one
-region each) use it. A taught `sila2.plateOrigins` from before is read as the first well.
-`imswitch-sila-check --host H --port P` calls every SiLA command; `--motion`, `--light`,
-`--teach` (overwrites taught plate origin and loading position) and `--home` add the steps that
-move, light up, write the setup or home: **ask first** before those on hardware.
+`getSiLA2Status` / `releaseWorkcellLock` over HTTP. `imswitch-sila-check --host H --port P`
+calls every SiLA command; `--motion`, `--light`, `--teach` (overwrites taught placements, foci
+and the loading position) and `--home` add the steps that move, light up, write the setup or
+home: **ask first** before those on hardware.
 | `StresstestController`, `DebugController`, `DemoController`, `AcceptanceTestController` | Diagnostics and self-test |
 
 ---

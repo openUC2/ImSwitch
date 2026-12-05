@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>DeviceInformationProvider</Identifier>
+  <DisplayName>Device Information Provider</DisplayName>
+  <Description>Static information about the microscope: software and firmware versions, setup and stand. The values change only with an ImSwitch restart. The simulation mode is in the standard SimulationController.</Description>
+  <Property>
+    <Identifier>ImSwitchVersion</Identifier>
+    <DisplayName>ImSwitch Version</DisplayName>
+    <Description>Version of the ImSwitch software.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>String</Basic>
+        </DataType>
+        <Constraints>
+          <MaximalLength>256</MaximalLength>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>SetupName</Identifier>
+    <DisplayName>Setup Name</DisplayName>
+    <Description>File name of the loaded setup.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>String</Basic>
+        </DataType>
+        <Constraints>
+          <MaximalLength>256</MaximalLength>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>MicroscopeStand</Identifier>
+    <DisplayName>Microscope Stand</DisplayName>
+    <Description>Name of the microscope stand from the setup.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>String</Basic>
+        </DataType>
+        <Constraints>
+          <MaximalLength>256</MaximalLength>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>FirmwareVersion</Identifier>
+    <DisplayName>Firmware Version</DisplayName>
+    <Description>Firmware version of the UC2 board. Empty list when no board is connected.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <Constrained>
+                <DataType>
+                  <Basic>String</Basic>
+                </DataType>
+                <Constraints>
+                  <MaximalLength>256</MaximalLength>
+                </Constraints>
+              </Constrained>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+</Feature>

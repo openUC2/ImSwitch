@@ -17,6 +17,10 @@ export const apiFrameCalibrationSetSettings = (settings) => post("setFrameCalibr
 export const apiFrameCalibrationStart = () => post("startFrameCalibration");
 export const apiFrameCalibrationStop = () => post("stopFrameCalibration");
 export const apiFrameCalibrationContinue = () => post("continueFrameCalibration");
+// X/Y to a landmark of the target ("Left 1".."Right 3", "Centre via", ...); a scalar POST
+// argument is a query parameter in FastAPI
+export const apiFrameCalibrationMoveToLandmark = async (name) =>
+  (await createAxiosInstance().post(`${BASE}/moveToFrameCalibrationLandmark`, null, { params: { name } })).data;
 
 // Report of the running or last run: figures (expected vs measured), PDF, raw data.
 export const apiFrameCalibrationGetFigures = () => get("getFrameCalibrationFigures");

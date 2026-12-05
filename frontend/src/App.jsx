@@ -60,6 +60,7 @@ import { useMobileRoute } from "./mobile/mobileRoutes";
 import AppManagerPage from "./components/AppManagerPage.jsx";
 import OnboardingTour from "./components/OnboardingTour.jsx";
 import FirmwareUpdatePrompt from "./components/FirmwareUpdatePrompt";
+import EmergencyStopBar from "./components/EmergencyStopBar.jsx";
 
 //axon
 import AxonTabComponent from "./axon/AxonTabComponent.js";
@@ -632,6 +633,7 @@ function App() {
             <WebSocketHandler />
             <TouchKeypadHost />
             <MobileApp />
+            <EmergencyStopBar />
           </SnackbarProvider>
         </ThemeProvider>
       </PWAProvider>
@@ -649,6 +651,7 @@ function App() {
           <TouchKeypadHost />
           <OnboardingTour selectedPlugin={selectedPlugin} />
           <FirmwareUpdatePrompt />
+          <EmergencyStopBar />
           <CssBaseline />
           {uiScale !== 1 && (
             // Everything given in rem (all text and icons) follows the root font size.

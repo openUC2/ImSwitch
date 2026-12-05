@@ -179,6 +179,42 @@ Measured on the Pi rig (2026-11-04, slides in slots 1 and 4, reports `20261104_1
 - Parcentricity (-1698.1, -286.4) and (-1699.6, -288.3) µm; the plate gave (-1695.4, -287.0).
 - Switch-back residual 3.1 / 2.6 µm, re-found 3.8 / 2.5 µm, offset repeat (-3, -7) µm.
 
+### 3c. Changes after the user test of 2026-12-04
+
+- **Shortest exposure** (`minExposureMs`, 2 ms; 0 = off): the main camera never runs shorter
+  during the run. Metering prefers short exposures at high gain, as `maxGain` intends. When it is
+  too dark, the gain goes up to the run's gain before the exposure grows (at most 100 ms). When it
+  is too bright, the exposure comes down to the minimum before the gain drops. The gain is bisected
+  and each step is checked on a new frame, because gain units differ per camera. A pinhole search
+  wanted shorter than the minimum (0.3 ms) runs at the minimum with the lowest gain: with the Hik's
+  0-24 dB that is about minimum / 16.
+- **Metered on the hole** (`spot_core_level`): the exposure on the pinhole is set from the inner
+  half of the light spot nearest the image centre, not from the frame's brightest pixels. A bright
+  rim or a lit edge elsewhere in the frame had set an exposure too short for the hole.
+- **Same-spot parfocal offset:** on the slides, the second objective works on slot 1's 0.2 mm
+  pinhole, 19 mm from the via. The first objective is now focused there too, and the stored offset
+  is `z1(spot) - z0(spot)`, stored against `z0(via)`. Before, it was `z1(spot) - z0(via)`: on a
+  stage tilted 8.6 µm/mm along Y (FRAME, 2026-11-30) that is ~160 µm wrong. The result keeps it as
+  `parfocal`.
+- **Z tilt** (optional step `tilt`, setting `measureTilt`, window `tiltSearchUm`): the first
+  objective focuses at points spread over the target and a plane is fitted through them
+  (`model/z_leveling.py`). On the slides these are the six pinholes; on the plate, the via, the via
+  grid and the hole edges.
+  - If the two Z lifts are more than 50 µm apart, Z-Stage Sync runs from the homed top. The plane
+    is then measured again and the via focus updated.
+  - A tilt along X cannot be corrected by the lifts; it is reported.
+  - Result: `tilt.before` / `tilt.after`.
+- **Go to landmarks:** `moveToFrameCalibrationLandmark(name)` moves X/Y only, approached from
+  -X/-Y. The landmarks are the slides' "Left 1..3" / "Right 1..3" (numbered along +y) or the plate's
+  "Centre via", "Round hole", "Rect hole". Measured positions from the last placement check are used
+  where there are any; `getFrameCalibrationPlate().landmarks` lists them. The move is refused while
+  anything runs.
+- **Backlash:** measured (X/Y, arriving at the via from both sides), reported, not applied unless
+  `applyBacklash`. Every calibration move arrives from -X/-Y (`approachUm`), so no measurement
+  depends on it. If applied, it lasts only until the next restart (`ESP32StageManager.setBacklash`
+  does not write `backlash<ax>` to the setup). Also, uc2rest adds the overshoot to the motor's
+  position count, so a reversal shifts the reported position by the backlash.
+
 ## 4. The routine (v1), step by step
 
 Every step: timeout, abort check, pass/fail with a one-line hint, numbers into the report.

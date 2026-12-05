@@ -9,7 +9,7 @@
  * these positions instead of regenerating its own grid.
  */
 
-import { calculateScanCoordinates } from "../CoordinateCalculator";
+import { calculateScanCoordinates, scannedPoints } from "../CoordinateCalculator";
 
 /** Stable identity of a planned point, used to remember user deletions. */
 export const plannedPointKey = (pt) =>
@@ -145,7 +145,7 @@ export function computePlannedFocusPoints(
     return [];
   }
 
-  return plannedPointsForAreas(scanAreas, experimentState.pointList, focusMapConfig);
+  return plannedPointsForAreas(scanAreas, scannedPoints(experimentState.pointList), focusMapConfig);
 }
 
 /** Drop the points whose key is in removedKeys (user-deleted planned points). */

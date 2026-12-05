@@ -14,18 +14,17 @@ import {
   FormControl,
   InputLabel
 } from '@mui/material';
-import { useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { getConnectionSettingsState } from '../../state/slices/ConnectionSettingsSlice';
 import * as liveStreamSlice from '../../state/slices/LiveStreamSlice';
-import * as liveViewSlice from '../../state/slices/LiveViewSlice';
 
 import IlluminationController from '../IlluminationController';
 import LiveViewControlWrapper from '../../axon/LiveViewControlWrapper';
 import apiLaserControllerSetLaserChannelIndex from '../../backendapi/apiLaserControllerSetLaserChannelIndex';
 import apiLaserControllerGetLaserNames from '../../backendapi/apiLaserControllerGetLaserNames';
 import apiLEDMatrixControllerSetAllLED from '../../backendapi/apiLEDMatrixControllerSetAllLED';
-import apiLiveViewControllerStartLiveView from '../../backendapi/apiLiveViewControllerStartLiveView';
 import apiLiveViewControllerStopLiveView from '../../backendapi/apiLiveViewControllerStopLiveView';
+import { selectedLiveDetector, switchLiveDetector } from '../../utils/liveDetector';
 
 /**
  * SetLasersTab - Laser channel configuration and testing
@@ -39,14 +38,14 @@ import apiLiveViewControllerStopLiveView from '../../backendapi/apiLiveViewContr
 const SetLasersTab = () => {
   const connectionSettings = useSelector(getConnectionSettingsState);
   const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
-  const liveViewState = useSelector(liveViewSlice.getLiveViewState);
+  const dispatch = useDispatch();
+  const store = useStore();
   const hostIP = connectionSettings.ip;
   const hostPort = connectionSettings.apiPort;
 
   // Overview stream state
   const [overviewStreamActive, setOverviewStreamActive] = useState(false);
   const prevDetectorRef = useRef(null); // Saves detector name active before switching to ObservationCamera
-  const prevProtocolRef = useRef('jpeg');
 
   // LED matrix state
   const [ledEnabled, setLedEnabled] = useState(false);
@@ -87,24 +86,24 @@ const SetLasersTab = () => {
   }, [hostIP, hostPort]);
 
   // Handle overview stream toggle: reuses the existing WebSocket live stream by switching the
-  // active detector to ObservationCamera. Restores the previous detector on stop.
+  // live view to ObservationCamera (it shows only the selected camera's frames). Switches
+  // back to the previous camera on stop.
   const handleOverviewStreamToggle = async () => {
     try {
       const newStreamState = !overviewStreamActive;
 
       if (newStreamState) {
-        // Remember which detector / protocol is currently streaming
-        prevDetectorRef.current = liveViewState.detectors[liveViewState.activeTab] || null;
-        prevProtocolRef.current = liveStreamState.imageFormat || 'jpeg';
-        // Switch the main live stream to ObservationCamera (jpeg, 1x subsampling)
-        await apiLiveViewControllerStartLiveView('ObservationCamera', 'jpeg', { subsampling_factor: 1 });
+        prevDetectorRef.current = selectedLiveDetector(store.getState());
+        // jpeg with 1x subsampling: the overview box shows the JPEG frames
+        await switchLiveDetector(dispatch, store.getState, 'ObservationCamera', {
+          start: true,
+          protocol: 'jpeg',
+          params: { subsampling_factor: 1 },
+        });
+      } else if (prevDetectorRef.current) {
+        await switchLiveDetector(dispatch, store.getState, prevDetectorRef.current);
       } else {
-        // Restore the previous detector stream
-        if (prevDetectorRef.current) {
-          await apiLiveViewControllerStartLiveView(prevDetectorRef.current, prevProtocolRef.current);
-        } else {
-          await apiLiveViewControllerStopLiveView('ObservationCamera');
-        }
+        await apiLiveViewControllerStopLiveView('ObservationCamera');
       }
 
       setOverviewStreamActive(newStreamState);

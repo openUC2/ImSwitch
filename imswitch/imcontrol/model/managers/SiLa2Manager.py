@@ -107,9 +107,10 @@ def _configure_cdk_logging() -> None:
 class SiLa2Manager:
     """Manager for the SiLA2 server integration in ImSwitch."""
 
-    def __init__(self, setupInfo):
+    def __init__(self, setupInfo, listed: bool = True):
         self.__logger = initLogger(self)
         self._info = setupInfo
+        self.listed = listed          # "SiLa2" in the setup's availableWidgets: the on switch
         self._connector: Optional[Any] = None
         self._features: List[Any] = []
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -130,7 +131,12 @@ class SiLa2Manager:
     # ------------------------------------------------------------------
 
     def is_enabled(self) -> bool:
-        return HAS_SILA2 and self._info is not None and bool(self._info.enabled)
+        return (HAS_SILA2 and self.listed and self._info is not None
+                and bool(self._info.enabled))
+
+    def set_info(self, info, listed: bool) -> None:
+        """New settings (SiLA settings panel); they apply at the next start_server()."""
+        self._info, self.listed = info, listed
 
     @property
     def server_uuid(self) -> str:
@@ -343,6 +349,10 @@ class SiLa2Manager:
                 self.__logger.warning(f"SiLA2 stop: {e}")
         loop.call_soon_threadsafe(loop.stop)
         self._running = False
+        thread = self._server_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=10)      # the port is free again for a restart
+        self._features = []
 
     def shutdown(self) -> None:
         self.stop_server()

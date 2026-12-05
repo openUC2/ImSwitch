@@ -190,13 +190,13 @@ class MasterController:
                 )
             else:
                 self.arkitektManager = ArkitektManager(self.__setupInfo.arkitekt)
-        if "SiLa2" in self.__setupInfo.availableWidgets:
-            if SiLa2Manager is None:
-                self.__logger.warning(
-                    "SiLA2Manager unavailable; skipping SiLA2 initialization."
-                )
-            else:
-                self.sila2Manager = SiLa2Manager(self.__setupInfo.sila2)
+        # Always present, so the SiLA settings panel can switch it on; the server runs only
+        # when "SiLa2" is in availableWidgets and the sila2 block is enabled.
+        if SiLa2Manager is None:
+            self.__logger.warning("SiLA2Manager unavailable; skipping SiLA2 initialization.")
+        else:
+            self.sila2Manager = SiLa2Manager(
+                self.__setupInfo.sila2, listed="SiLa2" in self.__setupInfo.availableWidgets)
         # load all implugin-related managers and add them to the class
         # try to get it from the plugins
         # If there is a imswitch_sim_manager, we want to add this as self.imswitch_sim_widget to the

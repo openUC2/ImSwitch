@@ -58,9 +58,8 @@ class SiLa2Controller(ImConWidgetController):
             manager.set_error(f"Invalid setup: {e}")
             self._logger.error(f"SiLA2 server not started: {e}")
             return
-        if stage is not None:   # the ceiling holds for every interface, not only SiLA
-            stage.focusCeilingZ = policy.focus_ceiling_z
-            stage.zTowardSign = policy.toward_sign
+        if stage is not None and policy.guard_overridden:   # sila2 overrides the calibration;
+            stage.setFocusGuard(policy.focus_ceiling_z, policy.toward_sign)  # every interface
         self._ctx = ctx = ServerContext(
             self._master, policy, self._setupInfo, config_dir=dirtools.UserFileDirs.Config,
             data_dir=dirtools.UserFileDirs.getValidatedDataPath(), logger=self._logger)
@@ -87,8 +86,10 @@ class SiLa2Controller(ImConWidgetController):
             ctx.runs.janitor()
 
     def _onTravelLimitsChanged(self, change: dict) -> None:
-        """A travel calibration: replace the SiLA bounds once no SiLA command moves (DP3)."""
+        """A travel calibration or a new focus guard: the validators use the new values at
+        once, the constraints are replaced once no SiLA command moves (DP3)."""
         if self._ctx is not None:
+            self._ctx.policy.sync_guard(_stage(self._master))
             threading.Thread(target=refresh_travel_constraints, args=(self._ctx,),
                              daemon=True, name="SiLA2ConstraintRefresh").start()
 

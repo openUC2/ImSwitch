@@ -100,9 +100,7 @@ class ServerContext:
             missing = sorted(set("XYZ") - set(stage.travel_limits()))
             out.append({"Code": "travel limits not set",
                         "Message": f"No enabled travel limits for {', '.join(missing)}."})
-        if not p.virtual_stage and p.focus_ceiling_z is None:
-            out.append({"Code": "focus guard not set",
-                        "Message": "Set sila2.focusCeilingZ in the setup."})
+        out += self._guard_issues()
         for name in self.micro.camera.names():
             state = self.micro.camera.health(name)
             if state != "ready":
@@ -115,6 +113,21 @@ class ServerContext:
                         "Message": "Teach it with TeachingService.TeachLoadingPosition."})
         if self.runs is not None and self.runs.free_bytes() < 1024 ** 3:
             out.append({"Code": "storage low", "Message": "Less than 1 GiB free for images."})
+        return out
+
+    def _guard_issues(self) -> list:
+        p = self.policy
+        if p.virtual_stage:
+            return []
+        out = []
+        if not p.direction_measured:
+            out.append({"Code": "focus guard not set",
+                        "Message": "The Z direction toward the sample was not measured: run the "
+                                   "FRAME calibration (or set sila2.zTowardSample)."})
+        if p.focus_ceiling_z is None:
+            out.append({"Code": "focus guard not set",
+                        "Message": "No focus ceiling: run the FRAME calibration (or set "
+                                   "sila2.focusCeilingZ)."})
         return out
 
     def state(self) -> str:

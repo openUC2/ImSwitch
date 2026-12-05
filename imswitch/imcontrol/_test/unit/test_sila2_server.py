@@ -320,3 +320,28 @@ def test_focus_correction_needs_both_foci_taught(tmp_path):
             assert master.stage.getPosition()["Z"] == -3000.0     # left at the safe Z
             await c.__aexit__(None, None, None)
     run(go())
+
+
+def test_a_frame_calibration_reaches_the_sila_constraints():
+    """The FRAME calibration sets travel limits and the focus guard on the stage
+    (setTravelLimits, setFocusGuard -> sigTravelLimitsChanged); SiLa2Controller's handler
+    updates the validators at once and replaces the served bounds."""
+    import time
+    from imswitch.imcontrol.controller.controllers.SiLa2Controller import SiLa2Controller
+    master, ctx, features = make()
+    before = ctx.constraint_revision
+    controller = object.__new__(SiLa2Controller)
+    controller._ctx, controller._master = ctx, master
+    master.stage.setTravelLimits("X", 100.0, 20000.0, True)
+    master.stage.zTowardSign, master.stage.zTowardSampleKnown = 1, True
+    master.stage.focusCeilingZ = 1200.0
+    controller._onTravelLimitsChanged({"axis": "Z"})
+    assert ctx.policy.focus_ceiling_z == 1200.0 and ctx.policy.direction_measured
+    deadline = time.monotonic() + 5
+    while ctx.constraint_revision == before and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert ctx.constraint_revision == before + 1
+    z = features["StageController"].commands["MoveFocusTo"].parameters["Z"].data_type
+    x = features["StageController"].commands["MoveTo"].parameters["X"].data_type
+    assert [c.value.value for c in z.constraints[:2]] == [-3000.0, 1200.0]
+    assert [c.value.value for c in x.constraints[:2]] == [100.0, 20000.0]

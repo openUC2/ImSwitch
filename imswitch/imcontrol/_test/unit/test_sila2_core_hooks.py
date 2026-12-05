@@ -51,3 +51,36 @@ def test_http_refused_during_a_handover_reads_and_stops_open():
             workcell_lock.sila_call.reset(token)
     finally:
         workcell_lock.set_handover_state(None)
+
+
+def test_stage_reads_and_sets_its_focus_guard():
+    stage, parent, refused = stage_with_signal(minZ=-5000, maxZ=12000, limitZenabled=True,
+                                               zTowardSample="negative", focusCeilingZ=-4000)
+    assert (stage.zTowardSign, stage.focusCeilingZ, stage.zTowardSampleKnown) == (-1, -4000, True)
+    with pytest.raises(StageLimitError):
+        stage.move(-4500, "Z", is_absolute=True)          # past the ceiling, toward the sample
+    seen = []
+    stage._commChannel.sigTravelLimitsChanged = SimpleNamespace(emit=seen.append)
+    stage.setFocusGuard(-4800, -1)                        # e.g. after a FRAME calibration
+    stage.move(-4500, "Z", is_absolute=True)
+    assert seen[-1] == {"positioner": stage.name, "axis": "Z", "focusCeiling": -4800.0,
+                        "zTowardSign": -1}
+
+
+def test_sila_policy_follows_the_calibrated_stage_unless_overridden():
+    pytest.importorskip("sila")
+    from imswitch.imcontrol.controller.controllers.sila2.io.config import load_policy
+    from imswitch.imcontrol.model.SetupInfo import SiLA2Info
+    props = {"zTowardSample": "negative", "focusCeilingZ": -4000}
+    p = load_policy(SiLA2Info(), props, virtual_stage=False)
+    assert (p.z_toward_sample, p.focus_ceiling_z, p.direction_measured) == ("negative", -4000, True)
+    assert not p.guard_overridden
+    stage = SimpleNamespace(zTowardSign=1, zTowardSampleKnown=True, focusCeilingZ=3000.0)
+    p.sync_guard(stage)                                   # a new calibration
+    assert (p.z_toward_sample, p.focus_ceiling_z) == ("positive", 3000.0)
+    own = load_policy(SiLA2Info(zTowardSample="positive", focusCeilingZ=10.0), props, False)
+    assert own.guard_overridden and own.focus_ceiling_z == 10.0
+    own.sync_guard(stage)
+    assert own.focus_ceiling_z == 10.0                    # the sila2 block wins
+    unknown = load_policy(SiLA2Info(), {}, virtual_stage=False)
+    assert not unknown.direction_measured and unknown.focus_ceiling_z is None

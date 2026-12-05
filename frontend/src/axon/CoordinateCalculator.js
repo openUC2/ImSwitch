@@ -11,6 +11,17 @@ import * as areaBrush from "./areaBrush.js";
 import { fieldGridPositions } from "./plateLayout.js";
 
 /**
+ * Is this row of the position list scanned? A row unchecked in the list
+ * carries ``excluded: true`` (ExperimentSlice.setPointsExcluded): it stays on
+ * the plate map with its settings but is left out of the scan, its estimate
+ * and its focus points.
+ */
+export const isScanned = (point) => !point?.excluded;
+
+/** The rows of the position list that the run scans. */
+export const scannedPoints = (pointList) => (pointList || []).filter(isScanned);
+
+/**
  * Main function to calculate all scan coordinates from experiment configuration
  * 
  * @param {Object} experimentState - Redux experiment state
@@ -40,11 +51,15 @@ export function calculateScanCoordinates(experimentState, objectiveState, wellSe
   const effectiveStepX = objectiveState.fovX * (1 - scanConfig.metadata.overlapWidth);
   const effectiveStepY = objectiveState.fovY * (1 - scanConfig.metadata.overlapHeight);
 
+  // Only the checked rows; unchecked ones must not join or dedupe away a
+  // checked area either, so they go before anything else.
+  const pointList = scannedPoints(experimentState.pointList);
+
   // Deduplicate pointList before processing – the UI may push identical
   // points (e.g. CUP_SELECT / AREA_SELECT re-selects), which would cause
   // the same physical position to be scanned multiple times.
   const seen = new Set();
-  const uniquePoints = experimentState.pointList.filter((pt) => {
+  const uniquePoints = pointList.filter((pt) => {
     // Build a key from the properties that define a unique scan location
     const key = [
       pt.x, pt.y, pt.shape,
@@ -57,9 +72,9 @@ export function calculateScanCoordinates(experimentState, objectiveState, wellSe
     return true;
   });
 
-  if (uniquePoints.length < experimentState.pointList.length) {
+  if (uniquePoints.length < pointList.length) {
     console.warn(
-      `[CoordinateCalculator] Removed ${experimentState.pointList.length - uniquePoints.length} duplicate point(s)`
+      `[CoordinateCalculator] Removed ${pointList.length - uniquePoints.length} duplicate point(s)`
     );
   }
 

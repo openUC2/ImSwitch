@@ -37,6 +37,7 @@ import * as dpcSlice from "../state/slices/dpcSlice";
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice";
 import * as liveViewSlice from "../state/slices/LiveViewSlice";
+import { selectedLiveDetector } from "../utils/liveDetector";
 
 // Shared camera live view (same stream as the Live View tab)
 import LiveViewControlWrapper from "../axon/LiveViewControlWrapper";
@@ -134,6 +135,7 @@ const DPCController = () => {
     connectionSettingsSlice.getConnectionSettingsState
   );
   const imageFormat = useSelector(liveStreamSlice.getLiveStreamState).imageFormat;
+  const shownDetector = useSelector(selectedLiveDetector);
 
   // Local state
   const [localParams, setLocalParams] = useState({});
@@ -203,13 +205,14 @@ const DPCController = () => {
     (async () => {
       try {
         const active = await apiViewControllerGetLiveViewActive();
-        const res = active ? null : await apiLiveViewControllerStartLiveView(null, imageFormat || "jpeg");
+        // The selected camera: the live view shows only its frames.
+        const res = active ? null : await apiLiveViewControllerStartLiveView(shownDetector, imageFormat || "jpeg");
         dispatch(liveViewSlice.setIsStreamRunning(res?.status !== "long_exposure"));
       } catch (error) {
         console.error("Failed to start the live stream:", error);
       }
     })();
-  }, [imageFormat, dispatch]);
+  }, [imageFormat, shownDetector, dispatch]);
 
   // Poll state while live DPC or an LED scan runs; reload the layout when a scan ends
   useEffect(() => {

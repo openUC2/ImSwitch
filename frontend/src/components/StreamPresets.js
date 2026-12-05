@@ -624,7 +624,11 @@ const StreamPresets = () => {
       if (sec.streaming && wasStreamRunning) {
         const proto =
           preset.imageFormat || liveStreamState.imageFormat || "jpeg";
-        const det = preset.currentDetector || null;
+        // Without a camera in the preset, the shown one (not "first camera").
+        const det =
+          preset.currentDetector ||
+          liveViewState.detectors?.[liveViewState.activeTab] ||
+          null;
         try {
           const result = await apiLiveViewControllerStartLiveView(
             det,

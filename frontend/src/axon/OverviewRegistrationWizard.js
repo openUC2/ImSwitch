@@ -1,5 +1,5 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import {
   Dialog,
   DialogTitle,
@@ -29,7 +29,6 @@ import * as overviewRegSlice from "../state/slices/OverviewRegistrationSlice.js"
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice.js";
 import * as experimentSlice from "../state/slices/ExperimentSlice.js";
 import * as positionSlice from "../state/slices/PositionSlice.js";
-import * as liveViewSlice from "../state/slices/LiveViewSlice";
 import * as liveStreamSlice from '../state/slices/LiveStreamSlice';
 
 import apiGetOverviewRegistrationConfig from "../backendapi/apiGetOverviewRegistrationConfig.js";
@@ -40,8 +39,8 @@ import apiGetOverviewOverlayData from "../backendapi/apiGetOverviewOverlayData.j
 import apiRefreshOverviewSlideImage from "../backendapi/apiRefreshOverviewSlideImage.js";
 import apiExperimentControllerRecaptureSlot from "../backendapi/apiExperimentControllerRecaptureSlot.js";
 import apiExperimentControllerGetOverviewAsyncStatus from "../backendapi/apiExperimentControllerGetOverviewAsyncStatus.js";
-import apiLiveViewControllerStartLiveView from "../backendapi/apiLiveViewControllerStartLiveView.js";
 import apiLiveViewControllerStopLiveView from "../backendapi/apiLiveViewControllerStopLiveView.js";
+import { selectedLiveDetector, switchLiveDetector } from "../utils/liveDetector";
 
 //##################################################################################
 // Wizard step labels
@@ -65,12 +64,12 @@ const CORNER_COLORS = ["#ff4444", "#44ff44", "#4444ff", "#ffaa00"];
 //##################################################################################
 const OverviewRegistrationWizard = () => {
   const dispatch = useDispatch();
+  const store = useStore();
   const canvasRef = useRef(null);
   const imgRef = useRef(null);
   const streamImgRef = useRef(null);
 
   const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
-  const liveViewState = useSelector(liveViewSlice.getLiveViewState);
 
   // Redux state
   const regState = useSelector(overviewRegSlice.getOverviewRegistrationState);
@@ -88,7 +87,6 @@ const OverviewRegistrationWizard = () => {
   // Overview stream state
   const [overviewStreamActive, setOverviewStreamActive] = useState(false);
   const prevDetectorRef = useRef(null);
-  const prevProtocolRef = useRef('jpeg');
 
   
   // Local state for image natural dimensions (for coordinate mapping)
@@ -123,40 +121,32 @@ const OverviewRegistrationWizard = () => {
         setStreamError(true);
       });
       */
-    // use JPEG instead
-
-    try {
-      const newStreamState = !overviewStreamActive;
-
-      if (newStreamState) {
-        prevDetectorRef.current =
-          liveViewState.detectors[liveViewState.activeTab] || null;
-        prevProtocolRef.current = liveStreamState.imageFormat || "jpeg";
-        apiLiveViewControllerStartLiveView("ObservationCamera", "jpeg", {
-          subsampling_factor: 1,
-        });
-      } else {
-        if (prevDetectorRef.current) {
-          apiLiveViewControllerStartLiveView(
-            prevDetectorRef.current,
-            prevProtocolRef.current,
-          );
-        } else {
-          apiLiveViewControllerStopLiveView("ObservationCamera");
-        }
-      }
-
-      setOverviewStreamActive(newStreamState);
-    } catch (err) {
-        console.log("Failed to toggle overview stream:", err);
-    }
+    // use JPEG instead: switch the live stream to the ObservationCamera (the
+    // live view shows only the selected camera's frames) and back on close.
+    prevDetectorRef.current = selectedLiveDetector(store.getState());
+    switchLiveDetector(dispatch, store.getState, "ObservationCamera", {
+      start: true,
+      protocol: "jpeg",
+      params: { subsampling_factor: 1 },
+    }).catch(() => setStreamError(true));
+    setOverviewStreamActive(true);
 
     return () => {
-      // Stop the stream when the wizard closes
-      apiLiveViewControllerStopLiveView("ObservationCamera").catch(() => {});
+      const prev = prevDetectorRef.current;
+      (prev
+        ? switchLiveDetector(dispatch, store.getState, prev)
+        : apiLiveViewControllerStopLiveView("ObservationCamera")
+      ).catch(() => {});
+      setOverviewStreamActive(false);
       setStreamUrl("");
     };
-  }, [regState.wizardOpen, connectionSettings.ip, connectionSettings.apiPort]);
+  }, [
+    regState.wizardOpen,
+    connectionSettings.ip,
+    connectionSettings.apiPort,
+    dispatch,
+    store,
+  ]);
 
   //##################################################################################
   const loadConfig = async () => {

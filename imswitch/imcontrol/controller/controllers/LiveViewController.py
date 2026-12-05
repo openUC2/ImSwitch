@@ -1003,6 +1003,11 @@ class LiveViewController(LiveUpdatedController):
         self._streamThreads: Dict[str, threading.Thread] = {}
         self._streamIsRunning = False
         self._streamLock = threading.Lock()  # Protects _activeStreams and _streamThreads
+        # One stream start or stop at a time. Without it two concurrent starts for
+        # one detector both passed the "already running" check; the first worker
+        # was then overwritten in _activeStreams and kept sending frames that no
+        # stop could reach.
+        self._lifecycleLock = threading.RLock()
 
         # WebRTC peer connections: {detectorName: RTCPeerConnection}
         self._webrtc_peers: Dict[str, Any] = {}
@@ -1256,6 +1261,10 @@ class LiveViewController(LiveUpdatedController):
             -> webrtc
             params: {"stun_servers": ["stun:stun.l.google.com:19302"], "turn_servers": []}
         """
+        with self._lifecycleLock:
+            return self._startLiveView(detectorName, protocol, params, force)
+
+    def _startLiveView(self, detectorName, protocol, params, force) -> Dict[str, Any]:
         try:
             # Get detector
             if detectorName is None:
@@ -1398,6 +1407,10 @@ class LiveViewController(LiveUpdatedController):
         Returns:
             Dictionary with status
         """
+        with self._lifecycleLock:
+            return self._stopLiveView(detectorName, stopCamera)
+
+    def _stopLiveView(self, detectorName, stopCamera) -> Dict[str, Any]:
         try:
             with self._streamLock:
                 # If no detector specified, stop first active stream
@@ -1422,6 +1435,11 @@ class LiveViewController(LiveUpdatedController):
 
             # Stop worker (outside lock — worker.stop() may take time)
             worker.stop()
+            # Cut the worker off now: a frame it is still encoding would otherwise
+            # reach the clients after the stop. psygnal emits and disconnects under
+            # one lock, so nothing gets through once this returns.
+            worker.sigStreamFrame.disconnect()
+            worker.sigUpdateFrame.disconnect()
 
             # If it's WebRTC, close the peer connection
             if protocol == "webrtc" and detectorName in self._webrtc_peers:

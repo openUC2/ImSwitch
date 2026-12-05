@@ -317,6 +317,14 @@ the FRAME calibration step `travel`) are in the **device frame**, like the loadi
 reason and a `sigStageLimit` toast; a jog stops at the limit. Homing, transport, sample loading and firmware
 stage scans are not checked. A 409 is the answer — do not disable the limit to get past it.
 
+**Manual moves during a run.** While an experiment, Aufgaben job, workflow, stage-map prescan, FRAME
+calibration, focus-lock calibration, OPM scan, autofocus / find sample, frame homing or Z-stage sync drives the
+stage, the HTTP move endpoints (`busy.MANUAL_MOTION`: moves, jogs, steps, homing, loading/transport position,
+offsets, `StageMapController/gotoStagePosition`, `ObjectiveController/moveToObjective`) return **409**
+`{reason: "busy"}` with a `sigStageLimit` toast. Stops, jog stops and reads stay open; a paused run or one
+waiting for the user (FRAME "focus with the Z buttons") lets moves through. `getStageMotionLock()` says
+whether and why. The run's own moves are in-process calls and pass.
+
 ### 4.2 Cameras and detectors — `SettingsController`
 
 | Function | Notes |
@@ -636,7 +644,8 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   `get_config_paths()`, `update_config_paths(config_path, data_path, persist)`
 
 File manager (plain FastAPI routes, not `@APIExport`) under `/imswitch/api/FileManager/…`:
-list (a `*.zarr` store is one folder, its chunks are not listed), `datasets` (OME-Zarr stores and
+list (`?path&offset&limit`: one folder level, newest first, one page; the folder's entry count in
+the `X-Total-Count` header; a `*.zarr` store is one entry), `datasets` (OME-Zarr stores and
 OME-TIFF files, for the viewer), `folder` (POST), `upload`, `download/{path}`, rename, copy/move,
 delete, `tiffzarr/{file}/{key}` (a TIFF read as a Zarr v2 store, one tile per chunk; the OME-Zarr
 viewer opens OME-TIFF through it). `/imswitch/data/…` serves the data folder as it is now, also

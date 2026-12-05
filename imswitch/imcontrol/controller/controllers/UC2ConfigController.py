@@ -729,8 +729,12 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """
         try:
             power = self._master.UC2ConfigManager.getBusPower()
-            emergency_active = self._master.UC2ConfigManager.isEmergencyActive()
             estop = self._master.UC2ConfigManager.getEstop()
+            # The firmware's own reading also knows a button pressed before ImSwitch
+            # connected; the cached flag only follows the events seen since.
+            live = estop.get("estopActive") if isinstance(estop, dict) else None
+            emergency_active = (bool(live) if live is not None
+                                else self._master.UC2ConfigManager.isEmergencyActive())
             return {
                 "power": power,
                 "emergencyActive": bool(emergency_active),

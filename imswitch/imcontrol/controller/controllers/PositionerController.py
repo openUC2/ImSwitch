@@ -9,6 +9,7 @@ from imswitch.imcommon.model import initLogger
 from typing import Optional
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from ..busy import guard_manual_motion, stage_busy_reasons
 
 
 class PositionerMoveResult(BaseModel):
@@ -79,7 +80,15 @@ class PositionerController(ImConWidgetController):
                 except Exception as e:
                     self.__logger.error(f"Could not register homing callback for {pName}: {e}")
 
-        # Connect PositionerWidget signals
+        # Manual moves over HTTP are refused while a run drives the stage (busy.py, 409)
+        guard_manual_motion(self._master, self._onManualMoveRefused)
+
+    def _onManualMoveRefused(self, detail):
+        """Toast for a manual move refused while a run drives the stage, like a travel limit."""
+        names = self._master.positionersManager.getAllDeviceNames()
+        self._commChannel.sigStageLimit.emit({"positioner": names[0] if names else "",
+                                              "message": detail["message"], "reason": "busy"})
+
     def _onHomingDeviceUpdate(self, isHomed):
         """Firmware home-status callback (best-effort).
 
@@ -358,6 +367,14 @@ class PositionerController(ImConWidgetController):
         limit on that side. Moves outside an enabled range are refused (sigStageLimit)."""
         return self._master.positionersManager.execOnAll(
             lambda p: p.getTravelLimitsUser() if hasattr(p, 'getTravelLimitsUser') else {})
+
+    @APIExport()
+    def getStageMotionLock(self) -> Dict[str, Any]:
+        """Whether manual stage moves (jog pad, move buttons, HTTP move endpoints) are refused
+        now because a run drives the stage: {"locked": bool, "reasons": [lower-case text]}.
+        Stops always pass. Moves nothing."""
+        reasons = stage_busy_reasons(self._master, self.__logger)
+        return {"locked": bool(reasons), "reasons": reasons}
 
     @APIExport(runOnUIThread=True)
     def setPositionerStepSize(self, positionerName: str, stepSize: float) -> None:

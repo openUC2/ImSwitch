@@ -380,8 +380,10 @@ const ExperimentDesigner = () => {
     // points an area brings along (tissue found on the prescan) instead of a
     // grid over its bounds. Once any points are sent the backend measures only
     // those, so every area is listed: its own points, else its grid.
+    // Unchecked areas bring no focus points.
     let focusMapGridPoints = null;
-    const hasOwnPoints = Object.keys(ownFocusPoints(experimentState.pointList)).length > 0;
+    const checkedPoints = coordinateCalculator.scannedPoints(experimentState.pointList);
+    const hasOwnPoints = Object.keys(ownFocusPoints(checkedPoints)).length > 0;
     if (
       focusMapConfig.enabled &&
       !focusMapConfig.use_manual_map &&
@@ -389,7 +391,7 @@ const ExperimentDesigner = () => {
     ) {
       const planned = plannedPointsForAreas(
         scanConfig.scanAreas,
-        experimentState.pointList,
+        checkedPoints,
         focusMapConfig,
       );
       const kept = filterRemovedPlannedPoints(planned, plannedRemovedKeys);
@@ -555,6 +557,12 @@ const ExperimentDesigner = () => {
   const showPause = experimentStatus.status === Status.RUNNING;
   const showResume = experimentStatus.status === Status.PAUSED;
   const showStop = experimentStatus.status !== Status.IDLE;
+  // Rows in the position list but none checked: an empty scan would fall back
+  // to the current stage position (see handleStart), which nobody asked for.
+  const noneChecked =
+    (experimentState.pointList || []).length > 0 &&
+    coordinateCalculator.scannedPoints(experimentState.pointList).length === 0;
+  const noneCheckedReason = "No position or area is checked in the position list";
 
   return (
     <Box
@@ -578,11 +586,11 @@ const ExperimentDesigner = () => {
       >
         {/* Control Buttons */}
         <ButtonGroup size="small" variant="contained">
-          <Tooltip title="Start experiment">
+          <Tooltip title={noneChecked ? noneCheckedReason : "Start experiment"}>
             <span>
               <Button
                 onClick={handleStart}
-                disabled={!showStart || startPending}
+                disabled={!showStart || startPending || noneChecked}
                 color="success"
                 startIcon={<PlayArrowIcon />}
               >
@@ -664,6 +672,12 @@ const ExperimentDesigner = () => {
           {experimentStatus.status}
         </Typography>
 
+        {/* Said here too: a tooltip on a greyed-out button is not seen on touch */}
+        {showStart && noneChecked && (
+          <Typography variant="caption" color="warning.main">
+            {noneCheckedReason}
+          </Typography>
+        )}
       </Box>
 
       {/* Progress: its own full-width row so the step name and bar are readable */}

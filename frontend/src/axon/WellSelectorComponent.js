@@ -78,6 +78,7 @@ import {
 } from "../backendapi/apiStageMapController";
 import { slideSlots, tissueAreaPoints, replacedByTissue } from "./tissueAreas.js";
 import * as areaBrush from "./areaBrush.js";
+import { scannedPoints } from "./CoordinateCalculator.js";
 import {
   objectiveChoices,
   lowestMagnificationSlot,
@@ -286,9 +287,10 @@ const WellSelectorComponent = () => {
 
   // Areas that still overlap (a drawn area over tissue, say) are scanned as
   // one area, each field once (CoordinateCalculator); say so under the map.
+  // Rows unchecked in the position list are not scanned, so they join nothing.
   const joinedAreas = useMemo(
     () =>
-      areaBrush.joinOverlappingAreas(experimentState.pointList, {
+      areaBrush.joinOverlappingAreas(scannedPoints(experimentState.pointList), {
         fovX: fovXForTiling,
         fovY: fovYForTiling,
         overlap: overlapForTiling,

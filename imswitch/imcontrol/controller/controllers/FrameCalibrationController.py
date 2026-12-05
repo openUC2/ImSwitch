@@ -69,6 +69,10 @@ DEFAULT_SETTINGS = {
     "approachUm": 100,           # unidirectional approach distance, must exceed the backlash
     "zRetreatUm": 500,           # move away from the sample (towards the Z end stop) before switching objectives
     "zTowardsSample": 0,         # Z direction of the focus: 0 = away from the Z end stop (-homeDirectionZ), else +1/-1
+    "askZDirection": "auto",     # ask the operator which way Z moves: auto = without an overview camera, always, never
+    "zProbeUm": 500,             # that question: Z moves this far off its end switch and back
+    "setFocusGuard": True,       # store the Z direction and the focus ceiling (stage focusCeilingZ, zTowardSample)
+    "focusCeilingMarginUm": 300,  # focus ceiling = the focus nearest the sample of all objectives + this
     "settleS": 0.2,
     "placementCheck": True,
     "maxRotationDeg": 0.3,
@@ -82,6 +86,7 @@ DEFAULT_SETTINGS = {
 STEPS = [  # (name, title, critical)
     ("preflight", "Preflight: cameras, light, stage", True),
     ("homing", "Home Z, X, Y and turret (verified)", True),
+    ("zdirection", "Z direction towards the sample", True),
     ("travel", "Travel range X/Y (end switches)", False),
     ("axes", "Motion directions (overview camera)", False),
     ("objective0", "First objective: find via, focus, affine", True),
@@ -238,6 +243,18 @@ class FrameCalibrationController(ImConWidgetController):
     @APIExport(requestType="POST")
     def continueFrameCalibration(self) -> dict:
         """Resume after a manual step (e.g. manual focus)."""
+        self._continue.set()
+        return {"success": True}
+
+    @APIExport(requestType="POST")
+    def answerFrameCalibrationQuestion(self, answer: str) -> dict:
+        """Answer the question the run waits for (status ``question``: text and choices)."""
+        q = self._status.get("question")
+        if not q:
+            return {"success": False, "error": "The calibration asks no question."}
+        if answer not in q["choices"]:
+            return {"success": False, "error": f"Answer one of {q['choices']}."}
+        self._answer = answer
         self._continue.set()
         return {"success": True}
 
@@ -398,6 +415,84 @@ class FrameCalibrationController(ImConWidgetController):
         if oc is not None:
             oc._currentObjective = None   # turret re-referenced: force the next slot move
         return "homed " + ", ".join(out)
+
+    def _step_zdirection(self, s):
+        """The Z direction towards the sample. Homed Z sits at its end stop, clear of the
+        sample, so Z can only move away from it - the direction of the focus sweeps (_zIn).
+        Without an overview camera (askZDirection "auto") or always ("always") the operator
+        sees Z move zProbeUm off the end switch and says which way the objective went; an
+        objective moving away from the sample means Z homes towards it, and the run stops.
+        The first objective's focus sweep measures the direction in any case (_noteZDirection);
+        the save step stores it with the focus ceiling."""
+        zin = self._zIn()
+        ask = s["askZDirection"] == "always" or (s["askZDirection"] == "auto" and self._ctx["ov"] is None)
+        if not ask:
+            return f"towards the sample = {'+' if zin > 0 else '-'}Z (the focus sweep confirms it)"
+        top = self._ctx.get("zTop", self._pos()["Z"])
+        probe = float(s["zProbeUm"])
+        self._move(z=top + zin * probe)
+        answer = self._askUser(
+            f"Z moved {probe:.0f} µm off its end switch ({'+' if zin > 0 else '-'}Z). Look at the objective: "
+            "did it move towards the sample holder (up on the inverted FRAME) or away from it?",
+            ["towards the sample", "away from the sample"])
+        self._move(z=top)
+        if answer != "towards the sample":
+            self._ctx["zAsked"] = -zin
+            raise StepError(f"Z homes towards the sample: moving off the end switch ({'+' if zin > 0 else '-'}Z) "
+                            "takes the objective away from it. Check homeDirectionZ and the Z motor direction "
+                            "before any focus run")
+        self._ctx["zAsked"] = zin
+        return f"towards the sample = {'+' if zin > 0 else '-'}Z (operator)"
+
+    def _askUser(self, text, choices):
+        """Wait for answerFrameCalibrationQuestion; the answer, one of ``choices``."""
+        self._answer = None
+        self._status["question"] = {"text": text, "choices": list(choices)}
+        try:
+            self._waitUser(text)
+        finally:
+            self._status["question"] = None
+        return self._answer
+
+    def _noteZDirection(self, z, top, source):
+        """The first objective's focus lies towards the sample from the homed Z: that sign is
+        the measured direction (stored by the save step)."""
+        if abs(z - top) < 1:
+            return
+        sign = 1 if z > top else -1
+        self._ctx["zMeasured"] = {"sign": sign, "source": source}
+        asked = self._ctx.get("zAsked")
+        if asked is not None and asked != sign:
+            self._warn(f"the operator said towards the sample is {'+' if asked > 0 else '-'}Z, the focus lies at "
+                       f"{'+' if sign > 0 else '-'}Z from the end switch; the focus is taken")
+
+    def _focusGuard(self, s):
+        """Store the Z direction and the focus ceiling: the focus nearest the sample of the
+        calibrated objectives plus focusCeilingMarginUm, device frame. Stage properties
+        zTowardSample / focusCeilingZ in the setup; set on the stage at once, so every
+        interface (UI, HTTP, jobs, SiLA) is refused Z beyond it."""
+        measured = self._ctx.get("zMeasured") or {}
+        sign = measured.get("sign") or self._ctx.get("zAsked")
+        foci = [float(r["z"]) for r in self._ctx["obj"].values() if r.get("z") is not None]
+        if not s["setFocusGuard"] or not sign or not foci:
+            if s["setFocusGuard"]:
+                self._warn("Z direction or focus not measured: focus guard left as it was")
+            return None
+        stage = self._stageManager()
+        off = float(stage.getStageOffsetAxis(axis="Z"))
+        nearest = max(foci, key=lambda z: z * sign)
+        ceiling = nearest + off + sign * float(s["focusCeilingMarginUm"])
+        guard = {"zTowardSample": "positive" if sign > 0 else "negative", "focusCeilingZ": round(ceiling, 1),
+                 "source": measured.get("source") or "operator", "marginUm": float(s["focusCeilingMarginUm"])}
+        if hasattr(stage, "setFocusGuard"):
+            stage.setFocusGuard(ceiling, sign)
+        try:
+            props = self._setupInfo.positioners[stage.name].managerProperties
+            props.update({"zTowardSample": guard["zTowardSample"], "focusCeilingZ": guard["focusCeilingZ"]})
+        except (AttributeError, KeyError, TypeError):
+            self._warn("focus guard not written to the setup (no positioner entry)")
+        self._ctx["focusGuard"] = guard
+        return guard
 
     def _step_travel(self, s):
         """X/Y travel range in the device frame: from the homed position to the far end
@@ -888,6 +983,7 @@ class FrameCalibrationController(ImConWidgetController):
             m.update(signed_scales(np.asarray(store)[:, :2]))  # the signs set the image flips
             pc.setCalibrationData(detectorName=self._ctx["det"], affineMatrix=store,
                                   objectiveId=str(slot), metrics=m)
+        guard = self._focusGuard(s)
         self._ctx["saved"] = True
         result = self._summary()
         self._fc()["result"] = result
@@ -895,7 +991,11 @@ class FrameCalibrationController(ImConWidgetController):
         self._saveSetup()
         if self._ctx["verifyUm"] > 20:
             self._warn(f"going back to the via by plate coordinates leaves it {self._ctx['verifyUm']:.1f} µm off centre")
-        return f"saved; via re-found {self._ctx['verifyUm']:.1f} µm from the image centre"
+        out = f"saved; via re-found {self._ctx['verifyUm']:.1f} µm from the image centre"
+        if guard:
+            out += (f"; towards the sample = {'+' if guard['zTowardSample'] == 'positive' else '-'}Z "
+                    f"({guard['source']}), focus ceiling Z {guard['focusCeilingZ']:.0f} µm (device frame)")
+        return out
 
     # ------------------------------------------------- per-objective work
     def _calibrateObjective(self, slot, s, centre, radius, diameter_um=None):
@@ -1459,6 +1559,8 @@ class FrameCalibrationController(ImConWidgetController):
             if abs(z - z_end) < 1:
                 self._warn(f"objective {slot}: Continue without refocusing - Z stays at the end of the focus sweep "
                            f"({z:.0f} µm), not at a focus; the following steps (second objective) will likely fail")
+            elif first:
+                self._noteZDirection(z, top, "manual focus")
             return z
         zb, zs, vals = self._fineFocus(zs[int(np.argmax(vals))], step, interpolate=True)
         self._figure(f"Focus sweep, objective {slot}",
@@ -1467,6 +1569,8 @@ class FrameCalibrationController(ImConWidgetController):
                      measured=f"focus at Z {zb:.0f} µm (coarse step {step:.0f} µm, fine {step / 5:.0f} µm); "
                               f"exposure {self._ctx.get('expBase', 0):.2f} ms", ok=True)
         self._ctx.setdefault("focus", {})[str(slot)] = {"z": zb, "stepUm": step}
+        if first:
+            self._noteZDirection(zb, top, "focus sweep")
         return zb
 
     def _fineFocus(self, zc, step, interpolate=False):
@@ -1770,7 +1874,7 @@ class FrameCalibrationController(ImConWidgetController):
     def _newStatus(self, state):
         return {"state": state, "step": "", "message": "", "startedAt": datetime.now().isoformat(timespec="seconds"),
                 "finishedAt": None, "trace": [], "result": self._status.get("result") if hasattr(self, "_status") else None,
-                "camera": None, "nFigures": 0,
+                "camera": None, "nFigures": 0, "question": None,
                 "steps": [{"name": n, "title": t, "critical": c, "status": "pending", "detail": "", "warnings": [],
                            "seconds": None} for n, t, c in STEPS]}
 
@@ -1808,7 +1912,7 @@ class FrameCalibrationController(ImConWidgetController):
                 "objectives": {str(k): {"metrics": r["metrics"], "rmsPx": r["rmsPx"], "z": r["z"]} for k, r in c["obj"].items()},
                 **{k: c[k] for k in ("offset", "placement", "backlash", "xyOffsets", "overview", "overviewJ", "focus", "plateShift",
                                      "pixelSizeMeasured", "tilt", "parfocal",
-                                     "repeatUm", "switchBackUm", "verifyUm", "travel") if k in c}}
+                                     "repeatUm", "switchBackUm", "verifyUm", "travel", "focusGuard") if k in c}}
 
     def _fc(self):
         if self._setupInfo.frameCalibration is None:

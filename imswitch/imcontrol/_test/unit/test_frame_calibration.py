@@ -200,9 +200,22 @@ class SyncStage(Stage):
         pass
 
 
+def _answer_when_asked(ctrl, answer):
+    """The operator: answer the run's question once it asks."""
+    def run():
+        for _ in range(2000):
+            if (ctrl._status or {}).get("question"):
+                ctrl.answerFrameCalibrationQuestion(answer)
+                return
+            threading.Event().wait(0.01)
+    threading.Thread(target=run, daemon=True).start()
+
+
 def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCUS, tilt=(0.0, 0.0),
-                   settings=None, stage_cls=Stage):
+                   settings=None, stage_cls=Stage, answer=None, expect="finished"):
     stage = stage_cls(z_in, z_focus, tilt)
+    stage.name = "S"
+    props = {}
     cam = Camera(stage, slides=target == "slides")
     stored = {}                                       # objective id -> setCalibrationData kwargs
     pc = SimpleNamespace(
@@ -238,17 +251,21 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
     ctrl._setupInfo = SimpleNamespace(
         frameCalibration={"settings": {"settleS": 0.0, "secondObjective": two_objectives, "target": target,
                                        "manualFocusFallback": False,       # fail, don't wait for a user
+                                       "askZDirection": "never",           # nobody to ask
                                        **(settings or {})}},
-        objective=objective)
+        objective=objective, positioners={"S": SimpleNamespace(managerProperties=props)})
     ctrl._logger = SimpleNamespace(info=print, warning=print, error=lambda *a, **k: print(*a))
     ctrl._abort, ctrl._continue, ctrl._thread, ctrl._ctx = threading.Event(), threading.Event(), None, {}
     ctrl._figures, ctrl._diskReport = [], None
     ctrl._status = ctrl._newStatus("running")
     ctrl._saveSetup = lambda: None
     ctrl._writeReport = lambda: None
+    if answer is not None:
+        _answer_when_asked(ctrl, answer)
     ctrl._run()
     st = ctrl._status
-    assert st["state"] == "finished", (st["message"], [(s["name"], s["status"], s["detail"]) for s in st["steps"]])
+    assert st["state"] == expect, (st["message"], [(s["name"], s["status"], s["detail"]) for s in st["steps"]])
+    ctrl.props = props
     return ctrl, stage, cam, stored
 
 
@@ -542,3 +559,44 @@ def test_pixel_size_from_stage_moves():
     assert ctrl._figures[-1]["ok"] and "2.50x the configured" in ctrl._figures[-1]["measured"], ctrl._figures[-1]
     rays = D0 + R @ (np.array(fct.PLATE["via"]) + [1700.0, 0.0])   # inside one ray: parallel edges only
     assert ctrl._measurePixelSize(0, rays, fov_wrong) is None
+
+
+def test_z_direction_and_focus_ceiling_from_the_focus_sweep():
+    """Z homes away from the sample; the first focus lies towards it. The save step stores the
+    direction and the ceiling (nearest focus + margin, device frame) on the stage and in the
+    setup, where every interface (and SiLA) reads them."""
+    ctrl, stage, cam, stored = _run_simulated(two_objectives=True, settings={"focusCeilingMarginUm": 300})
+    guard = ctrl._status["result"]["focusGuard"]
+    foci = [r["z"] for r in ctrl._status["result"]["objectives"].values()]
+    assert guard["zTowardSample"] == "negative" and guard["source"] == "focus sweep"   # z_in = -1
+    assert abs(guard["focusCeilingZ"] - (min(foci) - 300)) < 0.2
+    assert ctrl.props == {"zTowardSample": "negative", "focusCeilingZ": guard["focusCeilingZ"]}
+
+
+def test_z_direction_on_a_rig_that_homes_z_to_minus():
+    ctrl, *_ = _run_simulated("slides", two_objectives=True, z_in=1)
+    assert ctrl._status["result"]["focusGuard"]["zTowardSample"] == "positive"
+
+
+def test_operator_confirms_the_z_direction_without_an_overview_camera():
+    ctrl, stage, *_ = _run_simulated(settings={"askZDirection": "auto"}, answer="towards the sample")
+    step = next(x for x in ctrl._status["steps"] if x["name"] == "zdirection")
+    assert step["status"] == "ok" and "operator" in step["detail"]
+    assert ctrl._status["question"] is None
+
+
+def test_z_homing_towards_the_sample_stops_the_run():
+    ctrl, stage, *_ = _run_simulated(settings={"askZDirection": "always"}, answer="away from the sample",
+                                     expect="failed")
+    assert "Z homes towards the sample" in ctrl._status["message"]
+    assert ctrl.props == {}                                  # nothing stored
+    assert stage.cmd["Z"] == 0.0                             # back at the end switch
+
+
+def test_a_wrong_answer_is_refused():
+    ctrl = FrameCalibrationController.__new__(FrameCalibrationController)
+    ctrl._status, ctrl._continue = {"question": None}, threading.Event()
+    assert not ctrl.answerFrameCalibrationQuestion("up")["success"]
+    ctrl._status["question"] = {"text": "?", "choices": ["towards the sample", "away from the sample"]}
+    assert not ctrl.answerFrameCalibrationQuestion("up")["success"]
+    assert ctrl.answerFrameCalibrationQuestion("towards the sample")["success"] and ctrl._continue.is_set()

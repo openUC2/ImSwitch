@@ -20,6 +20,7 @@ Features:
 
 import os
 import shutil
+import threading
 import time
 from typing import Optional, Dict, Any, List
 from dataclasses import dataclass
@@ -393,6 +394,9 @@ class OMEWriter:
         self.canvas = None
 
         self._finalized = False
+        # finalize() runs on the background finalizer and again at the end of
+        # the run (idempotent); the second caller waits for the first.
+        self._finalize_lock = threading.Lock()
         self._frames_written = 0
         # Goes into every individual-TIFF filename so downstream tooling can
         # tell one scan region's tiles from another's without relying on the
@@ -612,6 +616,13 @@ class OMEWriter:
         """
         result = {}
         cfg = self.config
+        if self._finalized and self.logger and not getattr(self, "_warned_late", False):
+            # The canvas is exported (and a temporary one removed): the frame
+            # would only reach the individual TIFFs. Callers must queue the
+            # finalize behind their frames (BackgroundFinalizer.schedule).
+            self._warned_late = True
+            self.logger.error(f"Frame arrived after {os.path.basename(self.file_paths.base_dir)} "
+                              "was finalized: it is missing from the stitched image")
         corrected = self._flat_corrected(frame, metadata)
         outputs = (
             ("canvas", self.zarr_image is not None, self._write_zarr_tile, corrected),
@@ -816,7 +827,7 @@ class OMEWriter:
         # Queue the tile for upload
         self.omero_uploader.queue_tile(tile_meta)
 
-    def finalize(self):
+    def finalize(self, memory_budget: Optional[int] = None):
         """
         Finalize the writing process.
         
@@ -824,17 +835,22 @@ class OMEWriter:
         - Closes all TIFF writers
         - Waits for OMERO upload to complete (if owned)
 
-        Idempotent: the workflow finalizes each tile writer and then makes a
-        final cleanup pass over all of them, and an aborted run finalizes
-        whatever the workflow never reached. Rebuilding pyramids on the second
-        call is pure waste.
-        """
-        if self._finalized:
-            return
-        self._finalized = True
+        Idempotent and thread-safe: the background finalizer finalizes each
+        region's writer and the end of the run makes a cleanup pass over all of
+        them (an aborted run finalizes whatever the workflow never reached). A
+        second caller waits until the first one is done, then returns.
 
+        ``memory_budget`` (bytes) caps what the pyramid build holds at once.
+        """
+        with self._finalize_lock:
+            if self._finalized:
+                return
+            self._finalized = True
+            self._finalize_outputs(memory_budget)
+
+    def _finalize_outputs(self, memory_budget: Optional[int]):
         if self.zarr_image is not None:
-            self._finalize_canvas()
+            self._finalize_canvas(memory_budget)
 
         # Finalize OMERO uploader if we own it
         if self.config.write_omero and self.omero_uploader is not None and self._owns_omero_uploader:
@@ -849,11 +865,12 @@ class OMEWriter:
         if self.logger:
             self.logger.info(f"OME writer finalized for {self.file_paths.base_dir}")
 
-    def _finalize_canvas(self):
+    def _finalize_canvas(self, memory_budget: Optional[int] = None):
         """Pyramid for the canvas, its OME-TIFF export, and the temporary store removed."""
         try:
             # max_levels=1 still trims the time axis and writes the metadata
-            self.zarr_image.finalize(min_size=64, max_levels=4 if self.config.pyramid else 1)
+            self.zarr_image.finalize(min_size=64, max_levels=4 if self.config.pyramid else 1,
+                                     memory_budget=memory_budget)
             if self.logger:
                 self.logger.info(f"Canvas pyramid: {self.zarr_image.levels} level(s)"
                                  + ("" if self.config.pyramid else " (pyramid off)"))

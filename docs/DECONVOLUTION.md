@@ -340,7 +340,7 @@ docker run --rm -p 8090:8090 ghcr.io/openuc2/uc2-deconvolution
 ```
 
 Without Docker, on any computer with Python: `pip install
-"uc2-deconvolution @ git+https://github.com/openUC2/uc2-deconvolution@v0.1.0"`, then
+"uc2-deconvolution @ git+https://github.com/openUC2/uc2-deconvolution@v0.2.0"`, then
 `uc2-deconvolution-worker --port 8090`. Then in the viewer's Deconvolve panel, Worker URL
 `http://<that computer>:8090`, Save (stored in the setup as `processing.workerUrl`). The image is
 365 MB: Python, numpy, scipy and the package. The protocol is in the docstring of
@@ -375,6 +375,63 @@ The optics matter more than the runner. The panel took NA 0.5 from the virtual o
 stack was simulated at NA 0.75: correlation with the object 0.21 → 0.54. With NA 0.75 the same
 crop reaches 0.76. ImSwitch's writers do not store the objective NA with a dataset yet, so the
 default comes from the objective in use now; the panel says so.
+
+### DeepBlur: blind deconvolution without optics
+
+Method **DeepBlur** in the panel (`parameters.method = "deepblur"`, `uc2deconvolution.deepblur`) is
+the pipeline of Nguyen, Sarron, Escande, Cantaloube, Mangeat and Weiss, *Blind spatially varying
+PSF estimation for fluorescence microscopy* (arXiv:2611.34607, Toulouse), as their napari plugin
+[deepblur-napari](https://github.com/pierre-weiss/deepblur-napari) (BSD-3) runs it:
+
+1. A network (`z3_z36`, 98 M parameters) estimates a 71 × 71 px PSF from each 320 × 320 px tile
+   of a plane (stride 128), from the image alone. It was trained on simulated optical PSFs with
+   Zernike aberrations Z3 to Z36 and Poisson–Gauss noise.
+2. A second network estimates the noise (Gaussian σ and Poisson gain).
+3. RAM, the "reconstruct anything model" of deepinv fine-tuned by the authors, deconvolves the
+   plane with that blur and noise: either one PSF for the plane (the medoid of the tiles', the
+   default, robust when tiles hold only background) or one per tile blended between tiles
+   (product convolution, the paper's space-varying model).
+
+It needs no NA, pixel size or measured PSF, which is the point: the optics fields are ignored.
+Limits: 2D lateral blur only (a stack is processed plane by plane, nothing moves light between
+planes), fluorescence only, and the training covered sampling between Nyquist and 2× oversampling:
+NA × pixel / λ (the pupil radius in cycles per pixel; the MTF ends at twice that) from 0.125 to
+0.25, a pixel of λ/(8 NA) to λ/(4 NA) in the sample. The FRAME's 20x/0.75 with 0.12 µm pixels is
+0.17 at 520 nm; a 40x/0.65 on the same camera is 0.075 and should be binned 2× first. The panel
+warns outside that range.
+
+"Fluorescence only" means bright objects on a dark background. On the dark-on-bright demo image
+of the authors' examples the estimated PSF came out far too narrow (peak 0.019 against the true
+0.007, correlation 0.70 with the true PSF) and the deconvolved image was no closer to the ground
+truth than the blurred one; the same image inverted gave the PSF almost right (correlation 0.92).
+Brightfield, phase and holography images are therefore not for DeepBlur. Keep **Blur: constant**
+unless the blur visibly changes across the field: on a uniformly blurred test plane the per-tile
+PSFs only added noise (correlation with the truth 0.54 → 0.62 tiled, more with constant).
+
+Cost on the laptop's CPU (M1 Pro, 2026-12-07): PyTorch and the three networks take 1.3 GB; the
+PSF network needs 5 s for the 16 tiles of a 640 px plane; RAM 24 s and 1 GB for a 512 px block. RAM
+runs on blocks of 512 px with 64 px of context, so the peak stays about 3.5 GB plus the stack
+whatever the plane size, and a 2048 × 2048 plane takes about 10 minutes (measured with the
+laptop's memory under pressure). deepinv's `Blur` defaults to direct convolution; with the 71 px
+PSF that took 29 s for a 128 px block and over 5 GB for a 512 px plane, hence `use_fft=True` (the
+plugin uses the default). On an NVIDIA GPU the paper reports 8 ms per tile
+for the PSF network.
+
+It needs PyTorch, which the Pi image does not have and should not get (1 GB more, 560 MB of
+weights, minutes per plane on the Pi's CPU). It runs on a worker:
+
+```bash
+pip install "uc2-deconvolution[deepblur] @ git+https://github.com/openUC2/uc2-deconvolution@v0.2.0"
+uc2-deconvolution-worker --port 8090
+```
+
+or the image built with `--build-arg EXTRAS=deepblur`. The worker lists the recipe `deepblur` in
+`GET /` when PyTorch is there; a GPU is used when CUDA is. The first run downloads the weights from
+the authors' server (`DEEPBLUR_WEIGHTS_URL`, default `https://mambo-utoulouse.fr/weights`) into
+torch's cache and refuses files whose sha256 differs from the one pinned in `deepblur.py`.
+Results go to `<source>_deepblur.ome.zarr`, with recipe `deepblur` in `recipe.json`. Their
+web demo (deepblur.mambo-utoulouse.fr) is a Gradio app on their server, not code that runs in the
+browser, so there is nothing to embed in the viewer.
 
 ## 7. Beyond deconvolution
 

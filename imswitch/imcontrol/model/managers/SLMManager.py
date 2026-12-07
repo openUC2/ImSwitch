@@ -24,7 +24,8 @@ import numpy as np
 from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcommon.model import dirtools, initLogger
 from .galvoscanners.GalvoScannerManager import AffineTransform
-from .slm_display import FramebufferDisplay, VirtualDisplay, WindowDisplay, open_display
+from .slm_display import (FramebufferDisplay, NetworkDisplay, VirtualDisplay, WindowDisplay,
+                          open_display)
 
 # Display positions (fractions of width/height) for the calibration spots, in
 # the order they are used; nPoints=5 gives the centre plus the inner corners.
@@ -198,6 +199,8 @@ class SLMManager(SignalInterface):
         self.info = slmInfo
         self.backend = getattr(slmInfo, "display", "virtual") or "virtual"
         self.displayIndex = int(getattr(slmInfo, "displayIndex", 0) or 0)
+        self.host = getattr(slmInfo, "host", None)
+        self.port = int(getattr(slmInfo, "port", 8000) or 8000)
         self._requested = (int(getattr(slmInfo, "width", 1920) or 1920),
                            int(getattr(slmInfo, "height", 1080) or 1080))
         self.settleTimeS = float(getattr(slmInfo, "settleTimeMs", 50.0) or 0) / 1000.0
@@ -223,7 +226,8 @@ class SLMManager(SignalInterface):
         return self.display is not None and not isinstance(self.display, VirtualDisplay) \
             or self.backend == "virtual" and self.display is not None
 
-    def open(self, backend: Optional[str] = None, index: Optional[int] = None) -> bool:
+    def open(self, backend: Optional[str] = None, index: Optional[int] = None,
+             host: Optional[str] = None, port: Optional[int] = None) -> bool:
         """(Re)open the output. On failure the manager keeps working on a virtual
         display of the configured size and ``error`` says why."""
         self.close()
@@ -231,8 +235,13 @@ class SLMManager(SignalInterface):
             self.backend = backend
         if index is not None:
             self.displayIndex = int(index)
+        if host:
+            self.host = host
+        if port:
+            self.port = int(port)
         try:
-            self.display = open_display(self.backend, *self._requested, self.displayIndex)
+            self.display = open_display(self.backend, *self._requested, self.displayIndex,
+                                        host=self.host, port=self.port)
             self.error = ""
             self._logger.info(f"SLM display {self.backend}[{self.displayIndex}] "
                               f"{self.size[0]}x{self.size[1]}")
@@ -258,6 +267,8 @@ class SLMManager(SignalInterface):
             return WindowDisplay.list_displays()
         if self.backend == "framebuffer":
             return FramebufferDisplay.list_devices()
+        if self.backend == "network":
+            return [f"http://{self.host}:{self.port}"]
         return []
 
     def show(self, frame: np.ndarray, source: str = "pattern", fit: str = "center",
@@ -276,6 +287,29 @@ class SLMManager(SignalInterface):
 
     def show_pattern(self, kind: str, **params) -> int:
         return self.show(make_pattern(kind, *self.size, **params), source=f"pattern:{kind}")
+
+    # ── light (network DMD) ──
+    @property
+    def has_light(self) -> bool:
+        return isinstance(self.display, NetworkDisplay)
+
+    def _device(self) -> NetworkDisplay:
+        if self.has_light:
+            return self.display
+        if self.backend == "network":
+            raise RuntimeError(f"the DMD at {self.host}:{self.port} is not connected: "
+                               f"{self.error or 'reopen the output'}")
+        raise ValueError(f"the {self.backend} display has no light to switch")
+
+    def light(self, on: Optional[bool] = None, pwm: Optional[int] = None) -> Dict:
+        """Continuous light on/off and LED PWM (0..1023, capped by the device); None
+        keeps. Returns the light state {on, continuous, pwm, pwm_max, exposure_left_ms}."""
+        return self._device().light(on, pwm)
+
+    def expose(self, ms: float, dark_frames: Optional[int] = None) -> Dict:
+        """Light on for ``ms`` (rounded to whole video frames) after ``dark_frames`` dark
+        frames, timed by the DMD controller; returns at once."""
+        return self._device().expose(ms, dark_frames)
 
     def preview_png(self, max_size: int = 512) -> bytes:
         frame = self.current if self.current is not None else pattern_blank(*self.size)
@@ -425,11 +459,16 @@ class SLMManager(SignalInterface):
     # ── status ──
     def status(self) -> Dict:
         w, h = self.size
-        return {"name": self.name, "backend": self.backend, "displayIndex": self.displayIndex,
-                "width": w, "height": h, "connected": self.connected, "error": self.error,
-                "seq": self._seq, "source": self.currentSource,
-                "settleTimeMs": self.settleTimeS * 1000.0,
-                "calibrationDetector": self.calibrationDetector, **self.affine_dict()}
+        out = {"name": self.name, "backend": self.backend, "displayIndex": self.displayIndex,
+               "width": w, "height": h, "connected": self.connected, "error": self.error,
+               "seq": self._seq, "source": self.currentSource,
+               "settleTimeMs": self.settleTimeS * 1000.0,
+               "calibrationDetector": self.calibrationDetector, **self.affine_dict()}
+        if self.backend == "network":
+            out.update(host=self.host, port=self.port)
+        if self.has_light:  # the device's own status: light, controller, errors
+            out["device"] = self.display.remote()
+        return out
 
 
 # Copyright (C) 2020-2026 ImSwitch developers

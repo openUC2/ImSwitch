@@ -1,7 +1,8 @@
 # SLM / DMD display
 
 A spatial light modulator or digital micromirror device (DMD) driven as a plain
-**display** (HDMI) sitting in a plane conjugate to the sample. ImSwitch puts
+**display** (HDMI, or a DMD with its own Raspberry Pi on the network) sitting in a
+plane conjugate to the sample. ImSwitch puts
 patterns on that display, maps the camera image onto it, and runs pattern
 sequences in lock-step with the camera.
 
@@ -26,7 +27,8 @@ The old Hamamatsu phase-mask code that lived under the same name is gone.
 
 | Key | Meaning |
 |---|---|
-| `display` | `virtual` (nothing shown; tests, the virtual microscope), `framebuffer` (Linux `/dev/fb<displayIndex>`: the Raspberry Pi HDMI output, no X/Wayland needed), `window` (fullscreen window on monitor `displayIndex`, `pip install pygame-ce` / `imswitch[slm]`) |
+| `display` | `virtual` (nothing shown; tests, the virtual microscope), `framebuffer` (Linux `/dev/fb<displayIndex>`: the Raspberry Pi HDMI output, no X/Wayland needed), `window` (fullscreen window on monitor `displayIndex`, `pip install pygame-ce` / `imswitch[slm]`), `network` (a DMD on its own Pi running photondmd, see below) |
+| `host`, `port` | `network` only: the DMD's address and HTTP port (`192.168.9.2`, `8000` over USB) |
 | `displayIndex` | framebuffer number or monitor index (0 = primary, 1 = first external) |
 | `width`, `height` | pattern size; once the output is open its real size wins |
 | `settleTimeMs` | wait after a new frame before the camera is triggered: display latency + DMD refresh. Too short and the previous pattern is imaged. Tune per device |
@@ -52,6 +54,41 @@ DMD without usable EDID gets its mode from `/etc/imswitch-slm-display.conf`:
 Pi framebuffers are usually 16 bpp (RGB565): grey levels are quantised to 5/6
 bits, binary patterns are unaffected. A Wayland/X compositor on the same GPU
 (the DSI kiosk) and the framebuffer path cannot share the device.
+
+### Network DMD (openUC2 Photon Ultra)
+
+The Photon Ultra (DLPC1438 + 1280×720 DMD, UV LED) sits on a Raspberry Pi Zero 2 W
+that runs **photondmd** (github.com/openUC2/openUC2-Photon-Ultra-DLP-Driver, SD
+image from its releases). Plug the Pi's USB data port into the ImSwitch computer:
+it appears as a USB network adapter, the Pi is `192.168.9.2` and hands the
+computer an address by DHCP (no internet route, no DNS). Then:
+
+```json
+"slm": {"display": "network", "host": "192.168.9.2", "port": 8000, "settleTimeMs": 50}
+```
+
+The display size comes from the device. A frame goes as raw 8-bit grey,
+zlib-compressed (a binary pattern is a few kB), in one HTTP request; `show`
+returns once the Pi has it in its framebuffer and the next vertical blank (60 Hz)
+has passed, then the settle time runs. The DMD shows the pattern only while its
+**light** is on (the DLPC1438 "exposes"):
+
+* `setSLMLight(on, pwm)`: continuous light on/off and the LED PWM (0..1023,
+  capped by `DMD_PWM_MAX` on the Pi). Off is always allowed.
+* `exposeSLM(durationMs, darkFrames)`: one pulse, rounded to whole video frames
+  (16.7 ms) and timed by the DLPC1438; returns at once with `frames`, `ms`,
+  `ends_in_ms`. Photostimulation: draw on the camera (`showSLMCameraMask`), then
+  expose.
+* The light is off when the Pi starts and goes off when ImSwitch closes or
+  reopens the output. Automatic calibration and sequence acquisition switch it on
+  for the run and back off afterwards if it was off.
+* `getSLMStatus().device` is the Pi's own status: light, controller, errors,
+  `mock` when it runs without hardware.
+* Was the Pi not up yet when ImSwitch started, the SLM runs on the virtual
+  fallback: press "Reopen output" (`openSLMDisplay`) once it is.
+
+The Pi serves a debug page on `http://192.168.9.2:8000/` (patterns, image upload,
+light, the frame on the DMD, log). The device also works without ImSwitch.
 
 ## Coordinates
 
@@ -114,4 +151,5 @@ and those refuse while it runs (`busy.py`).
 
 `getSLMStatus` = display, affine, calibration, acquisition/calibration/play
 states in one call. On a real instrument the display *is* illumination: treat
-`showSLM*` and the sequence calls like switching a light source on.
+`showSLM*`, `setSLMLight`, `exposeSLM` and the sequence calls like switching a
+light source on. The Photon Ultra's LED is UV.

@@ -376,7 +376,7 @@
     },
     "sila2": {
         "enabled": true,
-        "serverName": "OpenUC2 ImSwitch",
+        "serverName": "OpenUC2 ImSwitch (square plate)",
         "serverDescription": "SiLA2 server for OpenUC2 ImSwitch microscope control",
         "serverHost": "0.0.0.0",
         "serverPort": 50052,

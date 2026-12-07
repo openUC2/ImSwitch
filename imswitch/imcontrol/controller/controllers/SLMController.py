@@ -5,9 +5,11 @@ sequences and sequence acquisitions synchronised with the camera.
 Coordinates: display pixels unless a name says camera; camera pixels are full-
 sensor pixels (the live stream may be subsampled; multiply by its factor).
 All ``show*`` calls return after the frame is on the display and the settle
-time has passed. Nothing here moves a stage.
+time has passed. A network DMD (``slm.display = "network"``, the openUC2 Photon
+Ultra) also has a light: ``setSLMLight``, ``exposeSLM``. Nothing here moves a stage.
 """
 import base64
+import contextlib
 import os
 import threading
 import time
@@ -95,10 +97,13 @@ class SLMController(ImConWidgetController):
             raise HTTPException(500, str(e))
 
     @APIExport()
-    def openSLMDisplay(self, display: str = "", displayIndex: int = -1) -> dict:
-        """(Re)open the output; empty/-1 keep the configured backend/index."""
+    def openSLMDisplay(self, display: str = "", displayIndex: int = -1, host: str = "",
+                       port: int = -1) -> dict:
+        """(Re)open the output; empty/-1 keep the configured backend, index, host and
+        port (host/port: display "network"). A network DMD's light goes off."""
         self._refuse_if_running()
-        self._slm.open(display or None, None if displayIndex < 0 else displayIndex)
+        self._slm.open(display or None, None if displayIndex < 0 else displayIndex,
+                       host or None, None if port < 0 else port)
         return self._slm.status()
 
     @APIExport()
@@ -156,6 +161,49 @@ class SLMController(ImConWidgetController):
         self._slm.show(frame, source="camera_mask")
         return {**self._slm.status(), "on_pixels": int(np.count_nonzero(frame))}
 
+    # ───────────────────────── light (network DMD) ─────────────────────────
+    @APIExport()
+    def setSLMLight(self, on: Optional[bool] = None, pwm: Optional[int] = None) -> dict:
+        """Light of a network DMD (the UV LED of the Photon Ultra): on = continuous
+        exposure of the pattern on/off, pwm = LED current 0..1023 (capped by the
+        device's DMD_PWM_MAX). Unset keeps. Switching off is always allowed; on a real
+        instrument switching on is like switching on a laser."""
+        if on is not False:
+            self._refuse_if_running()
+        return self._on_device(self._slm.light, on, pwm)
+
+    @APIExport()
+    def exposeSLM(self, durationMs: float, darkFrames: int = -1) -> dict:
+        """Photostimulation pulse: the DMD shows the current pattern with its light on
+        for durationMs, rounded to whole video frames (16.7 ms at 60 Hz) and timed by
+        the DMD controller after darkFrames dark frames (-1 = device default). Returns
+        at once with frames, ms and ends_in_ms. Use after showSLMCameraMask."""
+        self._refuse_if_running()
+        return self._on_device(self._slm.expose, durationMs,
+                               None if darkFrames < 0 else darkFrames)
+
+    @staticmethod
+    def _on_device(fn, *args) -> dict:
+        try:
+            return fn(*args)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except (RuntimeError, OSError) as e:
+            raise HTTPException(502, f"DMD: {e}")
+
+    @contextlib.contextmanager
+    def _lit(self):
+        """A network DMD shows nothing while its light is off: switch it on for a run
+        that images the display, and off again afterwards if it was off before."""
+        was_on = self._slm.light()["on"] if self._slm.has_light else True
+        if not was_on:
+            self._slm.light(on=True)
+        try:
+            yield
+        finally:
+            if not was_on:
+                self._slm.light(on=False)
+
     @APIExport()
     def getSLMPreview(self, maxSize: int = 512) -> Response:
         """The frame currently on the display as PNG (downscaled to maxSize)."""
@@ -199,7 +247,8 @@ class SLMController(ImConWidgetController):
                               detectorName: str = "") -> dict:
         """Show nPoints spots one after another, find each in the camera image and
         fit the affine. Needs the DMD light path imaged onto the camera; the
-        display is blanked afterwards. Follow getSLMCalibrationStatus."""
+        display is blanked afterwards. A network DMD's light is on during the run.
+        Follow getSLMCalibrationStatus."""
         self._refuse_if_running()
         det = self._detector(detectorName or self._slm.calibrationDetector or "")
         pts = calibration_points(nPoints, self._slm.size)
@@ -220,7 +269,7 @@ class SLMController(ImConWidgetController):
 
     def _calibrate(self, det, pts, radius):
         try:
-            with self._camera(det) as grab:
+            with self._lit(), self._camera(det) as grab:
                 dark = grab(self._slm.show_pattern("blank", value=0))
                 cam, disp = [], []
                 for i, (x, y) in enumerate(pts):
@@ -337,7 +386,8 @@ class SLMController(ImConWidgetController):
         """For each frame: show it, wait the settle time, take exactly one camera frame
         (software trigger when the camera supports it, otherwise flush + next frame).
         Saved as OME-TIFF under <data>/SLM with one channel per pattern (and T =
-        repeats). Refused while anything else drives the microscope."""
+        repeats). A network DMD's light is on during the run. Refused while anything
+        else drives the microscope."""
         self._refuse_if_running()
         reasons = busy_reasons(self._master, self._logger, ignore=("SLM",))
         if reasons:
@@ -372,7 +422,7 @@ class SLMController(ImConWidgetController):
     def _acquire(self, det, frames, req: SLMAcquisitionRequest):
         settle = None if req.settleMs is None else req.settleMs / 1000.0
         try:
-            with self._camera(det) as grab:
+            with self._lit(), self._camera(det) as grab:
                 self._acq["triggered"] = self._triggered
                 for r in range(req.repeats):
                     for i, (_, img) in enumerate(frames):

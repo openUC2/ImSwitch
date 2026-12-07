@@ -171,13 +171,22 @@ class DigitalIOInfo:
 
 @dataclass(frozen=False)
 class SLMInfo:
-    """A spatial light modulator or DMD driven as a display (HDMI) in a plane
-    conjugate to the sample. Enabled with "SLM" in availableWidgets; see docs/SLM.md."""
+    """A spatial light modulator or DMD driven as a display (HDMI, or over the network)
+    in a plane conjugate to the sample. Enabled with "SLM" in availableWidgets; see
+    docs/SLM.md."""
 
     display: str = "virtual"
     """ Output backend: "virtual" (nothing shown; tests and the virtual microscope),
-    "framebuffer" (Linux /dev/fb<displayIndex>, the Raspberry Pi HDMI output, no X needed)
-    or "window" (fullscreen window on monitor displayIndex; needs pygame-ce). """
+    "framebuffer" (Linux /dev/fb<displayIndex>, the Raspberry Pi HDMI output, no X needed),
+    "window" (fullscreen window on monitor displayIndex; needs pygame-ce) or "network"
+    (a DMD on its own Raspberry Pi running photondmd at host:port, e.g. the openUC2
+    Photon Ultra over USB; its light is switched from ImSwitch). """
+
+    host: Optional[str] = None
+    """ display "network": the DMD's address, "192.168.9.2" over USB (photondmd image). """
+
+    port: int = 8000
+    """ display "network": HTTP port of the photondmd server. """
 
     displayIndex: int = 0
     """ Framebuffer number or monitor index (0 = primary, 1 = first external). """

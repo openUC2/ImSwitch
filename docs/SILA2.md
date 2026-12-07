@@ -132,8 +132,11 @@ Rules every command follows (DECISIONS.md DP6, DP8, DP18):
   InstrumentBusy. Stops (Stop, StopRun, AbortJob, StopAll, SwitchOff) are never refused.
 - **True outcomes.** A stopped or failed run raises AcquisitionStopped, AcquisitionFailed,
   DeadlineExceeded, JobAborted or JobFailed; its images stay fetchable under its RunId.
-- **Images.** Runs are stored as OME-Zarr in `<data>/SiLA/<date>_<RunId>/` with `run.json`;
-  no response contains a file path. Intermediate responses carry one record and a
+- **Images.** Runs are stored as OME-Zarr in `<data>/SiLA/<date>_<RunId>/` with `run.json`:
+  an ImageWells run as one NGFF plate, `plate.ome.zarr` with `<row>/<column>/<field>` image
+  groups (napari-ome-zarr, OMERO and the ImSwitch viewer show it as a plate; fields are
+  numbered per well in the order taken), every other run as one store per position
+  (`pos_00000.ome.zarr`). No response contains a file path. Intermediate responses carry one record and a
   rate-limited JPEG per stored image. Large binaries come only from unobservable Fetch
   commands (OutputBitDepth 8 or 16, MaximalEdgeLength); exports come in whole-file ZIP parts.
   A ClientRequestId makes a retry return the earlier run.
@@ -304,14 +307,10 @@ the client tutorial above and the running server:
   calibration refresh, transfer times through the UniteLabs cloud) is open, and so are the
   confirmations in DECISIONS.md "Answers of openUC2".
 - Imaging uses one software loop per position, channel and plane (`io/acquisition.py`), not
-  the experiment controller's hardware-timed scans; ImageWells stores one OME-Zarr per field,
-  not the HCS plate layout.
+  the experiment controller's hardware-timed scans.
 - Runs started from the ImSwitch UI or HTTP are not in the SiLA run index: a microscope used
   over SiLA is not driven from the UI at the same time, and the lock keeps the UI from starting
   acquisitions while a workcell holds it.
-- ImageWells stores one OME-Zarr per field (with `Well` and `Field` in each record), not the
-  NGFF HCS plate layout (one store with plate / row / column / field groups) that viewers such
-  as napari-ome-zarr and OMERO open as a plate.
 - No plate-presence sensor: LabwareDelivered is taken on trust.
 - Library notes for UniteLabs (unitelabs-sila 0.14 / cdk 0.18) are in DECISIONS.md, "CDK
   changes requested from UniteLabs"; `Client.discover()` also drops its TLS arguments (the check

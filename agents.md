@@ -508,6 +508,12 @@ Running:
   shading reference are measured), `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
   `forceStopExperiment()`; signal `sigExperimentTileAcquired` {x, y, w, h (stage µm), t, run}
   once per taken tile
+- Each scan area's stitched image (OME-TIFF export, pyramid, OMERO) is written in the background
+  while the next area is imaged (`model/io/background_finalizer.py`), after the area's queued
+  frames; the run's last step waits for it. Imaging waits instead of losing data: at most two
+  areas in the writer, and before each frame while free RAM would drop below the reserve
+  (`IMSWITCH_MIN_FREE_RAM_MB`, default 10 % of the RAM, 400 MB to 2 GB) and the writer still has
+  work. `getExperimentStatus().writer`: frames queued, stitched images pending, the waits
 - `homeAllAxes()` — **ask first**
 - `startFastStageScanAcquisition(xstart, xstep, nx, ystart, ystep, ny, zstart, …)` /
   `stopFastStageScanAcquisition` / `startFastStageScanAcquisitionFilePath` — firmware-timed,
@@ -821,7 +827,8 @@ only through `fdl/_gen/features.py` + `build.py` and UniteLabs' approval;
 `test_sila2_contract.py` fails when the served definitions drift. All SiLA coordinates are in
 the device frame. Every command that moves, lights or acquires is observable, SINGLE and takes a
 server-wide motion reservation (a second one gets InstrumentBusy); StopAll stops SiLA, HTTP and
-UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json). The `sila2` block also
+UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json; ImageWells as one NGFF
+plate, `plate.ome.zarr`). The `sila2` block also
 holds the policy (`focusCeilingZ`, `zTowardSample`, margins, limits; `io/config.py` refuses an
 invalid value by key); `focusCeilingZ` is enforced by `PositionerManager` for every interface
 (409 detail `{reason: focusCeiling}`). While a SiLA client holds the lock or a plate hand-over is

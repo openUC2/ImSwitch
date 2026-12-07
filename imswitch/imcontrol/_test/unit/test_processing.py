@@ -198,6 +198,46 @@ def test_refusals_and_cancel(data):
     assert not (data[0] / "run" / "a_deconvolved.ome.zarr").exists()
 
 
+def test_deepblur_runs_on_the_worker_when_imswitch_has_no_pytorch(data, worker_url, monkeypatch):
+    """Without PyTorch here, DeepBlur previews and jobs go to the worker, or are refused."""
+    from imswitch.imcontrol.controller.controllers import ProcessingController as module
+    root, stack = data
+    monkeypatch.setattr(module.deepblur, "AVAILABLE", False)
+    stand_in = types.SimpleNamespace(  # the worker's deepblur recipe, without the networks
+        NAME="deepblur", VERSION="1", memory=lambda *_: 0,
+        run=lambda volume, spec, progress: np.asarray(volume, np.float32) * 2)
+    monkeypatch.setitem(worker.RECIPES, "deepblur", stand_in)
+    blind = {"method": "deepblur", "operator": "tiled"}
+    defaults = controller().getProcessingDefaults("/run/a.ome.zarr")
+    assert defaults["methods"]["deepblur"]["here"] is False
+    preview = PreviewRequest(path="/run/a.ome.zarr", z=4, y=48, x=48, size=32, planes=2,
+                             optics=defaults["optics"][0], parameters=blind)
+    request = ProcessingJobRequest(path="/run/a.ome.zarr", optics=defaults["optics"],
+                                   parameters=blind, channels=[1])
+    for call in (lambda: controller().previewProcessing(preview),
+                 lambda: controller().startProcessingJob(request)):
+        with pytest.raises(HTTPException) as e:  # no worker registered
+            call()
+        assert e.value.status_code == 409 and "PyTorch" in e.value.detail
+
+    ctl = controller(worker_url)
+    result = ctl.previewProcessing(preview)
+    before, after = (np.frombuffer(base64.b64decode(result[k]["xy"]), "<f4")
+                     for k in ("before", "after"))
+    np.testing.assert_array_equal(after, 2 * before)
+    assert result["background"] is None
+    with pytest.raises(HTTPException) as e:  # the deconvolution's settings are not DeepBlur's
+        ctl.previewProcessing(preview.model_copy(update={"parameters": {**blind, "iterations": 3}}))
+    assert e.value.status_code == 422
+
+    ctl.startProcessingJob(request)
+    assert wait(ctl)["state"] == "done"
+    out = root / "run" / "a_deepblur.ome.zarr"
+    np.testing.assert_array_equal(zarr.open_group(str(out), mode="r")["0"][0, 0], 2.0 * stack[1])
+    saved = json.loads((out / "recipe.json").read_text())
+    assert saved["recipe"] == "deepblur" and saved["runner"] == "worker"
+
+
 def test_runs_on_the_pi_need_the_memory(data, monkeypatch):
     from imswitch.imcontrol.controller.controllers import ProcessingController as module
     ctl = controller()

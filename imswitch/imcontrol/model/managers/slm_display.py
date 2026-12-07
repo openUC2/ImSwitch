@@ -1,6 +1,6 @@
 """Output sinks for the SLM / DMD display: where a pattern ends up as pixels.
 
-Three backends, chosen by ``slm.display`` in the setup JSON:
+Four backends, chosen by ``slm.display`` in the setup JSON:
 
 * ``virtual``      - nothing is shown; the frame is kept for previews (tests, the
                      virtual microscope).
@@ -12,6 +12,9 @@ Three backends, chosen by ``slm.display`` in the setup JSON:
                      never hosts a GUI toolkit (macOS insists on the main thread
                      for windows) and a toolkit crash cannot take ImSwitch down.
                      ``pip install pygame-ce`` (extra ``imswitch[slm]``).
+* ``network``      - a DMD on its own Raspberry Pi running the photondmd server
+                     (openUC2 Photon Ultra, USB network or LAN): frames go over
+                     HTTP, and the device's light can be switched and timed.
 
 Every backend has ``size`` (width, height), ``show(frame)`` which returns once
 the frame is on the output, and ``close()``. ``frame`` is uint8 HxW (grey) or
@@ -22,18 +25,21 @@ It therefore imports only numpy and the stdlib at module level.
 """
 from __future__ import annotations
 
+import http.client
+import json
 import os
 import struct
 import subprocess
 import sys
 import threading
+import zlib
 from typing import List, Optional, Tuple
 
 import numpy as np
 
 FB_IOGET_VSCREENINFO = 0x4600
 FB_IOPUT_VSCREENINFO = 0x4601
-FBIO_WAITFORVSYNC = 0x4004460B
+FBIO_WAITFORVSYNC = 0x40044620  # _IOW('F', 0x20, __u32)
 FB_ACTIVATE_FORCE = 128
 _VSCREENINFO_LEN = 160  # struct fb_var_screeninfo
 
@@ -232,7 +238,89 @@ class WindowDisplay:
         return [[int(v) for v in line.split()] for line in out.stdout.split("\n") if line.strip()]
 
 
-def open_display(kind: str, width: int, height: int, index: int):
+class NetworkDisplay:
+    """A DMD on another computer that runs the photondmd HTTP API (openUC2 Photon
+    Ultra on a Raspberry Pi: github.com/openUC2/openUC2-Photon-Ultra-DLP-Driver).
+
+    A frame goes as raw 8-bit grey, zlib-compressed (a binary pattern is a few kB),
+    in one short HTTP request; ``show`` returns once the device has it in its
+    framebuffer and the next vertical blank has passed. The device's light only
+    shines while it exposes: ``light`` switches continuous exposure and the LED
+    PWM, ``expose`` gives a frame-exact pulse that ends by itself.
+    """
+
+    TIMEOUT_S = 5.0
+
+    def __init__(self, host: Optional[str], port: int = 8000):
+        if not host:
+            raise ValueError('slm.host is not set: the DMD address, e.g. "192.168.9.2"')
+        self.host, self.port = str(host), int(port)
+        st = self._request("GET", "/api/status", timeout=3.0)
+        self.size = (int(st["width"]), int(st["height"]))
+
+    def _request(self, method: str, path: str, body: Optional[bytes] = None,
+                 headers: Optional[dict] = None, timeout: float = TIMEOUT_S) -> dict:
+        conn = http.client.HTTPConnection(self.host, self.port, timeout=timeout)
+        try:
+            conn.request(method, path, body=body, headers=headers or {})
+            r = conn.getresponse()
+            data = r.read()
+        finally:
+            conn.close()
+        try:
+            reply = json.loads(data) if data else {}
+        except ValueError:
+            reply = {"error": data[:200].decode(errors="replace")}
+        if r.status >= 400:
+            err = ValueError if r.status < 500 else RuntimeError
+            raise err(f"DMD {self.host}: {reply.get('error') or r.status}")
+        return reply
+
+    def _post(self, path: str, body: dict, timeout: float = TIMEOUT_S) -> dict:
+        return self._request("POST", path, json.dumps(body).encode(),
+                             {"Content-Type": "application/json"}, timeout)
+
+    def show(self, frame: np.ndarray) -> None:
+        f = np.asarray(frame)
+        if f.ndim == 3:  # the DMD has one channel
+            f = f[:, :, :3].mean(axis=2)
+        if f.dtype != np.uint8:
+            f = np.clip(f, 0, 255).astype(np.uint8)
+        w, h = self.size
+        if f.shape != (h, w):
+            raise ValueError(f"frame {f.shape[1]}x{f.shape[0]} does not match the DMD {w}x{h}")
+        self._request("PUT", "/api/frame?source=imswitch",
+                      zlib.compress(np.ascontiguousarray(f).tobytes(), 1),
+                      {"Content-Type": "application/octet-stream", "Content-Encoding": "deflate"})
+
+    def light(self, on: Optional[bool] = None, pwm: Optional[int] = None) -> dict:
+        """Continuous light on/off and LED PWM (0..1023, capped by the device); None keeps."""
+        return self._post("/api/light", {k: v for k, v in (("on", on), ("pwm", pwm))
+                                         if v is not None})
+
+    def expose(self, ms: float, dark_frames: Optional[int] = None) -> dict:
+        """Light on for ``ms`` (whole video frames) after ``dark_frames``; returns at once."""
+        body = {"ms": float(ms)}
+        if dark_frames is not None:
+            body["dark_frames"] = int(dark_frames)
+        return self._post("/api/expose", body)
+
+    def remote(self) -> dict:
+        """The device's own status (light, controller, errors); {"error"} if unreachable."""
+        try:
+            return self._request("GET", "/api/status", timeout=1.5)
+        except Exception as e:
+            return {"error": f"{type(e).__name__}: {e}"}
+
+    def close(self) -> None:
+        try:  # never leave the light on behind ImSwitch's back
+            self._post("/api/light", {"on": False}, timeout=1.5)
+        except Exception:
+            pass
+
+
+def open_display(kind: str, width: int, height: int, index: int,
+                 host: Optional[str] = None, port: int = 8000):
     kind = (kind or "virtual").lower()
     if kind == "virtual":
         return VirtualDisplay(width, height)
@@ -240,7 +328,10 @@ def open_display(kind: str, width: int, height: int, index: int):
         return FramebufferDisplay(index)
     if kind == "window":
         return WindowDisplay(index, width, height)
-    raise ValueError(f"unknown SLM display backend {kind!r} (virtual, framebuffer, window)")
+    if kind == "network":
+        return NetworkDisplay(host, port)
+    raise ValueError(f"unknown SLM display backend {kind!r} (virtual, framebuffer, window, "
+                     "network)")
 
 
 # ───────────────────────── subprocess side (pygame-ce) ─────────────────────────

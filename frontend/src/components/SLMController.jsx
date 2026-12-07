@@ -1,7 +1,8 @@
 // SLM / DMD app: an external display conjugate to the sample (SLMController backend).
 // Tabs: Patterns (built-ins, images), Draw (light where you paint on the camera image),
 // Calibrate (camera <-> display affine, automatic or by clicking spots) and Sequence
-// (upload, play, acquisition synchronised with the camera).
+// (upload, play, acquisition synchronised with the camera). A network DMD (openUC2
+// Photon Ultra) adds the light card: on/off, LED PWM and timed pulses.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import {
@@ -82,7 +83,7 @@ const DisplayCard = ({ status, act, previewNonce }) => {
         <Grid item xs={12} md={7}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography variant="h6">{status.name}</Typography>
-            <Chip size="small" label={`${status.backend}[${status.displayIndex}]`} />
+            <Chip size="small" label={status.backend === "network" ? `network ${status.host}:${status.port}` : `${status.backend}[${status.displayIndex}]`} />
             <Chip size="small" label={`${status.width} × ${status.height} px`} />
             <Chip size="small" color={status.error ? "warning" : "success"}
               label={status.error ? "virtual fallback" : "output open"} />
@@ -111,6 +112,50 @@ const DisplayCard = ({ status, act, previewNonce }) => {
           </Box>
         </Grid>
       </Grid>
+    </Paper>
+  );
+};
+
+// ───────────────────────────── light of a network DMD ─────────────────────────────
+
+const LightCard = ({ status, act }) => {
+  const device = status.device || {};
+  const light = device.light;
+  const [pwm, setPwm] = useState(null);
+  const [ms, setMs] = useState(500);
+  const [info, setInfo] = useState("");
+  const devicePwm = light?.pwm;
+  useEffect(() => {  // follow the device (also when the PWM is changed on its own page)
+    if (devicePwm != null) setPwm(devicePwm);
+  }, [devicePwm]);
+  const problems = device.error ? [device.error] : Object.entries(device.errors || {}).map(([k, v]) => `${k}: ${v}`);
+  const expose = () => act(async () => {
+    const r = await slm.apiSLMExpose(Number(ms));
+    setInfo(`${r.frames} frames = ${r.ms.toFixed(1)} ms`);
+  });
+  return (
+    <Paper sx={{ p: 1.5, mb: 1 }}>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Typography variant="subtitle2">DMD light</Typography>
+        {light && (
+          <Chip size="small" color={light.on ? "secondary" : "default"}
+            label={light.on ? (light.continuous ? "ON" : `exposing, ${Math.ceil(light.exposure_left_ms)} ms left`) : "off"} />
+        )}
+        {device.mock && <Chip size="small" color="warning" label="device in mock mode" />}
+        <Button size="small" variant="outlined" color="secondary" disabled={!light} onClick={() => act(() => slm.apiSLMSetLight({ on: true }))}>Light on</Button>
+        <Button size="small" variant="outlined" onClick={() => act(() => slm.apiSLMSetLight({ on: false }))}>Light off</Button>
+        <Typography variant="caption">LED PWM</Typography>
+        <Slider size="small" sx={{ width: 160 }} min={0} max={light?.pwm_max ?? 1023} value={pwm ?? 0} disabled={!light}
+          onChange={(e, v) => setPwm(v)} onChangeCommitted={(e, v) => act(() => slm.apiSLMSetLight({ pwm: v }))} />
+        <Typography variant="caption" sx={{ minWidth: 80 }}>{pwm ?? "-"} ({((100 * (pwm ?? 0)) / 1023).toFixed(1)} %)</Typography>
+        <TextField size="small" type="number" label="Pulse ms" value={ms} sx={{ width: 110 }} onChange={(e) => setMs(e.target.value)} />
+        <Button size="small" variant="contained" color="secondary" disabled={!light} onClick={expose}>Expose</Button>
+        {info && <Typography variant="caption">{info}</Typography>}
+      </Stack>
+      <Typography variant="caption" color="text.secondary">
+        The DMD shows the pattern only while its light is on. A pulse is timed in video frames by the DMD controller. UV: never look into the beam.
+      </Typography>
+      {problems.length > 0 && <Alert severity="warning" sx={{ mt: 1 }}>{problems.join(" · ")}</Alert>}
     </Paper>
   );
 };
@@ -601,6 +646,7 @@ const SLMController = () => {
     <Box sx={{ p: 1 }}>
       {error && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setError("")}>{error}</Alert>}
       <DisplayCard status={status} act={act} previewNonce={previewNonce} />
+      {status?.backend === "network" && <LightCard status={status} act={act} />}
       <Tabs value={tab} onChange={(e, v) => setTab(v)} sx={{ mb: 1 }}>
         <Tab label="Patterns" />
         <Tab label="Draw on camera" />

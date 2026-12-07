@@ -124,3 +124,82 @@ def test_window_protocol_framing(monkeypatch):
     wd._readline = lambda: "error boom"
     with pytest.raises(RuntimeError):
         wd.show(frame)
+
+
+@pytest.fixture
+def dmd_stub():
+    """A photondmd server reduced to what NetworkDisplay uses (64x32 display)."""
+    import json
+    import threading
+    import zlib
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    dev = SimpleNamespace(frames=[], posts=[], light={"on": False, "pwm": 50})
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, obj, code=200):
+            body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def body(self):
+            return self.rfile.read(int(self.headers.get("Content-Length") or 0))
+
+        def do_GET(self):
+            self.reply({"width": 64, "height": 32, "light": dev.light})
+
+        def do_PUT(self):
+            raw = zlib.decompress(self.body())
+            if len(raw) != 64 * 32:
+                return self.reply({"error": "bad size"}, 400)
+            dev.frames.append(np.frombuffer(raw, np.uint8).reshape(32, 64))
+            self.reply({"seq": len(dev.frames)})
+
+        def do_POST(self):
+            p = json.loads(self.body())
+            dev.posts.append((self.path, p))
+            if self.path == "/api/light":
+                dev.light.update({k: v for k, v in p.items() if v is not None})
+                return self.reply(dev.light)
+            self.reply({"frames": round(p["ms"] * 60 / 1000), **dev.light})
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    dev.port = server.server_address[1]
+    yield dev
+    server.shutdown()
+
+
+def test_network_dmd_frames_light_and_fallback(tmp_path, monkeypatch, dmd_stub):
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcontrol.controller.controllers.SLMController import SLMController
+    monkeypatch.setattr(dirtools.UserFileDirs, "Root", str(tmp_path))
+    info = SimpleNamespace(display="network", host="127.0.0.1", port=dmd_stub.port,
+                           displayIndex=0, width=1920, height=1080, settleTimeMs=0,
+                           calibrationDetector=None)
+    slm = SLMManager(info)
+    assert slm.size == (64, 32) and slm.has_light and not slm.error  # the device's size
+    slm.show_pattern("disk", cx=10, cy=20, radius=3)
+    assert len(dmd_stub.frames) == 2 and dmd_stub.frames[-1][20, 10] == 255  # init blank + disk
+    assert slm.light(pwm=200) == {"on": False, "pwm": 200}
+    assert slm.expose(100)["frames"] == 6
+    assert slm.status()["device"]["light"]["pwm"] == 200
+    # a run that images the display switches the light on and restores it
+    dmd_stub.posts.clear()
+    with SLMController._lit(SimpleNamespace(_slm=slm)):
+        assert dmd_stub.light["on"] is True
+    assert dmd_stub.posts == [("/api/light", {}), ("/api/light", {"on": True}),
+                              ("/api/light", {"on": False})]  # read, on, restore
+    slm.close()  # never leaves the light on
+    assert dmd_stub.posts[-1] == ("/api/light", {"on": False})
+    # unreachable device: virtual fallback, light calls say why
+    info.port = 9  # discard port, nothing listens
+    gone = SLMManager(info)
+    assert gone.error and not gone.has_light and gone.size == (1920, 1080)
+    with pytest.raises(RuntimeError, match="not connected"):
+        gone.light(on=True)

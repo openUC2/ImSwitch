@@ -40,6 +40,10 @@ export const apiSLMShowCameraMask = (maskB64, cameraWidth, cameraHeight, value =
 export const slmPreviewUrl = (maxSize = 512) =>
   `${createAxiosInstance().defaults.baseURL}${BASE}/getSLMPreview?maxSize=${maxSize}&t=${Date.now()}`;
 
+// Light of a network DMD (openUC2 Photon Ultra): {on, pwm}, unset keeps
+export const apiSLMSetLight = (params) => get("setSLMLight", params);
+export const apiSLMExpose = (durationMs, darkFrames = -1) => get("exposeSLM", { durationMs, darkFrames });
+
 // Camera <-> display affine
 export const apiSLMGetAffine = () => get("getSLMAffine");
 export const apiSLMSetAffine = (coeffs) => get("setSLMAffine", coeffs);

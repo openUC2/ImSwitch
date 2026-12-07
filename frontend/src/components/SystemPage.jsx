@@ -13,6 +13,7 @@ import UC2ConfigurationController from "./UC2ConfigurationController.jsx";
 import SystemUpdateController from "./SystemUpdateController.jsx";
 import WiFiController from "./WiFiController.jsx";
 import LoggingController from "./LoggingController.jsx";
+import SiLA2Settings from "./SiLA2Settings.jsx";
 import * as uc2Slice from "../state/slices/UC2Slice.js";
 
 const PAGES = [
@@ -21,6 +22,7 @@ const PAGES = [
   { key: "UC2", label: "Setup file", Page: UC2ConfigurationController },
   { key: "SystemUpdate", label: "Board & firmware", Page: SystemUpdateController },
   { key: "WiFi", label: "WiFi", Page: WiFiController },
+  { key: "SiLA2", label: "Lab automation", Page: SiLA2Settings },
   { key: "Logging", label: "Logs", Page: LoggingController },
 ];
 

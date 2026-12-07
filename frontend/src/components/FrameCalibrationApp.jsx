@@ -35,6 +35,7 @@ import CameraSettingsDialog from "./CameraSettingsDialog";
 import DetectorStreamToggle from "./DetectorStreamToggle.jsx";
 import * as positionSlice from "../state/slices/PositionSlice";
 import {
+  apiFrameCalibrationAnswer,
   apiFrameCalibrationContinue,
   apiFrameCalibrationGetFigure,
   apiFrameCalibrationGetFigures,
@@ -68,6 +69,8 @@ const FIELDS = [
   ["overviewExposureMs", "Overview exposure at full light (ms)"],
   ["travelMaxUm", "Travel probe: max distance from home (µm)"],
   ["travelMarginUm", "Travel limit margin inside the end switch (µm)"],
+  ["zProbeUm", "Z direction check: move off the end switch (µm)"],
+  ["focusCeilingMarginUm", "Focus ceiling: margin beyond the nearest focus (µm)"],
 ];
 const FLAGS = [
   ["maxGain", "Maximum camera gain during the run"],
@@ -78,6 +81,7 @@ const FLAGS = [
   ["placementCheck", "Placement check"],
   ["measureTilt", "Z tilt: measure the focus plane, re-sync the Z lifts if > 50 µm apart"],
   ["measureBacklash", "Measure backlash"],
+  ["setFocusGuard", "Store the Z direction and the focus ceiling (every interface stops there)"],
   ["applyBacklash", "Apply backlash"],
   ["manualFocusFallback", "Ask me when autofocus fails"],
 ];
@@ -329,6 +333,7 @@ function Results({ result }) {
   if (result.xyOffsets) rows.push(["Parcentricity", result.xyOffsets.map((o, i) => `slot ${i}: (${fmt(o[0], 1)}, ${fmt(o[1], 1)})`).join(", ") + " µm"]);
   if (result.overview) rows.push(["Overview camera", `homography from ${result.overview.nPoints} points, residual ${fmt(result.overview.rmsPx)} px`]);
   if (Number.isFinite(result.verifyUm)) rows.push(["Re-find via", `${fmt(result.verifyUm, 1)} µm from image centre`]);
+  if (result.focusGuard) rows.push(["Focus guard", `towards the sample: ${result.focusGuard.zTowardSample === "positive" ? "+Z" : "-Z"} (${result.focusGuard.source}); ceiling Z ${fmt(result.focusGuard.focusCeilingZ, 0)} µm, device frame (nearest focus + ${fmt(result.focusGuard.marginUm, 0)} µm)`]);
   return (
     <Table size="small">
       <TableBody>
@@ -457,6 +462,14 @@ export default function FrameCalibrationApp() {
             {Object.entries(plate.targets).map(([k, name]) => <MenuItem key={k} value={k}>{name}</MenuItem>)}
           </TextField>
         )}
+        {settings && (
+          <TextField select size="small" label="Ask which way Z moves" value={settings.askZDirection || "auto"}
+            disabled={active} onChange={(e) => saveSetting("askZDirection", e.target.value)} sx={{ minWidth: 220 }}>
+            <MenuItem value="auto">Without an overview camera</MenuItem>
+            <MenuItem value="always">Always</MenuItem>
+            <MenuItem value="never">Never (the focus sweep measures it)</MenuItem>
+          </TextField>
+        )}
         <Button variant="contained" onClick={start} disabled={active || !plate}>Start calibration</Button>
         <Button variant="outlined" color="error" onClick={() => apiFrameCalibrationStop().then(refresh)} disabled={!active}>Abort</Button>
         <Button variant="outlined" onClick={() => setCameraOpen(true)} disabled={active}>Camera settings</Button>
@@ -510,9 +523,20 @@ export default function FrameCalibrationApp() {
                 </Stack>
                 {s.detail && <Typography variant="caption" sx={{ display: "block", ml: 1 }} color={s.status === "failed" ? "error" : "text.secondary"}>{s.detail}</Typography>}
                 {(s.warnings || []).map((w) => <Typography key={w} variant="caption" sx={{ display: "block", ml: 1 }} color="warning.main">⚠ {w}</Typography>)}
-                {s.status === "running" && status.state === "waiting" && (
+                {s.status === "running" && status.state === "waiting" && !status.question && (
                   <Alert severity="warning" sx={{ mt: 1 }} action={<Button color="inherit" variant="outlined" onClick={() => apiFrameCalibrationContinue().then(refresh)}>Continue</Button>}>
                     {status.message}
+                  </Alert>
+                )}
+                {s.status === "running" && status.state === "waiting" && status.question && (
+                  <Alert severity="warning" sx={{ mt: 1 }}>
+                    <Typography variant="body2" sx={{ mb: 1 }}>{status.question.text}</Typography>
+                    <Stack direction="row" spacing={1}>
+                      {status.question.choices.map((c) => (
+                        <Button key={c} size="small" color="inherit" variant="outlined"
+                          onClick={() => apiFrameCalibrationAnswer(c).then(refresh)}>{c}</Button>
+                      ))}
+                    </Stack>
                   </Alert>
                 )}
               </Box>

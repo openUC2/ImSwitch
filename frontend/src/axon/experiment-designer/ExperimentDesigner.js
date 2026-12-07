@@ -67,6 +67,7 @@ import apiExperimentControllerInterruptFocusMap from "../../backendapi/apiExperi
 import apiExperimentControllerRunAshlarStitching from "../../backendapi/apiExperimentControllerRunAshlarStitching";
 import apiExperimentControllerGetOverviewAsyncStatus from "../../backendapi/apiExperimentControllerGetOverviewAsyncStatus";
 import fetchGetExperimentStatus from "../../middleware/fetchExperimentControllerGetExperimentStatus";
+import WriterStatusLine from "./WriterStatusLine";
 
 // Status enum
 const Status = Object.freeze({
@@ -719,6 +720,9 @@ const ExperimentDesigner = () => {
           />
         </Box>
       )}
+
+      {/* Stitched images written in the background, and waits for the writer */}
+      <WriterStatusLine writer={experimentStatus.writer} />
 
       {/* The newest run, to open its image or folder once nothing runs */}
       <LastScanBar status={experimentStatus.status} />

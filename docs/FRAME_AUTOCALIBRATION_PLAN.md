@@ -111,8 +111,17 @@ Changes after the Pi runs of 2026-11-03:
   wizard; `getFrameCalibrationReportPdf` (summary + figures) and `getFrameCalibrationReportZip`
   (report folder with the raw 16-bit frames) for download.
 
+Z direction and focus guard (2026-12-05): the direction towards the sample is measured, not
+taken from this list: step "Z direction towards the sample" (after homing) moves Z `zProbeUm` off
+its end switch and, without an overview camera (`askZDirection` auto) or always, asks the operator
+whether the objective went towards the sample or away from it (away: Z homes towards the sample,
+the run stops); the first objective's focus sweep measures it in any case. The save step stores
+stage properties `zTowardSample` and `focusCeilingZ` = nearest focus of all objectives +
+`focusCeilingMarginUm` (300 µm, device frame) and sets them on the stage, so every interface stops
+there (docs/SILA2.md, "Focus guard").
+
 Decisions (2026-10-29): holder repeats within ±1 mm; Z home = farthest from the sample,
-negative Z = towards the sample; manual-focus pause when autofocus fails; parcentricity
+negative Z = towards the sample (on the rig of that day; FRAME 10 homes the other way, see above); manual-focus pause when autofocus fails; parcentricity
 stored as `objective.xyOffsets` and applied with the existing Z-follow toggle; stepsize
 is trusted (3200 steps/mm), rotation is measured and reported, not applied; the old
 FRAME-Settings calibration tabs and StageCenterCalibration were removed.

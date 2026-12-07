@@ -1,26 +1,45 @@
 """Runs of SiLA acquisitions on disk and their index (DP12, IMPLEMENTATION.md 5.4).
 
-``<data>/SiLA/<date>_<RunId>/`` holds one OME-Zarr store per position (``pos_00000.ome.zarr``,
-TCZYX, written through ``storage.NgffImage``), ``run.json`` (request, client request id,
-sequence, frame, stage offset, objective, pixel size, labware, retention, errors, state) and
-``images.jsonl`` (one ImageRecord per stored image, appended after the plane was written).
+``<data>/SiLA/<date>_<RunId>/`` holds the images as OME-Zarr (TCZYX, written through
+``storage.NgffImage``): the fields of ImageWells in one NGFF plate, ``plate.ome.zarr`` with
+``<row>/<column>/<field>`` image groups (napari-ome-zarr and OMERO open it as a plate), every
+other position in a store of its own (``pos_00000.ome.zarr``). Next to them ``run.json``
+(request, client request id, sequence, frame, stage offset, objective, pixel size, labware,
+retention, errors, state) and ``images.jsonl`` (one ImageRecord per stored image, appended
+after the plane was written; its ``Store`` key, never sent over SiLA, names the image group).
 ``<data>/SiLA/index.json`` keeps the RunSequence counter (not the clock: a Pi's clock jumps)
 and the ClientRequestId -> RunId map, so both survive a restart. Runs that were active at a
 restart are marked interrupted. No path ever leaves this module in a SiLA response.
 """
 import json
 import os
+import re
 import shutil
 import threading
 import time
 import uuid
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 
 TERMINAL = ("completed", "failed", "stopped", "interrupted")
 ACTIVE = ("running", "paused", "stopping")
+PLATE = "plate.ome.zarr"
+
+
+def well_row_col(name: str) -> Optional[Tuple[int, int]]:
+    """Row and column index from 0 of a well name: "B3" -> (1, 2), "AA12" -> (26, 11).
+
+    Rows as NGFF names them (``storage._row_name``: A..Z, AA, AB, ...); None if not a well name.
+    """
+    m = re.fullmatch(r"([A-Za-z]+)0*([1-9][0-9]*)", (name or "").strip())
+    if not m:
+        return None
+    row = 0
+    for letter in m.group(1).upper():
+        row = row * 26 + ord(letter) - 64
+    return row - 1, int(m.group(2)) - 1
 
 
 def _write_json(path: str, data) -> None:
@@ -49,6 +68,8 @@ class Run:
         self.meta = meta
         self.records: List[dict] = []
         self._stores: Dict[int, object] = {}
+        self._paths: Dict[int, str] = {}      # position -> image group below the run folder
+        self._plate = None                     # storage.NgffPlate of an ImageWells run
         self._mutex = threading.Lock()
         self.fetched = set()            # image indices fetched at least once (eviction)
         self.last_fetch = 0.0
@@ -71,9 +92,10 @@ class Run:
                 self.records = [json.loads(line) for line in f if line.strip()]
 
     # -- writing --------------------------------------------------------------------------------
-    def _store(self, position: int, n_channels: int, n_z: int, frame: np.ndarray,
+    def _store(self, record: dict, n_channels: int, n_z: int, frame: np.ndarray,
                pixel_size_um, channel_names, origin_um, bit_depth):
         from imswitch.imcontrol.model.aufgaben.storage import ImageSpec, NgffImage
+        position = record["PositionIndex"]
         if position not in self._stores:
             h, w = frame.shape[:2]
             samples = 3 if frame.ndim == 3 and frame.shape[-1] == 3 else 1
@@ -81,19 +103,41 @@ class Run:
                 else list(channel_names)
             spec = ImageSpec(shape=(1, n_channels * samples, n_z, h, w), dtype=str(frame.dtype),
                              pixel_size_um=pixel_size_um, origin_um=origin_um,
-                             channel_names=names, name=f"pos_{position:05d}",
+                             channel_names=names,
+                             name=record.get("Label") or f"pos_{position:05d}",
                              bit_depth=bit_depth, z_step_um=self.meta.get("ZStep") or 1.0,
                              annotations={"sila_run": self.id, "frame": "device",
                                           "stage_offset": self.meta.get("StageOffset")})
-            path = os.path.join(self.folder, f"pos_{position:05d}.ome.zarr")
-            self._stores[position] = NgffImage.create(path, spec)
+            well = well_row_col((record.get("Well") or [""])[0])
+            if well is not None:
+                group, self._paths[position] = self._plate_field(*well)
+                self._stores[position] = NgffImage(group, spec)
+            else:
+                self._paths[position] = f"pos_{position:05d}.ome.zarr"
+                self._stores[position] = NgffImage.create(
+                    os.path.join(self.folder, self._paths[position]), spec)
         return self._stores[position]
+
+    def _plate_field(self, row: int, col: int):
+        """The next field group of a well in the run's plate, and its path below the folder.
+
+        Fields are numbered per well in the order they are taken (ImageWells: row by row of
+        the field grid); a well taken twice gets further fields, nothing is overwritten.
+        """
+        from imswitch.imcontrol.model.aufgaben.storage import NgffPlate, _row_name
+        if self._plate is None:
+            load = next((lab.get("LoadName") for lab in self.meta.get("Labware") or []
+                         if lab.get("LoadName")), None)
+            self._plate = NgffPlate(os.path.join(self.folder, PLATE), load or "plate")
+        field = len(self._plate.wells.get((row, col), []))
+        group = self._plate.field_group(row, col, field)
+        return group, f"{PLATE}/{_row_name(row)}/{col + 1}/{field}"
 
     def add_image(self, frame: np.ndarray, record: dict, n_channels: int, n_z: int,
                   channel_names, pixel_size_um, origin_um, bit_depth) -> dict:
         """Write one plane, then index its record (visible only after the write)."""
         with self._mutex:
-            store = self._store(record["PositionIndex"], n_channels, n_z, frame, pixel_size_um,
+            store = self._store(record, n_channels, n_z, frame, pixel_size_um,
                                 channel_names, origin_um, bit_depth)
             c, z = record["ChannelIndex"], record["ZIndex"]
             if frame.ndim == 3 and frame.shape[-1] == 3:
@@ -101,7 +145,8 @@ class Run:
                     store.write(frame[..., k], 0, c * 3 + k, z)
             else:
                 store.write(frame, 0, c, z)
-            record = {**record, "ImageIndex": len(self.records)}
+            record = {**record, "ImageIndex": len(self.records),
+                      "Store": self._paths[record["PositionIndex"]]}
             with open(os.path.join(self.folder, "images.jsonl"), "a", encoding="utf-8") as f:
                 f.write(json.dumps(record, default=str) + "\n")
             self.records.append(record)
@@ -118,13 +163,14 @@ class Run:
             self._stores.clear()
 
     # -- reading --------------------------------------------------------------------------------
-    def _array(self, position: int):
+    def _array(self, record: dict):
+        """Full-resolution array of a record's image (runs before "Store": pos_<n>)."""
         import zarr
-        path = os.path.join(self.folder, f"pos_{position:05d}.ome.zarr")
-        return zarr.open_group(path, mode="r")["0"]
+        rel = record.get("Store") or f"pos_{record['PositionIndex']:05d}.ome.zarr"
+        return zarr.open_group(os.path.join(self.folder, *rel.split("/")), mode="r")["0"]
 
     def plane(self, record: dict) -> np.ndarray:
-        arr = self._array(record["PositionIndex"])
+        arr = self._array(record)
         c, z = record["ChannelIndex"], record["ZIndex"]
         if record.get("SamplesPerPixel", 1) == 3:
             return np.stack([arr[0, c * 3 + k, z] for k in range(3)], axis=-1)

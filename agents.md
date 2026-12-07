@@ -317,6 +317,15 @@ the FRAME calibration step `travel`) are in the **device frame**, like the loadi
 reason and a `sigStageLimit` toast; a jog stops at the limit. Homing, transport, sample loading and firmware
 stage scans are not checked. A 409 is the answer — do not disable the limit to get past it.
 
+**Focus guard.** The stage's `zTowardSample` (`positive` / `negative`) and `focusCeilingZ` (device
+frame, µm; managerProperties) are measured by the FRAME calibration (step "Z direction towards the
+sample", then the save step: nearest focus + `focusCeilingMarginUm`) and set with
+`PositionerManager.setFocusGuard`. A Z target past the ceiling towards the sample is refused for
+every interface (409 `{reason: "focusCeiling"}`). Do not move or clear the ceiling to get past it;
+recalibrate or ask. The calibration's Z-direction question (`getFrameCalibrationStatus` →
+`question`, answered with `answerFrameCalibrationQuestion(answer)`) is for the operator who sees
+the objective: never answer it on their behalf.
+
 **Manual moves during a run.** While an experiment, Aufgaben job, workflow, stage-map prescan, FRAME
 calibration, focus-lock calibration, OPM scan, autofocus / find sample, frame homing, Z-stage sync or a DMD
 print drives the stage, the HTTP move endpoints (`busy.MANUAL_MOTION`: moves, jogs, steps, homing, loading/transport position,
@@ -499,6 +508,12 @@ Running:
   shading reference are measured), `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
   `forceStopExperiment()`; signal `sigExperimentTileAcquired` {x, y, w, h (stage µm), t, run}
   once per taken tile
+- Each scan area's stitched image (OME-TIFF export, pyramid, OMERO) is written in the background
+  while the next area is imaged (`model/io/background_finalizer.py`), after the area's queued
+  frames; the run's last step waits for it. Imaging waits instead of losing data: at most two
+  areas in the writer, and before each frame while free RAM would drop below the reserve
+  (`IMSWITCH_MIN_FREE_RAM_MB`, default 10 % of the RAM, 400 MB to 2 GB) and the writer still has
+  work. `getExperimentStatus().writer`: frames queued, stitched images pending, the waits
 - `homeAllAxes()` — **ask first**
 - `startFastStageScanAcquisition(xstart, xstep, nx, ystart, ystep, ny, zstart, …)` /
   `stopFastStageScanAcquisition` / `startFastStageScanAcquisitionFilePath` — firmware-timed,
@@ -802,7 +817,10 @@ can call the declared actions, which move the stage and switch illumination. **A
 binding a real instrument.
 
 `SiLa2Controller` (`docs/SILA2.md`): a SiLA 2 server (UniteLabs CDK, setup block `sila2`, port
-50052) for lab-automation workcells. The interface is the contract in
+50052) for lab-automation workcells. Loaded on every setup; the server runs when the setup lists
+`SiLa2` in availableWidgets and enables the block. `getSiLA2Settings` / `setSiLA2Settings` (POST,
+writes the setup; `restart` applies at once: **ask first** on a real instrument) back the System →
+Lab automation panel. The interface is the contract in
 `controllers/sila2/fdl/` (13 `com.openuc2` features + 4 SiLA standard ones, agreed with UniteLabs
 2026-12-03; DECISIONS.md, IMPLEMENTATION.md), served unchanged by `controllers/sila2/server/`
 with ImSwitch access in `controllers/sila2/io/` (no SiLA imports there). Change the interface
@@ -810,7 +828,8 @@ only through `fdl/_gen/features.py` + `build.py` and UniteLabs' approval;
 `test_sila2_contract.py` fails when the served definitions drift. All SiLA coordinates are in
 the device frame. Every command that moves, lights or acquires is observable, SINGLE and takes a
 server-wide motion reservation (a second one gets InstrumentBusy); StopAll stops SiLA, HTTP and
-UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json). The `sila2` block also
+UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json; ImageWells as one NGFF
+plate, `plate.ome.zarr`). The `sila2` block also
 holds the policy (`focusCeilingZ`, `zTowardSample`, margins, limits; `io/config.py` refuses an
 invalid value by key); `focusCeilingZ` is enforced by `PositionerManager` for every interface
 (409 detail `{reason: focusCeiling}`). While a SiLA client holds the lock or a plate hand-over is

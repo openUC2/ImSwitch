@@ -274,6 +274,12 @@ class FrameSavingMixin:
             return
         ome_writer = file_writers[position_center_index]
 
+        # Free RAM first: while the copy would leave less than the reserve
+        # and the writer still has frames or a stitched image in hand, the
+        # scan waits here (slower, nothing lost; see BackgroundFinalizer).
+        self._finalizer.wait_for_memory(int(getattr(img, "nbytes", 0)),
+                                        should_stop=lambda: context.should_stop)
+
         # Copy the frame so the camera SDK ring buffer can be reused
         # while the background thread writes. Skipping this is the
         # textbook way to end up with torn frames in the output stack.
@@ -533,20 +539,32 @@ class FrameSavingMixin:
             self._logger.warning("No OME writer available for frame writing")
             return None
 
-    def finalize_tile_ome_writer(self, context: WorkflowContext, metadata: Dict[str, Any], tile_index: int):
-        """Finalize the OME writer for a specific tile."""
-        file_writers = context.get_object("file_writers")
+    def schedule_tile_ome_writer(self, context: WorkflowContext, metadata: Dict[str, Any], tile_index: int):
+        """Hand a scan area's writer to the background writer (BackgroundFinalizer).
 
-        if file_writers is not None and tile_index < len(file_writers):
-            ome_writer = file_writers[tile_index]
-            try:
-                self._logger.info(f"Finalizing OME writer for tile: {tile_index}")
-                ome_writer.finalize()
-                self._logger.info(f"OME writer finalized for tile {tile_index}")
-            except Exception as e:
-                self._logger.error(f"Error finalizing OME writer for tile {tile_index}: {e}")
-        else:
+        Returns at once unless ``max_pending`` areas are still being written;
+        then the scan waits here. The export starts after the area's frames
+        still queued in the frame saver are written.
+        """
+        file_writers = context.get_object("file_writers")
+        if file_writers is None or tile_index >= len(file_writers):
             self._logger.warning(f"No OME writer found for tile index when finalizing writer: {tile_index}")
+            return
+        if not self._finalizer.schedule(file_writers[tile_index],
+                                        should_stop=lambda: context.should_stop):
+            self._logger.info(f"Stopped before area {tile_index} was handed to the writer: "
+                              "it is finalized when the run ends")
+
+    def _wait_for_stitched_images(self, context: WorkflowContext) -> bool:
+        """Every queued frame written, then every area handed to the background writer.
+
+        False when the run is stopped while waiting.
+        """
+        pending = self._finalizer.status()["stitchedPending"]
+        if pending:
+            self._logger.info(f"Waiting for {pending} stitched image(s) being written")
+        self._frame_saver.flush(timeout=None)
+        return self._finalizer.wait_idle(should_stop=lambda: context.should_stop)
 
     def finalize_current_ome_writer(self, context: WorkflowContext = None, metadata: Dict[str, Any] = None, *args, **kwargs):
         """Finalize all OME writers and clean up."""
@@ -558,6 +576,9 @@ class FrameSavingMixin:
         if context is not None:
             # Get file_writers list and finalize all
             file_writers = context.get_object("file_writers")
+            if file_writers is not None and time_index is None \
+                    and not self._wait_for_stitched_images(context):
+                return   # stopped: the cleanup after the workflow finalizes the rest
             if file_writers is not None:
                 if time_index is not None:
                     self._logger.info(f"Finalizing OME writers for time point {time_index}")

@@ -27,7 +27,16 @@ loading position, its objectives, illumination and saved jobs, and its refusals.
 
 ## Enable it
 
-Add `"SiLa2"` to `availableWidgets` and a `sila2` block to the setup JSON:
+In the UI: **System → Lab automation**. The switch turns the SiLA server on or off; the fields
+edit the setup's `sila2` block (server name, description, bind address, port, UUID, discovery,
+TLS, UniteLabs cloud endpoint as a host name, hand-over position). "Save" writes the setup file
+for the next start, "Save and restart SiLA server" applies it at once (refused while a workcell
+holds the lock, a plate hand-over is open or a SiLA command runs). Below the form: the
+addresses clients use, the UUID, the instrument state, the readiness issues, the focus guard
+and the lock, with "Release lock" for a crashed workcell. Over HTTP:
+`SiLa2Controller/getSiLA2Settings` and `setSiLA2Settings` (POST; 422 names a bad value).
+
+In the setup JSON: add `"SiLa2"` to `availableWidgets` and a `sila2` block:
 
 ```json
 "sila2": {
@@ -50,9 +59,9 @@ Add `"SiLa2"` to `availableWidgets` and a `sila2` block to the setup JSON:
 | `plateOrigins` | `{}` | Before 2026-12: SetPlateOrigin's `[dx, dy]` µm per labware. Read once as the first well's position; plates are now kept in `experiment.platePlacements` (docs/WELL_PLATES.md) |
 
 Policy keys of the same block (checked at start; an invalid value stops the server and
-`getSiLA2Status` → `error` names the key): `zTowardSample` (`positive` on a FRAME),
-`focusCeilingZ` (µm, device frame; required on a real stage for Z moves toward the sample,
-enforced for every interface), `focusMargin`, `maxRelativeZ`, `maxZOffset`,
+`getSiLA2Status` → `error` names the key): `zTowardSample` and `focusCeilingZ` (µm, device
+frame) override the focus guard the FRAME calibration measures (see "Focus guard" below),
+`focusMargin`, `maxRelativeZ`, `maxZOffset`,
 `maxAutofocusRange`, `safeZ` (else the stage's `safePositionZHoming`),
 `maxObjectiveFocusDifference`, `requireHoming` / `requireTravelLimits` /
 `requirePixelSizeCalibration` (default true on a real stage), `requireCollisionProtection`,
@@ -123,8 +132,11 @@ Rules every command follows (DECISIONS.md DP6, DP8, DP18):
   InstrumentBusy. Stops (Stop, StopRun, AbortJob, StopAll, SwitchOff) are never refused.
 - **True outcomes.** A stopped or failed run raises AcquisitionStopped, AcquisitionFailed,
   DeadlineExceeded, JobAborted or JobFailed; its images stay fetchable under its RunId.
-- **Images.** Runs are stored as OME-Zarr in `<data>/SiLA/<date>_<RunId>/` with `run.json`;
-  no response contains a file path. Intermediate responses carry one record and a
+- **Images.** Runs are stored as OME-Zarr in `<data>/SiLA/<date>_<RunId>/` with `run.json`:
+  an ImageWells run as one NGFF plate, `plate.ome.zarr` with `<row>/<column>/<field>` image
+  groups (napari-ome-zarr, OMERO and the ImSwitch viewer show it as a plate; fields are
+  numbered per well in the order taken), every other run as one store per position
+  (`pos_00000.ome.zarr`). No response contains a file path. Intermediate responses carry one record and a
   rate-limited JPEG per stored image. Large binaries come only from unobservable Fetch
   commands (OutputBitDepth 8 or 16, MaximalEdgeLength); exports come in whole-file ZIP parts.
   A ClientRequestId makes a retry return the earlier run.
@@ -132,6 +144,21 @@ Rules every command follows (DECISIONS.md DP6, DP8, DP18):
 Plates: ImagePlatePositions takes offsets from the A1 centre in the UniteLabs labware frame (Y
 toward row A); the server flips them into ImSwitch's plate frame and applies the taught
 placement. ImagePositions takes plain device-frame coordinates and needs no labware.
+
+### Focus guard
+
+Two values keep the objective out of the sample: the Z direction towards the sample and the
+focus ceiling, the Z no interface may pass towards the sample (UI, HTTP, jobs and SiLA alike;
+a refused move is 409 `{reason: focusCeiling}`). The FRAME calibration measures both: its step
+"Z direction towards the sample" moves Z off its end switch and, without an overview camera,
+asks the operator whether the objective went towards the sample or away from it; the first
+objective's focus sweep measures the direction in any case. The ceiling is the focus nearest
+the sample of all calibrated objectives plus `focusCeilingMarginUm` (300 µm). Both are stored
+as stage properties (`zTowardSample`, `focusCeilingZ` in the positioner's managerProperties) and
+apply at once; the SiLA constraints and `ConstraintRevision` follow, like after the travel step.
+`sila2.zTowardSample` / `sila2.focusCeilingZ` override them. Until a calibration ran, a real
+stage reports the readiness issue `focus guard not set`, and the SiLA server refuses Z moves
+towards the sample (FocusGuardNotSet); the UI is not limited then.
 
 ### Plate hand-over
 
@@ -280,9 +307,10 @@ the client tutorial above and the running server:
   calibration refresh, transfer times through the UniteLabs cloud) is open, and so are the
   confirmations in DECISIONS.md "Answers of openUC2".
 - Imaging uses one software loop per position, channel and plane (`io/acquisition.py`), not
-  the experiment controller's hardware-timed scans; ImageWells stores one OME-Zarr per field,
-  not the HCS plate layout.
-- Runs started from the ImSwitch UI or HTTP are not in the SiLA run index.
+  the experiment controller's hardware-timed scans.
+- Runs started from the ImSwitch UI or HTTP are not in the SiLA run index: a microscope used
+  over SiLA is not driven from the UI at the same time, and the lock keeps the UI from starting
+  acquisitions while a workcell holds it.
 - No plate-presence sensor: LabwareDelivered is taken on trust.
 - Library notes for UniteLabs (unitelabs-sila 0.14 / cdk 0.18) are in DECISIONS.md, "CDK
   changes requested from UniteLabs"; `Client.discover()` also drops its TLS arguments (the check

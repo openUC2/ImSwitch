@@ -842,12 +842,14 @@ class SiLA2Info:
     stage = well position in the labware definition + (dx, dy). """
 
     # --- SiLA policy (controllers/sila2/io/config.py validates these at start) ---
-    zTowardSample: str = "positive"
-    """ Z direction that moves the objective toward the sample: positive or negative. """
+    zTowardSample: Optional[str] = None
+    """ Z direction that moves the objective toward the sample: positive or negative.
+    None: the stage's zTowardSample as the FRAME calibration measured it, else positive. """
 
     focusCeilingZ: Optional[float] = None
-    """ Sample-side Z bound, µm, device frame. Required on a real stage for Z moves toward
-    the sample; ImSwitch enforces it for every interface (PositionerManager). """
+    """ Sample-side Z bound, µm, device frame. None: the stage's focusCeilingZ from the FRAME
+    calibration. Required on a real stage for Z moves toward the sample; ImSwitch enforces it
+    for every interface (PositionerManager). """
 
     focusMargin: float = 100.0
     """ µm a Z target may lie beyond the reference focus toward the sample. """

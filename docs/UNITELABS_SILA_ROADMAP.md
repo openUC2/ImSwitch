@@ -90,7 +90,8 @@ branch `feat/sila2-interface`, virtual microscope only.
 | M13 | Bundled setups connected to one UniteLabs tenant: endpoint removed, test added | Done |
 | Steps 1 to 14 of IMPLEMENTATION.md | Contract in the repo, setup keys, core hooks, io helpers, 17 features, lock, acquisition, data commands, snapshot test in CI | Done (virtual); deviations in DECISIONS.md "Implementation notes" |
 | Step 15 | Measurements and checks on a FRAME | Open (hardware) |
-| D6 to D8 | Answers drafted in DECISIONS.md | To confirm |
+| D6 to D8 | A is the turret; the Z direction is measured by the FRAME calibration (with the focus ceiling); originator `com.openuc2` (DECISIONS.md) | Decided 2026-12-05; D7 to verify on a FRAME |
+| S20 | SiLA settings panel: System → Lab automation, on switch, sila2 block, live restart | Done (virtual) |
 
 The interface also covers S13 to S17 of the session of 2026-12-02 (startup constraints with
 in-place refresh, Set constraints, validation errors, one `Position` property, coordinate lists

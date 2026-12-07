@@ -15,6 +15,9 @@ INF = float("inf")
 class FakeStage:
     name = "Stage"
     combinedAxes = ["XY"]
+    zTowardSign = 1
+    zTowardSampleKnown = False
+    focusCeilingZ = None
 
     def __init__(self, move_time=0.0):
         self._pos = {"X": 0.0, "Y": 0.0, "Z": 0.0, "A": 0.0}     # user frame

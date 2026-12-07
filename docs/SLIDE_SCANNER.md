@@ -288,6 +288,21 @@ the OME-Zarr of every 20x slide: the FRAME's 2026-11-29 regions came to 32 and
 77 GiB with 223 GB free, and the run wrote only single TIFFs although OME-Zarr
 was chosen.
 
+That pass at the end of a region (the stitched OME-TIFF read back from the
+canvas, the pyramid, the OMERO upload) runs in the background: the stage goes on
+to the next region meanwhile (`model/io/background_finalizer.py`). It used to be
+the step "Finalize OME writer for tile N", during which the stage stood still,
+and it started before the region's last frames had left the write queue: a scan
+ending in the canvas's top row could lose that row in the stitched OME-TIFF. Now
+the region is handed over behind its frames. Imaging slows down rather than
+lose data: it waits when two regions are still being written, and before each
+frame while free RAM would drop below the reserve (`IMSWITCH_MIN_FREE_RAM_MB`,
+default 10 % of the RAM, between 400 MB and 2 GB) and the writer still has
+frames or a region in hand. The pyramid build gets half of the RAM above the
+reserve. The Experiment panel shows what is being written and how long imaging
+waited (`getExperimentStatus().writer`); the run ends when the last stitched
+image is written.
+
 ## Untested / open
 
 - Ink thresholds are set from synthetic data and the H&E stain vectors; they need

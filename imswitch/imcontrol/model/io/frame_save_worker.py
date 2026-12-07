@@ -80,12 +80,24 @@ class FrameSaveWorker:
             "failed": self._failed,
         }
 
-    def flush(self, timeout: float = 30.0) -> bool:
-        """Block until the queue drains or ``timeout`` expires."""
-        t_end = time.time() + timeout
-        while not self._queue.empty() and time.time() < t_end:
-            time.sleep(0.05)
-        return self._queue.empty()
+    def busy(self) -> bool:
+        """True while a task is queued or being written."""
+        return self._queue.unfinished_tasks > 0
+
+    def flush(self, timeout: Optional[float] = 30.0) -> bool:
+        """Block until every queued task has finished, or ``timeout`` (None: no limit).
+
+        Waits for the task being written as well, not only for an empty queue:
+        the worker takes the last frame off the queue before it writes it.
+        """
+        t_end = None if timeout is None else time.monotonic() + timeout
+        with self._queue.all_tasks_done:
+            while self._queue.unfinished_tasks:
+                left = None if t_end is None else t_end - time.monotonic()
+                if left is not None and left <= 0:
+                    return False
+                self._queue.all_tasks_done.wait(timeout=0.2 if left is None else min(left, 0.2))
+        return True
 
     def stop(self, drain: bool = True, timeout: float = 30.0):
         if drain:

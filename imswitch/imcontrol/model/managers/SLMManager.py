@@ -5,8 +5,9 @@ calibration, the built-in test patterns and the pattern sequences on disk.
 Everything is in *display pixels* (x right, y down, origin top-left) unless a
 name says camera. Camera pixels are full-sensor pixels of the calibrated camera.
 
-Files: ``~/ImSwitchConfig/slm/slm_affine_<name>.json`` and
-``~/ImSwitchConfig/slm/sequences/<sequence>/NNNN_<frame>.png``.
+Files: ``~/ImSwitchConfig/slm/slm_affine_<name>.json``,
+``~/ImSwitchConfig/slm/sequences/<sequence>/NNNN_<frame>.png`` and the print models
+``~/ImSwitchConfig/slm/models/<model>.stl``.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ import numpy as np
 
 from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcommon.model import dirtools, initLogger
+from ..dmd_print import load_stl
 from .galvoscanners.GalvoScannerManager import AffineTransform
 from .slm_display import (FramebufferDisplay, NetworkDisplay, VirtualDisplay, WindowDisplay,
                           open_display)
@@ -213,6 +215,7 @@ class SLMManager(SignalInterface):
         self.error = ""
         self.affine = AffineTransform()
         self.calibration: Dict = {}
+        self._calibrated_on = None  # (backend, (w, h)) of the display the affine was made on
         self._load_affine()
         self.open()
 
@@ -329,7 +332,8 @@ class SLMManager(SignalInterface):
         sx, sy = cw / mw, ch / mh
         # pixel centres: mask pixel i spans camera [i*s, (i+1)*s), centre (i+0.5)*s-0.5
         scale = np.array([[sx, 0, (sx - 1) / 2], [0, sy, (sy - 1) / 2], [0, 0, 1]], float)
-        A = np.vstack([self.affine.to_matrix(), [0, 0, 1]])
+        # Uncalibrated, or calibrated on another display: camera px = display px.
+        A = np.vstack([self.affine.to_matrix() if self.calibrated else np.eye(2, 3), [0, 0, 1]])
         M = (A @ scale)[:2]
         w, h = self.size
         warped = cv2.warpAffine((m > 0).astype(np.uint8), M, (w, h),
@@ -363,8 +367,25 @@ class SLMManager(SignalInterface):
         self.save_affine()
         return self.affine_dict()
 
+    def calibration_mismatch(self) -> str:
+        """Why the stored calibration does not fit the display now ("" = it fits): an
+        affine measured on one display (an HDMI projector) is wrong on another (a DMD)."""
+        if not self.calibration or self._calibrated_on is None:
+            return ""
+        backend, (w0, h0) = self._calibrated_on
+        if (w0, h0) == tuple(self.size) and backend in (None, self.backend):
+            return ""
+        was = " ".join(filter(None, (f"{w0}x{h0}", backend)))
+        return (f"The calibration was made on a {was} display, this is a "
+                f"{self.size[0]}x{self.size[1]} {self.backend} display: calibrate again.")
+
+    @property
+    def calibrated(self) -> bool:
+        return bool(self.calibration) and not self.calibration_mismatch()
+
     def affine_dict(self) -> Dict:
-        return {"affine": self.affine.to_dict(), "calibrated": bool(self.calibration),
+        return {"affine": self.affine.to_dict(), "calibrated": self.calibrated,
+                "calibrationMismatch": self.calibration_mismatch(),
                 "calibration": self.calibration}
 
     def set_affine(self, **coeffs) -> Dict:
@@ -391,9 +412,11 @@ class SLMManager(SignalInterface):
 
     def save_affine(self) -> str:
         path = self._affine_path()
+        self._calibrated_on = (self.backend, tuple(self.size))
         with open(path, "w") as f:
             json.dump({"affine_transform": self.affine.to_dict(), "calibration": self.calibration,
-                       "display_size": list(self.size)}, f, indent=2)
+                       "display_size": list(self.size), "display_backend": self.backend},
+                      f, indent=2)
         return path
 
     def _load_affine(self) -> None:
@@ -402,6 +425,9 @@ class SLMManager(SignalInterface):
                 data = json.load(f)
             self.affine = AffineTransform.from_dict(data.get("affine_transform", {}))
             self.calibration = data.get("calibration", {}) or {}
+            if data.get("display_size"):  # older files have no backend
+                self._calibrated_on = (data.get("display_backend"),
+                                       tuple(int(v) for v in data["display_size"]))
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -455,6 +481,51 @@ class SLMManager(SignalInterface):
 
     def delete_sequence(self, name: str) -> None:
         shutil.rmtree(os.path.join(self._sequences_dir(), safe_name(name)), ignore_errors=True)
+
+    # ── print models on disk (STL) ──
+    def model_path(self, name: str) -> str:
+        folder = os.path.join(self._slm_dir(), "models")
+        os.makedirs(folder, exist_ok=True)
+        stem = name[:-4] if name.lower().endswith(".stl") else name
+        return os.path.join(folder, f"{safe_name(stem)}.stl")
+
+    def save_model(self, name: str, data: bytes) -> Dict:
+        """Store an STL file (it must load), replacing a model of that name."""
+        load_stl(data)
+        with open(self.model_path(name), "wb") as f:
+            f.write(data)
+        return self.model_info(name)
+
+    def load_model(self, name: str) -> np.ndarray:
+        """Triangles (n, 3, 3) in the file's own unit."""
+        try:
+            with open(self.model_path(name), "rb") as f:
+                return load_stl(f.read())
+        except FileNotFoundError:
+            raise FileNotFoundError(f"no print model {name!r}") from None
+
+    def model_info(self, name: str) -> Dict:
+        v = self.load_model(name).reshape(-1, 3)
+        lo, hi = v.min(axis=0), v.max(axis=0)
+        return {"name": os.path.basename(self.model_path(name))[:-4], "triangles": len(v) // 3,
+                "min": lo.tolist(), "size": (hi - lo).tolist()}
+
+    def list_models(self) -> List[Dict]:
+        folder = os.path.dirname(self.model_path("x"))
+        out = []
+        for f in sorted(os.listdir(folder)):
+            if f.lower().endswith(".stl"):
+                try:
+                    out.append(self.model_info(f))
+                except ValueError as e:
+                    out.append({"name": f[:-4], "error": str(e)})
+        return out
+
+    def delete_model(self, name: str) -> None:
+        try:
+            os.remove(self.model_path(name))
+        except FileNotFoundError:
+            pass
 
     # ── status ──
     def status(self) -> Dict:

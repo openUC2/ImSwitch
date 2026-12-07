@@ -3,8 +3,9 @@
 A spatial light modulator or digital micromirror device (DMD) driven as a plain
 **display** (HDMI, or a DMD with its own Raspberry Pi on the network) sitting in a
 plane conjugate to the sample. ImSwitch puts
-patterns on that display, maps the camera image onto it, and runs pattern
-sequences in lock-step with the camera.
+patterns on that display, maps the camera image onto it, runs pattern
+sequences in lock-step with the camera, and prints small 3D structures layer by
+layer ([Printing](#printing-micro-3d-printing)).
 
 Backend: `SLMManager` (`imswitch/imcontrol/model/managers/SLMManager.py`) owns the
 output, the camera→display affine and the sequences; `SLMController` is the HTTP
@@ -80,8 +81,16 @@ has passed, then the settle time runs. The DMD shows the pattern only while its
   `ends_in_ms`. Photostimulation: draw on the camera (`showSLMCameraMask`), then
   expose.
 * The light is off when the Pi starts and goes off when ImSwitch closes or
-  reopens the output. Automatic calibration and sequence acquisition switch it on
-  for the run and back off afterwards if it was off.
+  reopens the output.
+* Automatic calibration and sequence acquisition light the sample only while the
+  camera records: with a software-triggered camera every frame gets its own pulse,
+  `exposeSLM(exposure − 5 video frames, darkFrames=3)` just before the trigger. The
+  3 dark frames (50 ms) let the camera start first, the 2 spare frames cover the
+  start jitter and the controller pipeline, and the light is off between frames
+  (show, settle, readout, saving). An exposure of 200 ms gives 117 ms of light per
+  frame. Below 100 ms, or with a free-running camera, the light is on for the run
+  instead. Either way it is left as it was (`light_ms` in the acquisition status,
+  `light_ms_per_frame` in the OME-TIFF).
 * `getSLMStatus().device` is the Pi's own status: light, controller, errors,
   `mock` when it runs without hardware.
 * Was the Pi not up yet when ImSwitch started, the SLM runs on the virtual
@@ -102,7 +111,10 @@ y' = a21·x + a22·y + ty
 ```
 
 It reuses `AffineTransform` from the galvo scanner and is saved in
-`~/ImSwitchConfig/slm/slm_affine_<name>.json`.
+`~/ImSwitchConfig/slm/slm_affine_<name>.json` with the backend and size of the
+display it was measured on. On another display (an HDMI projector before, the DMD
+now) it does not count: `calibrated` is false, `calibrationMismatch` says why, and
+drawings map camera pixels 1:1 until it is calibrated again.
 
 ## Calibration
 
@@ -143,13 +155,81 @@ deterministic grab: no buffered pre-pattern frame can slip through); otherwise
 the buffer is flushed and the second new free-run frame is used. The stack is
 saved as OME-TIFF under `<data>/SLM/` with one channel per pattern (and T =
 repeats) through the shared `storage.save_image`. Progress: `getSLMAcquisitionStatus`
-(`done/total`, `fps`, `triggered`, `path`) and `sigSLMSequenceProgress`.
+(`done/total`, `fps`, `triggered`, `light_ms`, `path`) and `sigSLMSequenceProgress`.
 Refused while an experiment, job, recording, stage map or focus calibration runs,
 and those refuse while it runs (`busy.py`).
+
+## Printing (micro 3D printing)
+
+Projection micro-stereolithography through the objective: an STL model is cut into
+layers, and the DMD exposes one layer after the other while Z steps by the layer
+thickness, an inverse z-stack. `DMDPrintController` (created with the SLM app, it
+prints with the same `SLMManager`) and the "DMD 3D Print" app
+(`frontend/src/components/dmdprint/`); the geometry is `model/dmd_print.py` (no
+ImSwitch imports).
+
+The app shows the part on the print field: a 3D view with µm axes, a grid and a Z
+ruler, the DMD field (orange, its build volume up to the part's height) and the
+camera image (dashed), and the orthographic projections Top (XY), Front (XZ) and
+Side (YZ). "Fit to field" takes the suggested scale. A layer slider shows the
+layer as a plane in the part, as the DMD frame and, when the camera is calibrated
+to the DMD, tinted on the live camera image where the light will fall.
+
+* **Models**: `uploadPrintModel` (POST `{name, data_b64}`, binary or ASCII STL)
+  stores `~/ImSwitchConfig/slm/models/<name>.stl`; `listPrintModels` (triangles,
+  size in the file's unit), `getPrintModelFile`, `deletePrintModel`. Layers sliced
+  elsewhere: an SLM sequence with one frame per layer (`sequence` instead of
+  `model`).
+* **Scale and placement**: STL has no unit, so `unitUm` (1000 for mm files, 1 for µm)
+  × `scale` makes µm. The centre of the model's footprint goes to the centre of the
+  camera image (`centerX`/`centerY`, camera px, to move it), x right and y up as the
+  camera shows it, turned by `rotationDeg` (counter-clockwise) and mirrored in x with
+  `mirror`. µm → DMD pixels come from the camera→display affine and the camera's
+  pixel size, so calibrate on the DMD first. Or set `pixelSizeUm` (µm per DMD pixel
+  in the sample plane) by hand; then the model is centred on the DMD.
+* **Field**: `getPrintField(pixelSizeUm, detectorName)` moves and lights nothing: the
+  DMD corners (`dmd_um`) and the camera image corners (`camera_um`, calibrated only)
+  in that µm frame, µm per DMD and per camera pixel, the display→camera affine (for
+  drawing a layer on the camera image), the calibration state, and `error` when
+  neither a calibration nor `pixelSizeUm` gives a scale.
+* **Layers**: layer i is the cross-section at bottom + (i + ½)·`layerUm`, filled
+  even-odd along each DMD row (holes and several bodies work; an open mesh shows as
+  streaks), grey level `value` (255). It is exposed with Z at
+  `zStartUm + zDirection·i·layerUm` (µm, user frame; no `zStartUm` = Z now): the zero
+  layer is the focus on the surface the part grows from, and `zDirection` (+1/−1) is
+  the direction that takes the focus from there into the fresh resin. The first
+  `baseLayers` get `baseExposureMs` (adhesion), the others `exposureMs`; `waitMs`
+  after each Z step lets the resin settle; `pwm` sets the LED (none = keep).
+* `planPrint` (POST, the same body as the print) slices and checks, and moves and
+  lights nothing: layers, size in µm (x, y, z) and DMD px, µm per DMD px, the Z
+  range, light and total time, warnings (cut off by the DMD field, under 3 px, Z
+  outside the travel limits), and the fit: `field_fill` is the part's share of the
+  room it has around the centre (above 1 = cut off), `fit_scale` the `scale` at which
+  it takes 90 % of that room in the DMD field and, when calibrated, in the camera
+  image. `getPrintLayer(layer, maxSize)` returns one layer of the last plan as PNG
+  (`maxSize` 0 = the full DMD frame); while a print runs that is the print's plan, and
+  `planPrint` is refused (409).
+* `startPrint` (POST), per layer: Z to the layer (absolute, blocking), the layer
+  on the DMD (dark), `waitMs`, then one light pulse of the exposure, timed by the
+  DLPC1438 in video frames (16.7 ms steps). A display without a light of its own
+  (HDMI) shows the layer for the exposure and black otherwise. The print ends with
+  the light off, the display blank and Z at the last layer. Refused when the Z range
+  leaves the travel limits, while anything else drives the microscope and while
+  the SLM app plays a sequence; manual stage moves are refused (409) and the SLM
+  app's display calls too while it prints.
+* `pausePrint` holds after the layer being exposed (an exposure is never cut
+  short); the stage may be moved then, and `resumePrint` puts X and Y back first.
+  `stopPrint` switches the light off at once and leaves Z where it is.
+  `getPrintStatus`: phase, layer, done/total, z, remaining_s, paused, stopped,
+  error, finished, and the print's `plan` and `request` (a page opened during a
+  print shows that print).
+
+The exposure depends on resin, LED power and objective: find it with a few short
+test prints. There is no XY tiling yet: a part has to fit into one DMD field.
 
 ## Status and safety
 
 `getSLMStatus` = display, affine, calibration, acquisition/calibration/play
-states in one call. On a real instrument the display *is* illumination: treat
-`showSLM*`, `setSLMLight`, `exposeSLM` and the sequence calls like switching a
-light source on. The Photon Ultra's LED is UV.
+states in one call (the print: `DMDPrintController/getPrintStatus`). On a real instrument the display *is* illumination: treat
+`showSLM*`, `setSLMLight`, `exposeSLM`, the sequence calls and a print like
+switching a light source on; a print also moves Z. The Photon Ultra's LED is UV.

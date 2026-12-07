@@ -73,3 +73,4 @@ export const apiSLMGetAcquisitionStatus = () => get("getSLMAcquisitionStatus");
 export const apiSLMStopAcquisition = () => get("stopSLMSequenceAcquisition");
 export const slmAcquiredFrameUrl = (index = -1, maxSize = 512) =>
   `${createAxiosInstance().defaults.baseURL}${BASE}/getSLMAcquiredFrame?index=${index}&maxSize=${maxSize}&t=${Date.now()}`;
+

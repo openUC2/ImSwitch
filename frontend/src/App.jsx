@@ -49,6 +49,7 @@ import ArkitektController from "./components/ArkitektController.jsx";
 import AcceptanceTestComponent from "./components/AcceptanceTestComponent.jsx";
 import GalvoScannerController from "./components/GalvoScannerController.jsx";
 import SLMController from "./components/SLMController.jsx";
+import DMDPrintController from "./components/dmdprint/DMDPrintController.jsx";
 import ShitScopeComponent from "./components/ShitScopeComponent.js";
 
 // ImSwitch Navigation Drawer
@@ -793,6 +794,7 @@ function App() {
                 <GalvoScannerController />
               )}
               {selectedPlugin === "SLM" && <SLMController />}
+              {selectedPlugin === "DMDPrint" && <DMDPrintController />}
               {selectedPlugin === "ShitScope" && (
                 <ShitScopeComponent
                   onOpenFileManager={handleFileManagerInitialPathChange}

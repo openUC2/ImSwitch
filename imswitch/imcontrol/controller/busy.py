@@ -2,7 +2,7 @@
 
 One check for everything that must not start while something else runs: an
 Aufgaben job, an experiment, a recording, a workflow, the stage map or its
-prescan, a focus-lock calibration, an SLM sequence acquisition, Arkitekt
+prescan, a focus-lock calibration, an SLM sequence acquisition, a DMD print, Arkitekt
 actions, an unattended firmware update, a deconvolution computing on the
 Pi, a lab-automation workcell holding the SiLA lock. A check that fails is
 logged and does not block.
@@ -32,6 +32,7 @@ CHECKS = {
     "FocusLock": ("a focus-lock calibration is running", lambda c: c.isCalibrationRunning()),
     "OPM": ("an OPM scan is running", lambda c: c.isOPMScanRunning()),
     "SLM": ("an SLM sequence acquisition or calibration is running", lambda c: c.isSLMBusy()),
+    "DMDPrint": ("a DMD print is running", lambda c: c.isPrintRunning()),
     "FrameCalibration": ("a FRAME calibration is running", lambda c: c.isFrameCalibrationRunning()),
     "Processing": ("a deconvolution is computing on the Pi", lambda c: c.isProcessingBusy()),
     # WorkcellLock: a SiLA client holds the lock; Handover: a plate hand-over is open
@@ -116,6 +117,7 @@ STAGE_CHECKS = {
     "OPM": ("an OPM scan drives the stage", lambda c: c.isOPMScanRunning()),
     "FrameCalibration": ("a FRAME calibration drives the stage", _frame_calibration_drives),
     "Autofocus": ("an autofocus or sample search moves Z", lambda c: bool(c.isAutofusRunning)),
+    "DMDPrint": ("a DMD print moves Z", lambda c: c.isPrintDrivingStage()),
 }
 
 # controller -> HTTP endpoints that move the stage or the turret, or shift the stage frame, on

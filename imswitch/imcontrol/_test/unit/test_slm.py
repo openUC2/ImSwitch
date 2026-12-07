@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from fastapi import HTTPException
 
 from imswitch.imcontrol.model.managers import slm_display
 from imswitch.imcontrol.model.managers.SLMManager import (
@@ -203,3 +204,151 @@ def test_network_dmd_frames_light_and_fallback(tmp_path, monkeypatch, dmd_stub):
     assert gone.error and not gone.has_light and gone.size == (1920, 1080)
     with pytest.raises(RuntimeError, match="not connected"):
         gone.light(on=True)
+
+
+def test_calibration_counts_only_on_the_display_it_was_made_on(slm):
+    import json
+    slm.compute_affine([(0, 0), (10, 0), (0, 10)], [(5, 5), (25, 5), (5, 25)])
+    assert slm.status()["calibrated"] and slm.status()["calibrationMismatch"] == ""
+    # the same file with another display (an HDMI projector before, the DMD now)
+    info = SimpleNamespace(display="virtual", displayIndex=0, width=64, height=32,
+                           settleTimeMs=0, calibrationDetector=None)
+    dmd = SLMManager(info, name="TestSLM")
+    st = dmd.status()
+    assert not st["calibrated"] and "200x100 virtual" in st["calibrationMismatch"]
+    mask = np.zeros((32, 64), np.uint8)
+    mask[3, 7] = 1
+    out = dmd.camera_mask_to_display(mask, (64, 32))  # not through the old affine: 1:1
+    assert out[3, 7] == 255 and np.count_nonzero(out) == 1
+    # a file from before the backend was stored: the size alone decides
+    path = dmd._affine_path()
+    with open(path) as f:
+        data = json.load(f)
+    del data["display_backend"]
+    with open(path, "w") as f:
+        json.dump(data, f)
+    assert "made on a 200x100 display" in SLMManager(info, name="TestSLM").calibration_mismatch()
+    dmd.compute_affine([(0, 0), (10, 0), (0, 10)], [(5, 5), (25, 5), (5, 25)])
+    assert dmd.status()["calibrated"]  # calibrated again on this display
+
+
+def test_network_dmd_light_pulses_inside_each_camera_exposure(tmp_path, monkeypatch, dmd_stub):
+    import logging
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcontrol.controller.controllers.SLMController import SLMController
+    monkeypatch.setattr(dirtools.UserFileDirs, "Root", str(tmp_path))
+    info = SimpleNamespace(display="network", host="127.0.0.1", port=dmd_stub.port,
+                           displayIndex=0, width=1920, height=1080, settleTimeMs=0,
+                           calibrationDetector=None)
+    c = object.__new__(SLMController)  # these helpers need no ImSwitch master
+    c._slm, c._triggered, c._logger = SLMManager(info), True, logging.getLogger("test")
+    exposure = {"ms": 200.0}
+    det = SimpleNamespace(getParameter=lambda name: exposure["ms"],
+                          snapSync=lambda timeout: np.zeros((4, 4), np.uint8))
+    dmd_stub.posts.clear()
+    with c._lit(det):
+        grab = c._grab_factory(det)
+        grab(), grab()
+    # 200 ms = 12 video frames at 60 Hz: 3 dark (the camera starts), 7 lit, 2 spare
+    assert [p for p in dmd_stub.posts if p[0] == "/api/expose"] == \
+        [("/api/expose", {"ms": pytest.approx(7000 / 60), "dark_frames": 3})] * 2
+    assert [p for p in dmd_stub.posts if p[0] == "/api/light"] == [("/api/light", {})]  # read
+    # too short an exposure for a pulse: the light is on for the run, then off again
+    exposure["ms"] = 50.0
+    with c._lit(det):
+        assert c._pulse is None and dmd_stub.light["on"] is True
+    assert dmd_stub.light["on"] is False
+
+
+def test_dmd_print_steps_z_exposes_every_layer_pauses_and_stops(tmp_path, monkeypatch,
+                                                                dmd_stub):
+    import logging
+    import threading
+    import time
+    from imswitch.imcommon.model import dirtools
+    from imswitch.imcontrol._test.unit.test_dmd_print import binary_stl, box
+    from imswitch.imcontrol.controller.controllers.DMDPrintController import (
+        DMDPrintController, DMDPrintRequest)
+    monkeypatch.setattr(dirtools.UserFileDirs, "Root", str(tmp_path))
+    info = SimpleNamespace(display="network", host="127.0.0.1", port=dmd_stub.port,
+                           displayIndex=0, width=1920, height=1080, settleTimeMs=0,
+                           calibrationDetector=None)
+    moves = []
+    stage = SimpleNamespace(axes=["X", "Y", "Z"], pos={"X": 0.0, "Y": 0.0, "Z": 100.0},
+                            getTravelLimitsUser=lambda: {}, checkTravelLimits=lambda t: None)
+    stage.getPosition = lambda: dict(stage.pos)
+
+    def move(value, axis, is_absolute, is_blocking):
+        moves.append((axis, value))
+        stage.pos[axis] = value
+    stage.move = move
+
+    class Positioners(dict):
+        def getAllDeviceNames(self):
+            return list(self)
+    c = object.__new__(DMDPrintController)  # no ImSwitch master needed
+    c._slm, c._logger = SLMManager(info), logging.getLogger("test")
+    c._master = SimpleNamespace(positionersManager=Positioners(Stage=stage))
+    c._stop, c._pause, c._thread = threading.Event(), threading.Event(), None
+    c._state, c._plan = {"running": False}, None
+    c._slm.save_model("cube", binary_stl(box(0, 0.02, 0, 0.02, 0, 0.003)))  # 20x20x3 µm in mm
+    req = DMDPrintRequest(model="cube", pixelSizeUm=1.0, layerUm=1.0, zDirection=-1,
+                          exposureMs=50, baseLayers=1, baseExposureMs=100, waitMs=0)
+    plan = c.planPrint(req)
+    assert plan["layers"] == 3 and (plan["z_start"], plan["z_end"]) == (100, 98)
+    assert plan["size_px"] == pytest.approx([20, 20]) and plan["um_per_px"] == pytest.approx(1)
+    # 64 x 32 px at 1 µm/px, centred on the DMD: 16 px of room up and down for a 20 px part
+    assert plan["size_um"] == pytest.approx([20, 20, 3])
+    assert plan["field_fill"] == pytest.approx(10 / 16)
+    assert plan["fit_scale"] == pytest.approx(1.6 * 0.9)
+    field = c.getPrintField(pixelSizeUm=1.0)
+    assert np.allclose(field["dmd_um"], [[-32, 16], [32, 16], [32, -16], [-32, -16]])
+    assert field["camera_um"] is None and field["display_to_camera"] is None  # uncalibrated
+    assert "Calibrate" in c.getPrintField()["error"]
+    dmd_stub.posts.clear()
+    c.startPrint(req)
+    c._thread.join(5)
+    st = c.getPrintStatus()
+    assert st["done"] == 3 and not st["error"] and not st["running"]
+    assert moves == [("Z", 100), ("Z", 99), ("Z", 98)]  # layer i at z0 - i * dz
+    assert [p["ms"] for path, p in dmd_stub.posts if path == "/api/expose"] == [100, 50, 50]
+    assert dmd_stub.posts[-1] == ("/api/light", {"on": False})  # ends dark
+    assert [np.count_nonzero(f) for f in dmd_stub.frames[-4:]] == [400, 400, 400, 0]
+    # paused after the first layer, X moved meanwhile: resume puts it back first
+    moves.clear()
+    first = stage.move
+    stage.move = lambda value, axis, **kw: (first(value, axis, **kw),
+                                           len(moves) == 1 and c.pausePrint())
+    c.startPrint(req)
+    while not c.getPrintStatus().get("paused"):
+        time.sleep(0.01)
+    assert c.isPrintRunning() and not c.isPrintDrivingStage()  # manual moves allowed now
+    assert c.getPrintStatus()["plan"]["layers"] == 3  # a page opened now shows the print
+    with pytest.raises(HTTPException) as refused:  # its layers stay on show
+        c.planPrint(req)
+    assert refused.value.status_code == 409
+    stage.pos["X"] = 50.0
+    c.resumePrint()
+    c._thread.join(5)
+    assert moves[1] == ("X", 0.0) and c.getPrintStatus()["done"] == 3
+    # stop during an exposure: the light goes off at once
+    stage.move = first
+    c.startPrint(req.model_copy(update={"baseExposureMs": 5000}))
+    while c.getPrintStatus().get("phase") != "exposing":
+        time.sleep(0.01)
+    dmd_stub.posts.clear()
+    c.stopPrint()
+    assert dmd_stub.posts[0] == ("/api/light", {"on": False})
+    c._thread.join(5)
+    assert c.getPrintStatus()["stopped"] and c.getPrintStatus()["done"] == 0
+    # a display without a light of its own (HDMI) is the light: black whenever Z moves
+    c._slm = SLMManager(SimpleNamespace(display="virtual", displayIndex=0, width=64, height=32,
+                                        settleTimeMs=0, calibrationDetector=None))
+    c._slm.show_pattern("blank", value=255)  # left on by the user before the print
+    lit = []
+    stage.move = lambda value, axis, **kw: (lit.append(np.count_nonzero(c._slm.current)),
+                                           first(value, axis, **kw))
+    c.startPrint(req)
+    c._thread.join(5)
+    assert c.getPrintStatus()["done"] == 3 and lit == [0, 0, 0]
+    assert np.count_nonzero(c._slm.current) == 0

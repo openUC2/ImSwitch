@@ -257,6 +257,7 @@ class NetworkDisplay:
         self.host, self.port = str(host), int(port)
         st = self._request("GET", "/api/status", timeout=3.0)
         self.size = (int(st["width"]), int(st["height"]))
+        self.fps = float(st.get("fps") or 60.0)  # video frames: the unit of every light pulse
 
     def _request(self, method: str, path: str, body: Optional[bytes] = None,
                  headers: Optional[dict] = None, timeout: float = TIMEOUT_S) -> dict:

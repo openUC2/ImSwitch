@@ -32,6 +32,7 @@ import {
   Map as MapIcon,
   AccountTree as AccountTreeIcon,
   Texture as TextureIcon,
+  Layers as LayersIcon,
 } from "@mui/icons-material";
 
 /**
@@ -220,6 +221,21 @@ export const APP_REGISTRY = {
     keywords: ["slm", "dmd", "pattern", "structured", "illumination", "photostimulation", "projector", "display"],
     pluginId: "SLM",
     requiredControllers: ["SLMController"],
+  },
+
+  // DMDPrintController (comes with the SLM app)
+  dmdPrint: {
+    id: "dmdPrint",
+    name: "DMD 3D Print",
+    description:
+      "Micro 3D printing with the DMD: an STL part on the print field (DMD field and camera image in µm), scaled to the field, sliced and exposed layer by layer while Z steps, with the layer shown on the live camera image.",
+    category: APP_CATEGORIES.APPS,
+    icon: LayersIcon,
+    enabled: false,
+    essential: false,
+    keywords: ["print", "3d", "stl", "dmd", "lithography", "slicer", "microfabrication", "holography"],
+    pluginId: "DMDPrint",
+    requiredControllers: ["DMDPrintController"],
   },
 
   stormLocal: {

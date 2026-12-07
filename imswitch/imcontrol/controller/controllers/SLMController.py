@@ -6,7 +6,9 @@ Coordinates: display pixels unless a name says camera; camera pixels are full-
 sensor pixels (the live stream may be subsampled; multiply by its factor).
 All ``show*`` calls return after the frame is on the display and the settle
 time has passed. A network DMD (``slm.display = "network"``, the openUC2 Photon
-Ultra) also has a light: ``setSLMLight``, ``exposeSLM``. Nothing here moves a stage.
+Ultra) also has a light: ``setSLMLight``, ``exposeSLM``; runs that image the display
+pulse it inside each camera exposure. Printing with the DMD is ``DMDPrintController``;
+while it prints, the calls here that change the display are refused.
 """
 import base64
 import contextlib
@@ -26,6 +28,12 @@ from imswitch.imcontrol.model.managers.SLMManager import (
     PATTERNS, calibration_points, decode_image, encode_png, spot_centroid)
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
+
+# Light per camera frame (network DMD, software-triggered camera): the DMD lights up
+# PULSE_DARK_FRAMES video frames after the expose call and the camera is triggered as
+# soon as that call returns, so it already exposes; the pulse ends two video frames
+# (start jitter, controller pipeline) before the exposure does.
+PULSE_DARK_FRAMES = 3
 
 
 class SLMImageRequest(BaseModel):
@@ -80,6 +88,7 @@ class SLMController(ImConWidgetController):
         self._cal: Dict = {"running": False}
         self._play: Dict = {"running": False}
         self._acquired: List[np.ndarray] = []
+        self._pulse: Optional[float] = None  # light ms per grab, None = no pulses
 
     # ───────────────────────── status / output ─────────────────────────
     @APIExport()
@@ -192,17 +201,39 @@ class SLMController(ImConWidgetController):
             raise HTTPException(502, f"DMD: {e}")
 
     @contextlib.contextmanager
-    def _lit(self):
-        """A network DMD shows nothing while its light is off: switch it on for a run
-        that images the display, and off again afterwards if it was off before."""
-        was_on = self._slm.light()["on"] if self._slm.has_light else True
-        if not was_on:
-            self._slm.light(on=True)
+    def _lit(self, det=None):
+        """A network DMD shows nothing while its light is off. Inside ``_camera(det)``
+        with a software trigger every grab gets its own pulse inside the camera
+        exposure and the light is off in between, so the sample is not bleached while
+        nothing is recorded; otherwise the light is on for the run. Either way it is
+        left as it was."""
+        has = self._slm.has_light
+        self._pulse = self._pulse_ms(det) if has and det is not None and self._triggered else None
+        want_on = self._pulse is None
+        st = self._slm.light() if has else {}
+        was_on = bool(st.get("continuous", st.get("on"))) if has else want_on
+        if was_on != want_on:
+            self._slm.light(on=want_on)
         try:
             yield
         finally:
-            if not was_on:
-                self._slm.light(on=False)
+            self._pulse = None
+            if was_on != want_on:
+                self._slm.light(on=was_on)
+
+    def _pulse_ms(self, det) -> Optional[float]:
+        """Light per camera frame in ms (whole video frames) that fits the exposure;
+        None when it is too short to hold one (the light is then on for the run)."""
+        frame_ms = 1000.0 / (getattr(self._slm.display, "fps", 0) or 60.0)
+        exposure_ms = self._exposure_s(det) * 1000.0
+        frames = int(exposure_ms / frame_ms + 1e-6) - PULSE_DARK_FRAMES - 2  # 200/16.67 = 12
+        if frames < 1:
+            self._logger.warning(
+                f"SLM: camera exposure {exposure_ms:.0f} ms is too short for a light pulse "
+                f"inside it (needs {(PULSE_DARK_FRAMES + 3) * frame_ms:.0f} ms or more); "
+                "the light stays on for the run")
+            return None
+        return frames * frame_ms
 
     @APIExport()
     def getSLMPreview(self, maxSize: int = 512) -> Response:
@@ -247,7 +278,8 @@ class SLMController(ImConWidgetController):
                               detectorName: str = "") -> dict:
         """Show nPoints spots one after another, find each in the camera image and
         fit the affine. Needs the DMD light path imaged onto the camera; the
-        display is blanked afterwards. A network DMD's light is on during the run.
+        display is blanked afterwards. A network DMD's light is pulsed inside each
+        software-triggered camera frame, else on for the run (see _lit).
         Follow getSLMCalibrationStatus."""
         self._refuse_if_running()
         det = self._detector(detectorName or self._slm.calibrationDetector or "")
@@ -269,7 +301,7 @@ class SLMController(ImConWidgetController):
 
     def _calibrate(self, det, pts, radius):
         try:
-            with self._lit(), self._camera(det) as grab:
+            with self._camera(det) as grab, self._lit(det):
                 dark = grab(self._slm.show_pattern("blank", value=0))
                 cam, disp = [], []
                 for i, (x, y) in enumerate(pts):
@@ -386,8 +418,9 @@ class SLMController(ImConWidgetController):
         """For each frame: show it, wait the settle time, take exactly one camera frame
         (software trigger when the camera supports it, otherwise flush + next frame).
         Saved as OME-TIFF under <data>/SLM with one channel per pattern (and T =
-        repeats). A network DMD's light is on during the run. Refused while anything
-        else drives the microscope."""
+        repeats). A network DMD's light is pulsed inside each software-triggered camera
+        frame (light_ms per frame in the status: the exposure minus 5 video frames), else
+        on for the run. Refused while anything else drives the microscope."""
         self._refuse_if_running()
         reasons = busy_reasons(self._master, self._logger, ignore=("SLM",))
         if reasons:
@@ -397,8 +430,8 @@ class SLMController(ImConWidgetController):
         self._acquired = []
         self._acq = {"running": True, "sequence": request.sequence, "detector": det.name,
                      "index": 0, "repeat": 0, "total": len(frames) * request.repeats,
-                     "done": 0, "triggered": None, "path": "", "error": "", "finished": False,
-                     "t_start": time.time(), "fps": None}
+                     "done": 0, "triggered": None, "light_ms": None, "path": "", "error": "",
+                     "finished": False, "t_start": time.time(), "fps": None}
         self._start(self._acquire, det, frames, request)
         return self._acq
 
@@ -422,8 +455,8 @@ class SLMController(ImConWidgetController):
     def _acquire(self, det, frames, req: SLMAcquisitionRequest):
         settle = None if req.settleMs is None else req.settleMs / 1000.0
         try:
-            with self._lit(), self._camera(det) as grab:
-                self._acq["triggered"] = self._triggered
+            with self._camera(det) as grab, self._lit(det):
+                self._acq.update(triggered=self._triggered, light_ms=self._pulse)
                 for r in range(req.repeats):
                     for i, (_, img) in enumerate(frames):
                         if self._stop.is_set():
@@ -471,7 +504,8 @@ class SLMController(ImConWidgetController):
                    annotations={"slm_sequence": req.sequence,
                                 "slm_display": f"{self._slm.size[0]}x{self._slm.size[1]}",
                                 "settle_ms": settle_ms,
-                                "software_trigger": bool(self._triggered)})
+                                "software_trigger": bool(self._triggered),
+                                "light_ms_per_frame": self._acq.get("light_ms")})
         return path
 
     # ───────────────────────── camera helpers ─────────────────────────
@@ -532,6 +566,8 @@ class SLMController(ImConWidgetController):
 
         def grab(_seq=None) -> np.ndarray:
             if self._triggered:
+                if self._pulse:  # this frame's light, timed by the DMD (see _lit)
+                    self._slm.expose(self._pulse, PULSE_DARK_FRAMES)
                 frame = det.snapSync(timeout=max(2.0, exposure * 4 + 1.0))
                 if frame is not None:
                     return np.asarray(frame)
@@ -566,13 +602,19 @@ class SLMController(ImConWidgetController):
     def isSLMBusy(self) -> bool:
         return bool(self._acq.get("running") or self._cal.get("running"))
 
+    def isSLMPlaying(self) -> bool:
+        return bool(self._play.get("running"))
+
     def _running(self) -> bool:
-        return self.isSLMBusy() or bool(self._play.get("running"))
+        printer = getattr(self._master, "getController", lambda name: None)("DMDPrint")
+        return (self.isSLMBusy() or self.isSLMPlaying()
+                or bool(printer is not None and printer.isPrintRunning()))
 
     def _refuse_if_running(self) -> None:
         if self._running():
             raise HTTPException(
-                409, "SLM is busy (acquisition, calibration or playback); stop it first")
+                409, "SLM is busy (acquisition, calibration, playback or a DMD print); stop it "
+                     "first")
 
     def _start(self, target, *args) -> None:
         self._stop.clear()

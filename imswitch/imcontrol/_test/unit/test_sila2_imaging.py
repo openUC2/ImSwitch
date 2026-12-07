@@ -157,6 +157,75 @@ def test_restart_marks_active_runs_interrupted(tmp_path):
     assert again.create(Kind="positions").meta["RunSequence"] == 2
 
 
+def test_well_names_map_to_ngff_rows_and_columns():
+    from imswitch.imcontrol.controller.controllers.sila2.io.runs import well_row_col
+    assert well_row_col("B3") == (1, 2)
+    assert well_row_col("b03") == (1, 2)
+    assert well_row_col("P24") == (15, 23)
+    assert well_row_col("AA12") == (26, 11)       # 1536-well rows go on after Z
+    assert well_row_col("3B") is None and well_row_col("A0") is None
+    assert well_row_col("") is None
+
+
+def _wells_run(index, wells):
+    """A run as ImageWells stores it: two channels per field, each field a position."""
+    run = index.create(Kind="wells", Labware=[{"LoadName": "corning_96_wellplate_360ul_flat"}])
+    for i, (well, ix) in enumerate(wells):
+        for c in range(2):
+            rec = {"RunId": run.id, "PositionIndex": i, "Label": f"{well}_{ix}_0",
+                   "Well": [well], "Field": [{"Column": ix, "Row": 0}],
+                   "ChannelIndex": c, "ZIndex": 0}
+            run.add_image(np.full((8, 10), 100 * i + c, np.uint16), rec, 2, 1, ["LED", "LASER"],
+                          1.0, (0.0, 0.0, 0.0), 16)
+    index.finish(run, "completed")
+    return run
+
+
+def test_image_wells_runs_are_one_ngff_plate(tmp_path):
+    import os
+    import zarr
+    from imswitch.imcontrol.controller.controllers.sila2.io.runs import PLATE, RunIndex
+    from imswitch.imcontrol.controller.controllers.sila2.server.features.runview import (
+        RECORD_KEYS)
+    policy = load_policy(SiLA2Info())
+    index = RunIndex(str(tmp_path), policy)
+    run = _wells_run(index, [("B3", 0), ("B3", 1), ("A1", 0), ("H12", 0), ("B3", 0)])
+
+    stores = sorted(n for n in os.listdir(run.folder) if n.endswith(".ome.zarr"))
+    assert stores == [PLATE]
+    plate = zarr.open_group(os.path.join(run.folder, PLATE), mode="r")
+    meta = plate.attrs["plate"]
+    assert meta["name"] == "corning_96_wellplate_360ul_flat"
+    assert sorted(w["path"] for w in meta["wells"]) == ["A/1", "B/3", "H/12"]
+    assert [r["name"] for r in meta["rows"]][-1] == "H" and len(meta["columns"]) == 12
+    assert meta["field_count"] == 3                # B3 imaged twice: a third field, no overwrite
+    assert [im["path"] for im in plate["B/3"].attrs["well"]["images"]] == ["0", "1", "2"]
+    assert plate["B/3/1"].attrs["multiscales"][0]["name"] == "B3_1_0"
+    assert run.records[2]["Store"] == "plate.ome.zarr/B/3/1"
+    assert "Store" not in RECORD_KEYS              # the path never goes out over SiLA
+
+    again = RunIndex(str(tmp_path), policy).get(run.id)   # after a restart
+    for rec in again.records:
+        assert again.plane(rec)[0, 0] == 100 * rec["PositionIndex"] + rec["ChannelIndex"]
+    assert index.evict(again) > 0 and not os.path.exists(os.path.join(run.folder, PLATE))
+
+
+def test_runs_without_wells_keep_a_store_per_position(tmp_path):
+    import os
+    from imswitch.imcontrol.controller.controllers.sila2.io.runs import RunIndex
+    index = RunIndex(str(tmp_path), load_policy(SiLA2Info()))
+    run = index.create(Kind="positions")
+    rec = {"RunId": run.id, "PositionIndex": 0, "Label": "p0", "Well": [], "Field": [],
+           "ChannelIndex": 0, "ZIndex": 0}
+    stored = run.add_image(np.full((8, 10), 7, np.uint16), rec, 1, 1, ["LED"], 1.0,
+                           (0.0, 0.0, 0.0), 16)
+    index.finish(run, "completed")
+    assert stored["Store"] == "pos_00000.ome.zarr"
+    assert os.path.isdir(os.path.join(run.folder, "pos_00000.ome.zarr"))
+    old = {k: v for k, v in stored.items() if k != "Store"}   # a run from before "Store"
+    assert run.plane(old)[0, 0] == 7
+
+
 def test_too_many_images_are_refused_at_initiation(tmp_path):
     master, ctx, features = make(tmp_path)
     ctx.policy.max_images_per_run = 10

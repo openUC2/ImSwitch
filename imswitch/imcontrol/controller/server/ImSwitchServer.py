@@ -174,6 +174,18 @@ def get_version():
     """
     return {"version": VERSION}
 
+@api_router.get("/scanNetwork")
+def scan_network(timeout: float = 0.4):
+    """
+    Finds ImSwitch servers in this server's own subnets (each cut to a /24): every host
+    is tried on ports 80 and 8001, `timeout` (s) per TCP connect, then GET
+    /imswitch/api/version. Takes about 2 s per subnet; moves and lights nothing.
+    Returns {networks: ["192.168.1.0/24"], instances: [{url, host, port, version, hostname}]},
+    `url` with scheme and without port, as the connection settings store it.
+    """
+    from imswitch.imcontrol.model import network_scan
+    return network_scan.scan(timeout=min(max(timeout, 0.05), 3.0))
+
 @api_router.get("/getAvailableControllers")
 def get_available_controllers() -> Dict[str, List[str]]:
     """

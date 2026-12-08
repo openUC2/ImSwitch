@@ -242,6 +242,7 @@ Never hardcode an endpoint list — enumerate it:
 | `GET /imswitch/openapi.json` | Full OpenAPI schema: every route, parameter, type |
 | `GET /imswitch/api/docs` | Swagger UI |
 | `GET /imswitch/api/hostname` | Server hostname |
+| `GET /imswitch/api/scanNetwork?timeout=0.4` | Other ImSwitch servers in this server's subnets (each cut to a /24, ports 80 and 8001, probed with `version`); ~2 s per subnet; the Connection page's "Scan" |
 | `GET /imswitch/api/plugins` | Registered `@UIExport` frontend plugins |
 | `GET /imswitch/api/UC2ConfigController/returnAvailableSetups` | Setup JSONs on disk |
 | `GET /imswitch/api/UC2ConfigController/getCurrentSetupFilename` | Loaded setup |

@@ -600,3 +600,41 @@ def test_a_wrong_answer_is_refused():
     ctrl._status["question"] = {"text": "?", "choices": ["towards the sample", "away from the sample"]}
     assert not ctrl.answerFrameCalibrationQuestion("up")["success"]
     assert ctrl.answerFrameCalibrationQuestion("towards the sample")["success"] and ctrl._continue.is_set()
+
+
+class CeilingStage(Stage):
+    """A stage with the focus ceiling of an earlier calibration: Z beyond it is refused."""
+    focusCeilingZ = None
+
+    def move(self, value, axis, is_absolute=True, is_blocking=True, **kw):
+        from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+        target = value + self.offset[axis] if is_absolute else self.cmd[axis] + value
+        if axis == "Z" and self.focusCeilingZ is not None and (target - self.focusCeilingZ) * self.zIn > 0:
+            raise StageLimitError(f"Z: target {target:.0f} µm is past the focus ceiling {self.focusCeilingZ:.0f} µm",
+                                  "focusCeiling")
+        super().move(value, axis, is_absolute, is_blocking, **kw)
+
+
+def test_an_old_focus_ceiling_does_not_stop_the_new_focus_search():
+    """FRAME 10, 2026-12-08, new objective pair: the ceiling of the last calibration (old focus
+    + 300 µm) refused the first focus sweep ("target 7542 µm is past the focus ceiling 7542 µm").
+    The run lifts it, the save step sets the new one; a run without one puts the old one back."""
+    from imswitch.imcontrol.controller.controllers.FrameCalibrationController import StepError
+    stage = CeilingStage(z_in=1)
+    stage.focusCeilingZ = 7542.0
+    ctrl = _bare_controller(stage, Camera(stage))
+    ctrl._suspendFocusCeiling()
+    assert stage.focusCeilingZ is None
+    ctrl._move(z=8121.0)                                   # past the old ceiling: allowed during the run
+    ctrl._restoreFocusCeiling()
+    assert stage.focusCeilingZ == 7542.0                   # no new guard measured: the old one is back
+    try:                                                   # a refused move ends a sweep as a StepError
+        ctrl._move(z=9000.0)
+        raise AssertionError("move past the ceiling not refused")
+    except StepError as e:
+        assert "focus ceiling" in str(e)
+    ctrl._suspendFocusCeiling()
+    ctrl._ctx["focusGuard"] = {"focusCeilingZ": 8421.0}
+    stage.focusCeilingZ = 8421.0                           # the save step's new ceiling stays
+    ctrl._restoreFocusCeiling()
+    assert stage.focusCeilingZ == 8421.0

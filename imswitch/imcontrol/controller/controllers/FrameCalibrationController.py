@@ -34,6 +34,7 @@ import numpy as np
 
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import z_leveling as zl
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
 from . import frame_calibration_report as fcr
@@ -266,6 +267,7 @@ class FrameCalibrationController(ImConWidgetController):
         st = self._status
         s = self._ctx_init()
         try:
+            self._suspendFocusCeiling()
             for name, title, critical in STEPS:
                 self._checkAbort()
                 step = next(x for x in st["steps"] if x["name"] == name)
@@ -310,7 +312,35 @@ class FrameCalibrationController(ImConWidgetController):
                      "zConfig": [float(z) for z in (getattr(self._setupInfo.objective, "zPositions", None) or [])]}
         return s
 
+    def _suspendFocusCeiling(self):
+        """The focus ceiling of the last calibration belongs to the objectives measured then:
+        another objective (or holder) focuses beyond it, and the focus sweeps were refused
+        ("target 7542 µm is past the focus ceiling 7542 µm", FRAME 10, 2026-12-08, new
+        objective pair). Lifted for the run - the sweeps stay bounded by focusSearchUm and stop
+        at the peak - and set anew by the save step (_focusGuard); put back by _cleanup when
+        the run ends without one."""
+        stage = self._stageManager()
+        ceiling = getattr(stage, "focusCeilingZ", None)
+        if ceiling is None:
+            return
+        self._ctx["ceiling0"] = ceiling
+        stage.focusCeilingZ = None
+        self._logger.info(f"focus ceiling Z {ceiling:.0f} µm lifted for the calibration run")
+
+    def _restoreFocusCeiling(self):
+        ceiling = self._ctx.pop("ceiling0", None)
+        if ceiling is None or self._ctx.get("focusGuard"):
+            return
+        stage = self._stageManager()
+        if getattr(stage, "focusCeilingZ", None) is None:
+            stage.focusCeilingZ = ceiling
+            self._logger.info(f"no new focus ceiling measured: the previous one (Z {ceiling:.0f} µm) is back")
+
     def _cleanup(self):
+        try:
+            self._restoreFocusCeiling()
+        except Exception as e:
+            self._logger.warning(f"focus ceiling not restored: {e}")
         try:
             if self._ctx.get("exp0") is not None:      # the user's own, also below minExposureMs
                 self._master.detectorsManager[self._ctx["det"]].setParameter("exposure", self._ctx["exp0"])
@@ -1779,7 +1809,10 @@ class FrameCalibrationController(ImConWidgetController):
                 continue
             for attempt in (1, 2):
                 self._checkAbort()
-                stage.move(value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed)
+                try:
+                    stage.move(value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed)
+                except StageLimitError as e:     # refused (travel limit): the sweeps end there
+                    raise StepError(str(e)) from e
                 got = self._pos()[ax]
                 if abs(got - v) <= tol:
                     self._ctx.setdefault("at", {})[ax] = float(v)    # verified: later steps use this, not a fresh read

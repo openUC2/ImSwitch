@@ -11,16 +11,20 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  IconButton,
+  Snackbar,
   Stack,
   Table,
   TableBody,
   TableCell,
   TableHead,
   TableRow,
+  Tooltip,
   Typography,
 } from "@mui/material";
 
 import AddOutlined from "@mui/icons-material/AddOutlined";
+import ContentCopyOutlined from "@mui/icons-material/ContentCopyOutlined";
 import FileDownloadOutlined from "@mui/icons-material/FileDownloadOutlined";
 import FileOpenOutlined from "@mui/icons-material/FileOpenOutlined";
 import UploadFileOutlined from "@mui/icons-material/UploadFileOutlined";
@@ -37,6 +41,26 @@ import {
 } from "../../backendapi/apiAufgabenController";
 import { JsonField, SectionTitle } from "./AufgabenFields";
 import { useT } from "../../i18n";
+import store from "../../state/store";
+
+const getBaseUrl = () => {
+  const { ip, apiPort } = store.getState().connectionSettingsState;
+  return `${ip}:${apiPort}/imswitch/api`;
+};
+
+const buildCurl = (name, job) => {
+  const base = getBaseUrl();
+  const isMacro = !!(job.metadata || {}).macro;
+  const params = job.parameters || {};
+
+  if (isMacro) {
+    const body = { name, parameters: params, confirmed: false };
+    return `curl -sk -X POST "${base}/AufgabenController/runAufgabenMacro" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(body, null, 2)}'`;
+  }
+
+  const body = { job, parameters: params, confirmed: false };
+  return `curl -sk -X POST "${base}/AufgabenController/startAufgabenJob" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(body, null, 2)}'`;
+};
 
 const download = (name, data) => {
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
@@ -78,6 +102,7 @@ const AufgabenLibrary = ({ onOpened }) => {
   const { job, jobs, runs, dirty, status } = useSelector(A.getAufgabenState);
   const [error, setError] = useState("");
   const [useqOpen, setUseqOpen] = useState(false);
+  const [copiedName, setCopiedName] = useState("");
   const fileInput = useRef(null);
 
   const refresh = useCallback(async () => {
@@ -107,6 +132,12 @@ const AufgabenLibrary = ({ onOpened }) => {
     }
   };
   const openJob = run(async (name) => guard() && open(await apiAufgabenGetJob(name)));
+  const copyCurl = run(async (name) => {
+    const job = await apiAufgabenGetJob(name);
+    const cmd = buildCurl(name, job);
+    await navigator.clipboard.writeText(cmd);
+    setCopiedName(name);
+  });
   const deleteJob = run(async (name) => {
     if (!window.confirm(t("Delete the saved job {name}?", { name }))) return;
     await apiAufgabenDeleteJob(name);
@@ -164,7 +195,12 @@ const AufgabenLibrary = ({ onOpened }) => {
             <TableRow key={`${entry.source}-${entry.name}`} hover>
               <TableCell>{entry.name}</TableCell>
               <TableCell sx={{ color: "text.secondary" }}>{t(entry.source)}</TableCell>
-              <TableCell align="right">
+              <TableCell align="right" sx={{ whiteSpace: "nowrap" }}>
+                <Tooltip title={t("Copy cURL command")}>
+                  <IconButton size="small" onClick={() => copyCurl(entry.name)}>
+                    <ContentCopyOutlined fontSize="inherit" />
+                  </IconButton>
+                </Tooltip>
                 <Button size="small" onClick={() => openJob(entry.name)}>
                   {t("Open")}
                 </Button>
@@ -209,6 +245,13 @@ const AufgabenLibrary = ({ onOpened }) => {
         </TableBody>
       </Table>
       <UseqDialog open={useqOpen} onClose={() => setUseqOpen(false)} onImport={importUseq} />
+      <Snackbar
+        open={!!copiedName}
+        autoHideDuration={2500}
+        onClose={() => setCopiedName("")}
+        message={t("cURL for {name} copied to clipboard", { name: copiedName })}
+        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+      />
     </Box>
   );
 };

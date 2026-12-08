@@ -430,8 +430,7 @@
         "useMikro": true,
         "uploadExperiments": false,
         "deleteAfterUpload": false,
-        "syncInAsync": true,
-        "deconvolveActionHash": "c58c90edbf6e208e3deafdd6f885553d6e027573f0ddc3b59ced3911f016ef4f"
+        "syncInAsync": true
     },
     "sila2": {
         "enabled": true,
@@ -993,7 +992,8 @@
         "Demo",
         "Arkitekt",
         "StageCenterCalibration",
-        "SiLa2"
+        "SiLa2",
+        "Deconvolution"
     ],
     "hypha": null,
     "HistoScan": null,

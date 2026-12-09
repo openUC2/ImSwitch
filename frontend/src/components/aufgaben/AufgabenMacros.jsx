@@ -9,6 +9,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { Box, Button, ButtonGroup, Menu, MenuItem, ListItemText, Popover, Stack, Typography } from "@mui/material";
 
 import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
+import ContentCopyOutlined from "@mui/icons-material/ContentCopyOutlined";
 import PlayArrowOutlined from "@mui/icons-material/PlayArrowOutlined";
 import StopOutlined from "@mui/icons-material/StopOutlined";
 import AddOutlined from "@mui/icons-material/AddOutlined";
@@ -26,6 +27,7 @@ import { selectHasController } from "../../state/slices/BackendCapabilitiesSlice
 import { setNotification } from "../../state/slices/NotificationSlice";
 import { aufgabenErrorText } from "../../utils/aufgabenJob";
 import { ParameterInput, runtimeParameters } from "./AufgabenRun";
+import AufgabenCallDialog from "./AufgabenCallDialog";
 import { useT } from "../../i18n";
 
 const ACTIVE = ["running", "paused"];
@@ -39,6 +41,7 @@ const AufgabenMacros = ({ header = null, sx }) => {
   const [values, setValues] = useState({}); // macro name -> parameter values the operator set
   const [running, setRunning] = useState(null); // { name, title, runId }
   const [menu, setMenu] = useState(null); // { name, anchor }
+  const [call, setCall] = useState(null); // the "call from outside" dialog
 
   const notify = useCallback(
     (message, type = "error") => dispatch(setNotification({ message, type, autoHideDuration: 5000 })),
@@ -205,9 +208,25 @@ const AufgabenMacros = ({ header = null, sx }) => {
             <Button variant="contained" size="small" startIcon={<PlayArrowOutlined />} onClick={() => run(open)}>
               {t("Run")}
             </Button>
+            <Button
+              size="small"
+              startIcon={<ContentCopyOutlined />}
+              onClick={() => {
+                setMenu(null);
+                setCall({
+                  name: open.name,
+                  job: { name: open.title, parameters: open.parameters, metadata: { macro: true } },
+                  values: values[open.name] || {},
+                });
+              }}
+              sx={{ textTransform: "none" }}
+            >
+              {t("cURL / Python")}
+            </Button>
           </Stack>
         )}
       </Popover>
+      <AufgabenCallDialog call={call} onClose={() => setCall(null)} />
     </Box>
   );
 };

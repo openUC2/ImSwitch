@@ -55,6 +55,7 @@ import {
   apiArkitektUnbind,
 } from "../backendapi/apiArkitektController";
 import { useT } from "../i18n";
+import { copyText } from "../utils/copyText";
 
 const POLL_MS = 2000;
 const INSTALL_COMMAND = 'pip install "arkitekt[rekuest,mikro]"';
@@ -109,13 +110,8 @@ const elapsed = (iso) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
-const copy = (text) => {
-  try {
-    navigator.clipboard?.writeText(text);
-  } catch (_) {
-    // clipboard needs a secure context; the text stays selectable
-  }
-};
+// works over plain http too; the text stays selectable when it does not
+const copy = (text) => copyText(text);
 
 // label / value rows, as an instrument readout
 const Facts = ({ rows }) => (

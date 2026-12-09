@@ -566,7 +566,11 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   only when it is stopped or fails) and gets a run folder only when it takes frames. Any job
   switches the camera to software trigger only when it takes frames. `AufgabenController` is
   loaded on every setup, listed in `availableWidgets` or not. **Ask first** before running a
-  macro on hardware, as for any job.
+  macro on hardware, as for any job. From Python, imswitchclient's `aufgabenManager` wraps all
+  of this: `client.aufgabenManager.macros.<name>(**values)` checks the values against the
+  macro's parameters, runs it and waits; `describeTask(id)` lists a task's parameters. In the
+  UI, the copy icon in Aufgaben > Library and "cURL / Python" in a macro's parameter popover
+  show the call.
 - Frontend: the "Aufgaben" app (`frontend/src/components/aufgaben/`) edits, validates, starts and
   follows jobs; `sigAufgabenEvent` carries state, step, log, question and task-progress events.
 - Peripherals for jobs: the `pumps`, `valves` and `digitalIO` setup blocks (managers in

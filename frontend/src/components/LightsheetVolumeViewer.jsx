@@ -20,6 +20,7 @@ import { apiGetVolumePreview, apiListVolumes } from "../backendapi/apiLightsheet
 import { dataUrl } from "./omezarr/omeZarrModel";
 import VizarrViewer from "./VizarrViewer.jsx";
 import ErrorBoundary from "./ErrorBoundary.js";
+import { copyText } from "../utils/copyText";
 
 const VERTEX = /* glsl */ `
 out vec3 vPos;
@@ -250,7 +251,8 @@ const LightsheetVolumeViewer = ({ initialPath = null, height = 480 }) => {
   const header = preview?.header;
   const snippet = useMemo(() => napariSnippet(header, dz, px), [header, dz, px]);
   const copy = () => {
-    navigator.clipboard?.writeText(snippet).then(() => {
+    copyText(snippet).then((ok) => {
+      if (!ok) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });

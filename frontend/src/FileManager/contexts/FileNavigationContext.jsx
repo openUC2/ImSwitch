@@ -1,59 +1,69 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useFiles } from "./FilesContext";
 
 const FileNavigationContext = createContext();
 
+const folderNames = (path) => (path ?? "").split("/").filter(Boolean);
+
+// Folder paths are "/a/b", the data folder is "" (also given as "/" or "a/b/")
+const toFolderPath = (path) => {
+  const names = folderNames(path);
+  return names.length ? `/${names.join("/")}` : "";
+};
+
+// "/a/b" -> ["", "/a", "/a/b"]: the folder and the ones above it
+const withParents = (path) => {
+  const names = folderNames(path);
+  return ["", ...names.map((_, i) => `/${names.slice(0, i + 1).join("/")}`)];
+};
+
 export const FileNavigationProvider = ({ children, initialPath }) => {
-  const { files } = useFiles();
-  const isMountRef = useRef(false);
-  const lastAppliedInitialPathRef = useRef(null);
-  const [currentPath, setCurrentPath] = useState("");
-  const [currentFolder, setCurrentFolder] = useState(null);
+  const { files, folders, loadFolder } = useFiles();
+  const [currentPath, setCurrentPath] = useState(() => toFolderPath(initialPath));
   const [currentPathFiles, setCurrentPathFiles] = useState([]);
 
+  // A folder asked for from elsewhere ("Show in File Manager")
   useEffect(() => {
-    if (Array.isArray(files) && files.length > 0) {
-      setCurrentPathFiles(() => {
-        return files.filter(
-          (file) => file.path === `${currentPath}/${file.name}`,
-        );
-      });
+    setCurrentPath(toFolderPath(initialPath));
+  }, [initialPath]);
 
-      setCurrentFolder(() => {
-        return files.find((file) => file.path === currentPath) ?? null;
-      });
-    }
+  // The open folder and the ones above it (folder tree, breadcrumb) are listed once per
+  // refresh; the others when they are opened
+  useEffect(() => {
+    withParents(currentPath).forEach((path) => {
+      if (!folders[path]) loadFolder(path);
+    });
+  }, [currentPath, folders, loadFolder]);
+
+  // A folder that cannot be listed (deleted, an old link): the data folder instead
+  useEffect(() => {
+    if (folders[currentPath]?.failed) setCurrentPath("");
+  }, [currentPath, folders]);
+
+  useEffect(() => {
+    setCurrentPathFiles(files.filter((file) => file.path === `${currentPath}/${file.name}`));
   }, [files, currentPath]);
 
-  useEffect(() => {
-    if (!isMountRef.current && Array.isArray(files) && files.length > 0) {
-      const nextPath = files.some((file) => file.path === initialPath)
-        ? initialPath
-        : "";
-      setCurrentPath(nextPath);
-      lastAppliedInitialPathRef.current = nextPath;
-      isMountRef.current = true;
-    }
-  }, [initialPath, files]);
+  // From its parent's listing, or from the path while that page is not loaded
+  const currentFolder = useMemo(() => {
+    if (!currentPath) return null;
+    return (
+      files.find((file) => file.path === currentPath) ?? {
+        name: folderNames(currentPath).pop(),
+        path: currentPath,
+        _id: currentPath,
+        isDirectory: true,
+      }
+    );
+  }, [files, currentPath]);
 
-  // Handle changes to initialPath after initial mount
-  useEffect(() => {
-    if (
-      isMountRef.current &&
-      Array.isArray(files) &&
-      files.length > 0 &&
-      initialPath
-    ) {
-      if (lastAppliedInitialPathRef.current === initialPath) {
-        return;
-      }
-      const pathExists = files.some((file) => file.path === initialPath);
-      if (pathExists) {
-        setCurrentPath(initialPath);
-        lastAppliedInitialPathRef.current = initialPath;
-      }
+  // { total, loaded, loading } of the open folder; loadMore fetches its next page
+  const listing = folders[currentPath];
+  const loadMore = useCallback(() => {
+    if (listing && !listing.loading && listing.loaded < listing.total) {
+      loadFolder(currentPath, listing.loaded);
     }
-  }, [initialPath, files]);
+  }, [currentPath, listing, loadFolder]);
 
   return (
     <FileNavigationContext.Provider
@@ -61,9 +71,10 @@ export const FileNavigationProvider = ({ children, initialPath }) => {
         currentPath,
         setCurrentPath,
         currentFolder,
-        setCurrentFolder,
         currentPathFiles,
         setCurrentPathFiles,
+        listing,
+        loadMore,
       }}
     >
       {children}

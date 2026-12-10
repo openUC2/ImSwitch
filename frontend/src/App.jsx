@@ -49,6 +49,7 @@ import ArkitektController from "./components/ArkitektController.jsx";
 import AcceptanceTestComponent from "./components/AcceptanceTestComponent.jsx";
 import GalvoScannerController from "./components/GalvoScannerController.jsx";
 import SLMController from "./components/SLMController.jsx";
+import DMDPrintController from "./components/dmdprint/DMDPrintController.jsx";
 import ShitScopeComponent from "./components/ShitScopeComponent.js";
 
 // ImSwitch Navigation Drawer
@@ -60,6 +61,7 @@ import { useMobileRoute } from "./mobile/mobileRoutes";
 import AppManagerPage from "./components/AppManagerPage.jsx";
 import OnboardingTour from "./components/OnboardingTour.jsx";
 import FirmwareUpdatePrompt from "./components/FirmwareUpdatePrompt";
+import EmergencyStopBar from "./components/EmergencyStopBar.jsx";
 
 //axon
 import AxonTabComponent from "./axon/AxonTabComponent.js";
@@ -632,6 +634,7 @@ function App() {
             <WebSocketHandler />
             <TouchKeypadHost />
             <MobileApp />
+            <EmergencyStopBar />
           </SnackbarProvider>
         </ThemeProvider>
       </PWAProvider>
@@ -649,6 +652,7 @@ function App() {
           <TouchKeypadHost />
           <OnboardingTour selectedPlugin={selectedPlugin} />
           <FirmwareUpdatePrompt />
+          <EmergencyStopBar />
           <CssBaseline />
           {uiScale !== 1 && (
             // Everything given in rem (all text and icons) follows the root font size.
@@ -790,6 +794,7 @@ function App() {
                 <GalvoScannerController />
               )}
               {selectedPlugin === "SLM" && <SLMController />}
+              {selectedPlugin === "DMDPrint" && <DMDPrintController />}
               {selectedPlugin === "ShitScope" && (
                 <ShitScopeComponent
                   onOpenFileManager={handleFileManagerInitialPathChange}

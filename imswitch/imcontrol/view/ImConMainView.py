@@ -33,6 +33,10 @@ class ImConMainViewNoQt(object):
         for key in ("PixelCalibration", "Aufgaben", "Processing"):
             if isinstance(enabledDockKeys, list) and key not in enabledDockKeys:
                 enabledDockKeys.append(key)
+        # DMD printing comes with the SLM display it prints with.
+        if isinstance(enabledDockKeys, list) and "SLM" in enabledDockKeys \
+                and "DMDPrint" not in enabledDockKeys:
+            enabledDockKeys.append("DMDPrint")
         disabledKeys = ["Image"]
         widget_keys = {key: _DockInfo(name=key, yPosition=1) for key in enabledDockKeys if key not in disabledKeys}
         self._addWidgetNoQt(widget_keys)

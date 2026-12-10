@@ -171,13 +171,22 @@ class DigitalIOInfo:
 
 @dataclass(frozen=False)
 class SLMInfo:
-    """A spatial light modulator or DMD driven as a display (HDMI) in a plane
-    conjugate to the sample. Enabled with "SLM" in availableWidgets; see docs/SLM.md."""
+    """A spatial light modulator or DMD driven as a display (HDMI, or over the network)
+    in a plane conjugate to the sample. Enabled with "SLM" in availableWidgets; see
+    docs/SLM.md."""
 
     display: str = "virtual"
     """ Output backend: "virtual" (nothing shown; tests and the virtual microscope),
-    "framebuffer" (Linux /dev/fb<displayIndex>, the Raspberry Pi HDMI output, no X needed)
-    or "window" (fullscreen window on monitor displayIndex; needs pygame-ce). """
+    "framebuffer" (Linux /dev/fb<displayIndex>, the Raspberry Pi HDMI output, no X needed),
+    "window" (fullscreen window on monitor displayIndex; needs pygame-ce) or "network"
+    (a DMD on its own Raspberry Pi running photondmd at host:port, e.g. the openUC2
+    Photon Ultra over USB; its light is switched from ImSwitch). """
+
+    host: Optional[str] = None
+    """ display "network": the DMD's address, "192.168.9.2" over USB (photondmd image). """
+
+    port: int = 8000
+    """ display "network": HTTP port of the photondmd server. """
 
     displayIndex: int = 0
     """ Framebuffer number or monitor index (0 = primary, 1 = first external). """
@@ -831,6 +840,82 @@ class SiLA2Info:
     plateOrigins: Dict[str, List[float]] = field(default_factory=dict)
     """ Plate origins taught with SetPlateOrigin: labware load name -> [dx, dy] µm, so that
     stage = well position in the labware definition + (dx, dy). """
+
+    # --- SiLA policy (controllers/sila2/io/config.py validates these at start) ---
+    zTowardSample: Optional[str] = None
+    """ Z direction that moves the objective toward the sample: positive or negative.
+    None: the stage's zTowardSample as the FRAME calibration measured it, else positive. """
+
+    focusCeilingZ: Optional[float] = None
+    """ Sample-side Z bound, µm, device frame. None: the stage's focusCeilingZ from the FRAME
+    calibration. Required on a real stage for Z moves toward the sample; ImSwitch enforces it
+    for every interface (PositionerManager). """
+
+    focusMargin: float = 100.0
+    """ µm a Z target may lie beyond the reference focus toward the sample. """
+
+    maxRelativeZ: float = 100.0
+    """ Largest MoveFocusBy distance, µm. """
+
+    maxZOffset: float = 200.0
+    """ Largest FocusSettings.ZOffset and ZStack.TowardSample, µm. """
+
+    maxAutofocusRange: float = 200.0
+    """ Largest autofocus range, µm. """
+
+    safeZ: Optional[float] = None
+    """ Retract position, µm, device frame; None: the stage's safePositionZHoming. """
+
+    maxObjectiveFocusDifference: float = 3000.0
+    """ Largest difference of the stored foci for an objective change with focus correction,
+    µm (an estimate; measure on the stand). """
+
+    requireHoming: Optional[bool] = None
+    """ Absolute moves need a Home first; None: true on a real stage, false on a virtual one. """
+
+    requireTravelLimits: Optional[bool] = None
+    """ Moves need enabled travel limits; None: true on a real stage. """
+
+    requirePixelSizeCalibration: Optional[bool] = None
+    """ Imaging needs a calibrated pixel size; None: true on a real stage. """
+
+    requireCollisionProtection: bool = False
+    """ Z moves toward the sample need an armed collision sensor. """
+
+    requirePlateForImaging: bool = False
+    """ Imaging needs labware on the stage (hand-over). """
+
+    fallbackTravel: Dict[str, List[float]] = field(default_factory=dict)
+    """ {axis: [min, max]} µm for axes without enabled limits (virtual stage only). """
+
+    maxIntensityPercent: Dict[str, float] = field(default_factory=dict)
+    """ Intensity cap per illumination source, % of its range (missing: 100). """
+
+    maxLightOnSeconds: float = 600.0
+    """ Longest SetIllumination on-time, s. """
+
+    maxPositions: int = 10000
+    maxImagesPerRun: int = 20000
+    maxBinaryBytes: int = 128 * 1024 * 1024
+    maxPendingBinaryBytes: int = 256 * 1024 * 1024
+    maxExportPartBytes: int = 32 * 1024 * 1024
+    preparedLifetime: float = 600.0
+    """ s a prepared export or stitched image stays fetchable. """
+
+    previewRate: float = 2.0
+    """ JPEG previews per second in intermediate responses. """
+
+    evictableHours: float = 24.0
+    runRetention: int = 500
+    publishHttpUrl: bool = False
+    """ Put RunSummary.DataUrl (the /imswitch/data URL of a run) into responses. """
+
+    executionLifetime: float = 180000.0
+    """ s an observable command's result stays readable. """
+
+    plateFocus: Dict[str, Dict[str, float]] = field(default_factory=dict)
+    """ Taught plate focus: labware load name -> {objective slot (1-based, text): Z µm,
+    device frame}. """
 
 
 @dataclass(frozen=False)

@@ -58,6 +58,7 @@ def cloud_target(endpoint: str, port: int) -> Tuple[str, int]:
 
 
 CLOUD_CHECK_S = 30  # warn when the cloud connection is not up this long after the start
+HOUSEKEEPING_S = 10  # expired binaries, prepared files, evictable runs
 
 
 class _ToImSwitchLog(logging.Handler):
@@ -106,9 +107,10 @@ def _configure_cdk_logging() -> None:
 class SiLa2Manager:
     """Manager for the SiLA2 server integration in ImSwitch."""
 
-    def __init__(self, setupInfo):
+    def __init__(self, setupInfo, listed: bool = True):
         self.__logger = initLogger(self)
         self._info = setupInfo
+        self.listed = listed          # "SiLa2" in the setup's availableWidgets: the on switch
         self._connector: Optional[Any] = None
         self._features: List[Any] = []
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -116,6 +118,8 @@ class SiLa2Manager:
         self._running = False
         self._stopping = False
         self._error = ""
+        self.on_ready = None          # callable(connector) on the server loop once it serves
+        self.housekeeping = None      # callable() every HOUSEKEEPING_S on the server loop
 
         if not HAS_SILA2:
             self.__logger.warning(f"SiLA2 disabled: unitelabs-cdk does not import ({IMPORT_ERROR})")
@@ -127,7 +131,12 @@ class SiLa2Manager:
     # ------------------------------------------------------------------
 
     def is_enabled(self) -> bool:
-        return HAS_SILA2 and self._info is not None and bool(self._info.enabled)
+        return (HAS_SILA2 and self.listed and self._info is not None
+                and bool(self._info.enabled))
+
+    def set_info(self, info, listed: bool) -> None:
+        """New settings (SiLA settings panel); they apply at the next start_server()."""
+        self._info, self.listed = info, listed
 
     @property
     def server_uuid(self) -> str:
@@ -201,8 +210,13 @@ class SiLa2Manager:
     # ------------------------------------------------------------------
 
     def register_feature(self, feature) -> None:
-        """Register a ``sila.Feature`` instance. Call before ``start_server()``."""
+        """Register a feature before ``start_server()``: a CDK ``sila.Feature`` or a feature
+        parsed from its definition (``sila.framework.Feature`` with server handlers)."""
         self._features.append(feature)
+
+    def set_error(self, message: str) -> None:
+        """A start-up refusal (e.g. an invalid sila2 setup value) for getSiLA2Status."""
+        self._error = message
 
     def start_server(self) -> None:
         """Start the Connector in a daemon thread with its own event loop.
@@ -246,9 +260,13 @@ class SiLa2Manager:
         if not any(isinstance(h, _ToImSwitchLog) for h in sila_log.handlers):
             sila_log.addHandler(_ToImSwitchLog(self.__logger))
             sila_log.setLevel(logging.INFO)
+        from unitelabs.cdk import sila as cdk_sila
         app = Connector(self._connector_config())
         for feature in self._features:
-            app.register(feature)
+            if isinstance(feature, cdk_sila.Feature):
+                app.register(feature)
+            else:   # parsed from fdl/: the contract served unchanged
+                app.sila_server.register_feature(feature)
         self._connector = app
         # start() keeps running while the cloud connection retries; the local server is
         # up as soon as wait_for_ready() returns.
@@ -256,12 +274,24 @@ class SiLa2Manager:
         task.add_done_callback(self._on_start_done)
         await app.wait_for_ready()
         self._running = True
+        if self.on_ready is not None:
+            self.on_ready(app)
+        asyncio.get_running_loop().create_task(self._housekeeping())
         i = self._info
         self.__logger.info(f"SiLA2 server '{i.serverName}' {self.server_uuid} on "
                            f"{i.serverHost}:{i.serverPort} (tls={i.tls}, "
                            f"discovery={i.discovery}, cloud={i.cloudEndpoint or 'off'})")
         if app.config.cloud_servers.enabled and app.cloud_servers:
             asyncio.get_running_loop().call_later(CLOUD_CHECK_S, self._check_cloud)
+
+    async def _housekeeping(self) -> None:
+        while not self._stopping:
+            await asyncio.sleep(HOUSEKEEPING_S)
+            if self.housekeeping is not None:
+                try:
+                    await asyncio.to_thread(self.housekeeping)
+                except Exception as e:
+                    self.__logger.warning(f"SiLA2 housekeeping: {e}")
 
     def cloud_status(self) -> List[Dict[str, Any]]:
         """Each cloud connection: name, target (host:port) and whether it is up."""
@@ -319,6 +349,10 @@ class SiLa2Manager:
                 self.__logger.warning(f"SiLA2 stop: {e}")
         loop.call_soon_threadsafe(loop.stop)
         self._running = False
+        thread = self._server_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=10)      # the port is free again for a restart
+        self._features = []
 
     def shutdown(self) -> None:
         self.stop_server()

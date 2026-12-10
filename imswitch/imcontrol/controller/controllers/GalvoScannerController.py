@@ -7,6 +7,7 @@ exposing scan parameters and control functions via REST API.
 
 from typing import Dict, List, Optional, Any
 from imswitch.imcommon.model import APIExport, initLogger
+from imswitch.imcontrol.model import configfiletools
 from ..basecontrollers import ImConWidgetController
 import base64
 import io
@@ -70,6 +71,24 @@ class GalvoScannerController(ImConWidgetController):
                     f"Auto-started galvo scan on '{name}' with default config")
             except Exception as e:
                 self.__logger.warning(f"Auto-start of '{name}' failed: {e}")
+
+    def _saveSettings(self, scanner, **settings):
+        """Keep the scanner's settings in its managerProperties in the setup file, so they
+        survive a restart and an update."""
+        try:
+            props = self._setupInfo.galvoScanners[scanner.name].managerProperties
+            if {**props, **settings} == props:
+                return
+            props.update(settings)
+            options, _ = configfiletools.loadOptions()
+            configfiletools.saveSetupInfo(options, self._setupInfo)
+        except Exception as e:
+            self.__logger.warning(f"Could not save the galvo settings to the setup file: {e}")
+
+    def _saveNewPixelClock(self, scanner, hw_pixel_clock):
+        """Save the pixel clock when the request changes it (the UI sends it with every start)."""
+        if hw_pixel_clock not in (None, scanner.get_config_dict().get('hw_pixel_clock')):
+            self._saveSettings(scanner, hw_pixel_clock=hw_pixel_clock)
 
     def _bindGalvoToFlimDetectors(self):
         """Late-bind galvo scanners into FLIM detectors.
@@ -291,6 +310,7 @@ class GalvoScannerController(ImConWidgetController):
         try:
             scanner = self._master.galvoScannersManager[scannerName]
             
+            self._saveNewPixelClock(scanner, hw_pixel_clock)
             # Update configuration with provided values
             scanner.update_config(
                 nx=nx, ny=ny,
@@ -385,6 +405,7 @@ class GalvoScannerController(ImConWidgetController):
         
         try:
             scanner = self._master.galvoScannersManager[scannerName]
+            self._saveNewPixelClock(scanner, hw_pixel_clock)
             scanner.start_scan(
                 nx=nx, ny=ny,
                 x_min=x_min, x_max=x_max,
@@ -498,6 +519,7 @@ class GalvoScannerController(ImConWidgetController):
             scanner = self._master.galvoScannersManager[scannerName]
             cfg = scanner.set_park_config(park_x=park_x, park_y=park_y,
                                           park_on_stop=park_on_stop)
+            self._saveSettings(scanner, **cfg)
             cfg["scannerName"] = scannerName
             return cfg
         except Exception as e:
@@ -527,7 +549,7 @@ class GalvoScannerController(ImConWidgetController):
         Compensates different gains of the X and Y drivers so that a square window in DAC
         counts scans a square field: every DAC value sent to the board (raster window,
         arbitrary points, park position) becomes 2048 + scale * (value - 2048). The values
-        in the UI stay nominal. Saved with the park settings, so it survives a restart. Takes
+        in the UI stay nominal. Saved in the setup file, so it survives a restart. Takes
         effect at the next scan, point list or park. Re-run the scanner-camera calibration
         afterwards. Does not move the beam.
 
@@ -538,8 +560,9 @@ class GalvoScannerController(ImConWidgetController):
         if scanner is None:
             return {"error": "No galvo scanner available"}
         try:
-            return {**scanner.set_axis_scale(scale_x=scale_x, scale_y=scale_y),
-                    "scannerName": scanner.name}
+            scale = scanner.set_axis_scale(scale_x=scale_x, scale_y=scale_y)
+            self._saveSettings(scanner, **scale)
+            return {**scale, "scannerName": scanner.name}
         except ValueError as e:
             return {"error": str(e)}
 
@@ -938,8 +961,7 @@ class GalvoScannerController(ImConWidgetController):
             )
             
             if save:
-                config_path = scanner.save_affine_config()
-                self.__logger.info(f"Saved affine config to {config_path}")
+                self._saveSettings(scanner, affine_transform=transform)
             
             return {
                 "status": "transform_updated",
@@ -977,7 +999,7 @@ class GalvoScannerController(ImConWidgetController):
             scanner.reset_affine_transform()
             
             if save:
-                scanner.save_affine_config()
+                self._saveSettings(scanner, affine_transform=scanner.get_affine_transform_dict())
             
             return {
                 "status": "transform_reset",
@@ -1040,8 +1062,7 @@ class GalvoScannerController(ImConWidgetController):
             transform = scanner.compute_affine_from_calibration(cam_points, galvo_points)
             
             if save:
-                config_path = scanner.save_affine_config()
-                self.__logger.info(f"Saved calibration to {config_path}")
+                self._saveSettings(scanner, affine_transform=transform)
             
             return {
                 "status": "calibration_complete",

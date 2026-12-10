@@ -27,7 +27,7 @@ const status = {
 const mockApi = {
   apiSLMGetStatus: jest.fn(), apiSLMShowPattern: jest.fn(), apiSLMListSequences: jest.fn(),
   apiSLMGetCalibrationPoints: jest.fn(), slmPreviewUrl: jest.fn(), slmSequenceFrameUrl: jest.fn(),
-  slmAcquiredFrameUrl: jest.fn(),
+  slmAcquiredFrameUrl: jest.fn(), apiSLMSetLight: jest.fn(), apiSLMExpose: jest.fn(),
 };
 beforeEach(() => {
   mockApi.apiSLMGetStatus.mockResolvedValue(status);
@@ -75,6 +75,23 @@ test('every tab mounts against the mocked backend', async () => {
   fireEvent.click(screen.getByText('Sequence'));
   await screen.findByText('demo');
   expect(screen.getByText('Upload images…')).toBeInTheDocument();
+});
+
+test('a network DMD gets the light card: on, and a timed pulse', async () => {
+  mockApi.apiSLMGetStatus.mockResolvedValue({
+    ...status, backend: 'network', host: '192.168.9.2', port: 8000,
+    device: { mock: true, errors: {}, light: { on: false, continuous: false, pwm: 50, pwm_max: 1023, exposure_left_ms: 0 } },
+  });
+  mockApi.apiSLMSetLight.mockResolvedValue({});
+  mockApi.apiSLMExpose.mockResolvedValue({ frames: 30, ms: 500 });
+  renderApp();
+  await screen.findByText('network 192.168.9.2:8000');
+  expect(screen.getByText('device in mock mode')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Light on'));
+  await waitFor(() => expect(mockApi.apiSLMSetLight).toHaveBeenCalledWith({ on: true }));
+  fireEvent.click(screen.getByText('Expose'));
+  await waitFor(() => expect(mockApi.apiSLMExpose).toHaveBeenCalledWith(500));
+  await screen.findByText('30 frames = 500.0 ms');
 });
 
 test('the registry gates the app on SLMController', () => {

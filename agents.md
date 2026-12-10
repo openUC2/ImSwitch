@@ -242,6 +242,7 @@ Never hardcode an endpoint list — enumerate it:
 | `GET /imswitch/openapi.json` | Full OpenAPI schema: every route, parameter, type |
 | `GET /imswitch/api/docs` | Swagger UI |
 | `GET /imswitch/api/hostname` | Server hostname |
+| `GET /imswitch/api/scanNetwork?timeout=0.4` | Other ImSwitch servers in this server's subnets (each cut to a /24, ports 80 and 8001, probed with `version`); ~2 s per subnet; the Connection page's "Scan" |
 | `GET /imswitch/api/plugins` | Registered `@UIExport` frontend plugins |
 | `GET /imswitch/api/UC2ConfigController/returnAvailableSetups` | Setup JSONs on disk |
 | `GET /imswitch/api/UC2ConfigController/getCurrentSetupFilename` | Loaded setup |
@@ -316,6 +317,23 @@ investigate the offset before moving.
 the FRAME calibration step `travel`) are in the **device frame**, like the loading and the transport position. A move outside them returns **409** with the
 reason and a `sigStageLimit` toast; a jog stops at the limit. Homing, transport, sample loading and firmware
 stage scans are not checked. A 409 is the answer — do not disable the limit to get past it.
+
+**Focus guard.** The stage's `zTowardSample` (`positive` / `negative`) and `focusCeilingZ` (device
+frame, µm; managerProperties) are measured by the FRAME calibration (step "Z direction towards the
+sample", then the save step: nearest focus + `focusCeilingMarginUm`) and set with
+`PositionerManager.setFocusGuard`. A Z target past the ceiling towards the sample is refused for
+every interface (409 `{reason: "focusCeiling"}`). Do not move or clear the ceiling to get past it;
+recalibrate or ask. The calibration's Z-direction question (`getFrameCalibrationStatus` →
+`question`, answered with `answerFrameCalibrationQuestion(answer)`) is for the operator who sees
+the objective: never answer it on their behalf.
+
+**Manual moves during a run.** While an experiment, Aufgaben job, workflow, stage-map prescan, FRAME
+calibration, focus-lock calibration, OPM scan, autofocus / find sample, frame homing, Z-stage sync or a DMD
+print drives the stage, the HTTP move endpoints (`busy.MANUAL_MOTION`: moves, jogs, steps, homing, loading/transport position,
+offsets, `StageMapController/gotoStagePosition`, `ObjectiveController/moveToObjective`) return **409**
+`{reason: "busy"}` with a `sigStageLimit` toast. Stops, jog stops and reads stay open; a paused run or one
+waiting for the user (FRAME "focus with the Z buttons") lets moves through. `getStageMotionLock()` says
+whether and why. The run's own moves are in-process calls and pass.
 
 ### 4.2 Cameras and detectors — `SettingsController`
 
@@ -491,6 +509,12 @@ Running:
   shading reference are measured), `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
   `forceStopExperiment()`; signal `sigExperimentTileAcquired` {x, y, w, h (stage µm), t, run}
   once per taken tile
+- Each scan area's stitched image (OME-TIFF export, pyramid, OMERO) is written in the background
+  while the next area is imaged (`model/io/background_finalizer.py`), after the area's queued
+  frames; the run's last step waits for it. Imaging waits instead of losing data: at most two
+  areas in the writer, and before each frame while free RAM would drop below the reserve
+  (`IMSWITCH_MIN_FREE_RAM_MB`, default 10 % of the RAM, 400 MB to 2 GB) and the writer still has
+  work. `getExperimentStatus().writer`: frames queued, stitched images pending, the waits
 - `homeAllAxes()` — **ask first**
 - `startFastStageScanAcquisition(xstart, xstep, nx, ystart, ystep, ny, zstart, …)` /
   `stopFastStageScanAcquisition` / `startFastStageScanAcquisitionFilePath` — firmware-timed,
@@ -640,7 +664,8 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   `get_config_paths()`, `update_config_paths(config_path, data_path, persist)`
 
 File manager (plain FastAPI routes, not `@APIExport`) under `/imswitch/api/FileManager/…`:
-list (a `*.zarr` store is one folder, its chunks are not listed), `datasets` (OME-Zarr stores and
+list (`?path&offset&limit`: one folder level, newest first, one page; the folder's entry count in
+the `X-Total-Count` header; a `*.zarr` store is one entry), `datasets` (OME-Zarr stores and
 OME-TIFF files, for the viewer), `folder` (POST), `upload`, `download/{path}`, rename, copy/move,
 delete, `tiffzarr/{file}/{key}` (a TIFF read as a Zarr v2 store, one tile per chunk; the OME-Zarr
 viewer opens OME-TIFF through it). `/imswitch/data/…` serves the data folder as it is now, also
@@ -652,7 +677,10 @@ repo, git-pinned in `pyproject.toml`); large stacks go to a processing worker
 (`uc2deconvolution.worker`, image `ghcr.io/openuc2/uc2-deconvolution`) that the Pi sends planes to.
 The worker URL is the setup's `processing.workerUrl`, else `IMSWITCH_PROCESSING_WORKER_URL`, which
 os-rpi's `processing-worker` feature sets for the worker it runs beside ImSwitch. Methods: `map`,
-`rl`, `lbfgs`, `admm` (`getProcessingDefaults` returns the noise models and penalties each takes):
+`rl`, `lbfgs`, `admm` (`getProcessingDefaults` returns the noise models and penalties each takes),
+and `deepblur` (`uc2deconvolution.deepblur`: blind 2D deconvolution by trained networks, plane by
+plane, no optics; parameters `{method, operator: constant | tiled, stride}`; needs PyTorch, so it
+runs on a worker with `uc2-deconvolution[deepblur]`, else 409; result `<source>_deepblur.ome.zarr`):
 
 - `getProcessingDefaults(path, image)` — recipe defaults and limits, optics per channel (µm; NA
   from the dataset or the current objective, emission from the channel name) and their origin
@@ -777,7 +805,8 @@ Present only when the setup enables them. Discover with `getAvailableControllers
 | `OPMController` | dvOPM digital twin (`model/opm`, model axes linked to stage axes by setup `opm.axisMap`; `moveOPMAxes(virtual=True)` shifts the drawing onto the real sheet without moving, `setOPMReference` resets it), launch ray trace, sample-X stage scan placed by the measured speed and camera frame counter, optional deskew. `moveOPMAxes` / `setOPMMedium` move linked axes: **ask first** on hardware; `force=True` skips only the twin's own travel check, never the stage's soft limits |
 | `SpectrometerController` | Grating spectrometer on a camera (`model/spectrometer`, setup block `spectrometer`, `docs/SPECTROMETER.md`): live spectrum (px / nm / cm⁻¹), dark, averaging, smile, calibration wizard (`startSpectrometerWizard` → `getSpectrometerWizard` → `continueSpectrometerWizard` for sources switched by hand → `applySpectrometerWizard`), grating alignment with a known line, HDF5/CSV export. The wizard and `setSpectrometerSource` switch lasers (at `laserPowerFraction` of the range) and LED-matrix channels: **ask first** on hardware, like a laser |
 | `GalvoScannerController` | Galvo scanning, incl. FLIM Labs bridge |
-| `SLMController` | SLM / DMD on an external display conjugate to the sample (`docs/SLM.md`): `showSLMPattern` / `showSLMImage` / `showSLMCameraMask` (mask drawn over the camera, warped with the camera→display affine), `runSLMAutoCalibration` / `computeSLMAffine`, `uploadSLMSequence` + `startSLMSequenceAcquisition` (one software-triggered camera frame per pattern, OME-TIFF). On hardware every `show*` is illumination: **ask first** like a laser |
+| `SLMController` | SLM / DMD on an external display conjugate to the sample (`docs/SLM.md`): `showSLMPattern` / `showSLMImage` / `showSLMCameraMask` (mask drawn over the camera, warped with the camera→display affine), `runSLMAutoCalibration` / `computeSLMAffine`, `uploadSLMSequence` + `startSLMSequenceAcquisition` (one software-triggered camera frame per pattern, OME-TIFF). `slm.display: "network"` drives a DMD on its own Pi (photondmd, openUC2 Photon Ultra, `host`/`port`) and has a light: `setSLMLight(on, pwm)`, `exposeSLM(durationMs)` (pulse timed in video frames by the DMD controller); calibration and sequence acquisition pulse it inside each software-triggered camera frame (exposure − 5 video frames; under 100 ms on for the run). The affine counts only on the display it was measured on (`calibrationMismatch`). On hardware every `show*`, `setSLMLight` and `exposeSLM` is illumination (the Photon Ultra is UV): **ask first** like a laser |
+| `DMDPrintController` | Micro 3D printing with the SLM app's DMD (created with `SLMController`; app "DMD 3D Print", `model/dmd_print.py`, `docs/SLM.md`): `uploadPrintModel` (STL, `~/ImSwitchConfig/slm/models/`) → `getPrintField` (DMD field and camera image in sample µm; moves nothing) / `planPrint` (POST; slices, size, `fit_scale` / `field_fill` for the field; moves and lights nothing) / `getPrintLayer` → `startPrint` (POST; per layer Z absolute to `zStartUm + zDirection·i·layerUm`, then one light pulse of the exposure) / `pausePrint` / `resumePrint` / `stopPrint` / `getPrintStatus`. On hardware a print moves Z and switches the UV light: **ask first** |
 | `FLIMLabsController` | FLIM acquisition |
 | `FlowStopController` | Flow-cell / imaging-flow-cytometry |
 | `PixelCalibrationController`, `StageCenterCalibrationController` | Pixel size and stage/camera affine calibration. The image flip comes from the sign of each objective's calibrated scale. All objectives of one camera must agree, and `getAvailableDetectors().flipWarnings` names those that don't (a wrong flip mirrors every tile of a stitched scan). `calibrateStageAffine(detectorName, objectiveId, stepSizeUm, pattern, nSteps)` (POST) moves XY in small relative steps (at 20x: `grid`, 3, 50 µm) and leaves a pending result: `getPendingCalibration`, then `applyPendingCalibration` (writes the setup) |
@@ -793,18 +822,28 @@ can call the declared actions, which move the stage and switch illumination. **A
 binding a real instrument.
 
 `SiLa2Controller` (`docs/SILA2.md`): a SiLA 2 server (UniteLabs CDK, setup block `sila2`, port
-50052) for lab-automation workcells: stage, imaging, objectives, well plates / experiments,
-saved Aufgaben jobs, the SiLA standard plate hand-over (`LabwareTransferSiteController`) and
-Lock Controller. `getSiLA2Status` / `releaseWorkcellLock` over HTTP. While a workcell holds the
-lock, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
+50052) for lab-automation workcells. Loaded on every setup; the server runs when the setup lists
+`SiLa2` in availableWidgets and enables the block. `getSiLA2Settings` / `setSiLA2Settings` (POST,
+writes the setup; `restart` applies at once: **ask first** on a real instrument) back the System →
+Lab automation panel. The interface is the contract in
+`controllers/sila2/fdl/` (13 `com.openuc2` features + 4 SiLA standard ones, agreed with UniteLabs
+2026-12-03; DECISIONS.md, IMPLEMENTATION.md), served unchanged by `controllers/sila2/server/`
+with ImSwitch access in `controllers/sila2/io/` (no SiLA imports there). Change the interface
+only through `fdl/_gen/features.py` + `build.py` and UniteLabs' approval;
+`test_sila2_contract.py` fails when the served definitions drift. All SiLA coordinates are in
+the device frame. Every command that moves, lights or acquires is observable, SINGLE and takes a
+server-wide motion reservation (a second one gets InstrumentBusy); StopAll stops SiLA, HTTP and
+UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json; ImageWells as one NGFF
+plate, `plate.ome.zarr`). The `sila2` block also
+holds the policy (`focusCeilingZ`, `zTowardSample`, margins, limits; `io/config.py` refuses an
+invalid value by key); `focusCeilingZ` is enforced by `PositionerManager` for every interface
+(409 detail `{reason: focusCeiling}`). While a SiLA client holds the lock or a plate hand-over is
+open, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
 is the answer, do not release the lock to get past it unless the user says the workcell is gone.
-Plates: SetPlateOrigin (stage centred over a well) and SetPlateOrientation (over a far well) measure
-the same plate placement as the plate map's Place plate (`experiment.platePlacements`); MoveToWell,
-ImageWells (one field per well) and ScanWells (fields_x × fields_y overlapping fields per well, one
-region each) use it. A taught `sila2.plateOrigins` from before is read as the first well.
-`imswitch-sila-check --host H --port P` calls every SiLA command; `--motion`, `--light`,
-`--teach` (overwrites taught plate origin and loading position) and `--home` add the steps that
-move, light up, write the setup or home: **ask first** before those on hardware.
+`getSiLA2Status` / `releaseWorkcellLock` over HTTP. `imswitch-sila-check --host H --port P`
+calls every SiLA command; `--motion`, `--light`, `--teach` (overwrites taught placements, foci
+and the loading position) and `--home` add the steps that move, light up, write the setup or
+home: **ask first** before those on hardware.
 | `StresstestController`, `DebugController`, `DemoController`, `AcceptanceTestController` | Diagnostics and self-test |
 
 ---

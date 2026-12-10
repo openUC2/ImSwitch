@@ -26,16 +26,25 @@ def _controller():
     return c, reads
 
 
+def _wait_for(fetch, enough, timeout=2.0):
+    """Poll ``fetch`` (which keeps the sampler running) until ``enough`` holds; a loaded CI
+    runner may give a 10 ms sampler only 2 samples in 100 ms (macOS, PR #344)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        out = fetch()
+        if enough(out) or time.monotonic() > deadline:
+            return out
+        time.sleep(0.05)
+
+
 def test_samples_arrive_while_asked_and_only_new_ones_are_returned():
     c, reads = _controller()
     first = c.getCollisionTrace()
-    time.sleep(0.1)
-    out = c.getCollisionTrace()
+    out = _wait_for(c.getCollisionTrace, lambda o: len(o["samples"]) >= 3)
     assert len(out["samples"]) >= 3
     assert out["status"]["filtered"] >= 1800 and out["status"]["armed"] is False
     last = out["samples"][-1]["t"]
-    time.sleep(0.05)
-    newer = c.getCollisionTrace(since=last)["samples"]
+    newer = _wait_for(lambda: c.getCollisionTrace(since=last)["samples"], bool)
     assert newer and all(s["t"] > last for s in newer)
     assert set(first) == {"samples", "status"}
 

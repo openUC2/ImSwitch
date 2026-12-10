@@ -1,0 +1,534 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.focus"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>AutofocusController</Identifier>
+  <DisplayName>Autofocus Controller</DisplayName>
+  <Description>Software autofocus around the current Z and a sample search for an unknown focus. Every Z target passes the Z safety checks of StageController.</Description>
+  <Command>
+    <Identifier>Autofocus</Identifier>
+    <DisplayName>Autofocus</DisplayName>
+    <Description>Sweep Z around the current Z, measure the focus metric per plane and move to the sharpest plane. The sweep covers current Z +/- Range/2. A validator refuses a sweep outside the travel limits or beyond the reference focus plus sila2.focusMargin, a Step larger than Range, and more than 400 planes. The light is off at the end. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Camera for the focus metric.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Channel</Identifier>
+      <DisplayName>Channel</DisplayName>
+      <Description>Light and camera settings during the sweep.</Description>
+      <DataType>
+        <DataTypeIdentifier>ChannelSettings</DataTypeIdentifier>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Range</Identifier>
+      <DisplayName>Range</DisplayName>
+      <Description>Full width of the sweep, centered on the current Z.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalExclusive>0</MinimalExclusive>
+            <MaximalInclusive>200</MaximalInclusive>
+            <!-- startup value: sila2.maxAutofocusRange (default 200 µm) -->
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Step</Identifier>
+      <DisplayName>Step</DisplayName>
+      <Description>Distance between planes.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0.1</MinimalInclusive>
+            <MaximalInclusive>50</MaximalInclusive>
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Result</Identifier>
+      <DisplayName>Result</DisplayName>
+      <Description>Found focus.</Description>
+      <DataType>
+        <DataTypeIdentifier>AutofocusResult</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <IntermediateResponse>
+      <Identifier>Measurement</Identifier>
+      <DisplayName>Measurement</DisplayName>
+      <Description>Focus metric of one plane, sent while the sweep runs.</Description>
+      <DataType>
+        <Structure>
+          <Element>
+            <Identifier>Z</Identifier>
+            <DisplayName>Z</DisplayName>
+            <Description>Z of the plane, device frame.</Description>
+            <DataType>
+              <Constrained>
+                <DataType>
+                  <Basic>Real</Basic>
+                </DataType>
+                <Constraints>
+                  <Unit>
+                    <Label>µm</Label>
+                    <Factor>0.000001</Factor>
+                    <Offset>0</Offset>
+                    <UnitComponent>
+                      <SIUnit>Meter</SIUnit>
+                      <Exponent>1</Exponent>
+                    </UnitComponent>
+                  </Unit>
+                </Constraints>
+              </Constrained>
+            </DataType>
+          </Element>
+          <Element>
+            <Identifier>Metric</Identifier>
+            <DisplayName>Metric</DisplayName>
+            <Description>Focus metric, larger is sharper. No unit.</Description>
+            <DataType>
+              <Basic>Real</Basic>
+            </DataType>
+          </Element>
+        </Structure>
+      </DataType>
+    </IntermediateResponse>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>CommandStopped</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+      <Identifier>AutofocusFailed</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>FindSample</Identifier>
+    <DisplayName>Find Sample</DisplayName>
+    <Description>Search a sample whose focus is unknown: a coarse Z search from the reference focus, then a fine pass at the sharpest peaks. The reference is the taught plate focus for the objective in the beam, else the stored objective focus, else the current Z. The window is relative to that reference and is clipped to the travel limits and the focus ceiling. Without a clear peak, Z returns to the start. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Camera for the focus metric.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Channel</Identifier>
+      <DisplayName>Channel</DisplayName>
+      <Description>Light and camera settings during the sweep.</Description>
+      <DataType>
+        <DataTypeIdentifier>ChannelSettings</DataTypeIdentifier>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>TowardSample</Identifier>
+      <DisplayName>Toward Sample</DisplayName>
+      <Description>Search distance from the reference toward the sample.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>1000</MaximalInclusive>
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>AwayFromSample</Identifier>
+      <DisplayName>Away From Sample</DisplayName>
+      <Description>Search distance from the reference away from the sample.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>1500</MaximalInclusive>
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Step</Identifier>
+      <DisplayName>Step</DisplayName>
+      <Description>Coarse step.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>2</MinimalInclusive>
+            <MaximalInclusive>50</MaximalInclusive>
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Result</Identifier>
+      <DisplayName>Result</DisplayName>
+      <Description>Found focus.</Description>
+      <DataType>
+        <DataTypeIdentifier>AutofocusResult</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <IntermediateResponse>
+      <Identifier>Measurement</Identifier>
+      <DisplayName>Measurement</DisplayName>
+      <Description>Focus metric of one plane, sent while the sweep runs.</Description>
+      <DataType>
+        <Structure>
+          <Element>
+            <Identifier>Z</Identifier>
+            <DisplayName>Z</DisplayName>
+            <Description>Z of the plane, device frame.</Description>
+            <DataType>
+              <Constrained>
+                <DataType>
+                  <Basic>Real</Basic>
+                </DataType>
+                <Constraints>
+                  <Unit>
+                    <Label>µm</Label>
+                    <Factor>0.000001</Factor>
+                    <Offset>0</Offset>
+                    <UnitComponent>
+                      <SIUnit>Meter</SIUnit>
+                      <Exponent>1</Exponent>
+                    </UnitComponent>
+                  </Unit>
+                </Constraints>
+              </Constrained>
+            </DataType>
+          </Element>
+          <Element>
+            <Identifier>Metric</Identifier>
+            <DisplayName>Metric</DisplayName>
+            <Description>Focus metric, larger is sharper. No unit.</Description>
+            <DataType>
+              <Basic>Real</Basic>
+            </DataType>
+          </Element>
+        </Structure>
+      </DataType>
+    </IntermediateResponse>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>CommandStopped</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+      <Identifier>NoSampleFound</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <DataTypeDefinition>
+    <Identifier>ChannelSettings</Identifier>
+    <DisplayName>Channel Settings</DisplayName>
+    <Description>One image channel: the light source, its intensity, and the camera settings for the exposure. The light is on only during the exposure of this channel. The server builds this type at start with the names and ranges of the running setup.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Illumination</Identifier>
+          <DisplayName>Illumination</DisplayName>
+          <Description>Light source of the channel. LED-matrix channels are sources too. Laser channels that drive pumps or valves are not light sources.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>LED</Value>
+                  <Value>LED Matrix Ring</Value>
+                  <Value>LED Matrix DPC</Value>
+                </Set>
+                <!-- startup value: lasers (without pump/valve channels) + LEDs + LED-matrix channels of getHardwareParameters -->
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Intensity</Identifier>
+          <DisplayName>Intensity</DisplayName>
+          <Description>Intensity in percent of the native range of the source (valueRangeMin to valueRangeMax). A validator refuses a value above the IntensityCap of the source.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalExclusive>0</MinimalExclusive>
+                <MaximalInclusive>100</MaximalInclusive>
+                <!-- startup value: highest IntensityCap over all sources (sila2.maxIntensityPercent) -->
+                <Unit>
+                  <Label>%</Label>
+                  <Factor>0.01</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Dimensionless</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ExposureTime</Identifier>
+          <DisplayName>Exposure Time</DisplayName>
+          <Description>Exposure time of the camera. The constraint is the union over all acquisition cameras; a validator checks the range of the selected camera.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0.03</MinimalInclusive>
+                <MaximalInclusive>2000</MaximalInclusive>
+                <!-- startup value: union of exposure valueMin/valueMax over acquisition cameras -->
+                <Unit>
+                  <Label>ms</Label>
+                  <Factor>0.001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Second</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Gain</Identifier>
+          <DisplayName>Gain</DisplayName>
+          <Description>Camera gain in the native scale of the camera driver. CameraController.Detectors gives the scale and the range per camera.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>23.9</MaximalInclusive>
+                <!-- startup value: union of gain valueMin/valueMax over acquisition cameras -->
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>AutofocusResult</Identifier>
+    <DisplayName>Autofocus Result</DisplayName>
+    <Description>Result of a focus search.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>FocusPosition</Identifier>
+          <DisplayName>Focus Position</DisplayName>
+          <Description>Z of the sharpest plane, device frame. Z is there now.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Metric</Identifier>
+          <DisplayName>Metric</DisplayName>
+          <Description>Focus metric at the focus position. No unit.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PlanesMeasured</Identifier>
+          <DisplayName>Planes Measured</DisplayName>
+          <Description>Number of planes measured.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>HandoverInProgress</Identifier>
+    <DisplayName>Handover In Progress</DisplayName>
+    <Description>A labware hand-over is open, or the hand-over needs recovery. Between PrepareForInput or PrepareForOutput and LabwareDelivered or LabwareRemoved, no command can move the stage or switch light on. Complete the hand-over. After ResetHandover, call Home first.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NotHomed</Identifier>
+    <DisplayName>Not Homed</DisplayName>
+    <Description>The stage was not homed since ImSwitch started, and the setup requires homing (sila2.requireHoming, default true on a real stage). Device-frame coordinates have a defined zero only after homing. Call StageController.Home.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CameraNotReady</Identifier>
+    <DisplayName>Camera Not Ready</DisplayName>
+    <Description>The camera is a placeholder (the real camera did not open) or its stream stalled. Images would be fake or missing. Restart ImSwitch or check the camera.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StageLimitReached</Identifier>
+    <DisplayName>Stage Limit Reached</DisplayName>
+    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or the focus ceiling. This can happen when the limits changed after the command started. The message gives the axis, the target and the limits in the device frame. Read TravelLimits and InstrumentController.ConstraintRevision.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CommandStopped</Identifier>
+    <DisplayName>Command Stopped</DisplayName>
+    <Description>Stop or StopAll stopped the command before it completed. The axes stand still. Read Position before a relative move.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>FocusSafetyLimit</Identifier>
+    <DisplayName>Focus Safety Limit</DisplayName>
+    <Description>The Z target is beyond the reference focus plus sila2.focusMargin toward the sample. The reference is the taught plate focus for the objective in the beam, else the stored focus of the objective. Teach the focus again or use a smaller Z offset.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>FocusGuardNotSet</Identifier>
+    <DisplayName>Focus Guard Not Set</DisplayName>
+    <Description>The setup of this real stage has no sila2.focusCeilingZ. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must set the focus ceiling.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CollisionProtectionNotArmed</Identifier>
+    <DisplayName>Collision Protection Not Armed</DisplayName>
+    <Description>The setup requires an armed collision sensor (sila2.requireCollisionProtection) for Z motion toward the sample, and the sensor is not armed.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CollisionDetected</Identifier>
+    <DisplayName>Collision Detected</DisplayName>
+    <Description>The collision sensor tripped during the command. The axes stopped. Stop the workflow, keep the labware in place and notify an operator.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>AutofocusFailed</Identifier>
+    <DisplayName>Autofocus Failed</DisplayName>
+    <Description>The focus sweep found no valid sharpness peak. Z is back at the start position. Retry with a larger range or another channel, or skip the sample.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NoSampleFound</Identifier>
+    <DisplayName>No Sample Found</DisplayName>
+    <Description>The sample search found no clear focus peak in the search window. Z is back at the start position.</Description>
+  </DefinedExecutionError>
+</Feature>

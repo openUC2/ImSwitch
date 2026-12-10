@@ -893,15 +893,17 @@ class ExperimentNormalMode(ExperimentModeBase):
 
 
 
-        # Finalize this tile's writer; each timepoint has its own writers,
-        # addressed in the flat list via writer_offset.
+        # Hand this area's writer to the background writer: it exports the
+        # stitched image once the area's queued frames are written, while the
+        # next area is imaged. Each timepoint has its own writers, addressed in
+        # the flat list via writer_offset.
         actual_writer_index = writer_offset + position_center_index
         workflow_steps.append(WorkflowStep(
-            name=f"Finalize OME writer for tile {position_center_index} (timepoint {t})",
+            name=f"Queue area {position_center_index} for the stitched-image writer (timepoint {t})",
             step_id=step_id,
             main_func=self.controller.dummy_main_func,
             main_params={},
-            post_funcs=[self.controller.finalize_tile_ome_writer],
+            post_funcs=[self.controller.schedule_tile_ome_writer],
             post_params={"tile_index": actual_writer_index},
         ))
         step_id += 1
@@ -935,21 +937,10 @@ class ExperimentNormalMode(ExperimentModeBase):
         Returns:
             Updated step ID
         """
-        # Finalize OME writers for this timepoint.
-        # Per-tile finalization already handled individual tile writers above.
-        # On the last timepoint, do a full cleanup pass (no time_index → finalizes all).
-        # On intermediate timepoints, skip this step since tile writers are already finalized.
+        # The areas' stitched images are written in the background (see
+        # _create_tile_workflow_steps); the run waits for them in its very last
+        # step, after the light is off and the stage is back.
         is_last_timepoint = (t == n_times - 1)
-        if is_last_timepoint:
-            workflow_steps.append(WorkflowStep(
-                name=f"Finalize all OME writers (final cleanup)",
-                step_id=step_id,
-                main_func=self.controller.dummy_main_func,
-                main_params={},
-                post_funcs=[self.controller.finalize_current_ome_writer],
-                post_params={}  # No time_index → finalizes all remaining writers
-            ))
-            step_id += 1
 
         # Turn off all illuminations.
         # When keep_illumination_on is active, the light normally stays on
@@ -1022,6 +1013,20 @@ class ExperimentNormalMode(ExperimentModeBase):
                 step_id=step_id,
                 main_func=self.controller.return_to_initial_position,
                 main_params={"include_z_position": True},
+            ))
+            step_id += 1
+
+        # Last: wait until the background writer has written every stitched
+        # image, then finalize whatever was never handed to it. Light is off
+        # by now, so a long export does not expose the sample.
+        if is_last_timepoint:
+            workflow_steps.append(WorkflowStep(
+                name="Wait for the stitched-image writer (final)",
+                step_id=step_id,
+                main_func=self.controller.dummy_main_func,
+                main_params={},
+                post_funcs=[self.controller.finalize_current_ome_writer],
+                post_params={}  # No time_index → finalizes all remaining writers
             ))
             step_id += 1
 

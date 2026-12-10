@@ -5,8 +5,9 @@ calibration, the built-in test patterns and the pattern sequences on disk.
 Everything is in *display pixels* (x right, y down, origin top-left) unless a
 name says camera. Camera pixels are full-sensor pixels of the calibrated camera.
 
-Files: ``~/ImSwitchConfig/slm/slm_affine_<name>.json`` and
-``~/ImSwitchConfig/slm/sequences/<sequence>/NNNN_<frame>.png``.
+Files: ``~/ImSwitchConfig/slm/slm_affine_<name>.json``,
+``~/ImSwitchConfig/slm/sequences/<sequence>/NNNN_<frame>.png`` and the print models
+``~/ImSwitchConfig/slm/models/<model>.stl``.
 """
 from __future__ import annotations
 
@@ -23,8 +24,10 @@ import numpy as np
 
 from imswitch.imcommon.framework import Signal, SignalInterface
 from imswitch.imcommon.model import dirtools, initLogger
+from ..dmd_print import load_stl
 from .galvoscanners.GalvoScannerManager import AffineTransform
-from .slm_display import FramebufferDisplay, VirtualDisplay, WindowDisplay, open_display
+from .slm_display import (FramebufferDisplay, NetworkDisplay, VirtualDisplay, WindowDisplay,
+                          open_display)
 
 # Display positions (fractions of width/height) for the calibration spots, in
 # the order they are used; nPoints=5 gives the centre plus the inner corners.
@@ -198,6 +201,8 @@ class SLMManager(SignalInterface):
         self.info = slmInfo
         self.backend = getattr(slmInfo, "display", "virtual") or "virtual"
         self.displayIndex = int(getattr(slmInfo, "displayIndex", 0) or 0)
+        self.host = getattr(slmInfo, "host", None)
+        self.port = int(getattr(slmInfo, "port", 8000) or 8000)
         self._requested = (int(getattr(slmInfo, "width", 1920) or 1920),
                            int(getattr(slmInfo, "height", 1080) or 1080))
         self.settleTimeS = float(getattr(slmInfo, "settleTimeMs", 50.0) or 0) / 1000.0
@@ -210,6 +215,7 @@ class SLMManager(SignalInterface):
         self.error = ""
         self.affine = AffineTransform()
         self.calibration: Dict = {}
+        self._calibrated_on = None  # (backend, (w, h)) of the display the affine was made on
         self._load_affine()
         self.open()
 
@@ -223,7 +229,8 @@ class SLMManager(SignalInterface):
         return self.display is not None and not isinstance(self.display, VirtualDisplay) \
             or self.backend == "virtual" and self.display is not None
 
-    def open(self, backend: Optional[str] = None, index: Optional[int] = None) -> bool:
+    def open(self, backend: Optional[str] = None, index: Optional[int] = None,
+             host: Optional[str] = None, port: Optional[int] = None) -> bool:
         """(Re)open the output. On failure the manager keeps working on a virtual
         display of the configured size and ``error`` says why."""
         self.close()
@@ -231,8 +238,13 @@ class SLMManager(SignalInterface):
             self.backend = backend
         if index is not None:
             self.displayIndex = int(index)
+        if host:
+            self.host = host
+        if port:
+            self.port = int(port)
         try:
-            self.display = open_display(self.backend, *self._requested, self.displayIndex)
+            self.display = open_display(self.backend, *self._requested, self.displayIndex,
+                                        host=self.host, port=self.port)
             self.error = ""
             self._logger.info(f"SLM display {self.backend}[{self.displayIndex}] "
                               f"{self.size[0]}x{self.size[1]}")
@@ -258,6 +270,8 @@ class SLMManager(SignalInterface):
             return WindowDisplay.list_displays()
         if self.backend == "framebuffer":
             return FramebufferDisplay.list_devices()
+        if self.backend == "network":
+            return [f"http://{self.host}:{self.port}"]
         return []
 
     def show(self, frame: np.ndarray, source: str = "pattern", fit: str = "center",
@@ -277,6 +291,29 @@ class SLMManager(SignalInterface):
     def show_pattern(self, kind: str, **params) -> int:
         return self.show(make_pattern(kind, *self.size, **params), source=f"pattern:{kind}")
 
+    # ── light (network DMD) ──
+    @property
+    def has_light(self) -> bool:
+        return isinstance(self.display, NetworkDisplay)
+
+    def _device(self) -> NetworkDisplay:
+        if self.has_light:
+            return self.display
+        if self.backend == "network":
+            raise RuntimeError(f"the DMD at {self.host}:{self.port} is not connected: "
+                               f"{self.error or 'reopen the output'}")
+        raise ValueError(f"the {self.backend} display has no light to switch")
+
+    def light(self, on: Optional[bool] = None, pwm: Optional[int] = None) -> Dict:
+        """Continuous light on/off and LED PWM (0..1023, capped by the device); None
+        keeps. Returns the light state {on, continuous, pwm, pwm_max, exposure_left_ms}."""
+        return self._device().light(on, pwm)
+
+    def expose(self, ms: float, dark_frames: Optional[int] = None) -> Dict:
+        """Light on for ``ms`` (rounded to whole video frames) after ``dark_frames`` dark
+        frames, timed by the DMD controller; returns at once."""
+        return self._device().expose(ms, dark_frames)
+
     def preview_png(self, max_size: int = 512) -> bytes:
         frame = self.current if self.current is not None else pattern_blank(*self.size)
         return encode_png(frame, max_size)
@@ -295,7 +332,8 @@ class SLMManager(SignalInterface):
         sx, sy = cw / mw, ch / mh
         # pixel centres: mask pixel i spans camera [i*s, (i+1)*s), centre (i+0.5)*s-0.5
         scale = np.array([[sx, 0, (sx - 1) / 2], [0, sy, (sy - 1) / 2], [0, 0, 1]], float)
-        A = np.vstack([self.affine.to_matrix(), [0, 0, 1]])
+        # Uncalibrated, or calibrated on another display: camera px = display px.
+        A = np.vstack([self.affine.to_matrix() if self.calibrated else np.eye(2, 3), [0, 0, 1]])
         M = (A @ scale)[:2]
         w, h = self.size
         warped = cv2.warpAffine((m > 0).astype(np.uint8), M, (w, h),
@@ -329,8 +367,25 @@ class SLMManager(SignalInterface):
         self.save_affine()
         return self.affine_dict()
 
+    def calibration_mismatch(self) -> str:
+        """Why the stored calibration does not fit the display now ("" = it fits): an
+        affine measured on one display (an HDMI projector) is wrong on another (a DMD)."""
+        if not self.calibration or self._calibrated_on is None:
+            return ""
+        backend, (w0, h0) = self._calibrated_on
+        if (w0, h0) == tuple(self.size) and backend in (None, self.backend):
+            return ""
+        was = " ".join(filter(None, (f"{w0}x{h0}", backend)))
+        return (f"The calibration was made on a {was} display, this is a "
+                f"{self.size[0]}x{self.size[1]} {self.backend} display: calibrate again.")
+
+    @property
+    def calibrated(self) -> bool:
+        return bool(self.calibration) and not self.calibration_mismatch()
+
     def affine_dict(self) -> Dict:
-        return {"affine": self.affine.to_dict(), "calibrated": bool(self.calibration),
+        return {"affine": self.affine.to_dict(), "calibrated": self.calibrated,
+                "calibrationMismatch": self.calibration_mismatch(),
                 "calibration": self.calibration}
 
     def set_affine(self, **coeffs) -> Dict:
@@ -357,9 +412,11 @@ class SLMManager(SignalInterface):
 
     def save_affine(self) -> str:
         path = self._affine_path()
+        self._calibrated_on = (self.backend, tuple(self.size))
         with open(path, "w") as f:
             json.dump({"affine_transform": self.affine.to_dict(), "calibration": self.calibration,
-                       "display_size": list(self.size)}, f, indent=2)
+                       "display_size": list(self.size), "display_backend": self.backend},
+                      f, indent=2)
         return path
 
     def _load_affine(self) -> None:
@@ -368,6 +425,9 @@ class SLMManager(SignalInterface):
                 data = json.load(f)
             self.affine = AffineTransform.from_dict(data.get("affine_transform", {}))
             self.calibration = data.get("calibration", {}) or {}
+            if data.get("display_size"):  # older files have no backend
+                self._calibrated_on = (data.get("display_backend"),
+                                       tuple(int(v) for v in data["display_size"]))
         except FileNotFoundError:
             pass
         except Exception as e:
@@ -422,14 +482,64 @@ class SLMManager(SignalInterface):
     def delete_sequence(self, name: str) -> None:
         shutil.rmtree(os.path.join(self._sequences_dir(), safe_name(name)), ignore_errors=True)
 
+    # ── print models on disk (STL) ──
+    def model_path(self, name: str) -> str:
+        folder = os.path.join(self._slm_dir(), "models")
+        os.makedirs(folder, exist_ok=True)
+        stem = name[:-4] if name.lower().endswith(".stl") else name
+        return os.path.join(folder, f"{safe_name(stem)}.stl")
+
+    def save_model(self, name: str, data: bytes) -> Dict:
+        """Store an STL file (it must load), replacing a model of that name."""
+        load_stl(data)
+        with open(self.model_path(name), "wb") as f:
+            f.write(data)
+        return self.model_info(name)
+
+    def load_model(self, name: str) -> np.ndarray:
+        """Triangles (n, 3, 3) in the file's own unit."""
+        try:
+            with open(self.model_path(name), "rb") as f:
+                return load_stl(f.read())
+        except FileNotFoundError:
+            raise FileNotFoundError(f"no print model {name!r}") from None
+
+    def model_info(self, name: str) -> Dict:
+        v = self.load_model(name).reshape(-1, 3)
+        lo, hi = v.min(axis=0), v.max(axis=0)
+        return {"name": os.path.basename(self.model_path(name))[:-4], "triangles": len(v) // 3,
+                "min": lo.tolist(), "size": (hi - lo).tolist()}
+
+    def list_models(self) -> List[Dict]:
+        folder = os.path.dirname(self.model_path("x"))
+        out = []
+        for f in sorted(os.listdir(folder)):
+            if f.lower().endswith(".stl"):
+                try:
+                    out.append(self.model_info(f))
+                except ValueError as e:
+                    out.append({"name": f[:-4], "error": str(e)})
+        return out
+
+    def delete_model(self, name: str) -> None:
+        try:
+            os.remove(self.model_path(name))
+        except FileNotFoundError:
+            pass
+
     # ── status ──
     def status(self) -> Dict:
         w, h = self.size
-        return {"name": self.name, "backend": self.backend, "displayIndex": self.displayIndex,
-                "width": w, "height": h, "connected": self.connected, "error": self.error,
-                "seq": self._seq, "source": self.currentSource,
-                "settleTimeMs": self.settleTimeS * 1000.0,
-                "calibrationDetector": self.calibrationDetector, **self.affine_dict()}
+        out = {"name": self.name, "backend": self.backend, "displayIndex": self.displayIndex,
+               "width": w, "height": h, "connected": self.connected, "error": self.error,
+               "seq": self._seq, "source": self.currentSource,
+               "settleTimeMs": self.settleTimeS * 1000.0,
+               "calibrationDetector": self.calibrationDetector, **self.affine_dict()}
+        if self.backend == "network":
+            out.update(host=self.host, port=self.port)
+        if self.has_light:  # the device's own status: light, controller, errors
+            out["device"] = self.display.remote()
+        return out
 
 
 # Copyright (C) 2020-2026 ImSwitch developers

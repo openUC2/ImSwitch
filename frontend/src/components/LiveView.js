@@ -6,13 +6,10 @@ import {
   Tabs,
   Tab,
   Button,
-  ButtonGroup,
   Typography,
   IconButton,
   Drawer,
   Tooltip,
-  ToggleButton,
-  ToggleButtonGroup,
   useMediaQuery,
 } from "@mui/material";
 import MenuIcon from "@mui/icons-material/Menu";
@@ -40,9 +37,7 @@ import StreamControls from "./StreamControls";
 import IlluminationController from "./IlluminationController";
 import CanPowerControl from "./CanPowerControl.jsx";
 import apiLiveViewControllerStartLiveView from "../backendapi/apiLiveViewControllerStartLiveView";
-import apiLiveViewControllerStopLiveView from "../backendapi/apiLiveViewControllerStopLiveView";
 import apiViewControllerGetLiveViewActive from "../backendapi/apiViewControllerGetLiveViewActive";
-import apiLiveViewControllerGetActiveStreams from "../backendapi/apiLiveViewControllerGetActiveStreams";
 import apiLiveViewControllerGetLongExposureInfo from "../backendapi/apiLiveViewControllerGetLongExposureInfo";
 import {
   apiRecordingControllerStartSnap,
@@ -62,6 +57,8 @@ import AufgabenMacros from "./aufgaben/AufgabenMacros.jsx";
 import DetectorParameters from "./DetectorParameters";
 import TravelLimitsNote from "./TravelLimitsNote";
 import CameraHealthBanner from "./CameraHealthBanner";
+import DetectorStreamToggle from "./DetectorStreamToggle.jsx";
+import { stopLiveStreams } from "../utils/liveDetector";
 
 /*
 <ImageViewport
@@ -141,9 +138,6 @@ export default function LiveView({ setFileManagerInitialPath }) {
   const isMobile = useMediaQuery("(max-width:600px)");
   const [rightPanelOpen, setRightPanelOpen] = useState(!isMobile);
 
-  // Track previous activeTab to detect changes
-  const prevActiveTabRef = React.useRef(activeTab);
-
   const showNotification = (message, type = "success") => {
     dispatch(setNotification({ message, type, autoHideDuration: 3000 }));
   };
@@ -155,137 +149,6 @@ export default function LiveView({ setFileManagerInitialPath }) {
     5: "PNG",
     6: "JPG",
   };
-
-  // Handle detector tab switching - restart stream with new detector, passing per-detector params
-  useEffect(() => {
-    const prevTab = prevActiveTabRef.current;
-    prevActiveTabRef.current = activeTab;
-
-    if (prevTab !== activeTab && isStreamRunning) {
-      console.log(
-        `[LiveView] Tab changed from ${prevTab} to ${activeTab}, restarting stream...`,
-      );
-
-      (async () => {
-        try {
-          await apiLiveViewControllerStopLiveView();
-          await new Promise((resolve) => setTimeout(resolve, 200));
-
-          const protocol = liveStreamState.imageFormat || "jpeg";
-          const newDetectorName = detectors[activeTab] || null;
-
-          // Look up saved per-detector params from Redux
-          const savedParams =
-            newDetectorName &&
-            liveStreamState.perDetectorSettings[newDetectorName];
-          const overrideParams =
-            savedParams && savedParams.protocol === protocol
-              ? savedParams
-              : null;
-
-          const result = await apiLiveViewControllerStartLiveView(
-            newDetectorName,
-            protocol,
-            overrideParams,
-          );
-
-          // The new detector may be configured for long exposures, in which
-          // case the backend refuses to stream. Reflect that instead of
-          // leaving the UI claiming a stream is running.
-          if (result?.status === "long_exposure") {
-            console.log(
-              `[LiveView] ${newDetectorName} is in long-exposure mode, not streaming`,
-            );
-            dispatch(liveViewSlice.setIsStreamRunning(false));
-            dispatch(
-              liveViewSlice.setLongExposureInfo({
-                exposureMs: result.exposureMs,
-                thresholdMs: result.thresholdMs,
-                isLongExposure: true,
-              }),
-            );
-            return;
-          }
-          console.log(
-            `[LiveView] Started ${protocol} stream for ${newDetectorName}`,
-          );
-
-          // Save effective params returned by backend into Redux
-          if (result?.params && newDetectorName) {
-            dispatch(
-              liveStreamSlice.updateDetectorSettings({
-                detectorName: newDetectorName,
-                settings: result.params,
-              }),
-            );
-          }
-        } catch (error) {
-          console.error("[LiveView] Error switching detector stream:", error);
-          dispatch(liveViewSlice.setIsStreamRunning(false));
-        }
-      })();
-    }
-  }, [
-    activeTab,
-    isStreamRunning,
-    detectors,
-    liveStreamState.imageFormat,
-    liveStreamState.perDetectorSettings,
-    dispatch,
-  ]);
-
-  /* detectors */
-  useEffect(() => {
-    (async () => {
-      try {
-        // 'getDetectorNames' must return something array-like
-        const r = await fetch(
-          `${hostIP}:${hostPort}/imswitch/api/SettingsController/getDetectorNames`,
-        );
-        const data = await r.json();
-        // Check if data is an array before setting state
-        if (Array.isArray(data)) {
-          dispatch(liveViewSlice.setDetectors(data));
-        } else {
-          console.error("getDetectorNames returned non-array:", data);
-          dispatch(liveViewSlice.setDetectors([]));
-        }
-      } catch (error) {
-        console.error("Failed to fetch detectors:", error);
-        dispatch(liveViewSlice.setDetectors([]));
-      }
-    })();
-  }, [hostIP, hostPort, dispatch]);
-
-  /* Sync activeTab with the backend's currently-streaming detector.
-     Without this, the UI defaults to tab 0 (e.g. "Observationcamera")
-     even when the backend is actually streaming a different detector
-     (e.g. "WidefieldCamera"). */
-  useEffect(() => {
-    if (!detectors || detectors.length === 0) return;
-    (async () => {
-      try {
-        const resp = await apiLiveViewControllerGetActiveStreams();
-        const streams = resp?.active_streams || [];
-        if (streams.length === 0) return;
-        const activeDetectorName = streams[0]?.detector;
-        if (!activeDetectorName) return;
-        const idx = detectors.indexOf(activeDetectorName);
-        if (idx >= 0 && idx !== activeTab) {
-          console.log(
-            `[LiveView] Backend streams '${activeDetectorName}' — syncing activeTab ${activeTab} → ${idx}`,
-          );
-          // Mark prevActiveTab so the stream-switch effect doesn't re-trigger.
-          prevActiveTabRef.current = idx;
-          dispatch(liveViewSlice.setActiveTab(idx));
-        }
-      } catch (error) {
-        console.warn("[LiveView] Could not sync active detector tab:", error);
-      }
-    })();
-    // Only re-run when the detector list itself changes (not on tab clicks).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detectors]);
 
   /* min/max - disabled auto-windowing to allow manual control via slider */
   // Commented out to prevent overriding manual slider settings
@@ -313,8 +176,10 @@ export default function LiveView({ setFileManagerInitialPath }) {
   }, [hostIP, hostPort]);
 
   useEffect(() => {
-    // Skip if auto-start was already attempted
-    if (autoStartAttemptedRef.current) return;
+    // Once, and only when the camera list is known: the stream must start on
+    // the selected camera, since the live view shows only that camera's frames.
+    if (autoStartAttemptedRef.current || detectors.length === 0) return;
+    autoStartAttemptedRef.current = true;
 
     (async () => {
       try {
@@ -333,7 +198,10 @@ export default function LiveView({ setFileManagerInitialPath }) {
           console.log("[LiveView] Stream not active, auto-starting...");
           try {
             const protocol = liveStreamState.imageFormat || "jpeg";
-            await apiLiveViewControllerStartLiveView(null, protocol);
+            await apiLiveViewControllerStartLiveView(
+              detectors[activeTab] || null,
+              protocol,
+            );
             dispatch(liveViewSlice.setIsStreamRunning(true));
             console.log(`[LiveView] Auto-started ${protocol} stream`);
           } catch (error) {
@@ -345,14 +213,18 @@ export default function LiveView({ setFileManagerInitialPath }) {
               `exceeds ${exposureInfo.thresholdMs} ms — use Snap instead.`,
           );
         }
-
-        // Mark auto-start as attempted (prevents re-triggering on format changes)
-        autoStartAttemptedRef.current = true;
       } catch (error) {
         console.error("[LiveView] Failed to check stream status:", error);
       }
     })();
-  }, [hostIP, hostPort, activeTab, dispatch, liveStreamState.imageFormat]);
+  }, [
+    hostIP,
+    hostPort,
+    detectors,
+    activeTab,
+    dispatch,
+    liveStreamState.imageFormat,
+  ]);
 
   /* Track exposure changes so long-exposure mode follows the user's edits.
      The backend already stops a running stream when the exposure crosses the
@@ -451,8 +323,8 @@ export default function LiveView({ setFileManagerInitialPath }) {
           );
         }
       } else {
-        // Stop stream
-        await apiLiveViewControllerStopLiveView();
+        // Every camera's stream, after a camera switch still running
+        await stopLiveStreams(dispatch);
         console.log("Stopped stream");
       }
 
@@ -858,31 +730,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
             ...(dockBeside ? { flex: 1 } : { flex: "0 0 auto" }),
           }}
         >
-          {detectors.length > 1 && (
-            <ToggleButtonGroup
-              exclusive
-              size="small"
-              value={activeTab}
-              onChange={(_, idx) =>
-                idx !== null && dispatch(liveViewSlice.setActiveTab(idx))
-              }
-              aria-label="Detector selection"
-              sx={{
-                overflowX: "auto",
-                flexShrink: 0,
-                "& .MuiToggleButton-root": {
-                  textTransform: "none",
-                  whiteSpace: "nowrap",
-                },
-              }}
-            >
-              {detectors.map((name, idx) => (
-                <ToggleButton key={name} value={idx}>
-                  {name}
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-          )}
+          <DetectorStreamToggle sx={{ flexShrink: 0 }} />
 
           <Box
             data-tour="live-view"
@@ -972,59 +820,12 @@ export default function LiveView({ setFileManagerInitialPath }) {
             px: 1,
           }}
         >
-          {/* Detector picker: only worth a row when there is a choice. */}
-          {detectors.length > 1 && (
-            <Box
-              sx={{
-                mt: 1,
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "flex-start",
-                gap: 1,
-                flexWrap: "wrap",
-              }}
-            >
-              <Typography
-                variant="caption"
-                sx={{ color: "text.secondary", fontWeight: 600 }}
-              >
-                Detectors:
-              </Typography>
-              <ButtonGroup
-                variant="outlined"
-                color="primary"
-                size="small"
-                aria-label="Detector selection"
-                data-tour="detector-tabs"
-                sx={{
-                  flexWrap: "wrap",
-                  "& .MuiButtonGroup-grouped": {
-                    minWidth: 120,
-                  },
-                }}
-              >
-                {detectors.map((detectorName, idx) => (
-                  <Button
-                    key={detectorName}
-                    onClick={() => dispatch(liveViewSlice.setActiveTab(idx))}
-                    sx={
-                      activeTab === idx
-                        ? {
-                            backgroundColor: "primary.main",
-                            color: "primary.contrastText",
-                            "&:hover": {
-                              backgroundColor: "primary.dark",
-                            },
-                          }
-                        : undefined
-                    }
-                  >
-                    {detectorName}
-                  </Button>
-                ))}
-              </ButtonGroup>
-            </Box>
-          )}
+          {/* Detector picker: hides itself unless there is a choice. */}
+          <DetectorStreamToggle
+            label="Detectors:"
+            data-tour="detector-tabs"
+            sx={{ mt: 1 }}
+          />
 
           {/* Toggle button to open/close right panel */}
           <IconButton

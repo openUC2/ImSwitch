@@ -79,3 +79,26 @@ def test_start_version_and_status_follow_the_unit(controller):
     status = controller.getPalletUpgradeStatus()
     assert status["unit"] == unit and status["state"] == "activating"
     assert ("LoadUnit", (unit,)) in controller.calls
+
+
+@pytest.mark.parametrize("error", [
+    "[org.freedesktop.DBus.Error.InteractiveAuthorizationRequired] ('Interactive authentication"
+    " required.',)",
+    "[org.freedesktop.systemd1.NoSuchUnit] Unit imswitch-pallet-upgrade@edge.service not found.",
+])
+def test_os_without_version_template_gets_a_hint(controller, error):
+    def refuse(method, signature, body, **kwargs):
+        raise RuntimeError(error)
+    controller._callSystemd = refuse
+    res = controller.startPalletUpgrade("edge")
+    assert res["status"] == "error" and "cannot pick the pallet version yet" in res["message"]
+
+
+def test_no_upgrade_found_is_up_to_date(controller, tmp_path):
+    (tmp_path / "pallet-upgrade.log").write_text(
+        "Resolved github.com/openUC2/os-rpi@beniroquai-patch-1 as v26.1.0-alpha.1.0\n"
+        "2026/12/07 13:25:30 no upgrade found\n")
+    for state in ("failed", "inactive"):
+        controller._callSystemd = lambda method, signature, body, _s=state, **kw: (
+            ("/unit/path",) if method == "LoadUnit" else (("s", _s),))
+        assert controller.getPalletUpgradeStatus()["state"] == "up to date"

@@ -4,9 +4,11 @@ ImSwitch serves the microscope as a [SiLA 2](https://sila-standard.com) device. 
 lab-automation workcell (for example UniteLabs) the microscope is one station among an incubator,
 a plate hotel, a liquid handler and a robot arm; the workcell's scheduler runs the workflow and
 calls the microscope's functions as steps. The server is built on the UniteLabs connector kit
-(`unitelabs-cdk`); the code is `SiLa2Manager` (server lifecycle), `SiLa2Controller` with
-`controllers/sila2/features.py` (what the server offers) and `model/workcell_lock.py` (the lock
-against the UI). Background and diagrams for users: openUC2 docs, Development → Software →
+(`unitelabs-cdk`); the code is `SiLa2Manager` (server lifecycle), `SiLa2Controller` and
+`controllers/sila2/` (the interface contract in `fdl/`, the handlers in `server/`, ImSwitch
+access in `io/`) and `model/workcell_lock.py` (the lock and hand-over against the UI). The
+interface is the one UniteLabs and openUC2 agreed on 2026-12-03:
+`controllers/sila2/fdl/DECISIONS.md` gives the reasons, `IMPLEMENTATION.md` the plan. Background and diagrams for users: openUC2 docs, Development → Software →
 Lab automation (SiLA 2).
 
 ## Role in a workcell
@@ -21,11 +23,20 @@ loading position, its objectives, illumination and saved jobs, and its refusals.
 | Plans the workflow, holds inventory and sample identity | Moves, focuses, illuminates, images |
 | Moves plates with the robot | Hand-over side: light off, stage to the loading position |
 | Locks the microscope for the duration of a workflow | Keeps the ImSwitch UI out while locked |
-| Stores results in its data system | Writes OME-Zarr / OME-TIFF and returns the path |
+| Stores results in its data system | Writes each run as OME-Zarr under a RunId; returns images on request |
 
 ## Enable it
 
-Add `"SiLa2"` to `availableWidgets` and a `sila2` block to the setup JSON:
+In the UI: **System → Lab automation**. The switch turns the SiLA server on or off; the fields
+edit the setup's `sila2` block (server name, description, bind address, port, UUID, discovery,
+TLS, UniteLabs cloud endpoint as a host name, hand-over position). "Save" writes the setup file
+for the next start, "Save and restart SiLA server" applies it at once (refused while a workcell
+holds the lock, a plate hand-over is open or a SiLA command runs). Below the form: the
+addresses clients use, the UUID, the instrument state, the readiness issues, the focus guard
+and the lock, with "Release lock" for a crashed workcell. Over HTTP:
+`SiLa2Controller/getSiLA2Settings` and `setSiLA2Settings` (POST; 422 names a bad value).
+
+In the setup JSON: add `"SiLa2"` to `availableWidgets` and a `sila2` block:
 
 ```json
 "sila2": {
@@ -47,13 +58,27 @@ Add `"SiLa2"` to `availableWidgets` and a `sila2` block to the setup JSON:
 | `handoverPositionName` | `Stage` | Name of the plate hand-over position |
 | `plateOrigins` | `{}` | Before 2026-12: SetPlateOrigin's `[dx, dy]` µm per labware. Read once as the first well's position; plates are now kept in `experiment.platePlacements` (docs/WELL_PLATES.md) |
 
+Policy keys of the same block (checked at start; an invalid value stops the server and
+`getSiLA2Status` → `error` names the key): `zTowardSample` and `focusCeilingZ` (µm, device
+frame) override the focus guard the FRAME calibration measures (see "Focus guard" below),
+`focusMargin`, `maxRelativeZ`, `maxZOffset`,
+`maxAutofocusRange`, `safeZ` (else the stage's `safePositionZHoming`),
+`maxObjectiveFocusDifference`, `requireHoming` / `requireTravelLimits` /
+`requirePixelSizeCalibration` (default true on a real stage), `requireCollisionProtection`,
+`requirePlateForImaging`, `fallbackTravel` (virtual stage only), `maxIntensityPercent` (per
+source), `maxLightOnSeconds`, `maxPositions`, `maxImagesPerRun`, `maxBinaryBytes`,
+`maxPendingBinaryBytes`, `maxExportPartBytes`, `preparedLifetime`, `previewRate`,
+`evictableHours`, `runRetention`, `publishHttpUrl`, `executionLifetime`; defaults and units in
+`fdl/IMPLEMENTATION.md` step 2. The bundled setups carry no `cloudEndpoint`: each instrument
+sets its own tenant.
+
 The loading position is the positioner's `sampleLoadingPosition{X,Y,Z}` (device frame, µm),
-taught with StageController/TeachLoadingPosition or `PositionerController/setSampleLoadingPosition`.
+taught with TeachingService/TeachLoadingPosition or `PositionerController/setSampleLoadingPosition`.
 
 `GET /imswitch/api/SiLa2Controller/getSiLA2Status` reports whether the server runs, its UUID and
-address, the last error, the lock, the plate on the stage (type and id as the robot announced
-it), the plate types with a measured placement (`calibratedPlates`) and, from setups before
-December 2026, the old `plateOrigins`.
+address, the last error, the lock, the instrument state, the hand-over state, the plate on the
+stage (type and id as the robot announced it), the session id, the constraint revision and the
+plate types with a measured placement (`calibratedPlates`).
 
 Network: the workcell needs to reach the port (gRPC over TCP) and, for discovery, mDNS
 (UDP 5353 multicast). Guest Wi-Fi, VPNs and VLANs often block multicast; connect by address then.
@@ -72,35 +97,68 @@ there once it is connected to the tenant. ImSwitch's own HTTP API has Swagger at
 
 ## Features
 
-All positions are µm in the ImSwitch user frame (the frame of `getPositionerPositions`), the
-LoadingPosition property too: the setup keeps the loading position in the device frame, and the
-server converts it with the current stage offset. Every handler runs its ImSwitch call in a
-worker thread and goes through the same controllers as the HTTP API, so stage travel limits and
-the "something else is running" refusals apply. Refusals are defined execution errors a
-scheduler can branch on.
+17 features: 13 with originator `com.openuc2` (MaturityLevel Draft) and 4 SiLA standard
+features, byte for byte as in sila_base. The server serves the files in
+`controllers/sila2/fdl/` unchanged, with the startup values of the setup (travel limits,
+cameras, light sources, labware, objectives, policy) filled in; `test_sila2_contract.py`
+checks that in CI. Read `GetFeatureDefinition` for every parameter, constraint and error.
 
-| Feature | Elements |
+| Feature | What it does |
 |---|---|
-| `org.openuc2/microscopy/StageController/v1` | Position, LivePosition (2 Hz), TravelLimits, LoadingPosition; MoveTo (XY), MoveFocusTo (Z), MoveBy, MoveToLoadingPosition, TeachLoadingPosition, Home (frame homing, observable), Stop |
-| `org.openuc2/microscopy/ImagingController/v1` | Detectors (cameras that take images), IlluminationSources, Illumination (on/off, intensity, range, units, wavelength), ExposureTimes, Objectives, CurrentObjective; SnapImage (JPEG preview), SaveImage (OME-TIFF in `<data>/SiLA`), SetExposureTime, SetIllumination, SwitchOffIllumination, Autofocus, MoveToObjective (observable) |
-| `org.openuc2/microscopy/ExperimentController/v1` | Labware, CalibratedLabware, ExperimentStatus, LastDataPath, ExperimentSchema; SetPlateOrigin, SetPlateOrientation, MoveToWell, ImageWells and ScanWells (observable), StartExperiment (any ImSwitch experiment as JSON), Pause/Resume/StopExperiment |
-| `org.openuc2/microscopy/JobController/v1` | Jobs, JobStatus; RunJob (a saved Aufgaben job by name, observable), AbortJob |
-| `org.silastandard/instruments.labware.transfer/LabwareTransferSiteController/v1` | AvailableHandoverPositions, NumberOfInternalPositions; PrepareForInput, LabwareDelivered, PrepareForOutput, LabwareRemoved |
-| `org.silastandard/core/LockController/v2` | IsLocked; LockServer, UnlockServer |
+| `InstrumentController` | State (ready, busy, stopping, handover in progress, recovery required, not ready ...), BusyReasons, ReadinessIssues, ConstraintRevision, SessionId, LockRemainingTime, LastError; **StopAll** stops SiLA, HTTP and UI activity and reports per subsystem |
+| `DeviceInformationProvider` | ImSwitch version, setup, stand, firmware |
+| `StageController` | Position (10 Hz, device frame), StageOffset, TravelLimits, Z safety values, ReferenceFocus, HomingState; MoveTo, MoveBy (XY), MoveFocusTo, MoveFocusBy, RetractFocus, Home, Stop |
+| `ObjectiveController` | Objectives (key, pixel size, stored focus), CurrentObjective, TurretPosition; MoveToObjective (light off, Z safe, turret, optional focus correction) |
+| `CameraController` | Detectors, DetectorSettings, CameraHealth; SetExposureTime, SetGain, SetBinning, SnapPreview (JPEG) |
+| `IlluminationController` | IlluminationSources, IlluminationState; SetIllumination (percent of the range, with an automatic switch-off), SwitchOff, SwitchOffAll |
+| `AutofocusController` | Autofocus (sweep around Z), FindSample (search around the reference focus) |
+| `PlateController`, `TeachingService` | Labware and plate placements of openUC2; GetWellPositions, MoveToWell; teach loading position, plate placement, plate focus, objective focus |
+| `ImagingController` | AcquireImage, AcquireImageAt, ImagePositions, ImagePlatePositions, ImageWells (write a run), CaptureImage (returns one image, writes nothing), StopRun |
+| `RunDataController` | ActiveRun, LastEndedRun, StorageStatus; ListRuns, GetRun, GetRunByClientRequestId, ListImages, FetchImage(s), FetchLastRunImages, FetchPositionStack, FetchPreview, Prepare/FetchStitchedImage, Prepare/FetchExport(Part), DeleteRun |
+| `JobController` | Jobs, JobState; ValidateJob, RunJob (saved Aufgaben jobs), AnswerJobQuestion, Pause/Resume/AbortJob |
+| `HandoverController` | HandoverState, LabwareOnStage, LoadingPosition, LastHandoverError; ResetHandover |
+| `org.silastandard`: `LabwareTransferSiteController` v1, `LockController` v2, `CancelController` v1, `SimulationController` v1 | Plate hand-over, lock, cancel, simulation mode (fixed by the setup) |
 
-Defined errors: `StageLimitReached`, `InstrumentBusy`, `UnknownDevice`, `NotAvailable`,
-`PlateNotCalibrated`, `NotConfirmed`, `JobFailed`, `InvalidCommandSequence`, and the Lock
-Controller's `ServerAlreadyLocked`, `ServerNotLocked`, `InvalidLockIdentifier`. Malformed input
-(bad JSON parameters, an empty well list, an unknown handover or internal position, an intensity
-out of range) is a SiLA validation error, raised before an observable command is accepted.
-Moves, autofocus, objective changes and new scans are refused with `InstrumentBusy` while an
-acquisition, job or calibration runs; ExperimentStatus and JobStatus are constrained to their
-listed values.
+Rules every command follows (DECISIONS.md DP6, DP8, DP18):
 
-RunJob is how a workflow step does anything the fixed commands do not: build the acquisition in
-the ImSwitch Aufgaben app (loops over wells and positions, channels, autofocus, analysis), save
-it, and call it by name with parameters as JSON. Jobs with ask-first steps (homing, objective
-change) need `Confirmed`; a job that stops at an operator question fails with `JobFailed`.
+- **Device frame.** All coordinates are motor positions without the stage offset, so an
+  operator re-zero changes no SiLA coordinate. StageOffset reports the offset for information.
+- **Refusals before anything moves.** Out-of-range values are SiLA validation errors from the
+  constraints; live checks (homing, travel limits, focus ceiling and reference focus + margin,
+  camera health, image counts, busy work, an open hand-over) are validators that raise the
+  command's defined errors at initiation.
+- **One mover at a time.** Every command that moves, lights or acquires is observable, SINGLE
+  and takes a server-wide motion reservation as its last validator; a second one gets
+  InstrumentBusy. Stops (Stop, StopRun, AbortJob, StopAll, SwitchOff) are never refused.
+- **True outcomes.** A stopped or failed run raises AcquisitionStopped, AcquisitionFailed,
+  DeadlineExceeded, JobAborted or JobFailed; its images stay fetchable under its RunId.
+- **Images.** Runs are stored as OME-Zarr in `<data>/SiLA/<date>_<RunId>/` with `run.json`:
+  an ImageWells run as one NGFF plate, `plate.ome.zarr` with `<row>/<column>/<field>` image
+  groups (napari-ome-zarr, OMERO and the ImSwitch viewer show it as a plate; fields are
+  numbered per well in the order taken), every other run as one store per position
+  (`pos_00000.ome.zarr`). No response contains a file path. Intermediate responses carry one record and a
+  rate-limited JPEG per stored image. Large binaries come only from unobservable Fetch
+  commands (OutputBitDepth 8 or 16, MaximalEdgeLength); exports come in whole-file ZIP parts.
+  A ClientRequestId makes a retry return the earlier run.
+
+Plates: ImagePlatePositions takes offsets from the A1 centre in the UniteLabs labware frame (Y
+toward row A); the server flips them into ImSwitch's plate frame and applies the taught
+placement. ImagePositions takes plain device-frame coordinates and needs no labware.
+
+### Focus guard
+
+Two values keep the objective out of the sample: the Z direction towards the sample and the
+focus ceiling, the Z no interface may pass towards the sample (UI, HTTP, jobs and SiLA alike;
+a refused move is 409 `{reason: focusCeiling}`). The FRAME calibration measures both: its step
+"Z direction towards the sample" moves Z off its end switch and, without an overview camera,
+asks the operator whether the objective went towards the sample or away from it; the first
+objective's focus sweep measures the direction in any case. The ceiling is the focus nearest
+the sample of all calibrated objectives plus `focusCeilingMarginUm` (300 µm). Both are stored
+as stage properties (`zTowardSample`, `focusCeilingZ` in the positioner's managerProperties) and
+apply at once; the SiLA constraints and `ConstraintRevision` follow, like after the travel step.
+`sila2.zTowardSample` / `sila2.focusCeilingZ` override them. Until a calibration ran, a real
+stage reports the readiness issue `focus guard not set`, and the SiLA server refuses Z moves
+towards the sample (FocusGuardNotSet); the UI is not limited then.
 
 ### Plate hand-over
 
@@ -114,50 +172,52 @@ sequenceDiagram
   participant M as Microscope
   S->>M: LockServer(id, timeout)
   S->>M: PrepareForInput(Stage, 1, type, id)
-  Note over M: light off, stage to loading position
+  Note over M: everything off, Z away, XY, then Z to the loading position
   S->>R: PrepareForOutput / PutLabware
   S->>M: LabwareDelivered(Stage)
-  S->>M: ImageWells(labware, ["A1","B2:B4"], ...) or RunJob(name, ...)
+  S->>M: ImagePositions(...) or ImageWells(...) or RunJob(...)
   S->>M: PrepareForOutput(Stage, 1)
-  Note over M: light off, stage to loading position
   S->>R: GetLabware
   S->>M: LabwareRemoved(Stage)
   S->>M: UnlockServer(id)
 ```
 
-PrepareForInput while a plate is on the stage, or LabwareDelivered without PrepareForInput,
-fails with `InvalidCommandSequence`; an unknown handover position or an internal position other
-than 1 is a validation error.
+Between Prepare and LabwareDelivered / LabwareRemoved nothing moves or lights up: SiLA motion
+commands get HandoverInProgress, HTTP moves 423, other starters a busy refusal. The state is
+kept in `<config>/sila2_handover.json`; a restart during a hand-over comes back as
+"recovery required" (ResetHandover with the expected state, then Home). Refusals of the
+standard commands are InvalidCommandSequence with the cause as message prefix;
+HandoverController.LastHandoverError gives it as an enumeration.
 
 ### Teaching (once per instrument and plate type)
 
-1. Jog the stage (ImSwitch UI) to where the gripper can put a plate without touching the
-   objective or condenser, then StageController/TeachLoadingPosition. Saved in the setup.
-2. Put a plate of the type on the stage, centre a known well (e.g. A1) in the live view, then
-   ExperimentController/SetPlateOrigin(Labware, Well). For the plate's rotation, centre a well
-   far from it (the last one, e.g. P24) and call SetPlateOrientation(Labware, Well). Saved per
-   plate type in the setup (`experiment.platePlacements`), the same placement the ImSwitch plate
-   map's "Place plate" measures; CalibratedLabware lists the taught types. Wells take names
-   ("B3"), ranges ("A1:B3"), rows ("C") and columns ("12"). ScanWells images a grid of
-   FieldsX × FieldsY fields around each well's centre (the current objective's field, Overlap
-   0–0.9), one OME-Zarr per well; ImageWells takes the centre only.
+1. Home the stage, jog it to where the gripper can put a plate, then
+   TeachingService/TeachLoadingPosition. Saved in the setup (device frame).
+2. Put a plate of the type on the stage and measure well centres (device frame) with
+   TeachPlatePlacement: one point sets the position, two far apart also the angle. Saved as the
+   ImSwitch plate placement, the same the plate map's "Place plate" measures.
+3. Focus on the plate and call TeachPlateFocus for each objective, and TeachObjectiveFocus on
+   one spot for both objectives (MoveToObjective with FocusCorrection needs both from this
+   session on the same plate).
 
 ### Lock
 
-The scheduler locks the microscope for a workflow with the SiLA standard Lock Controller
-(LockServer with an identifier and a timeout in s; 0 = no timeout). While locked:
+The scheduler locks the microscope with the standard LockController v2 (LockServer with an
+identifier and a timeout in s; 0 = none). While locked:
 
+- Every command that moves, lights, acquires, teaches or writes the setup needs the lock
+  identifier (`InvalidLockIdentifier` otherwise). Stops, reads, fetches, CancelController and
+  SimulationController stay open to every client.
 - The ImSwitch HTTP API, and with it the UI, may read and stop but not move, switch light or
-  start acquisitions: those requests get **423 Locked**. Endpoints named `get…`, `is…`, `list…`,
-  `stop…`, `cancel…`, `abort…` stay open, so an operator can always stop the instrument.
-- Busy checks (Aufgaben, experiments, stage map, …) refuse to start from anywhere but SiLA.
-- The timeout runs from the workcell's last call to the microscope.
+  start: those requests get **423 Locked**. Busy checks refuse other starters.
+- The timeout runs from the holder's last call or the progress of a run it started; the clock
+  is monotonic. InstrumentController.LockRemainingTime shows it.
 - `POST /imswitch/api/SiLa2Controller/releaseWorkcellLock` frees the microscope by hand when a
   workcell crashed while holding it.
 
-Between SiLA clients the lock is advisory: the SiLA framework makes lock metadata mandatory on
-every covered call, even when unlocked, so the features are not covered and a second SiLA client
-is not refused. In a workcell the scheduler is the only SiLA client.
+While nobody holds the lock, calls without the identifier are accepted (UniteLabs decision
+D2). The unitelabs client always sends the metadata a server declares; send an empty
+identifier then.
 
 ## Checking an instrument: `imswitch-sila-check`
 
@@ -187,15 +247,17 @@ imswitch-sila-check --discover --name "FRAME 12" --motion --light --intensity 10
 
 | Flag | Adds |
 |---|---|
-| (none) | Properties, snaps, exposure, refusals, the lock, hand-over sequence checks that move nothing |
-| `--motion` | Small relative moves (50 µm), move to the current position, loading position, MoveToWell, re-selecting the current objective, the hand-over sequence |
-| `--light` | Illumination on at `--intensity` (default 0) |
-| `--motion --light` | Autofocus (±20 µm), ImageWells (A1, A2), ScanWells (A1, 2 × 2 fields), RunJob (`--job`, default `autofocus_here_macro`) |
-| `--teach` | SetPlateOrigin (96-well plate, A1 at the current position), with `--motion` SetPlateOrientation at A2, and TeachLoadingPosition: overwrites taught values; toggles the server-initiated connection mode and sets it back |
-| `--home` | Homing (drives every axis to its end switch) |
+| (none) | Properties, simulation mode, camera settings, preview, refusals (constraints, validators, unknown runs), the lock, cancel, StopAll |
+| `--motion` | Small moves (50 µm), Z away and back, RetractFocus, the exclusive-motion refusal, MoveToObjective, MoveToWell, the hand-over sequence |
+| `--light` | SetIllumination at `--intensity` percent (default 10) for 2 s, CaptureImage, AcquireImage |
+| `--motion --light` | Autofocus, FindSample, AcquireImageAt, ImagePositions (with a ClientRequestId retry), ImagePlatePositions, ImageWells, StopRun of a running run, every RunData fetch and export, RunJob (`--job`, default `autofocus_here_macro`) |
+| `--teach` | TeachPlatePlacement (96-well plate, A1 at the current position), TeachPlateFocus, TeachObjectiveFocus, TeachLoadingPosition, ResetPlatePlacement: overwrites taught values; toggles the server-initiated connection mode and sets it back |
+| `--home` | Homing, and the hand-over recovery (ResetHandover, then Home) |
 
 On a real instrument run it without flags first; add `--motion` and `--light` only with the
-stage free and nobody looking into the light path, `--teach` only on purpose.
+stage free and nobody looking into the light path, `--teach` only on purpose. On the virtual
+microscope with every flag: 147 ok, 0 failed, 1 skipped (ConnectSiLAClient needs a client on
+the site).
 
 CI runs it against the virtual microscope with everything except homing, plus a test that the
 lock keeps HTTP moves out (`imswitch/imcontrol/_test/api/test_sila2.py`, step "SiLA 2 check" in
@@ -214,7 +276,8 @@ tutorial and the running virtual server, with this brief:
 > error. Report coverage, failures, and everything in the feature definitions that made the
 > client hard to write.
 
-In about 30 minutes it covered all 85 elements of the 8 features and found 8 server faults,
+(This was the interface before 2026-12-03.) In about 30 minutes it covered all 85 elements of
+the 8 features and found 8 server faults,
 all fixed and now tested by `imswitch-sila-check`: moves and autofocus were not refused during
 a scan, a second scan gave an undefined error, bad JSON and an empty well list were not
 validation errors, an internal position other than 1 was accepted, a timed-out lock was not
@@ -230,7 +293,8 @@ The check is meant to grow with the features. To have an agent extend it, give i
 the client tutorial above and the running server:
 
 > The SiLA server of this ImSwitch runs at `<host>:<port>`. Read `docs/SILA2.md`,
-> `controllers/sila2/features.py` and `imswitch/sila_check.py`. Add steps to `sila_check.py` so
+> `controllers/sila2/fdl/` (the contract), `controllers/sila2/server/features/` and
+> `imswitch/sila_check.py`. Add steps to `sila_check.py` so
 > every command and property is called, including the defined errors of the refusals, with
 > motion, light and setup writes behind the existing flags. Run it against the virtual
 > microscope until it passes, and report anything that looks like a server bug instead of
@@ -238,23 +302,21 @@ the client tutorial above and the running server:
 
 ## Limits and open points
 
-- The hand-over feature uses the identifier of the SiLA standard
-  `LabwareTransferSiteController` (category `instruments.labware.transfer`, v1.0) with the
-  structures the connector kit ships for the manipulator side; to be confirmed against the
-  scheduler that drives it.
-- The lock is advisory between SiLA clients (see Lock).
-- Library notes for UniteLabs (unitelabs-sila 0.14 / cdk 0.18): `Client.discover()` drops its
-  TLS arguments and has no timeout setting (the check uses `Discovery.wait_for`); the CDK's lock
-  treats a 0 s timeout as expired and only notices expiry on the next read; lock metadata on a
-  covered feature is required even when unlocked; the Connection Configuration Service needs a
-  config file to save to.
+- Not tested on hardware: everything above runs on the virtual microscope. Step 15 of
+  `fdl/IMPLEMENTATION.md` (focus ceiling and margins per stand, the unit of A, the travel
+  calibration refresh, transfer times through the UniteLabs cloud) is open, and so are the
+  confirmations in DECISIONS.md "Answers of openUC2".
+- Imaging uses one software loop per position, channel and plane (`io/acquisition.py`), not
+  the experiment controller's hardware-timed scans.
+- Runs started from the ImSwitch UI or HTTP are not in the SiLA run index: a microscope used
+  over SiLA is not driven from the UI at the same time, and the lock keeps the UI from starting
+  acquisitions while a workcell holds it.
+- No plate-presence sensor: LabwareDelivered is taken on trust.
+- Library notes for UniteLabs (unitelabs-sila 0.14 / cdk 0.18) are in DECISIONS.md, "CDK
+  changes requested from UniteLabs"; `Client.discover()` also drops its TLS arguments (the check
+  uses `Discovery.wait_for`).
 - Discovery notes for UniteLabs: with no `network_interfaces`, a server on `0.0.0.0` announces
   `find_ip_addresses("0.0.0.0")`, which is `[<LAN>, "127.0.0.1"]` or only `127.0.0.1` when the host
   name does not resolve. GroundControl 1.39 stores the `127.0.0.1` A record; its online probe falls
   back to the sender's address, but a cached client does not, and two servers announcing
   `127.0.0.1:50052` share one entry in its address lookup.
-- On an ESP32 stage `moveToSampleLoadingPosition` moves X, Y and Z in one command. Teach the
-  loading position with Z at a safe height; an untaught position is the device origin (0, 0, 0),
-  where homing ends.
-- No plate-presence sensor: LabwareDelivered is taken on trust.
-- Not tested on hardware yet; tested against the virtual microscope.

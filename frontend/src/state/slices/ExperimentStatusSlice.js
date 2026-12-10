@@ -3,7 +3,10 @@ import { createSlice } from "@reduxjs/toolkit";
 
 // Define the initial state
 const initialExperimentStatusState = {
-  status: "idle", 
+  status: "idle",
+  // Background writer of the stitched images (getExperimentStatus().writer):
+  // frames queued, areas still being written, waits for the writer / for RAM.
+  writer: null,
 };
 
 // Create slice
@@ -12,8 +15,10 @@ const experimentStatusSlice = createSlice({
   initialState: initialExperimentStatusState,
   reducers: {
     setStatus: (state, action) => {
-      console.log("setStatus");
       state.status = action.payload;
+    },
+    setWriter: (state, action) => {
+      state.writer = action.payload || null;
     },
        
     //------------------------ state
@@ -27,6 +32,7 @@ const experimentStatusSlice = createSlice({
 // Export actions from slice
 export const {
     setStatus,
+    setWriter,
 
     resetState
 } = experimentStatusSlice.actions;

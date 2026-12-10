@@ -228,7 +228,7 @@ const GalvoScannerController = () => {
     park_y: 2048,
     park_on_stop: true,
   });
-  // Output gain of each galvo channel (server-side, saved with the park settings)
+  // Output gain of each galvo channel (server-side, saved in the setup file)
   const [axisScale, setAxisScale] = useState({ scale_x: 1, scale_y: 1 });
 
   // ========================
@@ -961,7 +961,8 @@ const GalvoScannerController = () => {
                   size="small"
                   fullWidth
                   value={parkConfig.park_x}
-                  onChange={(e) => saveParkConfig({ park_x: Number(e.target.value) })}
+                  onChange={(e) => setParkConfigState((p) => ({ ...p, park_x: e.target.value }))}
+                  onBlur={(e) => saveParkConfig({ park_x: Number(e.target.value) })}
                   inputProps={{ min: 0, max: 4095 }}
                   InputProps={{ endAdornment: <InfoTip text={PARAM_TOOLTIPS.park_x} /> }}
                 />
@@ -973,7 +974,8 @@ const GalvoScannerController = () => {
                   size="small"
                   fullWidth
                   value={parkConfig.park_y}
-                  onChange={(e) => saveParkConfig({ park_y: Number(e.target.value) })}
+                  onChange={(e) => setParkConfigState((p) => ({ ...p, park_y: e.target.value }))}
+                  onBlur={(e) => saveParkConfig({ park_y: Number(e.target.value) })}
                   inputProps={{ min: 0, max: 4095 }}
                   InputProps={{ endAdornment: <InfoTip text={PARAM_TOOLTIPS.park_y} /> }}
                 />

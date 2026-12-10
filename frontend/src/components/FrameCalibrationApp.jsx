@@ -27,12 +27,15 @@ import {
   TableCell,
   TableRow,
   TextField,
+  Tooltip,
   Typography,
 } from "@mui/material";
 import LiveViewControlWrapper from "../axon/LiveViewControlWrapper";
 import CameraSettingsDialog from "./CameraSettingsDialog";
+import DetectorStreamToggle from "./DetectorStreamToggle.jsx";
 import * as positionSlice from "../state/slices/PositionSlice";
 import {
+  apiFrameCalibrationAnswer,
   apiFrameCalibrationContinue,
   apiFrameCalibrationGetFigure,
   apiFrameCalibrationGetFigures,
@@ -41,13 +44,14 @@ import {
   apiFrameCalibrationGetReportZip,
   apiFrameCalibrationGetSettings,
   apiFrameCalibrationGetStatus,
+  apiFrameCalibrationMoveToLandmark,
   apiFrameCalibrationSetSettings,
   apiFrameCalibrationStart,
   apiFrameCalibrationStop,
 } from "../backendapi/apiFrameCalibrationController";
 
 const STEP_COLOR = { ok: "success", warn: "warning", failed: "error", running: "info", aborted: "error" };
-const TRACE_COLOR = { tile: "#5b8def", via: "#ffd54f", edge: "#ff7043", overview: "#b39ddb", axes: "#4db6ac" };
+const TRACE_COLOR = { tile: "#5b8def", via: "#ffd54f", edge: "#ff7043", overview: "#b39ddb", axes: "#4db6ac", tilt: "#f06292" };
 const ACTIVE = ["running", "waiting"];
 
 // Settings shown in the UI (all of them are stored in the setup JSON).
@@ -57,12 +61,16 @@ const FIELDS = [
   ["focusSearchUm", "Focus search from home (µm)"],
   ["focusStepUm", "Focus step (µm)"],
   ["viaExposureFactor", "Via exposure (× live exposure)"],
+  ["minExposureMs", "Shortest exposure (ms; less gain below)"],
+  ["tiltSearchUm", "Z tilt: focus window per point (± µm)"],
   ["illumination", "Light source"],
   ["illuminationValue", "Light value (0 = keep)"],
   ["overviewIlluminationValue", "Light for overview camera (room light)"],
   ["overviewExposureMs", "Overview exposure at full light (ms)"],
   ["travelMaxUm", "Travel probe: max distance from home (µm)"],
   ["travelMarginUm", "Travel limit margin inside the end switch (µm)"],
+  ["zProbeUm", "Z direction check: move off the end switch (µm)"],
+  ["focusCeilingMarginUm", "Focus ceiling: margin beyond the nearest focus (µm)"],
 ];
 const FLAGS = [
   ["maxGain", "Maximum camera gain during the run"],
@@ -71,7 +79,9 @@ const FLAGS = [
   ["measureTravel", "Measure X/Y travel range (drives to the far end switches)"],
   ["secondObjective", "Second objective"],
   ["placementCheck", "Placement check"],
+  ["measureTilt", "Z tilt: measure the focus plane, re-sync the Z lifts if > 50 µm apart"],
   ["measureBacklash", "Measure backlash"],
+  ["setFocusGuard", "Store the Z direction and the focus ceiling (every interface stops there)"],
   ["applyBacklash", "Apply backlash"],
   ["manualFocusFallback", "Ask me when autofocus fails"],
 ];
@@ -178,6 +188,58 @@ function PlateMap({ plate, trace, stage, placement }) {
 
 const fmt = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 
+// Buttons that drive X/Y to the target's landmarks (the slides: pinholes Left/Right 1..3,
+// numbered top to bottom on the map; the plate: via and holes), to check a calibration by
+// eye. Z stays. Positions are plate coordinates; measured ones after a placement check.
+function GoToLandmarks({ landmarks, disabled, onError }) {
+  const [moving, setMoving] = useState("");
+  const names = Object.keys(landmarks || {});
+  if (!names.length) return null;
+  const groups = {};
+  names.forEach((n) => {
+    const m = /^(Left|Right) (\d+)$/.exec(n);
+    (groups[m ? m[1] : ""] ||= []).push({ name: n, label: m ? m[2] : n });
+  });
+  const go = async (name) => {
+    setMoving(name);
+    try {
+      const r = await apiFrameCalibrationMoveToLandmark(name);
+      if (r && r.success === false) onError(r.error);
+    } catch (e) {
+      onError(`Move to ${name} failed: ${e.response?.data?.detail || e.message || e}`);
+    } finally {
+      setMoving("");
+    }
+  };
+  return (
+    <Box sx={{ mt: 1 }}>
+      <Typography variant="caption" color="text.secondary" display="block">
+        Go to (X/Y only, Z stays). Pinholes numbered from the top of the map.
+      </Typography>
+      {Object.entries(groups).map(([group, list]) => (
+        <Stack key={group || "plate"} direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.5 }} flexWrap="wrap">
+          {group && <Typography variant="body2" sx={{ width: 44 }}>{group}</Typography>}
+          {list.map(({ name, label }) => {
+            const lm = landmarks[name];
+            const where = `(${fmt(lm.x, 0)}, ${fmt(lm.y, 0)}) µm, ${lm.measured ? "measured" : "nominal"}`
+              + (lm.diameterUm ? `, ⌀ ${fmt(lm.diameterUm, 0)} µm` : "");
+            return (
+              <Tooltip key={name} title={`${name}: ${where}`}>
+                <span>
+                  <Button size="small" variant={moving === name ? "contained" : "outlined"} disabled={disabled || !!moving}
+                    onClick={() => go(name)} sx={{ minWidth: 40 }}>
+                    {label}
+                  </Button>
+                </span>
+              </Tooltip>
+            );
+          })}
+        </Stack>
+      ))}
+    </Box>
+  );
+}
+
 // Report figures of the running or last run: the image with what was expected (yellow)
 // and what was measured (green). Refetched when the backend adds figures or a run starts.
 function ReportFigures({ nFigures, runKey, onError }) {
@@ -260,10 +322,18 @@ function Results({ result }) {
     Object.entries(p.slides || {}).forEach(([slot, v]) => rows.push([`Slide in slot ${slot}`,
       `0.2 mm pinhole towards ${v.smallEnd} (${v.smallEnd === "-y" ? "top" : "bottom"} of the map), rotation in the slot ${fmt(v.rotationDeg)}°`]));
   }
-  if (result.backlash) rows.push(["Backlash", `X ${fmt(result.backlash.X, 1)} µm, Y ${fmt(result.backlash.Y, 1)} µm`]);
+  if (result.backlash) rows.push(["Backlash", `X ${fmt(result.backlash.X, 1)} µm, Y ${fmt(result.backlash.Y, 1)} µm (measured, not applied)`]);
+  if (result.tilt) {
+    const t = result.tilt.after || result.tilt.before;
+    rows.push(["Z tilt", `slope X ${fmt(t.slopeXUmPerMm)}, Y ${fmt(t.slopeYUmPerMm)} µm/mm; Z lifts ${fmt(t.liftDifferenceUm, 0)} µm apart`
+      + (result.tilt.after ? ` after the Z-Stage Sync (before ${fmt(result.tilt.before.liftDifferenceUm, 0)} µm)` : "")
+      + ` - ${t.advice}`]);
+  }
+  if (result.parfocal) rows.push(["Parfocal offset", `${fmt(result.parfocal.dzUm, 1)} µm, both objectives focused at (${fmt(result.parfocal.atUm[0], 0)}, ${fmt(result.parfocal.atUm[1], 0)}) µm`]);
   if (result.xyOffsets) rows.push(["Parcentricity", result.xyOffsets.map((o, i) => `slot ${i}: (${fmt(o[0], 1)}, ${fmt(o[1], 1)})`).join(", ") + " µm"]);
   if (result.overview) rows.push(["Overview camera", `homography from ${result.overview.nPoints} points, residual ${fmt(result.overview.rmsPx)} px`]);
   if (Number.isFinite(result.verifyUm)) rows.push(["Re-find via", `${fmt(result.verifyUm, 1)} µm from image centre`]);
+  if (result.focusGuard) rows.push(["Focus guard", `towards the sample: ${result.focusGuard.zTowardSample === "positive" ? "+Z" : "-Z"} (${result.focusGuard.source}); ceiling Z ${fmt(result.focusGuard.focusCeilingZ, 0)} µm, device frame (nearest focus + ${fmt(result.focusGuard.marginUm, 0)} µm)`]);
   return (
     <Table size="small">
       <TableBody>
@@ -310,6 +380,13 @@ export default function FrameCalibrationApp() {
     const t = setInterval(refresh, 1000);
     return () => clearInterval(t);
   }, [active, refresh]);
+
+  // a finished run may have measured the pinholes: the go-to buttons use those positions
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (wasActive.current && !active) apiFrameCalibrationGetPlate().then(setPlate).catch(() => {});
+    wasActive.current = active;
+  }, [active]);
 
   const saveSetting = async (key, value) => {
     setSettings((s) => ({ ...s, [key]: value }));
@@ -385,6 +462,14 @@ export default function FrameCalibrationApp() {
             {Object.entries(plate.targets).map(([k, name]) => <MenuItem key={k} value={k}>{name}</MenuItem>)}
           </TextField>
         )}
+        {settings && (
+          <TextField select size="small" label="Ask which way Z moves" value={settings.askZDirection || "auto"}
+            disabled={active} onChange={(e) => saveSetting("askZDirection", e.target.value)} sx={{ minWidth: 220 }}>
+            <MenuItem value="auto">Without an overview camera</MenuItem>
+            <MenuItem value="always">Always</MenuItem>
+            <MenuItem value="never">Never (the focus sweep measures it)</MenuItem>
+          </TextField>
+        )}
         <Button variant="contained" onClick={start} disabled={active || !plate}>Start calibration</Button>
         <Button variant="outlined" color="error" onClick={() => apiFrameCalibrationStop().then(refresh)} disabled={!active}>Abort</Button>
         <Button variant="outlined" onClick={() => setCameraOpen(true)} disabled={active}>Camera settings</Button>
@@ -406,9 +491,13 @@ export default function FrameCalibrationApp() {
               {plate?.slides && " Grey dots: nominal pinholes; green circles: measured ones, with 0.2/0.4 at the ends where the "
                 + "0.2 mm and 0.4 mm pinholes were found (the slides work either way round)."}
             </Typography>
+            <GoToLandmarks landmarks={plate?.landmarks} disabled={active} onError={setError} />
           </Paper>
           <Paper variant="outlined" sx={{ p: 1 }}>
             <Typography variant="subtitle2">Camera</Typography>
+            {/* main or observation camera in the live view. Not while a run is active: a switch
+                stops the other camera's acquisition, and the run grabs frames from both */}
+            {!active && <DetectorStreamToggle label="Live view:" sx={{ my: 0.5 }} />}
             {status?.camera && (
               <Typography variant="caption" color={active ? "info.main" : "text.secondary"} display="block">
                 {active ? "Set by the calibration" : "Last run"}: exposure {fmt(status.camera.exposureMs, 2)} ms, gain{" "}
@@ -434,9 +523,20 @@ export default function FrameCalibrationApp() {
                 </Stack>
                 {s.detail && <Typography variant="caption" sx={{ display: "block", ml: 1 }} color={s.status === "failed" ? "error" : "text.secondary"}>{s.detail}</Typography>}
                 {(s.warnings || []).map((w) => <Typography key={w} variant="caption" sx={{ display: "block", ml: 1 }} color="warning.main">⚠ {w}</Typography>)}
-                {s.status === "running" && status.state === "waiting" && (
+                {s.status === "running" && status.state === "waiting" && !status.question && (
                   <Alert severity="warning" sx={{ mt: 1 }} action={<Button color="inherit" variant="outlined" onClick={() => apiFrameCalibrationContinue().then(refresh)}>Continue</Button>}>
                     {status.message}
+                  </Alert>
+                )}
+                {s.status === "running" && status.state === "waiting" && status.question && (
+                  <Alert severity="warning" sx={{ mt: 1 }}>
+                    <Typography variant="body2" sx={{ mb: 1 }}>{status.question.text}</Typography>
+                    <Stack direction="row" spacing={1}>
+                      {status.question.choices.map((c) => (
+                        <Button key={c} size="small" color="inherit" variant="outlined"
+                          onClick={() => apiFrameCalibrationAnswer(c).then(refresh)}>{c}</Button>
+                      ))}
+                    </Stack>
                   </Alert>
                 )}
               </Box>

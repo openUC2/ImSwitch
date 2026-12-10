@@ -7,7 +7,7 @@ Galvo scanners are used for high-speed laser scanning in microscopy applications
 
 from abc import ABC, abstractmethod
 from typing import Dict, List, Optional, Any
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass
 import json
 import os
 import numpy as np
@@ -200,7 +200,11 @@ class GalvoScannerManager(ABC):
         self._name = name
         
         # Initialize with default config from galvoScannerInfo or defaults
-        props = galvoScannerInfo.managerProperties if galvoScannerInfo else {}
+        self.__logger = initLogger(self, instanceName=name)
+        # Park, scale, calibration and hw_pixel_clock: GalvoScannerController saves what the UI
+        # sets into these managerProperties of the setup file
+        props = {**self._legacy_settings(),
+                 **(galvoScannerInfo.managerProperties if galvoScannerInfo else {})}
         # Defaults = the empirically validated FLIM raster (2026-08): 25 us
         # dwell (deterministic timing, hw pixel clock capable), eased flyback
         # and settle so the mirror tracks, overscan so imaging happens at
@@ -247,13 +251,9 @@ class GalvoScannerManager(ABC):
         # value is scaled about the centre 2048 before it goes to the board, see to_board()
         self._scale_x = float(props.get('scale_x', 1.0))
         self._scale_y = float(props.get('scale_y', 1.0))
-        self.__logger = initLogger(self, instanceName=name)
-        # Edits made in the UI win over the setup-JSON defaults above
-        self._load_park_config()
 
         # Affine transform for camera-to-galvo mapping
-        self._affine_transform = AffineTransform()
-        self._calibration_config_path = None
+        self._affine_transform = AffineTransform.from_dict(props.get('affine_transform') or {})
         
         # Arbitrary points state
         self._arbitrary_points = []
@@ -373,38 +373,31 @@ class GalvoScannerManager(ABC):
             'park_on_stop': self._park_on_stop,
         }
 
-    def _park_config_path(self) -> str:
-        # Same folder and naming as the affine calibration
-        return os.path.join(os.path.expanduser('~'), '.imswitch',
-                            f'galvo_park_{self._name}.json')
-
-    def _load_park_config(self) -> bool:
-        """Restore the park settings saved by set_park_config. False if none."""
-        path = self._park_config_path()
-        if not os.path.exists(path):
-            return False
-        try:
-            with open(path, 'r') as f:
-                saved = json.load(f)
-            self.set_park_config(park_x=saved.get('park_x'), park_y=saved.get('park_y'),
-                                 park_on_stop=saved.get('park_on_stop'), persist=False)
-            self.set_axis_scale(scale_x=saved.get('scale_x'), scale_y=saved.get('scale_y'),
-                                persist=False)
-            return True
-        except Exception as e:
-            self.__logger.warning(f"Ignoring unreadable park config {path}: {e}")
-            return False
+    def _legacy_settings(self) -> Dict[str, Any]:
+        """Park, scale and calibration saved by ImSwitch before 2026-12 in ~/.imswitch, which
+        is lost when a container is updated. Used for what the setup file does not have."""
+        saved = {}
+        for kind in ('park', 'affine'):
+            path = os.path.join(os.path.expanduser('~'), '.imswitch',
+                                f'galvo_{kind}_{self._name}.json')
+            try:
+                with open(path) as f:
+                    saved.update(json.load(f))
+            except FileNotFoundError:
+                pass
+            except Exception as e:
+                self.__logger.warning(f"Ignoring unreadable {path}: {e}")
+        return saved
 
     def set_park_config(self, park_x: int = None, park_y: int = None,
-                        park_on_stop: bool = None, persist: bool = True) -> Dict[str, Any]:
+                        park_on_stop: bool = None) -> Dict[str, Any]:
         """
-        Update the parking configuration and save it, so it survives a restart.
+        Update the parking configuration.
 
         Args:
             park_x: Park X position in DAC counts (0-4095)
             park_y: Park Y position in DAC counts (0-4095)
             park_on_stop: Whether to move to the park position when a scan stops
-            persist: Write the result to ~/.imswitch/galvo_park_<name>.json
         """
         if park_x is not None:
             self._park_x = max(0, min(4095, int(park_x)))
@@ -412,19 +405,7 @@ class GalvoScannerManager(ABC):
             self._park_y = max(0, min(4095, int(park_y)))
         if park_on_stop is not None:
             self._park_on_stop = bool(park_on_stop)
-        if persist:
-            self._save_output_settings()
         return self.get_park_config()
-
-    def _save_output_settings(self) -> None:
-        """Park position and axis scale share one file: ~/.imswitch/galvo_park_<name>.json"""
-        path = self._park_config_path()
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, 'w') as f:
-                json.dump({**self.get_park_config(), **self.get_axis_scale()}, f, indent=2)
-        except OSError as e:
-            self.__logger.warning(f"Could not save galvo settings to {path}: {e}")
 
     # ========================
     # Axis scale
@@ -434,10 +415,9 @@ class GalvoScannerManager(ABC):
         """Current output scale of the X and Y channel (1.0 = nominal)."""
         return {'scale_x': self._scale_x, 'scale_y': self._scale_y}
 
-    def set_axis_scale(self, scale_x: float = None, scale_y: float = None,
-                       persist: bool = True) -> Dict[str, float]:
+    def set_axis_scale(self, scale_x: float = None, scale_y: float = None) -> Dict[str, float]:
         """
-        Set the output scale of each channel and save it, so it survives a restart.
+        Set the output scale of each channel.
 
         Compensates different gains of the X and Y galvo drivers: with the right factors a
         square window in DAC counts scans a square field. Every DAC value (raster window,
@@ -451,8 +431,6 @@ class GalvoScannerManager(ABC):
             if not 0.1 <= value <= 2.0:
                 raise ValueError(f"axis scale must be 0.1-2.0, got {value}")
             setattr(self, attr, value)
-        if persist:
-            self._save_output_settings()
         return self.get_axis_scale()
 
     def to_board(self, x: float, y: float) -> tuple:
@@ -475,24 +453,7 @@ class GalvoScannerManager(ABC):
         Returns:
             dict: Current configuration parameters
         """
-        return {
-            'nx': self._config.nx,
-            'ny': self._config.ny,
-            'x_min': self._config.x_min,
-            'x_max': self._config.x_max,
-            'y_min': self._config.y_min,
-            'y_max': self._config.y_max,
-            'sample_period_us': self._config.sample_period_us,
-            'frame_count': self._config.frame_count,
-            'bidirectional': self._config.bidirectional,
-            'pre_samples': self._config.pre_samples,
-            'fly_samples': self._config.fly_samples,
-            'trig_delay_us': self._config.trig_delay_us,
-            'trig_width_us': self._config.trig_width_us,
-            'line_settle_samples': self._config.line_settle_samples,
-            'enable_trigger': self._config.enable_trigger,
-            'apply_x_lut': self._config.apply_x_lut
-        }
+        return asdict(self._config)     # every field: the UI sends its own value for a missing one
 
     # ========================
     # Affine Transform Methods
@@ -554,70 +515,6 @@ class GalvoScannerManager(ABC):
     def transform_camera_to_galvo(self, cam_x: float, cam_y: float) -> tuple:
         """Transform camera pixel coordinates to galvo DAC coordinates."""
         return self._affine_transform.transform_point(cam_x, cam_y)
-
-    def save_affine_config(self, config_path: str = None) -> str:
-        """
-        Save affine transform to a JSON configuration file.
-        
-        Args:
-            config_path: Path to save config. If None, uses default.
-            
-        Returns:
-            str: Path where config was saved
-        """
-        if config_path is None:
-            config_path = self._calibration_config_path
-        if config_path is None:
-            # Default path next to the setup JSON
-            config_path = os.path.join(
-                os.path.expanduser('~'), '.imswitch',
-                f'galvo_affine_{self._name}.json'
-            )
-        
-        os.makedirs(os.path.dirname(config_path), exist_ok=True)
-        
-        data = {
-            'scanner_name': self._name,
-            'affine_transform': self._affine_transform.to_dict()
-        }
-        with open(config_path, 'w') as f:
-            json.dump(data, f, indent=2)
-        
-        self._calibration_config_path = config_path
-        return config_path
-
-    def load_affine_config(self, config_path: str = None) -> bool:
-        """
-        Load affine transform from a JSON configuration file.
-        
-        Args:
-            config_path: Path to load config from. If None, uses default.
-            
-        Returns:
-            bool: True if loaded successfully, False otherwise
-        """
-        if config_path is None:
-            config_path = self._calibration_config_path
-        if config_path is None:
-            config_path = os.path.join(
-                os.path.expanduser('~'), '.imswitch',
-                f'galvo_affine_{self._name}.json'
-            )
-        
-        if not os.path.exists(config_path):
-            return False
-        
-        try:
-            with open(config_path, 'r') as f:
-                data = json.load(f)
-            
-            if 'affine_transform' in data:
-                self._affine_transform = AffineTransform.from_dict(data['affine_transform'])
-                self._calibration_config_path = config_path
-                return True
-        except Exception:
-            pass
-        return False
 
     # ========================
     # Arbitrary Points Methods

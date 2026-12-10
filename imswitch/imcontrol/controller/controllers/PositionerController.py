@@ -9,6 +9,7 @@ from imswitch.imcommon.model import initLogger
 from typing import Optional
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from ..busy import guard_manual_motion, stage_busy_reasons
 
 
 class PositionerMoveResult(BaseModel):
@@ -27,6 +28,11 @@ class PositionerMoveResult(BaseModel):
                                        description="Positioner position after the move (µm)")
     isAbsolute: bool = Field(description="True when target is an absolute coordinate")
     isBlocking: bool = Field(description="True when the call waited for the motion to finish")
+
+
+def _limit_detail(error) -> dict:
+    """409 detail of a refused move: reason code (travelLimit | focusCeiling) and message."""
+    return {"reason": getattr(error, "reason", "travelLimit"), "message": str(error)}
 
 
 class PositionerController(ImConWidgetController):
@@ -74,7 +80,15 @@ class PositionerController(ImConWidgetController):
                 except Exception as e:
                     self.__logger.error(f"Could not register homing callback for {pName}: {e}")
 
-        # Connect PositionerWidget signals
+        # Manual moves over HTTP are refused while a run drives the stage (busy.py, 409)
+        guard_manual_motion(self._master, self._onManualMoveRefused)
+
+    def _onManualMoveRefused(self, detail):
+        """Toast for a manual move refused while a run drives the stage, like a travel limit."""
+        names = self._master.positionersManager.getAllDeviceNames()
+        self._commChannel.sigStageLimit.emit({"positioner": names[0] if names else "",
+                                              "message": detail["message"], "reason": "busy"})
+
     def _onHomingDeviceUpdate(self, isHomed):
         """Firmware home-status callback (best-effort).
 
@@ -218,7 +232,7 @@ class PositionerController(ImConWidgetController):
         try:
             self.move(positionerName, axis, sign * step, isAbsolute=False, isBlocking=False)
         except StageLimitError as e:
-            raise HTTPException(status_code=409, detail=str(e))
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
 
     def setSpeed(self, positionerName, axis, speed=(1000, 1000, 1000)):
         if positionerName is None or positionerName == "" or positionerName not in self._master.positionersManager:
@@ -354,6 +368,14 @@ class PositionerController(ImConWidgetController):
         return self._master.positionersManager.execOnAll(
             lambda p: p.getTravelLimitsUser() if hasattr(p, 'getTravelLimitsUser') else {})
 
+    @APIExport()
+    def getStageMotionLock(self) -> Dict[str, Any]:
+        """Whether manual stage moves (jog pad, move buttons, HTTP move endpoints) are refused
+        now because a run drives the stage: {"locked": bool, "reasons": [lower-case text]}.
+        Stops always pass. Moves nothing."""
+        reasons = stage_busy_reasons(self._master, self.__logger)
+        return {"locked": bool(reasons), "reasons": reasons}
+
     @APIExport(runOnUIThread=True)
     def setPositionerStepSize(self, positionerName: str, stepSize: float) -> None:
         """Step size in µm used by stepPositionerUp/Down for this positioner."""
@@ -370,7 +392,7 @@ class PositionerController(ImConWidgetController):
         try: # uc2 only
             self.move(positionerName, axis, dist, isAbsolute=isAbsolute, isBlocking=isBlocking, speed=speed)
         except StageLimitError as e:
-            raise HTTPException(status_code=409, detail=str(e))
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
         except Exception as e:
             self.__logger.error(e)
             self.move(positionerName, axis, dist)
@@ -429,7 +451,7 @@ class PositionerController(ImConWidgetController):
             for axis, value in groups:
                 self._moveAxisGroup(manager, axis, value, isAbsolute, isBlocking, speed)
         except StageLimitError as e:
-            raise HTTPException(status_code=409, detail=str(e))
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
 
         return PositionerMoveResult(
             positionerName=positionerName,

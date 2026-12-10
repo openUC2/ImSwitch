@@ -44,6 +44,10 @@ class ImConMainController(MainController):
             self.__mainView.widgets["FrameCalibration"] = 'FrameCalibration'
         if "AcceptanceTest" not in self.__mainView.widgets:
             self.__mainView.widgets["AcceptanceTest"] = 'AcceptanceTest'
+        # SiLA settings and status on every setup; its server starts only when the setup
+        # lists "SiLa2" and enables the sila2 block (SiLa2Manager.is_enabled)
+        if "SiLa2" not in self.__mainView.widgets:
+            self.__mainView.widgets["SiLa2"] = 'SiLa2'
 
         for widgetKey, widget in self.__mainView.widgets.items():
             self.__logger.info(f"Creating controller for widget {widgetKey}")
@@ -52,6 +56,8 @@ class ImConMainController(MainController):
                 widget = ("FrameCalibration",None,None)
             if widgetKey == "AcceptanceTest":
                 widget = ("AcceptanceTest",None,None)
+            if widgetKey == "SiLa2" and isinstance(widget, str):    # added above, not listed
+                widget = ("SiLa2",None,None)
                 
             controller_name = f"{widgetKey}Controller"
             if widgetKey == "Scan":

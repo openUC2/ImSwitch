@@ -67,10 +67,6 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         except Exception as e:
             self.__logger.error(f"Failed to initialize ESP32 Galvo Scanner: {e}")
             self._galvo = None
-        
-        # Try to load persisted affine calibration
-        if self.load_affine_config():
-            self.__logger.info(f"Loaded affine calibration for '{name}'")
 
     def start_scan(self, nx: int = None, ny: int = None,
                    x_min: int = None, x_max: int = None,

@@ -1,0 +1,461 @@
+{
+    "detectors": {
+        "WidefieldCamera": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "HikCamManager",
+            "managerProperties": {
+                "cameraListIndex": 1,
+                "cameraEffPixelsize": 0.12,
+                "hikcam": {
+                    "exposure": 20,
+                    "gain": 0,
+                    "blacklevel": 10,
+                    "image_width": 1000,
+                    "image_height": 1000
+                }
+            },
+            "forAcquisition": true,
+            "forFocusLock": true,
+            "defaultStreamSettings": {}
+        }
+    },
+    "lasers": {
+        "LEDRing": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "ESP32LEDLaserManager",
+            "managerProperties": {
+                "rs232device": "ESP32",
+                "channel_index": "LED"
+            },
+            "valueRangeMin": 0,
+            "valueRangeMax": 1023,
+            "wavelength": 635,
+            "freqRangeMin": 0,
+            "freqRangeMax": 0,
+            "freqRangeInit": 0,
+            "valueRangeStep": 1.0
+        },
+        "LED": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "ESP32LEDLaserManager",
+            "managerProperties": {
+                "rs232device": "ESP32",
+                "channel_index": 4
+            },
+            "valueRangeMin": 0,
+            "valueRangeMax": 1023,
+            "wavelength": 1024,
+            "freqRangeMin": 0,
+            "freqRangeMax": 0,
+            "freqRangeInit": 0,
+            "valueRangeStep": 1.0
+        },
+        "635": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "ESP32LEDLaserManager",
+            "managerProperties": {
+                "rs232device": "ESP32",
+                "channel_index": 1
+            },
+            "valueRangeMin": 0,
+            "valueRangeMax": 1023,
+            "wavelength": 635,
+            "freqRangeMin": 0,
+            "freqRangeMax": 0,
+            "freqRangeInit": 0,
+            "valueRangeStep": 1.0
+        },
+        "488": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "ESP32LEDLaserManager",
+            "managerProperties": {
+                "rs232device": "ESP32",
+                "channel_index": 2
+            },
+            "valueRangeMin": 0,
+            "valueRangeMax": 1023,
+            "wavelength": 1024,
+            "freqRangeMin": 0,
+            "freqRangeMax": 0,
+            "freqRangeInit": 0,
+            "valueRangeStep": 1.0
+        }
+    },
+    "LEDs": {},
+    "LEDMatrixs": {
+        "ESP32 LEDMatrix": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "ESP32LEDMatrixManager",
+            "managerProperties": {
+                "rs232device": "ESP32",
+                "Nx": 4,
+                "Ny": 4,
+                "wavelength": 488,
+                "valueRangeMin": 0,
+                "valueRangeMax": 32768
+            }
+        }
+    },
+    "positioners": {
+        "ESP32Stage": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "ESP32StageManager",
+            "managerProperties": {
+                "rs232device": "ESP32",
+                "isEnable": true,
+                "enableauto": false,
+                "stepsizeXDocu": "200*16 per revolution at 1.27 pitch",
+                "stepsizeX": 0.396,
+                "stepsizeY": 0.396,
+                "stepsizeA": 0.396,
+                "stepsizeZ": 0.3125,
+                "homeSpeedX": 10000,
+                "homeSpeedY": 10000,
+                "homeSpeedZ": 10000,
+                "homeSpeedA": 10000,
+                "isDualaxis": false,
+                "backlashXOld": 15,
+                "backlashYOld": 40,
+                "backlashX": 0,
+                "backlashY": 0,
+                "homeEndstoppolarityX": 1,
+                "homeEndstoppolarityY": -1,
+                "homeEndstoppolarityZ": -1,
+                "homeEndstoppolarityA": 1,
+                "homeDirectionX": -1,
+                "homeDirectionY": -1,
+                "homeDirectionZ": 1,
+                "homeDirectionA": -1,
+                "homeXenabled": 0,
+                "homeYenabled": 0,
+                "homeZenabled": 0,
+                "homeAenabled": 0,
+                "homeOnStartX": 0,
+                "homeOnStartY": 0,
+                "homeOnStartZ": 0,
+                "homeOnStartA": 0,
+                "initialSpeed": {
+                    "X": 15000,
+                    "Y": 15000,
+                    "Z": 15000,
+                    "A": 15000
+                }
+            },
+            "axes": [
+                "X",
+                "Y",
+                "Z",
+                "A"
+            ],
+            "isPositiveDirection": true,
+            "forPositioning": true,
+            "forScanning": true,
+            "resetOnClose": true,
+            "stageOffsets": {
+                "stageOffsetPositionX": -86630.08306943314,
+                "stageOffsetPositionY": -172676.22787180654,
+                "stageOffsetPositionZ": 0.0,
+                "stageOffsetPositionA": 0.0
+            }
+        }
+    },
+    "galvoScanners": {},
+    "flimLabs": null,
+    "pumps": {},
+    "valves": {},
+    "processing": null,
+    "aufgaben": null,
+    "digitalIO": null,
+    "rs232devices": {
+        "ESP32": {
+            "managerName": "ESP32Manager",
+            "managerProperties": {
+                "host_": "192.168.43.129",
+                "serialport": "/dev/ttyUSB0",
+                "baudrate": 115200,
+                "debug": true
+            }
+        }
+    },
+    "mmcoreSettings": null,
+    "slm": {
+        "display": "network",
+        "host": "192.168.9.2",
+        "port": 8000,
+        "displayIndex": 0,
+        "width": 1920,
+        "height": 1080,
+        "settleTimeMs": 50.0,
+        "calibrationDetector": null
+    },
+    "sim": null,
+    "dpc": null,
+    "objective": {
+        "pixelsizes": [
+            9.186648911646223,
+            0
+        ],
+        "NAs": [
+            0.1,
+            0
+        ],
+        "magnifications": [
+            4,
+            0
+        ],
+        "objectiveNames": [
+            "4x",
+            ""
+        ],
+        "objectivePositions": [
+            0,
+            1
+        ],
+        "immersions": [],
+        "zPositions": [
+            0,
+            0
+        ],
+        "exposures": [
+            null,
+            null
+        ],
+        "gains": [
+            null,
+            null
+        ],
+        "xyOffsets": [
+            [
+                0,
+                0
+            ],
+            [
+                0,
+                0
+            ]
+        ],
+        "homeDirection": -1,
+        "homePolarity": 1,
+        "homeSpeed": 20000,
+        "homeAcceleration": 20000,
+        "moveSpeed": 20000,
+        "calibrateOnStart": true,
+        "active": true
+    },
+    "nidaq": {
+        "timerCounterChannel": null,
+        "startTrigger": false
+    },
+    "roiscan": null,
+    "lightsheet": null,
+    "opm": null,
+    "spectrometer": null,
+    "webrtc": null,
+    "mockxx": null,
+    "jetsonnano": null,
+    "Stresstest": null,
+    "Workflow": null,
+    "FlowStop": null,
+    "Lepmon": null,
+    "PixelCalibration": {
+        "affineCalibrations": {
+            "WidefieldCamera::0": {
+                "affine_matrix": [
+                    [
+                        1.615918803418803,
+                        -0.10997988939165451,
+                        0.0
+                    ],
+                    [
+                        0.11017628205128195,
+                        1.6496983408748116,
+                        0.0
+                    ]
+                ],
+                "metrics": {
+                    "scale_x_um_per_pixel": 1.6196704579540555,
+                    "scale_y_um_per_pixel": 1.6533602728854067,
+                    "rotation_deg": 3.856839526613509,
+                    "rmse_um": 5.706503147070311e-14,
+                    "quality": "manual",
+                    "method": "manual_four_point",
+                    "condition_number": 1.0208567486756481,
+                    "determinant": 2.677895744301994,
+                    "point_a1": [
+                        206.39705882352942,
+                        197.3705357142857
+                    ],
+                    "point_a2": [
+                        129.3917112299465,
+                        202.51339285714283
+                    ],
+                    "point_b1": [
+                        197.8409090909091,
+                        178.7611607142857
+                    ],
+                    "point_b2": [
+                        192.70721925133688,
+                        103.33258928571428
+                    ],
+                    "movement_distance_x_um": 500.0,
+                    "movement_distance_y_um": 500.0,
+                    "pixel_shift_x": [
+                        -308.02139037433165,
+                        20.571428571428555
+                    ],
+                    "pixel_shift_y": [
+                        -20.534759358288852,
+                        -301.71428571428567
+                    ]
+                },
+                "timestamp": "2026-12-10T16:23:20",
+                "detector_name": "WidefieldCamera",
+                "objective_id": "0"
+            }
+        },
+        "defaultAffineMatrix": [
+            [
+                1.0,
+                0.0,
+                0.0
+            ],
+            [
+                0.0,
+                1.0,
+                0.0
+            ]
+        ]
+    },
+    "experiment": null,
+    "uc2Config": null,
+    "ism": null,
+    "focusLock": {
+        "camera": "WidefieldCamera",
+        "positioner": "ESP32StageManager",
+        "updateFreq": 4,
+        "cropCenter": null,
+        "cropSize": null,
+        "piKp": null,
+        "piKi": null,
+        "focusLockMetric": null,
+        "laserName": null,
+        "laserValue": null,
+        "fovWidth": 512,
+        "fovCenter": [
+            null,
+            null
+        ],
+        "calibrationData": null,
+        "piKd": 0.0,
+        "setPoint": 0.0,
+        "fovHeight": null,
+        "scaleUmPerUnit": 100.0,
+        "minStepThreshold": 2.0,
+        "safetyMoveLimit": 50.0,
+        "safetyDistanceLimit": 500.0,
+        "safetyMotionActive": false,
+        "integralLimit": 100.0,
+        "outputLowpassAlpha": 0.0,
+        "measLowpassAlpha": 0.0
+    },
+    "arkitekt": null,
+    "sila2": null,
+    "fovLock": null,
+    "autofocus": {
+        "camera": "WidefieldCamera",
+        "positioner": "ESP32Stage",
+        "updateFreq": 10,
+        "frameCropx": 780,
+        "frameCropy": 400,
+        "frameCropw": 500,
+        "frameCroph": 100
+    },
+    "scan": null,
+    "etSTED": null,
+    "rotators": null,
+    "microscopeStand": null,
+    "storage": null,
+    "instrument": null,
+    "overviewRegistration": null,
+    "frameCalibration": {
+        "settings": {
+            "target": "slides",
+            "detector": "",
+            "overviewCamera": "",
+            "illumination": "LED",
+            "illuminationValue": 0,
+            "maxGain": true,
+            "autoExposure": true,
+            "minExposureMs": 2.0,
+            "overviewIlluminationValue": 60,
+            "overviewExposureMs": 10.0,
+            "homeTurret": true,
+            "measureTravel": true,
+            "travelMaxUm": 200000,
+            "travelMarginUm": 500,
+            "secondObjective": true,
+            "searchRadiusUm": 4000,
+            "searchRadius2Um": 2000,
+            "axesStepUm": 2000,
+            "focusSearchUm": 6000,
+            "focusStepUm": 100,
+            "viaExposureFactor": 0.1,
+            "pinholeSearchExposureMs": 0.3,
+            "gridStepFov": 0.25,
+            "approachUm": 100,
+            "zRetreatUm": 500,
+            "zTowardsSample": 0,
+            "askZDirection": "auto",
+            "zProbeUm": 500,
+            "setFocusGuard": true,
+            "focusCeilingMarginUm": 300,
+            "settleS": 0.2,
+            "placementCheck": true,
+            "maxRotationDeg": 0.3,
+            "measureTilt": false,
+            "tiltSearchUm": 1000,
+            "measureBacklash": true,
+            "applyBacklash": false,
+            "manualFocusFallback": true
+        }
+    },
+    "pulseStreamer": {
+        "ipAddress": null
+    },
+    "rois": {},
+    "ledPresets": {},
+    "defaultLEDPresetForScan": null,
+    "laserPresets": {},
+    "defaultLaserPresetForScan": null,
+    "availableWidgets": [
+        "Settings",
+        "View",
+        "Recording",
+        "Image",
+        "Laser",
+        "Positioner",
+        "Autofocus",
+        "MCT",
+        "UC2Config",
+        "PixelCalibration",
+        "HistoScan",
+        "Joystick",
+        "Flatfield",
+        "Histogramm",
+        "ROIScan",
+        "Objective",
+        "Experiment",
+        "LEDMatrix",
+        "DPC",
+        "SLM"
+    ],
+    "hypha": null,
+    "HistoScan": null
+}

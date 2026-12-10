@@ -168,6 +168,11 @@
     },
     "galvoScanners": {},
     "flimLabs": null,
+    "pumps": {},
+    "valves": {},
+    "processing": null,
+    "aufgaben": null,
+    "digitalIO": null,
     "rs232devices": {
         "ESP32": {
             "managerName": "ESP32Manager",
@@ -180,33 +185,61 @@
         }
     },
     "mmcoreSettings": null,
-    "slm": null,
+    "slm": {
+        "display": "network",
+        "host": "192.168.9.2",
+        "port": 8000,
+        "displayIndex": 0,
+        "width": 1920,
+        "height": 1080,
+        "settleTimeMs": 50.0,
+        "calibrationDetector": null
+    },
     "sim": null,
     "dpc": null,
     "objective": {
         "pixelsizes": [
-            0.2,
+            9.186648911646223,
             0
         ],
         "NAs": [
-            0.5,
+            0.1,
             0
         ],
         "magnifications": [
-            10,
+            4,
             0
         ],
         "objectiveNames": [
-            "10x",
+            "4x",
             ""
         ],
         "objectivePositions": [
             0,
             1
         ],
+        "immersions": [],
         "zPositions": [
             0,
             0
+        ],
+        "exposures": [
+            null,
+            null
+        ],
+        "gains": [
+            null,
+            null
+        ],
+        "xyOffsets": [
+            [
+                0,
+                0
+            ],
+            [
+                0,
+                0
+            ]
         ],
         "homeDirection": -1,
         "homePolarity": 1,
@@ -222,12 +255,12 @@
     },
     "roiscan": null,
     "lightsheet": null,
+    "opm": null,
+    "spectrometer": null,
     "webrtc": null,
-    "hypha": null,
     "mockxx": null,
     "jetsonnano": null,
     "Stresstest": null,
-    "HistoScan": null,
     "Workflow": null,
     "FlowStop": null,
     "Lepmon": null,
@@ -236,53 +269,53 @@
             "WidefieldCamera::0": {
                 "affine_matrix": [
                     [
-                        -6.217068551126578,
-                        0.2822482699080428,
+                        1.615918803418803,
+                        -0.10997988939165451,
                         0.0
                     ],
                     [
-                        0.5651880501024287,
-                        12.136675606045548,
+                        0.11017628205128195,
+                        1.6496983408748116,
                         0.0
                     ]
                 ],
                 "metrics": {
-                    "scale_x_um_per_pixel": 12.149831432343476,
-                    "scale_y_um_per_pixel": -6.22346639094897,
-                    "rotation_deg": 90.04644053935242,
-                    "rmse_um": 1.1415770737997113e-13,
+                    "scale_x_um_per_pixel": 1.6196704579540555,
+                    "scale_y_um_per_pixel": 1.6533602728854067,
+                    "rotation_deg": 3.856839526613509,
+                    "rmse_um": 5.706503147070311e-14,
                     "quality": "manual",
                     "method": "manual_four_point",
-                    "condition_number": 1.9522611144833126,
-                    "determinant": -75.61406757488501,
+                    "condition_number": 1.0208567486756481,
+                    "determinant": 2.677895744301994,
                     "point_a1": [
-                        560.6347798711121,
-                        315.9787774950561
+                        206.39705882352942,
+                        197.3705357142857
                     ],
                     "point_a2": [
-                        520.5077373931172,
-                        317.8474378787297
+                        129.3917112299465,
+                        202.51339285714283
                     ],
                     "point_b1": [
-                        478.51432084637827,
-                        234.69205080525563
+                        197.8409090909091,
+                        178.7611607142857
                     ],
                     "point_b2": [
-                        479.44750788075027,
-                        255.24731502566493
+                        192.70721925133688,
+                        103.33258928571428
                     ],
-                    "movement_distance_x_um": 1000.0,
-                    "movement_distance_y_um": 1000.0,
+                    "movement_distance_x_um": 500,
+                    "movement_distance_y_um": 500,
                     "pixel_shift_x": [
-                        -160.50816991197962,
-                        7.474641534694456
+                        -308.02139037433165,
+                        20.571428571428555
                     ],
                     "pixel_shift_y": [
-                        3.732748137487988,
-                        82.2210568816372
+                        -20.534759358288852,
+                        -301.71428571428567
                     ]
                 },
-                "timestamp": "2026-09-16T13:47:24",
+                "timestamp": "2026-12-10T16:23:24",
                 "detector_name": "WidefieldCamera",
                 "objective_id": "0"
             }
@@ -351,6 +384,48 @@
     "storage": null,
     "instrument": null,
     "overviewRegistration": null,
+    "frameCalibration": {
+        "settings": {
+            "target": "slides",
+            "detector": "",
+            "overviewCamera": "",
+            "illumination": "LED",
+            "illuminationValue": 0,
+            "maxGain": true,
+            "autoExposure": true,
+            "minExposureMs": 2.0,
+            "overviewIlluminationValue": 60,
+            "overviewExposureMs": 10.0,
+            "homeTurret": true,
+            "measureTravel": true,
+            "travelMaxUm": 200000,
+            "travelMarginUm": 500,
+            "secondObjective": true,
+            "searchRadiusUm": 4000,
+            "searchRadius2Um": 2000,
+            "axesStepUm": 2000,
+            "focusSearchUm": 6000,
+            "focusStepUm": 100,
+            "viaExposureFactor": 0.1,
+            "pinholeSearchExposureMs": 0.3,
+            "gridStepFov": 0.25,
+            "approachUm": 100,
+            "zRetreatUm": 500,
+            "zTowardsSample": 0,
+            "askZDirection": "auto",
+            "zProbeUm": 500,
+            "setFocusGuard": true,
+            "focusCeilingMarginUm": 300,
+            "settleS": 0.2,
+            "placementCheck": true,
+            "maxRotationDeg": 0.3,
+            "measureTilt": false,
+            "tiltSearchUm": 1000,
+            "measureBacklash": true,
+            "applyBacklash": false,
+            "manualFocusFallback": true
+        }
+    },
     "pulseStreamer": {
         "ipAddress": null
     },
@@ -378,28 +453,9 @@
         "Objective",
         "Experiment",
         "LEDMatrix",
-        "DPC"
-    ],
-    "mct": {
-        "monitorIdx": 2,
-        "width": 1080,
-        "height": 1920,
-        "wavelength": 0,
-        "pixelSize": 0,
-        "angleMount": 0,
-        "patternsDirWin": "C:\\Users\\wanghaoran\\Documents\\ImSwitchConfig\\imcontrol_slm\\488\\",
-        "patternsDir": "/users/bene/ImSwitchConfig/imcontrol_sim/488"
-    },
-    "nonAvailableWidgets": [
-        "STORMRecon",
-        "imswitch_arkitekt_next",
         "DPC",
-        "Holo",
-        "FFT",
-        "Hypha",
-        "FocusLock",
-        "HistoScan",
-        "FocusLock",
-        "FOVLock"
-    ]
+        "SLM"
+    ],
+    "hypha": null,
+    "HistoScan": null
 }

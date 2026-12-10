@@ -1,23 +1,35 @@
 /**
  * DMD 3D Print app: against a mocked backend the first STL is sliced, "Fit to field"
- * takes the suggested scale, the layer lands on the camera image through the
- * display -> camera affine, Print asks first, and the registry gates the app on the
- * DMDPrintController. The three.js scene is mocked (Jest cannot load three/examples).
+ * takes the suggested scale, the part is turned and moved, the layer lands on the camera
+ * image through the display -> camera affine (or is hidden there), a large part is printed in
+ * tiles, the print area and the return of Z reach the backend, the parameters outlive the
+ * app, a text and the test squares are drawn and sliced like an STL, Z can be tried out, Print
+ * asks first, and the registry gates the app on the DMDPrintController. The three.js scene and
+ * the drawn parts are mocked (Jest cannot load three/examples).
  */
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import * as THREE from 'three';
 import { APP_REGISTRY, isAppAvailableForControllers } from '../constants/appRegistry';
+import { layFlat, toAngles, toQuaternion, turn } from '../components/dmdprint/orientation';
 
 jest.mock('../axon/LiveViewControlWrapper', () => {
   const ReactInMock = require('react');
   return (props) => {
     ReactInMock.useEffect(() => { props.onImageLoad(640, 480); }, []);
-    return <div data-testid="live-view">{props.overlayContent}</div>;
+    // a click on it lands three quarters to the right, a quarter down
+    return <div data-testid="live-view" onClick={() => props.onClick?.(480, 120, 640, 480)}>{props.overlayContent}</div>;
   };
 });
 jest.mock('../components/dmdprint/PrintScene', () => (props) => (
-  <div data-testid="scene">{`${props.view} k=${props.k} layerZ=${props.layerZ}`}</div>
+  <div data-testid="scene">{`${props.view} k=${props.place.unitUm * props.place.scale} layerZ=${props.layerZ}`}</div>
 ));
+jest.mock('../components/dmdprint/drawnParts', () => ({
+  TEST_LAYERS: [1, 2, 4], textStl: async (...args) => `text ${args}`, testStl: async (...args) => `squares ${args}`,
+}));
+const mockMove = jest.fn();
+jest.mock('../backendapi/apiPositionerControllerMovePositionerXYZ', () => (...args) => mockMove(...args));
+jest.mock('../backendapi/apiSettingsControllerGetDetectorNames', () => () => Promise.resolve([]));
 jest.mock('../backendapi/apiPositionerControllerGetPositions', () => () =>
   Promise.resolve({ Stage: { X: 0, Y: 0, Z: 12.345 } }));
 
@@ -29,9 +41,13 @@ const field = {
 };
 const plan = {
   source: 'model', name: 'cube', layers: 3, layer_um: 1, height_um: 3, size_um: [10, 10, 3],
-  size_px: [20, 20], um_per_px: 0.5, camera_um_per_px: 1, fit_scale: 1.44, field_fill: 0.625,
-  positioner: 'Stage', axis: 'Z', z_start: 100, z_end: 98, exposure_s: 3, estimated_s: 5,
-  warnings: [],
+  size_px: [20, 20], um_per_px: 0.5, camera_um_per_px: 1, fit_scale: 1.44, fits: true,
+  positioner: 'Stage', axis: 'Z', z_now: 105, z_start: 100, z_end: 98, exposure_s: 3,
+  estimated_s: 5, warnings: [],
+};
+const slmStatus = {
+  name: 'SLM', backend: 'virtual', width: 64, height: 32, calibrated: true,
+  calibration: { time: '2026-12-10 12:00', residual_px: 0.2 }, affine: {},
 };
 // CRA runs Jest with resetMocks: implementations must be (re)set in beforeEach.
 const mockPrint = {
@@ -39,9 +55,12 @@ const mockPrint = {
   printModelFileUrl: jest.fn(), apiPrintGetField: jest.fn(), apiPrintPlan: jest.fn(),
   printLayerUrl: jest.fn(), apiPrintStart: jest.fn(), apiPrintPause: jest.fn(),
   apiPrintResume: jest.fn(), apiPrintStop: jest.fn(), apiPrintGetStatus: jest.fn(),
+  apiPrintShowLayer: jest.fn(),
 };
-const mockSlm = { apiSLMListSequences: jest.fn() };
+const mockSlm = { apiSLMListSequences: jest.fn(), apiSLMGetStatus: jest.fn(), apiSLMMeasureArea: jest.fn() };
 beforeEach(() => {
+  window.localStorage.clear();
+  window.sessionStorage.clear();
   mockPrint.apiPrintListModels.mockResolvedValue([{ name: 'cube' }, { name: 'lens' }]);
   mockPrint.printModelFileUrl.mockReturnValue('http://x/cube.stl');
   mockPrint.apiPrintGetField.mockResolvedValue(field);
@@ -50,6 +69,7 @@ beforeEach(() => {
   mockPrint.apiPrintGetStatus.mockResolvedValue({ running: false });
   mockPrint.apiPrintStart.mockResolvedValue({ running: true, phase: 'starting', done: 0, total: 3 });
   mockSlm.apiSLMListSequences.mockResolvedValue([]);
+  mockSlm.apiSLMGetStatus.mockResolvedValue(slmStatus);
 });
 jest.mock('../backendapi/apiDMDPrintController', () => mockPrint);
 jest.mock('../backendapi/apiSLMController', () => mockSlm);
@@ -61,28 +81,68 @@ const renderApp = () => render(<DMDPrintController />);
 test('slices the first model, fits it to the field and shows the layer on the camera', async () => {
   renderApp();
   await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenCalled());
-  expect(mockPrint.apiPrintPlan.mock.calls[0][0]).toMatchObject({ model: 'cube', scale: 1, unitUm: 1000, pixelSizeUm: 0 });
+  expect(mockPrint.apiPrintPlan.mock.calls[0][0]).toMatchObject({ model: 'cube', scale: 1, unitUm: 1000, pixelSizeUm: 0, offsetXUm: 0, tiltXDeg: 0 });
   await screen.findByText(/3 layers × 1 µm/);
-  expect(screen.getByText(/63 % of the room/)).toBeInTheDocument();
-  expect(screen.getByText(/DMD 32.0 × 16.0 µm/)).toBeInTheDocument();
+  // the calibration of the SLM app, as a size that can be checked
+  expect(screen.getByText('DMD 32.0 × 16.0 µm')).toBeInTheDocument();
+  expect(screen.getByText(/The camera sees 640 × 480 µm: 20.00 × 30.00 of the DMD/)).toBeInTheDocument();
+  expect(screen.getByText(/Calibrated 2026-12-10 12:00, 0.20 px rms/)).toBeInTheDocument();
   expect(screen.getByTestId('scene')).toHaveTextContent('3d k=1000 layerZ=0.5');
 
   // camera image: display px -> stream px through the inverse affine, pixel centres at integers
-  const image = await screen.findByLabelText('layer on the camera image');
-  expect(image).toHaveAttribute('transform', 'matrix(2 0 0 2 9.5 19.5)');
-  expect(image).toHaveAttribute('href', expect.stringMatching(/layer0_0/));
+  const onCamera = await screen.findByLabelText('DMD on the camera image');
+  expect(onCamera).toHaveAttribute('transform', 'matrix(2 0 0 2 9.5 19.5)');
+  expect(onCamera).toContainHTML('layer0_0');
 
-  fireEvent.click(screen.getByText('Fit to field ×1.44'));
+  fireEvent.click(screen.getByText('Part'));
+  fireEvent.click(screen.getByText('Fit to field'));
   await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ scale: 1.44 })));
   fireEvent.click(screen.getByText('Top (XY)'));
   expect(screen.getByTestId('scene')).toHaveTextContent('top k=1440');
+  // a size typed in scales the part once the field is left: 10 -> 25 µm
+  const size = screen.getByLabelText('Size x µm');
+  fireEvent.change(size, { target: { value: '25' } });
+  fireEvent.blur(size);
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ scale: 3.6 })));
+});
+
+test('the part is turned, put where the camera image is clicked, and back on the centre', async () => {
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  fireEvent.click(screen.getByText('Part'));
+  fireEvent.click(screen.getByLabelText('90° about x'));
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ tiltXDeg: 90, rotationDeg: 0 })));
+  fireEvent.click(screen.getByTestId('live-view'));  // without the Move tool a click does nothing
+  fireEvent.click(screen.getByText('Move'));
+  expect(screen.getByLabelText('Centre x µm')).toHaveValue(0);
+  fireEvent.click(screen.getByTestId('live-view'));
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ offsetXUm: 160, offsetYUm: 120, tiltXDeg: 90 })));
+  fireEvent.click(screen.getByText('Centre on DMD'));
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ offsetXUm: 0, offsetYUm: 0 })));
+});
+
+test('what was set is kept while another app is open; the zero layer only in this tab', async () => {
+  const { unmount } = renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  fireEvent.click(screen.getByText('Front (XZ)'));
+  fireEvent.click(screen.getByText('Zero layer'));
+  fireEvent.change(screen.getByLabelText('Zero layer Z µm'), { target: { value: '50' } });
+  fireEvent.click(screen.getByText('Layers and exposure'));
+  fireEvent.change(screen.getByLabelText('Exposure ms'), { target: { value: '1500' } });
+  unmount();
+  mockPrint.apiPrintPlan.mockClear();
+  renderApp();
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'cube', exposureMs: 1500, zStartUm: 50 })));
+  expect(screen.getByLabelText('Exposure ms')).toHaveValue(1500);  // the step that was open
+  expect(screen.getByTestId('scene')).toHaveTextContent('front');
+  expect(Object.keys(window.localStorage).join()).not.toMatch(/zStart/);
 });
 
 test('the layer follows a subsampled stream (camera 1280 px wide, stream 640 px)', async () => {
   mockPrint.apiPrintGetField.mockResolvedValue({ ...field, camera_px: [1280, 960] });
   renderApp();
-  const image = await screen.findByLabelText('layer on the camera image');
-  await waitFor(() => expect(image).toHaveAttribute('transform', 'matrix(1 0 0 1 4.75 9.75)'));
+  const onCamera = await screen.findByLabelText('DMD on the camera image');
+  await waitFor(() => expect(onCamera).toHaveAttribute('transform', 'matrix(1 0 0 1 4.75 9.75)'));
 });
 
 test('Print asks first and starts with the planned parameters', async () => {
@@ -91,39 +151,208 @@ test('Print asks first and starts with the planned parameters', async () => {
   await screen.findByText(/3 layers × 1 µm/);
   confirm.mockReturnValueOnce(false);
   fireEvent.click(screen.getByText('Print'));
-  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/Z moves from 100.00 to 98.00 µm/));
+  await waitFor(() => expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/Z moves from 105.00 to the zero layer at 100.00, then to 98.00 µm/)));
   expect(mockPrint.apiPrintStart).not.toHaveBeenCalled();
 
+  fireEvent.click(screen.getByText('Zero layer'));
   fireEvent.click(screen.getByText('Use current Z'));
   await waitFor(() => expect(screen.getByLabelText('Zero layer Z µm')).toHaveValue(12.35));
   await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ zStartUm: 12.35 })));
-  // the print runs with its own plan (as if started elsewhere): the app shows that one
+  // emptied again: the print starts at Z as it is now, and the field stays empty for the next one
+  fireEvent.change(screen.getByLabelText('Zero layer Z µm'), { target: { value: '' } });
+  mockPrint.apiPrintPlan.mockResolvedValue({ ...plan, z_now: 105, z_start: 105 });
+  const started = { running: true, phase: 'starting', done: 0, total: 3, t_start: 1, request: { model: 'cube', sequence: '', zStartUm: 105 } };
+  mockPrint.apiPrintStart.mockResolvedValue(started);
+  mockPrint.apiPrintGetStatus.mockResolvedValue(started);
+  confirm.mockReturnValueOnce(true);
+  fireEvent.click(screen.getByText('Print'));
+  await waitFor(() => expect(mockPrint.apiPrintStart).toHaveBeenCalledWith(expect.objectContaining({ model: 'cube', zStartUm: 105, zDirection: 1 })));
+  await screen.findByText('Stop');
+  expect(screen.getByLabelText('Zero layer Z µm')).toHaveValue(null);
+  confirm.mockRestore();
+});
+
+test('a print that was started elsewhere is shown with its own parameters', async () => {
   const running = { running: true, phase: 'exposing', name: 'cube', layer: 6, done: 6, total: 17, z: 24, t_start: 1,
     remaining_s: 6, plan: { ...plan, layers: 17, layer_um: 4, z_end: 64 },
     request: { model: 'cube', sequence: '', unitUm: 1000, scale: 2.5, rotationDeg: 90, mirror: false, layerUm: 4,
       zStartUm: null, zDirection: 1, exposureMs: 600, pwm: null } };
-  mockPrint.apiPrintStart.mockResolvedValue(running);
   mockPrint.apiPrintGetStatus.mockResolvedValue(running);
-  confirm.mockReturnValueOnce(true);
-  fireEvent.click(screen.getByText('Print'));
-  await waitFor(() => expect(mockPrint.apiPrintStart).toHaveBeenCalledWith(expect.objectContaining({ model: 'cube', zStartUm: 12.35, zDirection: 1 })));
+  renderApp();
   await screen.findByText('Stop');
   expect(screen.getByText(/exposing · layer 7\/17 · Z 24.00 µm/)).toBeInTheDocument();
   await screen.findByText(/Layer 7\/17 · z 26.00 µm/);  // the slider follows the print
   expect(screen.getByText(/printing cube: 17 layers × 4 µm/)).toBeInTheDocument();
   // the form (and the 3D scene) take over the print's parameters
+  fireEvent.click(screen.getByText('Part'));
   await waitFor(() => expect(screen.getByLabelText('Scale')).toHaveValue(2.5));
-  expect(screen.getByLabelText('Rotation °')).toHaveValue(90);
+  expect(screen.getByLabelText('Turn z °')).toHaveValue(90);
   expect(screen.getByTestId('scene')).toHaveTextContent('k=2500');
+});
+
+test('a part larger than the DMD is printed in tiles; the layer on the camera follows the stage', async () => {
+  const confirm = jest.spyOn(window, 'confirm');
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm ·/);
+  const tiled = { ...plan, tiles: [[-30, 0], [30, 0]], tiles_um: [], canvas: [-30, 0, 124, 32], area: [0, 0, 64, 32], centre_um: [0, 0] };
+  mockPrint.apiPrintPlan.mockResolvedValue(tiled);
+  fireEvent.click(screen.getByText('Part'));
+  fireEvent.click(screen.getByLabelText('Print in tiles'));
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ tiles: true, overlapUm: 20 })));
+  await screen.findByText(/3 layers × 1 µm in 2 tiles/);
+  const onCamera = screen.getByLabelText('DMD on the camera image');
+  expect(onCamera).toContainHTML('x="-30" y="0" width="124" height="32"');  // the whole layer
+  expect(screen.getByLabelText('layer 1')).toContainHTML('x="30" y="0" width="64" height="32"');  // its second tile
+
+  const running = { running: true, phase: 'exposing', name: 'cube', layer: 1, tile: 1, done: 4, total: 6, z: 101, t_start: 1,
+    remaining_s: 2, plan: tiled, request: { model: 'cube', tiles: true, overlapUm: 2 } };
+  mockPrint.apiPrintStart.mockResolvedValue(running);
+  mockPrint.apiPrintGetStatus.mockResolvedValue(running);
+  confirm.mockReturnValueOnce(true);
+  fireEvent.click(screen.getByText('Print'));
+  await screen.findByText(/exposing · tile 2\/2 · layer 2\/3 · Z 101.00 µm/);
+  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/in 2 tiles\? .*X and Y move for the tiles, Z starts again for each/));
+  expect(onCamera).toContainHTML('x="-60" y="0" width="124" height="32"');  // the second tile lies on the DMD now
   confirm.mockRestore();
 });
 
-test('without calibration the field says so and the camera shows no layer', async () => {
+test('the print area: what the camera sees, by hand, or measured with the light on', async () => {
+  const confirm = jest.spyOn(window, 'confirm');
+  const planned = (area) => waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ area })));
+  mockPrint.apiPrintGetField.mockResolvedValue({ ...field, camera_area: [8, 0, 64, 32] });
+  renderApp();
+  await screen.findByText(/13 % of it is out of view/);
+  fireEvent.click(screen.getByText('Camera view'));
+  await planned([8, 0, 64, 32]);
+  const right = screen.getByLabelText('Right px');
+  fireEvent.change(right, { target: { value: '48' } });
+  fireEvent.blur(right);
+  await planned([8, 0, 48, 32]);
+  mockSlm.apiSLMMeasureArea.mockResolvedValue({ area: [16, 8, 56, 24] });
+  confirm.mockReturnValueOnce(false);
+  fireEvent.click(screen.getByText('Measure…'));  // UV: it asks first
+  expect(confirm).toHaveBeenLastCalledWith(expect.stringMatching(/It is UV/));
+  expect(mockSlm.apiSLMMeasureArea).not.toHaveBeenCalled();
+  confirm.mockReturnValueOnce(true);
+  fireEvent.click(screen.getByText('Measure…'));
+  await planned([16, 8, 56, 24]);
+  fireEvent.click(screen.getByText('Whole DMD'));
+  await planned(null);
+  confirm.mockRestore();
+});
+
+test('the layer on the camera image can be hidden and Z sent back; both are kept', async () => {
+  const { unmount } = renderApp();
+  await screen.findByLabelText('DMD on the camera image');
+  fireEvent.click(screen.getByLabelText('Layer on the camera image'));
+  expect(screen.queryByLabelText('DMD on the camera image')).toBeNull();
+  fireEvent.click(screen.getByText('Zero layer'));
+  fireEvent.click(screen.getByLabelText('Back to the zero layer after the print'));
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ returnZ: true })));
+  unmount();
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  expect(screen.getByLabelText('Back to the zero layer after the print')).toBeChecked();
+  expect(screen.queryByLabelText('DMD on the camera image')).toBeNull();
+  fireEvent.click(screen.getByLabelText('Layer on the camera image'));
+  expect(screen.getByLabelText('DMD on the camera image')).toBeInTheDocument();
+});
+
+test('a text is drawn, sized in x, y and z, sliced like an STL and printed', async () => {
+  const confirm = jest.spyOn(window, 'confirm');
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  fireEvent.click(screen.getByText('Part'));
+  fireEvent.click(screen.getByText('Text'));
+  await waitFor(() => expect(mockPrint.apiPrintUploadModel).toHaveBeenLastCalledWith('drawn_text', 'text openUC2,,300,50'));
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'drawn_text', unitUm: 1000, scale: 1 })));
+  fireEvent.change(screen.getByLabelText('Text'), { target: { value: 'Jena' } });
+  fireEvent.change(screen.getByLabelText('Width x µm'), { target: { value: '800' } });
+  fireEvent.change(screen.getByLabelText('Height z µm'), { target: { value: '40' } });
+  await waitFor(() => expect(mockPrint.apiPrintUploadModel).toHaveBeenLastCalledWith('drawn_text', 'text Jena,800,300,40'));
+  fireEvent.click(screen.getByText('Fit to field'));  // 1.44 times as large, as thick as before
+  await waitFor(() => expect(mockPrint.apiPrintUploadModel).toHaveBeenLastCalledWith('drawn_text', 'text Jena,1150,432,40'));
+
+  // the status shows the print before its start returns: the form stays as it is
+  const running = { running: true, phase: 'exposing', name: 'drawn_text', layer: 0, done: 0, total: 3, t_start: 1, plan,
+    request: { model: 'drawn_text', sequence: '', zStartUm: 105 } };
+  let started;
+  mockPrint.apiPrintStart.mockReturnValue(new Promise((resolve) => { started = resolve; }));
+  confirm.mockReturnValueOnce(true);
+  fireEvent.click(screen.getByText('Print'));
+  await waitFor(() => expect(mockPrint.apiPrintStart).toHaveBeenCalledWith(expect.objectContaining({ model: 'drawn_text' })));
+  mockPrint.apiPrintGetStatus.mockResolvedValue(running);
+  await screen.findByText('Stop', {}, { timeout: 4000 });
+  started(running);
+  mockPrint.apiPrintGetStatus.mockResolvedValue({ running: false, finished: true, done: 3, total: 3, t_start: 1 });
+  await screen.findByText('Print', {}, { timeout: 4000 });
+  expect(screen.getByLabelText('Text')).toHaveValue('Jena');
+
+  fireEvent.change(screen.getByLabelText('Text'), { target: { value: ' ' } });
+  expect(screen.getByText('Print')).toBeDisabled();
+  fireEvent.click(screen.getByText('STL'));
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'cube' })));
+  confirm.mockRestore();
+}, 15000);
+
+test('the test squares: 1 µm layers without base layers, on the print area', async () => {
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  fireEvent.click(screen.getByText('Layers and exposure'));
+  fireEvent.change(screen.getByLabelText('Layer dz µm'), { target: { value: '20' } });
+  fireEvent.change(screen.getByLabelText('Base layers'), { target: { value: '2' } });
+  fireEvent.change(screen.getByLabelText('Exposure ms'), { target: { value: '40' } });
+  fireEvent.click(screen.getByText('Part'));
+  fireEvent.click(screen.getByText('Test'));
+  expect(screen.getByText(/lit for 1, 2, 4 layers of 1 µm: 40, 80, 160 ms/)).toBeInTheDocument();
+  await waitFor(() => expect(mockPrint.apiPrintUploadModel).toHaveBeenLastCalledWith('test_squares', 'squares 32,16'));
+  await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'test_squares', layerUm: 1, baseLayers: 0, exposureMs: 40 })));
+});
+
+test('the step from layer to layer can be tried out, and Z goes back', async () => {
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  fireEvent.click(screen.getByText('Zero layer'));
+  mockMove.mockResolvedValue({ position: { Z: 13.345 } });
+  fireEvent.click(screen.getByText('Z + 1 µm'));
+  await screen.findByText('Z 13.35 µm, was 12.35');
+  expect(mockMove).toHaveBeenLastCalledWith({ z: 1, isAbsolute: false, isBlocking: true });
+  fireEvent.change(screen.getByLabelText('Layers'), { target: { value: '5' } });
+  fireEvent.blur(screen.getByLabelText('Layers'));
+  mockMove.mockResolvedValue({ position: { Z: 8.345 } });
+  fireEvent.click(screen.getByText('Z − 5 µm'));
+  await screen.findByText('Z 8.35 µm, was 12.35');
+  expect(mockMove).toHaveBeenLastCalledWith({ z: -5, isAbsolute: false, isBlocking: true });
+  fireEvent.click(screen.getByText('Back'));
+  await waitFor(() => expect(screen.queryByText(/was 12.35/)).toBeNull());
+  expect(mockMove).toHaveBeenLastCalledWith({ z: 12.345, isBlocking: true });
+});
+
+test('without calibration the app says so, shows no layer on the camera and can calibrate', async () => {
   mockPrint.apiPrintGetField.mockResolvedValue({ ...field, calibrated: false, display_to_camera: null, error: 'Calibrate the camera to the DMD first' });
   renderApp();
   await screen.findByText('Calibrate the camera to the DMD first');
   expect(screen.getByText('not calibrated')).toBeInTheDocument();
-  expect(screen.queryByLabelText('layer on the camera image')).toBeNull();
+  expect(screen.queryByLabelText('DMD on the camera image')).toBeNull();
+  fireEvent.click(screen.getByText('Calibrate…'));
+  await screen.findByText('Automatic');
+  expect(screen.getAllByTestId('live-view')).toHaveLength(1);  // the dialog's, not two streams
+});
+
+test('the 3D view turns a part as the backend does (orient_model, scipy "xyz")', () => {
+  const angles = { tiltXDeg: 30, tiltYDeg: 40, rotationDeg: 50 };
+  const v = new THREE.Vector3(1, 2, 3).applyQuaternion(toQuaternion(angles));
+  [1.801281, 2.50769, 2.113499].forEach((want, i) => expect(v.getComponent(i)).toBeCloseTo(want, 5));
+  expect(toAngles(toQuaternion(angles))).toEqual(angles);
+  // another quarter turn is about the fixed axes, whatever the part was turned before
+  expect(turn({ tiltXDeg: 0, tiltYDeg: 0, rotationDeg: 30 }, 'z', 90)).toEqual({ tiltXDeg: 0, tiltYDeg: 0, rotationDeg: 120 });
+  const up = new THREE.Vector3(0, 0, 1).applyQuaternion(toQuaternion(turn(turn(angles, 'x', 90), 'x', -90)));
+  const was = new THREE.Vector3(0, 0, 1).applyQuaternion(toQuaternion(angles));
+  expect(up.distanceTo(was)).toBeLessThan(1e-3);
+  // the clicked face ends up facing the floor
+  const n = new THREE.Vector3(1, 0, 0).applyQuaternion(toQuaternion(angles));
+  const flat = new THREE.Vector3(1, 0, 0).applyQuaternion(toQuaternion(layFlat(angles, n)));
+  expect(flat.z).toBeCloseTo(-1, 5);
 });
 
 test('the registry gates the app on DMDPrintController', () => {

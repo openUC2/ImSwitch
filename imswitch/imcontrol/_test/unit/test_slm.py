@@ -50,7 +50,7 @@ def test_virtual_show_and_affine_roundtrip(slm):
     # calibration: camera is a scaled, shifted, flipped view of the display
     disp = calibration_points(5, slm.size)
     cam = [(2 * x + 30, -2 * y + 500) for x, y in disp]
-    result = slm.compute_affine(cam, disp)
+    result = slm.compute_affine(cam, disp, (640, 480))
     assert result["calibrated"] and result["calibration"]["residual_px"] < 1e-6
     x, y = slm.camera_to_display(2 * 70 + 30, -2 * 40 + 500)
     assert (round(x), round(y)) == (70, 40)
@@ -64,7 +64,7 @@ def test_virtual_show_and_affine_roundtrip(slm):
 def test_camera_mask_lands_at_the_calibrated_display_spot(slm):
     disp = calibration_points(4, slm.size)
     cam = [(2 * x, 2 * y) for x, y in disp]          # camera = 2x display
-    slm.compute_affine(cam, disp)
+    slm.compute_affine(cam, disp, (400, 200))
     mask = np.zeros((50, 100), np.uint8)              # mask at 1/4 camera resolution
     # camera (120..128, 40..48) -> display (60..64, 20..24)
     mask[10:12, 30:32] = 255
@@ -74,6 +74,89 @@ def test_camera_mask_lands_at_the_calibrated_display_spot(slm):
     assert 60 <= xs.min() and xs.max() < 64 and 20 <= ys.min() and ys.max() < 24
     inverted = slm.camera_mask_to_display(mask, (400, 200), invert=True)
     assert inverted[22, 62] == 0 and inverted[0, 0] == 255
+
+
+class Devices(dict):
+    """A detectors or positioners manager."""
+    def getAllDeviceNames(self):
+        return list(self)
+
+    def getCurrentDetectorName(self):
+        return next(iter(self))
+
+
+def test_clicks_and_drawings_on_a_subsampled_stream_count_in_camera_pixels(slm):
+    import base64
+    from imswitch.imcontrol.controller.controllers.SLMController import (
+        SLMAffineRequest, SLMCameraMaskRequest, SLMController)
+    from imswitch.imcontrol.model.managers.SLMManager import encode_png
+    c = object.__new__(SLMController)  # these calls need no more of an ImSwitch master
+    det = SimpleNamespace(name="cam", shape=(1920, 1200))
+    c._slm, c._master = slm, SimpleNamespace(detectorsManager=Devices(cam=det))
+    c._acq, c._cal, c._play = {}, {}, {}
+    slm.camera_size = c._camera_size
+    disp = calibration_points(5, slm.size)
+    cam = [(1200 - 8 * x, 1000 - 8 * y) for x, y in disp]
+    clicks = [((x + 0.5) / 4, (y + 0.5) / 4) for x, y in cam]  # on a 480 x 300 stream
+    r = c.computeSLMAffine(SLMAffineRequest(camera_points=clicks, display_points=disp,
+                                            image_size=[480, 300]))
+    assert r["affine"]["a11"] == pytest.approx(-1 / 8) and r["calibration"]["residual_px"] < 1e-6
+    assert r["calibrated"] and r["calibration"]["camera_px"] == [1920, 1200]
+    # a drawing on the stream lands where the calibration says, whatever the stream's size
+    for w, h in ((480, 300), (960, 600)):
+        mask = np.zeros((h, w), np.uint8)
+        x, y = (v * w // 1920 for v in cam[1])
+        mask[y - 2:y + 3, x - 2:x + 3] = 255
+        c.showSLMCameraMask(SLMCameraMaskRequest(
+            mask_b64=base64.b64encode(encode_png(mask)).decode()))
+        rows, cols = np.nonzero(slm.current)
+        assert abs(cols.mean() - disp[1][0]) < 1 and abs(rows.mean() - disp[1][1]) < 1
+    # a cropped stream does not show the whole camera image
+    with pytest.raises(HTTPException, match="crop"):
+        c.computeSLMAffine(SLMAffineRequest(camera_points=clicks, display_points=disp,
+                                            image_size=[300, 300]))
+    # binning: other camera pixels, the calibration does not count; nor does one from before
+    # the camera image was stored, when clicks on the stream could pass as camera pixels
+    det.shape = (960, 600)
+    assert not slm.calibrated and "1920x1200" in slm.calibration_mismatch()
+    det.shape = (1920, 1200)
+    assert slm.calibrated
+    del slm.calibration["camera_px"]
+    assert not slm.calibrated and "older version" in slm.calibration_mismatch()
+
+
+def test_the_area_of_the_display_that_the_camera_sees_and_where_its_light_arrives(slm):
+    import logging
+    import cv2
+    from imswitch.imcontrol.controller.controllers.SLMController import SLMController
+    assert slm.area_on_camera() is None  # not calibrated
+    c = object.__new__(SLMController)
+    c._slm, c._acq, c._cal, c._play = slm, {}, {}, {}
+    c._logger = logging.getLogger("test")
+    slm.camera_size = lambda: (300, 240)
+    disp = calibration_points(5, slm.size)  # 200 x 100 px, 2 camera px each ...
+    slm.compute_affine([(2 * x - 60, 2 * y + 20) for x, y in disp], disp, (300, 240))
+    assert slm.area_on_camera() == [32, 0, 184, 96]  # ... x from 30 to 179.5 in view
+    # only the middle of it is lit, whatever else the dark image shows
+    scene = np.zeros((240, 300), np.float32)
+    cv2.circle(scene, (150, 120), 60, 1, -1)  # display (105, 50), radius 30 px
+
+    def snap(timeout):
+        seen = cv2.warpAffine(slm.current, cv2.invertAffineTransform(slm.affine.to_matrix()),
+                              (300, 240))
+        return (seen * scene + 20).astype(np.uint16)
+    det = SimpleNamespace(name="cam", shape=(300, 240), setTriggerSource=lambda mode: True,
+                          getParameter=lambda name: 10.0, snapSync=snap)
+    devices = Devices(cam=det)
+    devices.startAcquisition, devices.stopAcquisition = lambda: 1, lambda handle: None
+    c._master = SimpleNamespace(detectorsManager=devices)
+    x0, y0, x1, y1 = c.measureSLMArea()["area"]
+    assert 75 <= x0 < x1 <= 135 and 20 <= y0 < y1 <= 80  # in the circle ...
+    assert (x1 - x0) * (y1 - y0) > 0.75 * 2 * 30 ** 2     # ... and nearly its largest square
+    assert slm.current.max() == 0 and not c.isSLMInUse()
+    scene[:] = 0
+    with pytest.raises(HTTPException, match="no lit area"):
+        c.measureSLMArea()
 
 
 def test_spot_centroid_finds_the_spot_and_rejects_noise():
@@ -208,7 +291,7 @@ def test_network_dmd_frames_light_and_fallback(tmp_path, monkeypatch, dmd_stub):
 
 def test_calibration_counts_only_on_the_display_it_was_made_on(slm):
     import json
-    slm.compute_affine([(0, 0), (10, 0), (0, 10)], [(5, 5), (25, 5), (5, 25)])
+    slm.compute_affine([(0, 0), (10, 0), (0, 10)], [(5, 5), (25, 5), (5, 25)], (64, 32))
     assert slm.status()["calibrated"] and slm.status()["calibrationMismatch"] == ""
     # the same file with another display (an HDMI projector before, the DMD now)
     info = SimpleNamespace(display="virtual", displayIndex=0, width=64, height=32,
@@ -228,7 +311,7 @@ def test_calibration_counts_only_on_the_display_it_was_made_on(slm):
     with open(path, "w") as f:
         json.dump(data, f)
     assert "made on a 200x100 display" in SLMManager(info, name="TestSLM").calibration_mismatch()
-    dmd.compute_affine([(0, 0), (10, 0), (0, 10)], [(5, 5), (25, 5), (5, 25)])
+    dmd.compute_affine([(0, 0), (10, 0), (0, 10)], [(5, 5), (25, 5), (5, 25)], (64, 32))
     assert dmd.status()["calibrated"]  # calibrated again on this display
 
 
@@ -260,37 +343,40 @@ def test_network_dmd_light_pulses_inside_each_camera_exposure(tmp_path, monkeypa
     assert dmd_stub.light["on"] is False
 
 
-def test_dmd_print_steps_z_exposes_every_layer_pauses_and_stops(tmp_path, monkeypatch,
-                                                                dmd_stub):
+@pytest.fixture
+def printer(tmp_path, monkeypatch, dmd_stub):
+    """A DMDPrintController on the 64 x 32 px stub, its stage at Z 100 and the moves made."""
     import logging
     import threading
-    import time
     from imswitch.imcommon.model import dirtools
-    from imswitch.imcontrol._test.unit.test_dmd_print import binary_stl, box
-    from imswitch.imcontrol.controller.controllers.DMDPrintController import (
-        DMDPrintController, DMDPrintRequest)
+    from imswitch.imcontrol.controller.controllers.DMDPrintController import DMDPrintController
     monkeypatch.setattr(dirtools.UserFileDirs, "Root", str(tmp_path))
     info = SimpleNamespace(display="network", host="127.0.0.1", port=dmd_stub.port,
                            displayIndex=0, width=1920, height=1080, settleTimeMs=0,
                            calibrationDetector=None)
-    moves = []
     stage = SimpleNamespace(axes=["X", "Y", "Z"], pos={"X": 0.0, "Y": 0.0, "Z": 100.0},
                             getTravelLimitsUser=lambda: {}, checkTravelLimits=lambda t: None)
     stage.getPosition = lambda: dict(stage.pos)
+    c = object.__new__(DMDPrintController)  # no ImSwitch master needed
+    c.moves = []
 
     def move(value, axis, is_absolute, is_blocking):
-        moves.append((axis, value))
+        c.moves.append((axis, value))
         stage.pos[axis] = value
     stage.move = move
-
-    class Positioners(dict):
-        def getAllDeviceNames(self):
-            return list(self)
-    c = object.__new__(DMDPrintController)  # no ImSwitch master needed
     c._slm, c._logger = SLMManager(info), logging.getLogger("test")
-    c._master = SimpleNamespace(positionersManager=Positioners(Stage=stage))
+    c._master = SimpleNamespace(positionersManager=Devices(Stage=stage))
     c._stop, c._pause, c._thread = threading.Event(), threading.Event(), None
     c._state, c._plan = {"running": False}, None
+    return c
+
+
+def test_dmd_print_steps_z_exposes_every_layer_pauses_and_stops(printer, dmd_stub):
+    import time
+    from imswitch.imcontrol._test.unit.test_dmd_print import binary_stl, box
+    from imswitch.imcontrol.controller.controllers.DMDPrintController import DMDPrintRequest
+    c, moves = printer, printer.moves
+    stage = c._master.positionersManager["Stage"]
     c._slm.save_model("cube", binary_stl(box(0, 0.02, 0, 0.02, 0, 0.003)))  # 20x20x3 µm in mm
     req = DMDPrintRequest(model="cube", pixelSizeUm=1.0, layerUm=1.0, zDirection=-1,
                           exposureMs=50, baseLayers=1, baseExposureMs=100, waitMs=0)
@@ -299,12 +385,40 @@ def test_dmd_print_steps_z_exposes_every_layer_pauses_and_stops(tmp_path, monkey
     assert plan["size_px"] == pytest.approx([20, 20]) and plan["um_per_px"] == pytest.approx(1)
     # 64 x 32 px at 1 µm/px, centred on the DMD: 16 px of room up and down for a 20 px part
     assert plan["size_um"] == pytest.approx([20, 20, 3])
-    assert plan["field_fill"] == pytest.approx(10 / 16)
-    assert plan["fit_scale"] == pytest.approx(1.6 * 0.9)
+    assert plan["fits"] and plan["fit_scale"] == pytest.approx(1.6 * 0.9)
+    # turned on its side it is 20 µm high; moved, it is cut (the fit stays the centred one)
+    side = c.planPrint(req.model_copy(update={"tiltXDeg": 90.0}))
+    assert side["size_um"] == pytest.approx([20, 3, 20]) and side["layers"] == 20
+    moved = c.planPrint(req.model_copy(update={"offsetXUm": 10.0, "offsetYUm": 8.0}))
+    assert not moved["fits"] and "cut" in moved["warnings"][0]
+    assert moved["fit_scale"] == pytest.approx(1.6 * 0.9)
+    rows, cols = np.nonzero(c._layer_frame(c._plan, 0))
+    assert (cols.min(), cols.max()) == (32, 51)  # 10 px right of the DMD's centre (31.5)
+    assert (rows.min(), rows.max()) == (0, 17)   # 8 px up: the top 2 rows are cut
+    away = c.planPrint(req.model_copy(update={"offsetXUm": 500.0}))
+    assert "outside" in away["warnings"][0]
+    c.planPrint(req)
     field = c.getPrintField(pixelSizeUm=1.0)
     assert np.allclose(field["dmd_um"], [[-32, 16], [32, 16], [32, -16], [-32, -16]])
     assert field["camera_um"] is None and field["display_to_camera"] is None  # uncalibrated
     assert "Calibrate" in c.getPrintField()["error"]
+    # calibrated: a camera of 2 µm px sees the DMD turned by 180°, 1.5 camera px per DMD px;
+    # 0 is still the DMD's centre, here left of and above the middle of the camera image
+    c._master.detectorsManager = Devices(cam=SimpleNamespace(name="cam", shape=(160, 100),
+                                                             pixelSizeUm=[1, 2.0, 2.0]))
+    dmd_pts = np.array([(0, 0), (60, 0), (0, 30)], float)
+    c._slm.compute_affine((100, 60) - 1.5 * dmd_pts, dmd_pts, (160, 100))
+    field = c.getPrintField()
+    assert field["um_per_px"] == pytest.approx(3) and not field["error"]
+    assert np.allclose(field["dmd_um"], [[96, -48], [-96, -48], [-96, 48], [96, 48]])
+    cam_um = np.array(field["camera_um"])
+    assert np.allclose(np.ptp(cam_um, axis=0), (320, 200))  # 160 x 100 px of 2 µm
+    assert np.allclose(cam_um.mean(axis=0), (2 * (79.5 - 52.75), -2 * (49.5 - 36.75)))
+    c.planPrint(req.model_copy(update={"pixelSizeUm": 0, "offsetYUm": 30.0}))
+    rows, _ = np.nonzero(c._layer_frame(c._plan, 0))
+    assert rows.mean() > 15.5  # up on the camera is down on this DMD
+    c._slm.reset_affine()
+    c.planPrint(req)
     dmd_stub.posts.clear()
     c.startPrint(req)
     c._thread.join(5)
@@ -341,6 +455,11 @@ def test_dmd_print_steps_z_exposes_every_layer_pauses_and_stops(tmp_path, monkey
     assert dmd_stub.posts[0] == ("/api/light", {"on": False})
     c._thread.join(5)
     assert c.getPrintStatus()["stopped"] and c.getPrintStatus()["done"] == 0
+    # when it has ended, Z goes back to the zero layer if wanted
+    moves.clear()
+    c.startPrint(req.model_copy(update={"returnZ": True, "zStartUm": 100}))
+    c._thread.join(5)
+    assert moves == [("Z", 100), ("Z", 99), ("Z", 98), ("Z", 100)]
     # a display without a light of its own (HDMI) is the light: black whenever Z moves
     c._slm = SLMManager(SimpleNamespace(display="virtual", displayIndex=0, width=64, height=32,
                                         settleTimeMs=0, calibrationDetector=None))
@@ -352,3 +471,63 @@ def test_dmd_print_steps_z_exposes_every_layer_pauses_and_stops(tmp_path, monkey
     c._thread.join(5)
     assert c.getPrintStatus()["done"] == 3 and lit == [0, 0, 0]
     assert np.count_nonzero(c._slm.current) == 0
+
+
+def test_dmd_print_in_tiles_moves_the_stage_and_prints_only_the_active_area(printer, dmd_stub):
+    from imswitch.imcontrol._test.unit.test_dmd_print import binary_stl, box
+    from imswitch.imcontrol.controller.controllers.DMDPrintController import DMDPrintRequest
+    c, moves = printer, printer.moves
+    stage = c._master.positionersManager["Stage"]
+    stage.pos.update(X=1000.0, Y=500.0)
+    # 300 x 60 x 3 µm with a tower of another 3 µm on its right end
+    c._slm.save_model("bar", binary_stl(np.concatenate(
+        [box(0, 0.3, 0, 0.06, 0, 0.003), box(0.24, 0.3, 0, 0.06, 0.003, 0.006)])))
+    req = DMDPrintRequest(model="bar", layerUm=1.0, exposureMs=20, waitMs=0, tiles=True,
+                          overlapUm=30, returnZ=True)
+    # a camera of 2 µm px sees the DMD turned by 180°, 1.5 camera px per DMD px: 3 µm each
+    c._master.detectorsManager = Devices(cam=SimpleNamespace(name="cam", shape=(160, 100),
+                                                             pixelSizeUm=[1, 2.0, 2.0]))
+    dmd_pts = np.array([(0, 0), (60, 0), (0, 30)], float)
+    c._slm.compute_affine((100, 60) - 1.5 * dmd_pts, dmd_pts, (160, 100))
+    # 100 px on 64: without a calibrated stage it is cut, and that is said
+    plan = c.planPrint(req)
+    assert not plan["fits"] and plan["tiles"] == [(0, 0)]
+    assert "Pixel Calibration" in plan["warnings"][0] and "cut" in plan["warnings"][1]
+    # the stage's calibration: X flipped (the camera image then is, too) and slightly turned
+    stage_um = {"success": True, "affineMatrix": [[-2.0, 0.1, 0], [0.1, 2.0, 0]]}
+    c._master.getController = lambda name: SimpleNamespace(
+        getCalibrationData=lambda detectorName: stage_um) if name == "PixelCalibration" else None
+    plan = c.planPrint(req)
+    assert plan["fits"] and not plan["warnings"] and plan["layers"] == 6
+    assert plan["tiles"] == [(-27, 0), (27, 0)]           # 64 px each, 10 px in common
+    assert plan["canvas"] == [-27, 0, 118, 32]            # a layer's picture shows both
+    assert np.allclose(np.array(plan["tiles_um"]).reshape(-1, 2).min(axis=0), (-177, -48))
+    # 27 px to the left on the DMD is 40.5 px to the right on the camera: 81 µm. To bring that
+    # to the DMD the stage goes where it goes on a double-click there in the live view
+    left, right = (1081, 495.95), (919, 504.05)
+    c.startPrint(req)
+    c._thread.join(5)
+    st = c.getPrintStatus()
+    assert not st["error"] and (st["done"], st["total"], st["tile"]) == (12, 12, 1)
+    z = [("Z", v) for v in range(100, 106)]
+    xy = [[("X", pytest.approx(x)), ("Y", pytest.approx(y))] for x, y in (left, right)]
+    back = [("Z", 100), ("X", 1000), ("Y", 500)]
+    # +x (the tower) is to the left on this DMD; the other tile has nothing in its top layers
+    assert moves == [z[0], *xy[0], *z, z[0], *xy[1], *z[:3], *back]
+    assert [np.count_nonzero(f) for f in dmd_stub.frames[-10:]] == \
+        [55 * 20] * 3 + [20 * 20] * 3 + [55 * 20] * 3 + [0]
+    # only the active area prints: smaller tiles, and black around them
+    area = [8, 4, 48, 28]
+    plan = c.planPrint(req.model_copy(update={"area": area}))
+    assert plan["area"] == area and len(plan["tiles"]) == 3
+    frame = c._layer_frame(c._plan, 0, plan["tiles"][1])
+    assert np.count_nonzero(frame) == np.count_nonzero(frame[4:28, 8:48]) == 40 * 20
+    # all of it beyond the travel range: refused before anything moves
+    def limit(targets):
+        if targets.get("X", 0) > 1050:
+            raise ValueError("X leaves the travel range")
+    stage.checkTravelLimits = limit
+    moves.clear()
+    with pytest.raises(HTTPException, match="travel range"):
+        c.startPrint(req)
+    assert not moves and not c.isPrintRunning()

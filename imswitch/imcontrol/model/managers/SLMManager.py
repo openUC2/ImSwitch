@@ -170,6 +170,23 @@ def spot_centroid(frame: np.ndarray, dark: Optional[np.ndarray] = None,
     return m["m10"] / m["m00"], m["m01"] / m["m00"], snr
 
 
+def largest_rect(mask: np.ndarray) -> Tuple[int, int, int, int]:
+    """The largest rectangle (x0, y0, x1, y1), x1 and y1 exclusive, with only True in it."""
+    best, rect = 0, (0, 0, 0, 0)
+    height = np.zeros(mask.shape[1], int)  # True cells from this row upwards, per column
+    for y, row in enumerate(mask, 1):
+        height = np.where(row, height + 1, 0)
+        open_ = []  # (first column, height) of the rectangles that still go on
+        for x, h in enumerate([*height.tolist(), 0]):
+            x0 = x
+            while open_ and open_[-1][1] >= h:
+                x0, top = open_.pop()
+                if top * (x - x0) > best:
+                    best, rect = top * (x - x0), (x0, y - top, x, y)
+            open_.append((x0, h))
+    return rect
+
+
 def calibration_points(n: int, size: Tuple[int, int]) -> List[Tuple[int, int]]:
     """Display positions of the calibration spots (3..9)."""
     n = max(3, min(len(_CAL_FRACTIONS), int(n)))
@@ -216,6 +233,9 @@ class SLMManager(SignalInterface):
         self.affine = AffineTransform()
         self.calibration: Dict = {}
         self._calibrated_on = None  # (backend, (w, h)) of the display the affine was made on
+        # () -> (width, height) px of the calibration camera's image now, or None; set by
+        # SLMController (the manager knows no cameras)
+        self.camera_size = lambda: None
         self._load_affine()
         self.open()
 
@@ -350,10 +370,30 @@ class SLMManager(SignalInterface):
         return (float(inv[0, 0] * x + inv[0, 1] * y + inv[0, 2]),
                 float(inv[1, 0] * x + inv[1, 1] * y + inv[1, 2]))
 
+    def area_on_camera(self, lit: Optional[np.ndarray] = None, step: int = 8
+                       ) -> Optional[List[int]]:
+        """The largest rectangle [x0, y0, x1, y1] of display px (x1, y1 exclusive, searched in
+        blocks of ``step`` px) that the camera sees; with ``lit``, a mask of the camera image,
+        the largest one that is lit there. None: nothing, or not calibrated."""
+        size = self.camera_size() if lit is None else lit.shape[1::-1]
+        if not self.calibrated or not size:
+            return None
+        w, h = self.size
+        y, x = np.mgrid[0:h // step, 0:w // step] * step + (step - 1) / 2  # the blocks' middles
+        inv = cv2.invertAffineTransform(self.affine.to_matrix())
+        u, v = np.rint(np.tensordot(inv[:, :2], [x, y], 1) + inv[:, 2, None, None]).astype(int)
+        on = (u >= 0) & (u < size[0]) & (v >= 0) & (v < size[1])
+        if lit is not None:
+            on[on] = lit[v[on], u[on]]
+        rect = largest_rect(on)
+        return [int(c) * step for c in rect] if rect[2] else None
+
     def compute_affine(self, camera_points: Sequence[Sequence[float]],
-                       display_points: Sequence[Sequence[float]]) -> Dict:
-        """Fit camera->display from >=3 pairs, keep it and save it. Returns the
-        transform with the RMS residual in display pixels."""
+                       display_points: Sequence[Sequence[float]],
+                       camera_size: Sequence[int]) -> Dict:
+        """Fit camera->display from >=3 pairs, keep it and save it. ``camera_size``:
+        (width, height) of the camera image the points are in, in camera pixels.
+        Returns the transform with the RMS residual in display pixels."""
         cam = [tuple(map(float, p)) for p in camera_points]
         disp = [tuple(map(float, p)) for p in display_points]
         if len(cam) != len(disp) or len(cam) < 3:
@@ -363,13 +403,24 @@ class SLMManager(SignalInterface):
                for c, d in zip(cam, disp)]
         self.calibration = {"time": time.strftime("%Y-%m-%d %H:%M:%S"), "n_points": len(cam),
                             "residual_px": float(np.sqrt(np.mean(np.square(err)))),
+                            "camera_px": [int(v) for v in camera_size],
                             "camera_points": cam, "display_points": disp}
         self.save_affine()
         return self.affine_dict()
 
     def calibration_mismatch(self) -> str:
-        """Why the stored calibration does not fit the display now ("" = it fits): an
-        affine measured on one display (an HDMI projector) is wrong on another (a DMD)."""
+        """Why the stored calibration does not fit now ("" = it fits): an affine measured
+        on one display (an HDMI projector) is wrong on another (a DMD), and one measured in
+        another camera image (binning, ROI, pixels of a subsampled stream) has the wrong
+        scale."""
+        if self.calibration.get("camera_points"):  # measured, not set by hand
+            then, now = self.calibration.get("camera_px"), self.camera_size()
+            if not then:
+                return ("The calibration is from an older version, where clicks on the live "
+                        "image could count as camera pixels (a wrong scale): calibrate again.")
+            if now and tuple(then) != tuple(now):
+                return (f"The calibration was made with a {then[0]}x{then[1]} px camera image, "
+                        f"it has {now[0]}x{now[1]} px now (binning or ROI): calibrate again.")
         if not self.calibration or self._calibrated_on is None:
             return ""
         backend, (w0, h0) = self._calibrated_on

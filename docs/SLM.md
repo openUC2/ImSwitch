@@ -101,9 +101,11 @@ light, the frame on the DMD, log). The device also works without ImSwitch.
 
 ## Coordinates
 
-Display pixels: x right, y down, origin top-left. Camera pixels: full-sensor
-pixels (the live stream may be subsampled; the app multiplies by the factor).
-The affine maps **camera → display**:
+Display pixels: x right, y down, origin top-left. Camera pixels: those of the whole
+camera image as it is set (ROI, binning). The live stream may be smaller: clicks and
+drawings come with the size of the image they were made on, and the backend scales
+them (a cropped stream is refused, it does not show the whole image). The affine maps
+**camera → display**:
 
 ```
 x' = a11·x + a12·y + tx
@@ -112,9 +114,12 @@ y' = a21·x + a22·y + ty
 
 It reuses `AffineTransform` from the galvo scanner and is saved in
 `~/ImSwitchConfig/slm/slm_affine_<name>.json` with the backend and size of the
-display it was measured on. On another display (an HDMI projector before, the DMD
-now) it does not count: `calibrated` is false, `calibrationMismatch` says why, and
-drawings map camera pixels 1:1 until it is calibrated again.
+display and the size of the camera image (`camera_px`) it was measured on. On another
+display (an HDMI projector before, the DMD now) or with another binning or ROI it does
+not count: `calibrated` is false, `calibrationMismatch` says why, and drawings map
+camera pixels 1:1 until it is calibrated again. The same goes for a file without
+`camera_px`, from before 2026-12-10: clicks on a subsampled live image then counted as
+camera pixels, so its scale may be off by the subsampling (4 on a JPEG stream).
 
 ## Calibration
 
@@ -124,8 +129,9 @@ drawings map camera pixels 1:1 until it is calibrated again.
   (`spot_centroid`, needs SNR > 5). Three found spots are enough; the result
   carries the RMS residual in display pixels. The display is blanked afterwards.
 * **Manual**: `getSLMCalibrationPoints` → `showSLMPattern(kind=disk, cx, cy)` per
-  point, click the spot on the camera, then `computeSLMAffine` with the pairs.
-  The app's Calibrate tab does this.
+  point, click the spot on the camera, then `computeSLMAffine` with the pairs and
+  `image_size`, the [width, height] of the image the clicks count in (none = camera
+  pixels). The app's Calibrate tab does this.
 
 ## Patterns, images, drawing
 
@@ -133,9 +139,9 @@ drawings map camera pixels 1:1 until it is calibrated again.
   duty, phase, sinusoidal), `disk`, `grid`.
 * `showSLMImage` (POST, base64 file): `fit=center` keeps 1:1 pixels, `stretch`
   resizes with nearest neighbour.
-* `showSLMCameraMask` (POST): a mask drawn over the camera image at any
-  resolution plus the camera size it spans; it is warped with the affine
-  (`cv2.warpAffine`, nearest) so the light lands where the mask is. The Draw tab
+* `showSLMCameraMask` (POST): a mask drawn over the whole camera image, at any
+  resolution; it is warped with the affine (`cv2.warpAffine`, nearest) so the light
+  lands where the mask is. The Draw tab
   rasterises brush, rectangle, ellipse and eraser strokes into that mask and can
   project on every change.
 * `getSLMPreview` returns the frame currently on the display as PNG.
@@ -168,30 +174,56 @@ prints with the same `SLMManager`) and the "DMD 3D Print" app
 (`frontend/src/components/dmdprint/`); the geometry is `model/dmd_print.py` (no
 ImSwitch imports).
 
-The app shows the part on the print field: a 3D view with µm axes, a grid and a Z
-ruler, the DMD field (orange, its build volume up to the part's height) and the
-camera image (dashed), and the orthographic projections Top (XY), Front (XZ) and
-Side (YZ). "Fit to field" takes the suggested scale. A layer slider shows the
-layer as a plane in the part, as the DMD frame and, when the camera is calibrated
-to the DMD, tinted on the live camera image where the light will fall.
+The app leads through four steps: calibrate the camera to the DMD (the SLM app's
+calibration, in a dialog), the part, layers and exposure, and the zero layer. The bar on
+top says what would be printed and has Print, Pause and Stop. The part stands on the
+print field: a 3D view with µm axes around the DMD's centre, a grid and a Z ruler, the
+DMD field (orange, its build volume up to the part's height) and the camera image
+(dashed), and the orthographic projections Top (XY), Front (XZ) and Side (YZ). There it
+is moved (arrows, or a click on the live camera image), turned (rings, 5° steps) or laid
+flat (click the face it should stand on); every value also has a field. "Fit to field"
+takes the suggested scale, "Centre on DMD" puts the part back. A layer slider shows the
+layer as a plane in the part, as the DMD frame and, when the camera is calibrated to the
+DMD, tinted on the live image where its light will fall, with the DMD's edge dashed (a
+switch below the image hides this).
+
+What is set in the app (and in the SLM app) is kept in the browser while another app is
+open, and after a reload (`hooks/useStoredState.js`). Only the zero layer's Z is
+forgotten when the browser tab closes: an old absolute Z is dangerous.
 
 * **Models**: `uploadPrintModel` (POST `{name, data_b64}`, binary or ASCII STL)
   stores `~/ImSwitchConfig/slm/models/<name>.stl`; `listPrintModels` (triangles,
-  size in the file's unit), `getPrintModelFile`, `deletePrintModel`. Layers sliced
-  elsewhere: an SLM sequence with one frame per layer (`sequence` instead of
-  `model`).
+  size in the file's unit), `getPrintModelFile`, `deletePrintModel`. The app draws a
+  text and the test squares itself (`drawnParts.js`) and uploads them as `drawn_text`
+  and `test_squares`. Layers sliced elsewhere: an SLM sequence with one frame per layer
+  (`sequence` instead of `model`).
 * **Scale and placement**: STL has no unit, so `unitUm` (1000 for mm files, 1 for µm)
-  × `scale` makes µm. The centre of the model's footprint goes to the centre of the
-  camera image (`centerX`/`centerY`, camera px, to move it), x right and y up as the
-  camera shows it, turned by `rotationDeg` (counter-clockwise) and mirrored in x with
-  `mirror`. µm → DMD pixels come from the camera→display affine and the camera's
-  pixel size, so calibrate on the DMD first. Or set `pixelSizeUm` (µm per DMD pixel
-  in the sample plane) by hand; then the model is centred on the DMD.
+  × `scale` makes µm. The model is mirrored in x (`mirror`), turned about x
+  (`tiltXDeg`), then y (`tiltYDeg`), then z (`rotationDeg`, counter-clockwise from
+  above), and stands on its lowest point. The centre of its footprint goes
+  `offsetXUm`/`offsetYUm` from the DMD's centre, x right and y up as the camera shows
+  it. µm → DMD pixels come from the camera→display affine and the camera's pixel size,
+  so calibrate on the DMD first. Or set `pixelSizeUm` (µm per DMD pixel in the sample
+  plane) by hand.
 * **Field**: `getPrintField(pixelSizeUm, detectorName)` moves and lights nothing: the
   DMD corners (`dmd_um`) and the camera image corners (`camera_um`, calibrated only)
-  in that µm frame, µm per DMD and per camera pixel, the display→camera affine (for
-  drawing a layer on the camera image), the calibration state, and `error` when
-  neither a calibration nor `pixelSizeUm` gives a scale.
+  in µm around the DMD's centre, µm per DMD and per camera pixel, the display→camera
+  affine (for drawing a layer on the camera image), the largest rectangle of the DMD that
+  the camera sees (`camera_area`, DMD px), the calibration state, and `error` when neither a
+  calibration nor `pixelSizeUm` gives a scale.
+* **Print area**: `area` = [x0, y0, x1, y1] DMD px, x1 and y1 exclusive (none = the whole
+  DMD): only these pixels are lit, and the fit and the tiles go by it. The DMD and the
+  camera image rarely match: "Camera view" in the app takes `camera_area`, "Measure…" calls
+  `measureSLMArea` (POST, `SLMController`), which lights the whole DMD for one camera frame
+  and returns the largest rectangle lit to at least 30 % (`threshold`) of its brightest part.
+  That needs something that shows the light, such as a fluorescent slide, in focus.
+* **Tiles**: with `tiles`, a part that reaches past the print area is printed in several
+  (at most 100), `overlapUm` (20) shared by neighbours: Z back to the zero layer, X and Y to
+  the tile, all its layers, and so on; after the last one X and Y go back to where they
+  were. So the resin has to travel with the part. The stage move of a tile comes from two
+  calibrations, the DMD's and the stage's (Pixel Calibration); without them the plan says
+  "no tiles" and the part is cut. A stage calibration from before the camera was turned
+  gives a step at every seam: 3° are 5 % of the tile's length.
 * **Layers**: layer i is the cross-section at bottom + (i + ½)·`layerUm`, filled
   even-odd along each DMD row (holes and several bodies work; an open mesh shows as
   streaks), grey level `value` (255). It is exposed with Z at
@@ -201,31 +233,38 @@ to the DMD, tinted on the live camera image where the light will fall.
   `baseLayers` get `baseExposureMs` (adhesion), the others `exposureMs`; `waitMs`
   after each Z step lets the resin settle; `pwm` sets the LED (none = keep).
 * `planPrint` (POST, the same body as the print) slices and checks, and moves and
-  lights nothing: layers, size in µm (x, y, z) and DMD px, µm per DMD px, the Z
-  range, light and total time, warnings (cut off by the DMD field, under 3 px, Z
-  outside the travel limits), and the fit: `field_fill` is the part's share of the
-  room it has around the centre (above 1 = cut off), `fit_scale` the `scale` at which
-  it takes 90 % of that room in the DMD field and, when calibrated, in the camera
-  image. `getPrintLayer(layer, maxSize)` returns one layer of the last plan as PNG
-  (`maxSize` 0 = the full DMD frame); while a print runs that is the print's plan, and
-  `planPrint` is refused (409).
+  lights nothing: layers, size in µm (x, y, z) and DMD px, µm per DMD px, Z now and
+  the Z range, light and total time, warnings (cut off by the print area, under 3 px, Z
+  outside the travel limits), and the fit: `fits` is false where the print area cuts the
+  part off, `fit_scale` is the `scale` at which it takes 90 % of the room around the
+  area's middle (`centre_um`), in the area and, when calibrated, in the camera image. The
+  `tiles` are their shifts in DMD px (`tiles_um`: their corners), `canvas` (x, y, w, h DMD
+  px) is the print area or all tiles together: `getPrintLayer(layer, maxSize)` returns one
+  layer of the last plan over it as PNG (`maxSize` 0 = full size); while a print runs that
+  is the print's plan, and `planPrint` is refused (409). `showPrintLayer(layer)` puts what
+  lies in the print area now on the DMD (the light stays as it is), to find the zero layer
+  with.
 * `startPrint` (POST), per layer: Z to the layer (absolute, blocking), the layer
   on the DMD (dark), `waitMs`, then one light pulse of the exposure, timed by the
   DLPC1438 in video frames (16.7 ms steps). A display without a light of its own
-  (HDMI) shows the layer for the exposure and black otherwise. The print ends with
-  the light off, the display blank and Z at the last layer. Refused when the Z range
-  leaves the travel limits, while anything else drives the microscope and while
-  the SLM app plays a sequence; manual stage moves are refused (409) and the SLM
-  app's display calls too while it prints.
+  (HDMI) shows the layer for the exposure and black otherwise. A layer with nothing in
+  it is skipped. The print ends with the light off, the display blank and Z at the last
+  layer, or with `returnZ` back at the zero layer (not after a stop or an error). Refused
+  when Z, or X and Y of a tile, leave the travel limits, while anything else drives the
+  microscope and while the SLM app plays a sequence; manual stage moves are refused (409)
+  and the SLM app's display calls too while it prints.
 * `pausePrint` holds after the layer being exposed (an exposure is never cut
   short); the stage may be moved then, and `resumePrint` puts X and Y back first.
-  `stopPrint` switches the light off at once and leaves Z where it is.
-  `getPrintStatus`: phase, layer, done/total, z, remaining_s, paused, stopped,
-  error, finished, and the print's `plan` and `request` (a page opened during a
-  print shows that print).
+  `stopPrint` switches the light off at once and leaves the stage where it is.
+  `getPrintStatus`: phase, tile and the layer in it, layers done/total, z, remaining_s,
+  paused, stopped, error, finished, and the print's `plan` and `request` (a page opened
+  during a print shows that print).
 
-The exposure depends on resin, LED power and objective: find it with a few short
-test prints. There is no XY tiling yet: a part has to fit into one DMD field.
+The exposure depends on resin, LED power and objective. Nothing confines the light of a
+layer in Z: it passes through all of the resin, so the layers add up, and the total
+light at a spot decides how high it cures. The test squares (1 to 32 layers of light)
+show how much that should be. The app's buttons Z + and Z − make the step from layer to
+layer by hand (`PositionerController/movePositionerXYZ`), to see which way `zDirection` is.
 
 ## Status and safety
 

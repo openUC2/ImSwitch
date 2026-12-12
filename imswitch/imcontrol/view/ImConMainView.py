@@ -37,6 +37,10 @@ class ImConMainViewNoQt(object):
         if isinstance(enabledDockKeys, list) and "SLM" in enabledDockKeys \
                 and "DMDPrint" not in enabledDockKeys:
             enabledDockKeys.append("DMDPrint")
+        # The slide scanner comes with the experiment engine it runs on.
+        if isinstance(enabledDockKeys, list) and "Experiment" in enabledDockKeys \
+                and "SlideScanner" not in enabledDockKeys:
+            enabledDockKeys.append("SlideScanner")
         disabledKeys = ["Image"]
         widget_keys = {key: _DockInfo(name=key, yPosition=1) for key in enabledDockKeys if key not in disabledKeys}
         self._addWidgetNoQt(widget_keys)

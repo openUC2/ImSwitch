@@ -1936,6 +1936,18 @@ class StageMapController(ImConWidgetController):
                             min(startX, endX), max(startX, endX), span, scale, forward=True)
         return strip, scale
 
+    def setPrescanPicture(self, picture: np.ndarray, bounds: Dict[str, float],
+                          umPerPx: float) -> Optional[int]:
+        """Make ``picture`` (row 0 at ``bounds`` minY) the map's prescan, as a finished
+        prescan leaves it: what detectTissue and the plate map work from. The slide
+        scanner's tray picture from the overview camera."""
+        if self._sessionPath is None:
+            self._createSession()
+        self._dropTiles("prescan")
+        self._resetScanMosaic()
+        return self._addStrip(picture, bounds["minX"], bounds["maxX"],
+                              (bounds["minY"] + bounds["maxY"]) / 2.0, umPerPx)
+
     def _addStrip(self, strip: np.ndarray, minX: float, maxX: float, y: float,
                   pixelSize: float, replaceId: Optional[int] = None) -> Optional[int]:
         """Push one prescan line into the existing tile store as a wide tile; its id.

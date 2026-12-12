@@ -19,7 +19,7 @@ jobs:
     steps:
       - name: Run Merge Gatekeeper
         if: github.event_name != 'merge_group'
-        uses: upsidr/merge-gatekeeper@v1
+        uses: upsidr/merge-gatekeeper@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           timeout: 900 # 15-minute timeout, since checks may take 8 minutes to run
@@ -27,7 +27,7 @@ jobs:
 
       - name: Run Merge Gatekeeper in Merge Queue
         if: github.event_name == 'merge_group'
-        uses: upsidr/merge-gatekeeper@v1
+        uses: upsidr/merge-gatekeeper@v2
         with:
           ref: ${{github.ref}}
           token: ${{ secrets.GITHUB_TOKEN }}

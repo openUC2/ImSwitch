@@ -261,6 +261,9 @@ class GalvoScannerManager(ABC):
         self._arb_scan_running = False
         self._arb_laser_trigger = "AUTO"
 
+        # Circle (ring) scan last started, nominal counts; None when not circling
+        self._circle = None
+
     @property
     def name(self) -> str:
         """Unique galvo scanner name from setup info."""
@@ -563,6 +566,23 @@ class GalvoScannerManager(ABC):
             'num_points': len(self._arbitrary_points),
             'points': self._arbitrary_points
         }
+
+    # ========================
+    # Circle (ring) scan
+    # ========================
+
+    def start_circle(self, **kwargs) -> Dict[str, Any]:
+        """Circle (ring TIRF) scan; scanners whose firmware has one override this."""
+        return {"error": f"{type(self).__name__} has no circle scan"}
+
+    def stop_circle(self, timeout: int = 1) -> Dict[str, Any]:
+        """Stop a circle scan."""
+        return self.stop_scan(timeout=timeout)
+
+    def get_circle_state(self) -> Dict[str, Any]:
+        """The circle last started (nominal counts) and whether the scanner runs."""
+        return {'circling': self._circle is not None and self._is_scanning,
+                'circle': self._circle}
 
 
 # Copyright (C) 2020-2025 ImSwitch developers

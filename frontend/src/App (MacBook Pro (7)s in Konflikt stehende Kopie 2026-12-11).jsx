@@ -1,0 +1,927 @@
+/* global __webpack_init_sharing__, __webpack_share_scopes__ */
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+
+// ImSwitch Themes
+import { darkTheme } from "./themes";
+import { makeAppTheme } from "./themes/appTheme";
+import useDeviceProfile from "./hooks/useDeviceProfile";
+import { getUIPreferences } from "./state/slices/UIPreferencesSlice";
+import TouchKeypadHost from "./components/touch/TouchKeypadHost.jsx";
+
+import AboutPage from "./components/AboutPage.js";
+import DesktopAppSettings from "./components/DesktopAppSettings.jsx";
+import DetectorTriggerController from "./components/DetectorTriggerController.js";
+import ExtendedLEDMatrixController from "./components/ExtendedLEDMatrixController.jsx";
+import FlowStopController from "./components/FlowStopController.js";
+import FocusLockController from "./components/FocusLockController.js";
+import I2CSensorController from "./components/I2CSensorController.jsx";
+import HoloController from "./components/HoloController.js";
+import OffAxisHoloController from "./components/OffAxisHoloController.js";
+import DPCController from "./components/DPCController.js";
+import GoniometerController from "./components/GoniometerController.js";
+import ImJoyView from "./components/ImJoyView.js";
+import JupyterExecutor from "./components/JupyterExecutor.js";
+import LepMonController from "./components/LepmonController.js";
+import LightsheetController from "./components/LightsheetController.jsx";
+import LiveView from "./components/LiveView.js";
+import MazeGameController from "./components/MazeGameController.js";
+import MotorSettingsController from "./components/MotorSettingsController.jsx";
+import LaserSettingsController from "./components/LaserSettingsController.jsx";
+import ObjectiveController from "./components/ObjectiveController.js";
+import SocketView from "./components/SocketView.js";
+import MMCoreController from "./components/MMCoreController.jsx";
+
+import FRAMESettingsController from "./components/FRAMESettingsController.js";
+import FrameCalibrationApp from "./components/FrameCalibrationApp.jsx";
+import STORMControllerLocal from "./components/STORMControllerLocal.js";
+import StresstestController from "./components/StresstestController.js";
+import SystemPage, { SYSTEM_PAGE_KEYS } from "./components/SystemPage.jsx";
+import SerialDebugController from "./components/SerialDebugController.jsx";
+import VizarrViewer from "./components/VizarrViewer.jsx";
+import { JupyterProvider } from "./context/JupyterContext.js";
+import { PWAProvider } from "./context/PWAContext.js";
+import DemoController from "./components/DemoController.js";
+import StageMapController from "./components/StageMapController.jsx";
+import OPMController from "./components/OPMController.jsx";
+import SpectrometerController from "./components/spectrometer/SpectrometerController.jsx";
+import AufgabenController from "./components/aufgaben/AufgabenController.jsx";
+import ArkitektController from "./components/ArkitektController.jsx";
+import AcceptanceTestComponent from "./components/AcceptanceTestComponent.jsx";
+import GalvoScannerController from "./components/GalvoScannerController.jsx";
+import SLMController from "./components/SLMController.jsx";
+import ShitScopeComponent from "./components/ShitScopeComponent.js";
+
+// ImSwitch Navigation Drawer
+import { NavigationDrawer, TopBar } from "./components/navigation";
+
+// Kiosk/touchscreen UI (#/mobile)
+import MobileApp from "./mobile/MobileApp";
+import { useMobileRoute } from "./mobile/mobileRoutes";
+import AppManagerPage from "./components/AppManagerPage.jsx";
+import OnboardingTour from "./components/OnboardingTour.jsx";
+import FirmwareUpdatePrompt from "./components/FirmwareUpdatePrompt";
+import EmergencyStopBar from "./components/EmergencyStopBar.jsx";
+
+//axon
+import AxonTabComponent from "./axon/AxonTabComponent.js";
+import WebSocketHandler from "./middleware/WebSocketHandler.js";
+import CompositeAcquisitionComponent from "./axon/CompositeAcquisitionComponent.js";
+import CompositeStreamViewer from "./axon/CompositeStreamViewer.js";
+import CompositeComponent from "./axon/CompositeComponent";
+
+//redux
+import { useDispatch, useSelector } from "react-redux";
+import * as connectionSettingsSlice from "./state/slices/ConnectionSettingsSlice.js";
+import * as vizarrViewerSlice from "./state/slices/VizarrViewerSlice.js";
+import { OPEN_FILE_MANAGER_EVENT } from "./utils/openInFileManager.js";
+import {
+  clearNotification,
+  getNotificationState,
+  setNotification,
+} from "./state/slices/NotificationSlice.js";
+import { getThemeState } from "./state/slices/ThemeSlice.js";
+import { enableApp } from "./state/slices/appManagerSlice.js";
+import { getDeepLinkApp } from "./utils/appDeepLink.js";
+import { SnackbarProvider, useSnackbar, enqueueSnackbar } from "notistack";
+import useBackendControllerCapabilities from "./hooks/useBackendControllerCapabilities";
+import apiPositionerControllerGetHomingStatus from "./backendapi/apiPositionerControllerGetHomingStatus";
+import apiPositionerControllerDismissHomingRecommendation from "./backendapi/apiPositionerControllerDismissHomingRecommendation";
+
+// Filemanager
+import { api } from "./FileManager/api/api.js";
+import { createFolderAPI } from "./FileManager/api/createFolderAPI.js";
+import { deleteAPI } from "./FileManager/api/deleteAPI.js";
+import { downloadFile } from "./FileManager/api/downloadFileAPI.js";
+import { copyItemAPI, moveItemAPI } from "./FileManager/api/fileTransferAPI.js";
+import { getAllFilesAPI } from "./FileManager/api/getAllFilesAPI.js";
+import { renameAPI } from "./FileManager/api/renameAPI.js";
+import FileManager from "./FileManager/FileManager/FileManager.jsx";
+
+import {
+  Box,
+  Button,
+  CssBaseline,
+  GlobalStyles,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogContentText,
+  DialogTitle,
+  TextField,
+} from "@mui/material";
+import IconButton from "@mui/material/IconButton";
+import CloseIcon from "@mui/icons-material/Close";
+import { ThemeProvider } from "@mui/material/styles";
+
+function ReduxNotificationBridge() {
+  const notification = useSelector(getNotificationState);
+  const dispatch = useDispatch();
+  const { enqueueSnackbar, closeSnackbar } = useSnackbar();
+  const enqueuedIdsRef = useRef(new Set());
+  const keysByIdRef = useRef(new Map());
+
+  useEffect(() => {
+    const notifications = notification.notifications || [];
+
+    notifications.forEach((item) => {
+      if (enqueuedIdsRef.current.has(item.id)) {
+        return;
+      }
+
+      const key = `notification-${item.id}`;
+      enqueuedIdsRef.current.add(item.id);
+      keysByIdRef.current.set(item.id, key);
+
+      enqueueSnackbar(item.message, {
+        key,
+        variant: item.type || "info",
+        autoHideDuration:
+          item.autoHideDuration ?? (item.type === "error" ? 10000 : 6000),
+        anchorOrigin: { vertical: "top", horizontal: "center" },
+        action: (snackbarKey) => (
+          <IconButton
+            size="small"
+            aria-label="close notification"
+            color="inherit"
+            onClick={() => closeSnackbar(snackbarKey)}
+          >
+            <CloseIcon fontSize="small" />
+          </IconButton>
+        ),
+        onExited: () => {
+          enqueuedIdsRef.current.delete(item.id);
+          keysByIdRef.current.delete(item.id);
+          dispatch(clearNotification(item.id));
+        },
+      });
+    });
+  }, [notification.notifications, enqueueSnackbar, closeSnackbar, dispatch]);
+
+  useEffect(() => {
+    const activeIds = new Set(
+      (notification.notifications || []).map((n) => n.id),
+    );
+
+    for (const [id, key] of keysByIdRef.current.entries()) {
+      if (!activeIds.has(id)) {
+        closeSnackbar(key);
+        keysByIdRef.current.delete(id);
+        enqueuedIdsRef.current.delete(id);
+      }
+    }
+  }, [notification.notifications, closeSnackbar]);
+
+  return null;
+}
+
+function App() {
+  // Notification state
+  const dispatch = useDispatch();
+
+  // Access global Redux state
+  const connectionSettingsState = useSelector(
+    connectionSettingsSlice.getConnectionSettingsState,
+  );
+  const { isDarkMode } = useSelector(getThemeState);
+
+  // Kiosk/touchscreen UI: #/mobile renders the reduced MobileApp shell
+  // instead of the full desktop layout (see mobile/mobileRoutes.js).
+  const { page: mobileKioskPage } = useMobileRoute();
+
+  // Touchscreen / small-screen profile (see hooks/useDeviceProfile.js). The
+  // touch UI swaps in larger hit targets; the compact layout gives the
+  // content the space (dense top bar, collapsed drawer).
+  const deviceProfile = useDeviceProfile();
+  const { touchUI, compactLayout } = deviceProfile;
+  // UI size (Settings menu): the app's own fixed sizes follow it as well.
+  const uiScale = useSelector(getUIPreferences).uiScale || 1;
+  const topBarHeight = Math.round((compactLayout ? 48 : 64) * uiScale);
+
+  // Hook to detect mobile screens
+  const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
+  // Expanded drawer only where it does not eat the screen: on a 800 px Pi
+  // display the 240 px drawer left barely half the width for the stream.
+  const [sidebarVisible, setSidebarVisible] = useState(
+    window.innerWidth > 1100 && window.innerHeight >= 560,
+  );
+  const [prevIsMobile, setPrevIsMobile] = useState(window.innerWidth <= 768);
+
+  useEffect(() => {
+    const handleResize = () => {
+      const width = window.innerWidth;
+      const newIsMobile = width <= 768;
+      setIsMobile(newIsMobile);
+
+      // Only close sidebar if switching from desktop to mobile
+      if (!prevIsMobile && newIsMobile) {
+        setSidebarVisible(false);
+      }
+      setPrevIsMobile(newIsMobile);
+    };
+
+    window.addEventListener("resize", handleResize);
+    // Set initial state
+    handleResize();
+    return () => window.removeEventListener("resize", handleResize);
+  }, [prevIsMobile]);
+
+  // Compact layouts (phones, the 800x480 Pi touchscreen, narrow windows) get
+  // an overlay drawer opened from the top bar instead of the permanent 90 px
+  // rail, so the stream and controls can use the full width.
+  const navOverlay = isMobile || compactLayout;
+  useEffect(() => {
+    if (navOverlay) setSidebarVisible(false);
+  }, [navOverlay]);
+
+  const drawerWidth = sidebarVisible
+    ? isMobile
+      ? "100%"
+      : navOverlay
+        ? Math.round(280 * uiScale)
+        : Math.round(240 * uiScale)
+    : navOverlay
+      ? 0
+      : Math.round(90 * uiScale); // Collapsed sidebar width on desktop
+  // An overlay drawer floats above the content instead of pushing it.
+  const contentOffset = navOverlay ? 0 : drawerWidth;
+
+  const hostIP = connectionSettingsState.ip;
+  const apiPort = connectionSettingsState.apiPort;
+
+  const [selectedPlugin, setSelectedPlugin] = useState("LiveView"); // Control which plugin to show
+  const [sharedImage, setSharedImage] = useState(null);
+  const [fileManagerInitialPath, setFileManagerInitialPath] = useState("/");
+  const [storageRefreshKey, setStorageRefreshKey] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+  const [files, setFiles] = useState([]);
+  const [homingDialogOpen, setHomingDialogOpen] = useState(false);
+  const [homingDialogBusy, setHomingDialogBusy] = useState(false);
+  const [napariCommandDialog, setNapariCommandDialog] = useState({ open: false, command: "" });
+
+  useBackendControllerCapabilities({
+    hostIP,
+    apiPort,
+    selectedPlugin,
+    setSelectedPlugin,
+  });
+
+  // QR-code deep link: "?app=holo" opens that app and pins it into the drawer
+  // (the appManager slice is persisted, so it stays there after the link is
+  // gone). Runs once on mount — after that the user is in charge of navigation.
+  useEffect(() => {
+    const app = getDeepLinkApp();
+    if (!app) return;
+    dispatch(enableApp(app.id));
+    setSelectedPlugin(app.pluginId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const checkHomingStatus = async () => {
+      try {
+        const homingStatus = await apiPositionerControllerGetHomingStatus();
+        if (
+          !cancelled &&
+          !homingStatus?.hasHomedSinceStartup &&
+          !homingStatus?.homingRecommendationDismissed
+        ) {
+          setHomingDialogOpen(true);
+        }
+      } catch (error) {
+        console.warn("Failed to fetch homing status on connect", error);
+      }
+    };
+
+    checkHomingStatus();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hostIP, apiPort]);
+
+  const handleDismissHomingDialog = async () => {
+    if (homingDialogBusy) {
+      return;
+    }
+
+    setHomingDialogBusy(true);
+    try {
+      await apiPositionerControllerDismissHomingRecommendation();
+      setHomingDialogOpen(false);
+    } catch (error) {
+      dispatch(
+        setNotification({
+          message:
+            "Could not store homing prompt decision. The prompt may appear again after reload.",
+          type: "error",
+        }),
+      );
+    } finally {
+      setHomingDialogBusy(false);
+    }
+  };
+
+  // Route the startup homing recommendation to the FRAME-specific homing
+  // procedure (FRAME Settings → "Frame Homing & Transport") rather than a
+  // generic X/Y home call. FRAMESettingsController consumes the localStorage
+  // key on mount to pre-select that tab.
+  const handleOpenFrameHoming = () => {
+    localStorage.setItem("frameSettings.initialTab", "frameHoming");
+    setSelectedPlugin("FRAMESettings");
+    setHomingDialogOpen(false);
+  };
+
+  /*
+  FileManager
+  */
+  // Update fileUploadConfig to use hostIP (with protocol)
+  const fileUploadConfig = {
+    url: `${hostIP}:${apiPort}/imswitch/api/FileManager/upload`,
+  };
+
+  // Fetch Files
+  const getFiles = async () => {
+    setIsLoading(true);
+    const response = await getAllFilesAPI();
+    setFiles(response.data);
+    setIsLoading(false);
+  };
+
+  const handleCreateFolder = async (name, parentFolder) => {
+    setIsLoading(true);
+    const response = await createFolderAPI(name, parentFolder?._id);
+    if (response.status === 200 || response.status === 201) {
+      setFiles((prev) => [...prev, response.data]);
+    }
+    setIsLoading(false);
+  };
+
+  const handleFileUploading = (file, parentFolder) => ({
+    parentId: parentFolder?._id,
+  });
+
+  const handleFileUploaded = (response) => {
+    const uploadedFile = JSON.parse(response);
+    setFiles((prev) => [...prev, uploadedFile]);
+  };
+
+  const handleRename = async (file, newName) => {
+    setIsLoading(true);
+    await renameAPI(file._id, newName);
+    getFiles();
+    setIsLoading(false);
+  };
+
+  const handleDelete = async (files) => {
+    setIsLoading(true);
+    const idsToDelete = files.map((file) => file._id);
+    await deleteAPI(idsToDelete);
+    getFiles();
+    setIsLoading(false);
+  };
+
+  const handlePaste = async (copiedItems, destinationFolder, operationType) => {
+    setIsLoading(true);
+    try {
+      const copiedItemIds = copiedItems.map((item) => item._id);
+      if (operationType === "copy") {
+        await copyItemAPI(copiedItemIds, destinationFolder?._id);
+      } else {
+        await moveItemAPI(copiedItemIds, destinationFolder?._id);
+      }
+      getFiles();
+    } catch (error) {
+      const detail = error?.response?.data?.detail;
+      const message =
+        detail || "Copy/move failed. Please refresh and try again.";
+      dispatch(setNotification({ message, type: "error" }));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDownload = async (files) => {
+    await downloadFile(files, hostIP, apiPort);
+  };
+
+  const handleRefresh = () => getFiles();
+
+  const handleStorageChange = (newPath) => {
+    console.log("App: Storage changed to:", newPath);
+    console.log("App: Previous initialPath was:", fileManagerInitialPath);
+    // Always use "/" as initialPath - let the backend handle the actual storage location
+    setFileManagerInitialPath("/");
+    // Increment key to force FileManager remount
+    setStorageRefreshKey((prev) => prev + 1);
+    // Refresh files after small delay to ensure backend is ready
+    setTimeout(() => {
+      console.log("App: Refreshing FileManager with new path");
+      handleRefresh();
+    }, 200);
+  };
+
+  const handleOpenWithImJoy = (file) => {
+    const fileUrl = `${hostIP}:${apiPort}/imswitch/api/FileManager/download/${file.path}`;
+    setSharedImage({
+      url: fileUrl,
+      name: file.name,
+    });
+    // Switch to ImJoy tab
+    setSelectedPlugin("ImJoy");
+  };
+
+  // Copy a `napari --plugin openuc2-processor <url>` command to the clipboard so
+  // the user can download/process this dataset in the napari plugin.
+  const handleOpenInNapari = (file) => {
+    const cleanPath = file.path?.startsWith("/")
+      ? file.path.slice(1)
+      : file.path;
+    const url = `${hostIP}:${apiPort}/imswitch/api/FileManager/download/${cleanPath}`;
+    const command = `napari --plugin openuc2-processor "${url}"`;
+    const notify = (variant, message) => {
+      try {
+        enqueueSnackbar(message, { variant });
+      } catch (e) {
+        /* SnackbarProvider not mounted */
+      }
+    };
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard
+        .writeText(command)
+        .then(() => notify("success", "Copied napari command to clipboard"))
+        .catch(() => {
+          console.log(command);
+          setNapariCommandDialog({ open: true, command });
+        });
+    } else {
+      console.log(command);
+      setNapariCommandDialog({ open: true, command });
+    }
+  };
+
+  // Handler to open OME-Zarr files with the integrated Vizarr viewer
+  const handleOpenWithVizarr = (file) => {
+    console.log("[App] Opening file with Vizarr:", file);
+    // Construct the relative path for the Zarr file
+    // The path from FileManager is like "/recordings/experiment.ome.zarr"
+    const zarrPath = file.path || `/${file.name}`;
+
+    // Open the Vizarr viewer through Redux
+    dispatch(
+      vizarrViewerSlice.openViewer({
+        url: zarrPath,
+        fileName: file.name,
+      }),
+    );
+
+    // Switch to the Vizarr viewer tab
+    setSelectedPlugin("VizarrViewer");
+  };
+
+  // Get Vizarr viewer state
+  const vizarrViewerState = useSelector(vizarrViewerSlice.getVizarrViewerState);
+
+  // Any openViewer dispatch (e.g. the experiment's "Open Vizarr (offline)") shows the viewer.
+  const lastViewerOpen = vizarrViewerState.recentFiles[0]?.timestamp;
+  useEffect(() => {
+    if (lastViewerOpen) setSelectedPlugin("VizarrViewer");
+  }, [lastViewerOpen]);
+
+  // Handler to close Vizarr viewer
+  const handleCloseVizarr = () => {
+    dispatch(vizarrViewerSlice.closeViewer());
+    // Optionally switch back to FileManager
+    setSelectedPlugin("FileManager");
+  };
+
+  // change API url/port and update filelist
+  useEffect(() => {
+    api.defaults.baseURL = `${hostIP}:${apiPort}/imswitch/api/FileManager`;
+    handleRefresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hostIP, apiPort]);
+
+  // handle default filemanager path change
+  const handleFileManagerInitialPathChange = (event) => {
+    // English comment: store the desired path
+    const path = event;
+    setFileManagerInitialPath(path);
+    setSelectedPlugin("FileManager");
+    // Refresh immediately since FileNavigationProvider now handles path changes properly
+    handleRefresh();
+  };
+
+  // Any component can ask for the File Manager at a folder (openInFileManager),
+  // e.g. the WellPlate's "Show in File Manager" for the last scan.
+  useEffect(() => {
+    const onOpen = (e) => handleFileManagerInitialPathChange(e.detail?.path || "/");
+    window.addEventListener(OPEN_FILE_MANAGER_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_FILE_MANAGER_EVENT, onOpen);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Helper: handle menu click, close drawer on mobile
+  const handlePluginChange = (plugin) => {
+    setSelectedPlugin(plugin);
+    if (navOverlay) setSidebarVisible(false);
+  };
+
+  // Refresh files whenever the FileManager view is opened
+  useEffect(() => {
+    if (selectedPlugin === "FileManager") {
+      handleRefresh();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPlugin]);
+
+  /*
+  PLUGIN LOADING from ImSwitch
+  */
+  function loadRemote({ remote, scope, exposed }) {
+    const url = `${hostIP}:${apiPort}/imswitch/api${remote}`;
+
+    return new Promise((resolve, reject) => {
+      if (!document.querySelector(`script[data-mf="${scope}"]`)) {
+        const el = document.createElement("script");
+        el.src = url;
+        el.dataset.mf = scope;
+        el.onload = init;
+        el.onerror = reject;
+        document.head.appendChild(el);
+      } else {
+        init();
+      }
+
+      async function init() {
+        try {
+          await __webpack_init_sharing__("default");
+
+          // Check if the scope is loaded
+          if (!window[scope]) {
+            console.error(
+              `Scope '${scope}' not found on window. Make sure the script is loaded correctly.`,
+            );
+            return;
+          }
+          const container = window[scope];
+          await container.init(__webpack_share_scopes__.default);
+
+          const factory = await container.get(
+            exposed.startsWith("./") ? exposed : `./${exposed}`,
+          );
+          const module = factory();
+          resolve({ default: module.default || module }); // <-- important
+        } catch (e) {
+          reject(e);
+        }
+      }
+    });
+  }
+
+  function usePluginWidgets() {
+    const [widgets, setWidgets] = useState([]);
+
+    useEffect(() => {
+      const fetchPlugins = async () => {
+        try {
+          // Construct the API URL dynamically using hostIP and apiPort
+          const apiUrl = `${hostIP}:${apiPort}/imswitch/api/plugins`;
+
+          // Fetch the plugin data
+          const response = await fetch(apiUrl);
+          if (!response.ok) {
+            throw new Error(`Failed to fetch plugins: ${response.statusText}`);
+          }
+
+          // Access the plugins array from the data object
+          const data = await response.json();
+          const plugins = data.plugins;
+
+          // Map the plugin data to widgets
+          const widgetsData = await Promise.all(
+            plugins.map(async (m) => ({
+              name: m.name,
+              Component: lazy(() => loadRemote(m)), // Wrap loadRemote with lazy
+            })),
+          );
+
+          // Update the widgets state
+          setWidgets(widgetsData);
+        } catch (error) {
+          console.error("Error loading plugins:", error);
+        }
+      };
+
+      fetchPlugins();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hostIP, apiPort]); // Re-run if hostIP or apiPort changes
+
+    return widgets;
+  }
+  const plugins = usePluginWidgets();
+
+  // Kiosk branch: mount only the cross-cutting providers (single
+  // WebSocketHandler!) and the touch shell — no drawer/topbar/file manager.
+  if (mobileKioskPage !== null) {
+    return (
+      <PWAProvider>
+        <ThemeProvider theme={darkTheme}>
+          <SnackbarProvider maxSnack={6} dense>
+            <ReduxNotificationBridge />
+            <WebSocketHandler />
+            <TouchKeypadHost />
+            <MobileApp />
+            <EmergencyStopBar />
+          </SnackbarProvider>
+        </ThemeProvider>
+      </PWAProvider>
+    );
+  }
+
+  const appTheme = makeAppTheme({ dark: isDarkMode, uiScale, touch: touchUI });
+
+  return (
+    <PWAProvider>
+      <ThemeProvider theme={appTheme}>
+        <SnackbarProvider maxSnack={6} dense>
+          <ReduxNotificationBridge />
+          <WebSocketHandler />
+          <TouchKeypadHost />
+          <OnboardingTour selectedPlugin={selectedPlugin} />
+          <FirmwareUpdatePrompt />
+          <EmergencyStopBar />
+          <CssBaseline />
+          {uiScale !== 1 && (
+            // Everything given in rem (all text and icons) follows the root font size.
+            <GlobalStyles styles={{ html: { fontSize: `${uiScale * 100}%` } }} />
+          )}
+          {touchUI && (
+            <GlobalStyles
+              styles={{
+                body: {
+                  WebkitTapHighlightColor: "transparent",
+                  overscrollBehavior: "none",
+                },
+              }}
+            />
+          )}
+
+          <Dialog
+            open={napariCommandDialog.open}
+            onClose={() => setNapariCommandDialog({ open: false, command: "" })}
+            fullWidth
+            maxWidth="sm"
+          >
+            <DialogTitle>Napari Command</DialogTitle>
+            <DialogContent>
+              <DialogContentText sx={{ mb: 2 }}>
+                Install the napari plugin using: "pip install openuc2-processor"
+                Clipboard is not available in this context. Copy the command below manually:
+              </DialogContentText>
+              <TextField
+                fullWidth
+                multiline
+                value={napariCommandDialog.command}
+                onChange={(e) =>
+                  setNapariCommandDialog((prev) => ({ ...prev, command: e.target.value }))
+                }
+                inputProps={{ spellCheck: false }}
+                variant="outlined"
+                size="small"
+              />
+            </DialogContent>
+            <DialogActions>
+              <Button onClick={() => setNapariCommandDialog({ open: false, command: "" })}>
+                Close
+              </Button>
+            </DialogActions>
+          </Dialog>
+
+          <Dialog
+            open={homingDialogOpen}
+            onClose={handleDismissHomingDialog}
+            disableEscapeKeyDown={homingDialogBusy}
+          >
+            <DialogTitle>Homing Recommended</DialogTitle>
+            <DialogContent>
+              <DialogContentText>
+                The machine has not been homed since backend startup. Homing is
+                recommended before moving the stage.
+              </DialogContentText>
+            </DialogContent>
+            <DialogActions>
+              <Button
+                onClick={handleDismissHomingDialog}
+                disabled={homingDialogBusy}
+              >
+                Continue without homing
+              </Button>
+              <Button
+                variant="contained"
+                onClick={handleOpenFrameHoming}
+                disabled={homingDialogBusy}
+              >
+                Open Frame Homing
+              </Button>
+            </DialogActions>
+          </Dialog>
+
+          <Box sx={{ display: "flex" }}>
+            <NavigationDrawer
+              sidebarVisible={sidebarVisible}
+              setSidebarVisible={setSidebarVisible}
+              isMobile={navOverlay}
+              drawerWidth={drawerWidth}
+              selectedPlugin={selectedPlugin}
+              handlePluginChange={handlePluginChange}
+              plugins={plugins}
+            />
+
+            <TopBar
+              isMobile={navOverlay}
+              sidebarVisible={sidebarVisible}
+              setSidebarVisible={setSidebarVisible}
+              selectedPlugin={selectedPlugin}
+              onSettingsNavigate={handlePluginChange} // Pass existing navigation handler
+              onStorageChange={handleStorageChange}
+              dense={compactLayout}
+              height={topBarHeight}
+            />
+
+            <Box
+              component="main"
+              sx={{
+                top: topBarHeight,
+                flexGrow: 1,
+                display: "flex",
+                position: "absolute",
+                p:
+                  selectedPlugin === "JupyterNotebook" ||
+                  selectedPlugin === "ImJoy"
+                    ? 0
+                    : isMobile || compactLayout
+                      ? 1
+                      : 3,
+                left: contentOffset,
+                width: "calc(100% - " + contentOffset + "px)",
+                height: `calc(100vh - ${topBarHeight}px)`,
+                marginLeft: !isMobile && sidebarVisible ? 0 : 0,
+                transition: (theme) =>
+                  theme.transitions.create(["margin", "padding"], {
+                    easing: theme.transitions.easing.sharp,
+                    duration: theme.transitions.duration.leavingScreen,
+                  }),
+                minHeight: `calc(100vh - ${topBarHeight}px)`,
+                overflow:
+                  selectedPlugin === "JupyterNotebook" ||
+                  selectedPlugin === "ImJoy"
+                    ? "hidden"
+                    : "auto",
+              }}
+            >
+              {selectedPlugin === "LiveView" && (
+                <LiveView
+                  // pass down a setter or context for the image if needed
+                  setFileManagerInitialPath={handleFileManagerInitialPathChange} // pass function
+                />
+              )}
+
+              {selectedPlugin === "WellPlate" && <AxonTabComponent />}
+              {selectedPlugin === "GalvoScannerController" && (
+                <GalvoScannerController />
+              )}
+              {selectedPlugin === "SLM" && <SLMController />}
+              {selectedPlugin === "ShitScope" && (
+                <ShitScopeComponent
+                  onOpenFileManager={handleFileManagerInitialPathChange}
+                />
+              )}
+              {selectedPlugin === "ImJoy" && (
+                <ImJoyView sharedImage={sharedImage} />
+              )}
+              {selectedPlugin === "STORMLocal" && <STORMControllerLocal />}
+              {selectedPlugin === "FRAMESettings" && (
+                <FRAMESettingsController />
+              )}
+              {selectedPlugin === "Stresstest" && <StresstestController />}
+              {selectedPlugin === "FocusLock" && <FocusLockController />}
+              {selectedPlugin === "I2CSensor" && <I2CSensorController />}
+              {selectedPlugin === "AcceptanceTest" && (
+                <AcceptanceTestComponent />
+              )}
+              {selectedPlugin === "HoloController" && <HoloController />}
+              {selectedPlugin === "OffAxisHoloController" && (
+                <OffAxisHoloController />
+              )}
+              {selectedPlugin === "DPCController" && <DPCController />}
+              {selectedPlugin === "JupyterNotebook" && (
+                <Box sx={{ width: "100%", height: "100%", minHeight: 0 }}>
+                  <JupyterProvider>
+                    <JupyterExecutor />
+                  </JupyterProvider>
+                </Box>
+              )}
+              {selectedPlugin === "GoniometerController" && (
+                <GoniometerController />
+              )}
+              {selectedPlugin === "Objective" && <ObjectiveController />}
+              {selectedPlugin === "About" && <AboutPage />}
+              {SYSTEM_PAGE_KEYS.includes(selectedPlugin) && (
+                <SystemPage page={selectedPlugin} onNavigate={handlePluginChange} />
+              )}
+              {selectedPlugin === "MotorSettings" && (
+                <MotorSettingsController />
+              )}
+              {selectedPlugin === "LaserSettings" && (
+                <LaserSettingsController />
+              )}
+              {selectedPlugin === "FileManager" && (
+                // Fills the content area (its default size is 100 % of it)
+                <FileManager
+                  key={`fm-${storageRefreshKey}`} // Force remount on storage change
+                  baseUrl={`${hostIP}:${apiPort}/imswitch/api`}
+                  files={files}
+                  fileUploadConfig={fileUploadConfig}
+                  isLoading={isLoading}
+                  onCreateFolder={handleCreateFolder}
+                  onFileUploading={handleFileUploading}
+                  onFileUploaded={handleFileUploaded}
+                  onPaste={handlePaste}
+                  onRename={handleRename}
+                  onDownload={handleDownload}
+                  onFileOpen={handleOpenWithImJoy}
+                  onOpenWithVizarr={handleOpenWithVizarr}
+                  onOpenInNapari={handleOpenInNapari}
+                  onDelete={handleDelete}
+                  onRefresh={handleRefresh}
+                  layout="list"
+                  enableFilePreview
+                  maxFileSize={10485760}
+                  filePreviewPath={`${hostIP}:${apiPort}/imswitch/api`}
+                  acceptedFileTypes=".txt, .png, .jpg, .jpeg, .pdf, .doc, .docx, .exe, .js, .csv"
+                  initialPath={fileManagerInitialPath}
+                />
+              )}
+              {selectedPlugin === "VizarrViewer" && (
+                <Box sx={{ width: "100%", height: `calc(100vh - ${topBarHeight}px)` }}>
+                  <VizarrViewer
+                    zarrUrl={vizarrViewerState.currentUrl}
+                    onClose={handleCloseVizarr}
+                    height="100%"
+                    width="100%"
+                  />
+                </Box>
+              )}
+              {selectedPlugin === "AppManager" && (
+                <AppManagerPage onNavigateToApp={handlePluginChange} />
+              )}
+              {selectedPlugin === "LightSheet" && <LightsheetController />}
+              {selectedPlugin === "MMCore" && <MMCoreController />}
+
+              {plugins.map(
+                (p) =>
+                  selectedPlugin === p.name && (
+                    <Suspense fallback={<div>loading…</div>} key={p.name}>
+                      <p.Component hostIP={hostIP} hostPort={apiPort} />
+                    </Suspense>
+                  ),
+              )}
+              {selectedPlugin === "DemoController" && <DemoController />}
+              {selectedPlugin === "StageMap" && <StageMapController />}
+              {selectedPlugin === "OPM" && <OPMController />}
+              {selectedPlugin === "Spectrometer" && <SpectrometerController />}
+              {selectedPlugin === "Aufgaben" && <AufgabenController />}
+              {selectedPlugin === "FrameCalibration" && <FrameCalibrationApp />}
+              {selectedPlugin === "Arkitekt" && <ArkitektController />}
+              {selectedPlugin === "CompositeAcquisition" && (
+                <CompositeAcquisitionComponent />
+              )}
+              {selectedPlugin === "CompositeStreamViewer" && (
+                <CompositeStreamViewer />
+              )}
+              {selectedPlugin === "CompositeComponent" && (
+                <CompositeComponent />
+              )}
+              {selectedPlugin === "FlowStop" && <FlowStopController />}
+              {selectedPlugin === "SerialDebug" && <SerialDebugController />}
+              {selectedPlugin === "DetectorTrigger" && (
+                <DetectorTriggerController />
+              )}
+              {selectedPlugin === "ExtendedLEDMatrix" && (
+                <ExtendedLEDMatrixController />
+              )}
+              {selectedPlugin === "Lepmon" && <LepMonController />}
+              {selectedPlugin === "MazeGame" && <MazeGameController />}
+              {selectedPlugin === "SocketView" && <SocketView />}
+              {selectedPlugin === "DesktopApp" && <DesktopAppSettings />}
+            </Box>
+          </Box>
+        </SnackbarProvider>
+      </ThemeProvider>
+    </PWAProvider>
+  );
+}
+
+export default App;

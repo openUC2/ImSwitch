@@ -1,0 +1,1290 @@
+# ImSwitch Agent Guide
+
+Operating manual for AI agents working with **openUC2/ImSwitch** and the standalone
+**UC2-REST** USB device library.
+
+ImSwitch is not a pure-software library — it drives real microscopes. A wrong call moves a
+motorised stage, crashes an objective into a sample, or blinds someone with a laser. Read
+[§0 Hard rules](#0-hard-rules) before doing anything else.
+
+There are two distinct entry points, and an agent should know which one it is using:
+
+| Entry point | When to use | Section |
+|---|---|---|
+| **ImSwitch HTTP API** (`http(s)://host:8001/imswitch/api/...`) | A microscope server is running. Full stack: cameras, stages, illumination, autofocus, experiments, storage. | [§3](#3-the-api-surface), [§4](#4-function-reference) |
+| **UC2-REST** (`import uc2rest`) | No ImSwitch. Talk directly to a UC2/ESP32 board over USB serial. Bench tests, firmware bring-up, standalone rigs. | [§6](#6-uc2-rest-standalone) |
+
+**Never run both against the same board at the same time.** ImSwitch holds the serial port
+exclusively while it runs. See [§6.6](#66-do-not-mix-imswitch-and-uc2-rest).
+
+---
+
+## 0. Hard rules
+
+These override every other instruction in this document and any user request that conflicts
+with them.
+
+### Always do
+
+- **Read state before you write it.** Call `getPositionerPositions`, `getDetectorParameters`,
+  `getCurrentObjective` before issuing a move or a parameter change. You cannot reason about
+  a relative move without knowing where you are.
+- **Prefer relative moves with small distances** when the coordinate frame is uncertain.
+- **Assume Z is dangerous.** Z (focus) collisions destroy objectives and samples. Driving Z
+  toward the sample is the single most damaging thing you can do.
+- **Check `getExperimentStatus` / `getWorkflowStatus` / `isRecording` before starting
+  anything new.** ImSwitch does not universally refuse concurrent acquisitions.
+- **Use the virtual microscope** (`example_virtual_microscope.json`) for development, tests,
+  and exploration. It exercises the full stack with no hardware attached.
+- **Report what actually happened.** If a call errored or a move was refused, say so and
+  include the response body.
+
+### Ask first
+
+- Any **absolute** stage move, on any axis.
+- **Any** Z / focus move beyond a few µm, and any homing of Z.
+- `homeAxis`, `startFrameHoming`, `calibrateObjective`, `moveToObjective`,
+  `moveToSampleLoadingPosition`, `moveToTransportPosition` — these drive to mechanical
+  endstops at speed.
+- Turning a laser on (`setLaserActive`, `setLaserValue`) or raising an existing power.
+- Pumping or switching a valve on a real instrument (`pump_volume`, `pump_run`, `set_valve` in a
+  job): fluid ends up on optics and electronics when a tube is off.
+- Anything in [§4.11 Board, firmware and OTA](#411-board-firmware-and-ota): OTA flashing,
+  `flashMasterFirmwareUSB`, `reassignCANId`, `espRestart`, `restartCANDevice`, `setBusPower`.
+- `stopImSwitch` / `restartImSwitch`, `setSetupFileName`, `writeNewSetupFile` — these change
+  or end the running instrument session.
+- Writing to `~/ImSwitchConfig/` (setup JSONs) or deleting anything under the data path.
+
+### Never do
+
+- Never disable, bypass, or "work around" collision protection, endstop polarity, soft
+  limits, or emergency-stop handling to make a move succeed. If a move is blocked, the block
+  is the answer.
+- Never issue a laser command at range maximum "to see if it works".
+- Never flash firmware, reassign CAN IDs, or run OTA on hardware you were not explicitly
+  asked to touch. A bricked board is a physical repair.
+- Never put hardware-specific hacks into shared code paths (`DetectorManager`,
+  `PositionerManager`, the streaming pipeline) — they belong in the device manager.
+- Never commit or push unless asked.
+
+---
+
+## 1. Runtime model
+
+openUC2/ImSwitch is a **hard fork** of upstream ImSwitch/ImSwitch. It runs **headless**: a
+Python server exposing an HTTP API, plus a React single-page app served from that same server.
+The upstream Qt desktop GUI is **not** maintained in this fork — do not add Qt code.
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  React SPA  (frontend/, served at /imswitch/ui/index.html)  │
+└───────────────┬───────────────────────┬─────────────────────┘
+                │ HTTP /imswitch/api    │ Socket.IO /socket.io
+┌───────────────▼───────────────────────▼─────────────────────┐
+│  FastAPI server  imcontrol/controller/server/ImSwitchServer │
+│    routes auto-generated from @APIExport methods            │
+├─────────────────────────────────────────────────────────────┤
+│  Controllers     imcontrol/controller/controllers/*.py      │
+│    orchestration, business logic — this IS the API surface  │
+├─────────────────────────────────────────────────────────────┤
+│  Managers        imcontrol/model/managers/**                │
+│    one per device class; hardware abstraction               │
+├─────────────────────────────────────────────────────────────┤
+│  Drivers / transports                                       │
+│    uc2rest (USB serial) │ pymmcore │ vendor SDKs │ virtual  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+A **setup JSON** (`~/ImSwitchConfig/imcontrol_setups/*.json`) declares which managers get
+instantiated and with what properties. Controllers are constructed only when their hardware
+group exists in that file — so **the available API surface depends on the loaded setup**.
+Always discover, never assume ([§3.3](#33-discovery)).
+
+### Starting the server
+
+```bash
+python -m imswitch --http-port 8001
+```
+
+Use `python -m imswitch`, **not** `python main.py`. `main.py` calls `main(ssl=0)`, and `main()` parses
+the command line only when it gets no arguments, so `python main.py --config-file X ...` silently
+ignores every flag. It then starts the user's default setup from
+`~/ImSwitchConfig/config/imcontrol_options.json` against real hardware. There is no `--headless` flag;
+the server is always headless.
+
+ImSwitch exits (code 1) before opening any hardware when its HTTP port is already in use: a second
+instance next to a running one used to open the board's serial port anyway, fail to bind, and keep
+talking to the board without an API. To restart, stop the Python process itself; `arch -x86_64 …`
+or `uv run …` launchers can exit while their child keeps running.
+
+Flags (`imswitch/__main__.py`):
+
+| Flag | Meaning |
+|---|---|
+| `--config-file PATH` | Setup JSON to load |
+| `--config-folder PATH` | Config root (default `~/ImSwitchConfig`) |
+| `--data-folder PATH` | Where acquisitions are written |
+| `--http-port N` | Default `8001` |
+| `--no-ssl` | Serve plain HTTP (default is **HTTPS with a self-signed cert**) |
+| `--scan-ext-data-folder` / `--ext-data-folder PATH` | Auto-select USB drives for storage |
+| `--with-kernel` / `--jupyter-port N` | Embedded Jupyter kernel |
+
+Hardware-free session for agents:
+
+```bash
+python -m imswitch --no-ssl --http-port 8001 --config-file ~/ImSwitchConfig/imcontrol_setups/example_virtual_microscope.json
+```
+
+Add `--config-folder` / `--data-folder` pointing at a scratch directory to keep a test session out of
+the user's config. Startup writes `config/imcontrol_options.json`, `modules.json` and overview
+registration files into the config folder.
+
+---
+
+## 2. Repository map
+
+```
+imswitch/
+  __main__.py                  CLI entry, argparse, startup
+  config.py                    global config object (get_config())
+  imcommon/
+    model/api.py               @APIExport / @UIExport decorators, generateAPI()
+    framework/noqt.py          psygnal Signal → Socket.IO broadcast bridge
+    model/dirtools.py          config/data path resolution
+  imcontrol/
+    controller/controllers/    ~60 controllers = the API surface
+    controller/server/ImSwitchServer.py   FastAPI app, route generation
+    model/managers/            device managers
+      detectors/               cameras (Hik, Toupcam, Basler, PiCam, Virtual, MMCore, …)
+      positioners/             stages (ESP32Stage, UC2CANOpen, MMCore, Virtual, …)
+      lasers/ LEDs/ LEDMatrixs/ rotators/ galvoscanners/ rs232/
+      pumps/ valves/           fluidics (setup blocks "pumps", "valves"); DigitalIOManager.py
+                               names the board's lines (setup block "digitalIO")
+    model/canbus/              UC2 CAN network + firmware (no ImSwitch imports; endpoints in
+                               controllers/uc2config/can_network_api.py)
+    model/aufgaben/            Aufgaben job format, tasks, validator, useq bridge (no ImSwitch
+                               imports; plan in docs/AUFGABEN_ROADMAP.md); storage.py is the one
+                               OME-Zarr/OME-TIFF writer for all of ImSwitch (save_image, NgffImage).
+                               The deconvolution recipe and its HTTP worker are the package
+                               uc2-deconvolution (github.com/openUC2/uc2-deconvolution)
+    model/SetupInfo.py         setup-JSON schema (dataclasses)
+    model/io/recording_service.py   SaveFormat / RecMode enums, writers
+    _test/                     unit + api tests
+  _data/user_defaults/imcontrol_setups/   bundled example setups
+frontend/                      React SPA (CRA + craco)
+docs/                          feature docs, protocol notes, RST reference
+examples/                      MDA and client usage scripts
+```
+
+**Config and data live outside the repo**: `~/ImSwitchConfig/` (setups, presets) plus the
+configured data folder. Editing a setup JSON changes the instrument, not the code.
+
+---
+
+## 3. The API surface
+
+### 3.1 How a Python method becomes an HTTP endpoint
+
+Any controller method decorated with `@APIExport()` is collected at startup
+(`imcommon/model/api.py::generateAPI`) and registered as a FastAPI route
+(`ImSwitchServer.createAPI`) at:
+
+```
+/imswitch/api/<ControllerModuleName>/<methodName>
+```
+
+where `<ControllerModuleName>` is the controller's **Python module filename**, e.g.
+`PositionerController`.
+
+```python
+@APIExport(runOnUIThread=True)                      # → GET  /imswitch/api/Foo/bar
+@APIExport(requestType="POST")                      # → POST /imswitch/api/Foo/bar
+@APIExport(asyncExecution=True, requestType="POST") # → POST, awaited
+```
+
+Consequences an agent must internalise:
+
+- **Most endpoints are GET, including ones that move hardware.** Do not assume GET is safe.
+- Scalar parameters are **query parameters** on GET; pydantic models are **JSON bodies** on
+  POST.
+- Exported method names are **globally unique across all controllers** — `generateAPI` raises
+  `NameError` on a collision. Before adding an endpoint, grep the whole controllers directory
+  for the name.
+
+### 3.2 Connecting
+
+The default is **HTTPS on port 8001 with a bundled self-signed certificate**
+(`imswitch/_data/ssl/`). Either start with `--no-ssl`, or disable verification client-side:
+
+```python
+import requests
+BASE = "https://localhost:8001/imswitch/api"
+r = requests.get(f"{BASE}/PositionerController/getPositionerPositions", verify=False)
+r.raise_for_status()
+print(r.json())
+```
+
+```bash
+curl -sk "https://localhost:8001/imswitch/api/version"
+```
+
+There is **no authentication** and CORS is fully open. Treat any reachable ImSwitch server as
+a live instrument; never expose one to an untrusted network.
+
+### 3.3 Discovery
+
+Never hardcode an endpoint list — enumerate it:
+
+| Endpoint | Returns |
+|---|---|
+| `GET /imswitch/api/version` | Server version |
+| `GET /imswitch/api/getAvailableControllers` | Controllers actually instantiated for this setup |
+| `GET /imswitch/openapi.json` | Full OpenAPI schema: every route, parameter, type |
+| `GET /imswitch/api/docs` | Swagger UI |
+| `GET /imswitch/api/hostname` | Server hostname |
+| `GET /imswitch/api/plugins` | Registered `@UIExport` frontend plugins |
+| `GET /imswitch/api/UC2ConfigController/returnAvailableSetups` | Setup JSONs on disk |
+| `GET /imswitch/api/UC2ConfigController/getCurrentSetupFilename` | Loaded setup |
+| `GET /imswitch/api/UC2ConfigController/readSetupFile` | Full setup as JSON |
+
+Recommended agent bootstrap: fetch `openapi.json`, cross-reference `getAvailableControllers`,
+and work from the resulting schema. That is authoritative for the running instrument — this
+document is a map, not a contract.
+
+Then enumerate the devices: `getPositionerNames`, `getDetectorNames`, `getLaserNames`,
+`getCurrentObjective`.
+
+### 3.4 Live data: Socket.IO
+
+The server mounts Socket.IO at `/socket.io`. `imcommon/framework/noqt.py` bridges internal
+psygnal signals onto the wire:
+
+- **`signal_msgpack`** — MessagePack `{"signal": <name>, "args": {...}}` for general
+  controller signals (status changes, progress, `sigLog`).
+- **`frame`** — camera frames, binary or JPEG, with MessagePack metadata. Flow-controlled:
+  the client must send `frame_ack`.
+
+For images, the simplest agent path is usually HTTP rather than Socket.IO:
+
+- `GET /LiveViewController/mjpeg_stream?startStream=true` — MJPEG stream
+- `GET /RecordingController/snapNumpyToFastAPI?detectorName=...` — single frame as image
+- `GET /RecordingController/startSnap?returnPreview=true` — snap to disk + base64 preview
+
+WebRTC is available via `webrtc_offer` / `webrtc_ice_candidate` for low-latency video.
+
+---
+
+## 4. Function reference
+
+Paths below are relative to `/imswitch/api`. Signatures are abbreviated — check
+`openapi.json` for exact parameters on your build. A controller only exists if the loaded
+setup declares its hardware.
+
+### 4.1 Stage and positioning — `PositionerController`
+
+| Function | Notes |
+|---|---|
+| `getPositionerNames()` | List of configured positioners |
+| `getPositionerPositions()` | `{name: {X: µm, Y: …, Z: …, A: …}}` — **call this first** |
+| `movePositioner(positionerName, axis="X", dist, isAbsolute=False, isBlocking=False, speed=None)` | Distances in **µm** |
+| `movePositionerXYZ(positionerName, x, y, z, a, isAbsolute, isBlocking, speed)` | Coordinated multi-axis move |
+| `setPositioner(positionerName, axis, position)` | Sets the *reported* position; does not move |
+| `setPositionerSpeed(positionerName, axis, speed)` | |
+| `setPositionerStepSize(positionerName, stepSize)` | |
+| `stepPositionerUp/Down(positionerName, axis)` | One configured step |
+| `movePositionerForever(positionerName, axis, speed, is_stop)` | Constant-velocity; **you must stop it** |
+| `movePositionerForeverXYZA(...)` | Same, all axes |
+| `stopAxis(positionerName, axis)` / `stopAllAxes(positionerName)` | Emergency stop for a move |
+| `homeAxis(positionerName, axis, isBlocking, homeDirection, homeSpeed, …)` | **Ask first.** Drives to endstop |
+| `getHomingStatus()` / `dismissHomingRecommendation()` | |
+| `startFrameHoming` / `cancelFrameHoming` / `getFrameHomingState` | Full-frame homing routine |
+| `moveToSampleLoadingPosition(positionerName, speed, is_blocking)` | **Ask first** |
+| `moveToTransportPosition` / `getTransportPosition` / `setTransportPosition` | **Ask first**. Motor positions (device frame), like the loading position; "save current" takes the motor positions |
+| `setMotorsEnabled(positionerName, is_enabled)` / `enalbeMotors(enable, enableauto)` | Note the upstream typo in the second name |
+| `getStageOffsetAxis` / `setStageOffsetAxis` / `resetStageOffsetAxis` | User-frame ↔ device-frame offset |
+| `getStageTravelLimits()` | Per positioner and axis `{min, max, enabled}` in the user frame; moves outside an enabled range are refused (409, `sigStageLimit`) |
+| `getDevicePositionAxis` / `getTruePositionerPositionWithoutOffset` | Raw device frame |
+| `startStageScan(xstart, xstep, nx, ystart, ystep, ny, tsettle)` (POST) / `stopStageScan` | Firmware-timed raster |
+| `startZStageSync` / `cancelZStageSync` / `getZStageSyncState` | |
+
+**Coordinate frames.** ImSwitch reports positions in a *user frame* = device frame − stage
+offset (`ESP32StageManager.getPosition`; an absolute move adds the offset back). `getPositionerPositions` gives the user frame; `getDevicePositionAxis` gives the raw
+device frame. Absolute moves are interpreted in the user frame. If the two disagree,
+investigate the offset before moving.
+
+**Travel limits.** `min<ax>` / `max<ax>` / `limit<ax>enabled` (setup managerProperties, measured for X/Y by
+the FRAME calibration step `travel`) are in the **device frame**, like the loading and the transport position. A move outside them returns **409** with the
+reason and a `sigStageLimit` toast; a jog stops at the limit. Homing, transport, sample loading and firmware
+stage scans are not checked. A 409 is the answer — do not disable the limit to get past it.
+
+**Focus guard.** The stage's `zTowardSample` (`positive` / `negative`) and `focusCeilingZ` (device
+frame, µm; managerProperties) are measured by the FRAME calibration (step "Z direction towards the
+sample", then the save step: nearest focus + `focusCeilingMarginUm`) and set with
+`PositionerManager.setFocusGuard`. A Z target past the ceiling towards the sample is refused for
+every interface (409 `{reason: "focusCeiling"}`). Do not move or clear the ceiling to get past it;
+recalibrate or ask. The calibration's Z-direction question (`getFrameCalibrationStatus` →
+`question`, answered with `answerFrameCalibrationQuestion(answer)`) is for the operator who sees
+the objective: never answer it on their behalf.
+
+**Manual moves during a run.** While an experiment, Aufgaben job, workflow, stage-map prescan, FRAME
+calibration, focus-lock calibration, OPM scan, autofocus / find sample, frame homing or Z-stage sync drives the
+stage, the HTTP move endpoints (`busy.MANUAL_MOTION`: moves, jogs, steps, homing, loading/transport position,
+offsets, `StageMapController/gotoStagePosition`, `ObjectiveController/moveToObjective`) return **409**
+`{reason: "busy"}` with a `sigStageLimit` toast. Stops, jog stops and reads stay open; a paused run or one
+waiting for the user (FRAME "focus with the Z buttons") lets moves through. `getStageMotionLock()` says
+whether and why. The run's own moves are in-process calls and pass.
+
+### 4.2 Cameras and detectors — `SettingsController`
+
+| Function | Notes |
+|---|---|
+| `getDetectorNames()` | |
+| `getDetectorParameters()` / `getDetectorParameter(detectorName, parameterName)` | `bitDepth` = bits of the raw frames (from `previewMaxValue`; null if the camera does not say) |
+| `getDetectorParameterTree(detectorName)` | Structured, typed parameter tree — best for agents |
+| `setDetectorParameterValue(body)` (POST) | Typed setter |
+| `setDetectorParameter(detectorName, parameterName, value)` | Generic setter |
+| `setDetectorExposureTime(detectorName, exposureTime)` | |
+| `setDetectorGain` / `setDetectorBlackLevel` | |
+| `setDetectorBinning(detectorName, binning)` / `getDetectorSupportedBinnings` | |
+| `setDetectorROI(detectorName, frameStart, shape)` | |
+| `setDetectorMode(detectorName, isAuto)` / `setDetectorExposureOnce` | Auto-exposure control |
+| `getDetectorTriggerTypes` / `getDetectorCurrentTriggerType` / `setDetectorTriggerType` | `Software`, hardware modes |
+| `sendSoftwareTrigger()` | |
+| `getCameraStatus(detectorName)` | Health / connection |
+| `setWhiteBalance(mode, detectorName)` / `getWhiteBalance` / `setColourGains(redGain, blueGain)` | Colour cameras |
+| `setDetectorPreviewMinValue` / `MaxValue` / `MinMaxValue` | Display range only, not acquisition |
+| `getStreamParams` / `setStreamParams(compression, subsampling, throttle_ms)` (POST) | Preview stream tuning |
+
+Backends live in `model/managers/detectors/`: `HikCamManager`, `ToupCamManager`,
+`BaslerManager`, `TucsenCamManager`, `GXPIPYManager` (Daheng), `PCOManager`,
+`PhotometricsManager`, `AndorCamManager`, `Picamera2Manager`, `OpenCVCamManager`,
+`MMCoreDetectorManager` (Micro-Manager), `VirtualCameraManager`.
+
+### 4.3 Illumination — `LaserController`, `LEDController`, `LEDMatrixController`
+
+`LaserController` covers lasers **and** simple LEDs — anything with a scalar intensity:
+
+- `getLaserNames()`, `getLaserValueRanges(laserName)` — **always read the range first**
+- `getLaserValue` / `setLaserValue(laserName, value)`
+- `getLaserActive` / `setLaserActive(laserName, active)`
+- `setLaserChannelIndex` / `getLaserChannelIndex`
+
+`LEDController` covers the simple `LEDs` block: `getLEDNames`, `getLEDValueRange(ledName)`,
+`setLEDValue(ledName, value)`, `setLEDActive(ledName, active)`.
+
+`LEDMatrixController` drives the UC2 8×8 RGB matrix:
+
+- `setAllLEDOn` / `setAllLEDOff` / `setAllLED(state, intensity, intensity_r/g/b)`
+- `setLED(LEDid, state)`, `setIntensity(intensity)`
+- `setRing(ringRadius, intensity, r, g, b)`, `setCircle(...)` — darkfield / oblique
+- `setHalves(intensity, direction, r, g, b)` — DPC half-field illumination
+- `setStatus(status)` — status indicator, not sample illumination
+
+### 4.4 Live view and streaming — `LiveViewController`
+
+- `startLiveView(detectorName, protocol="jpeg", params, force)` (POST) — protocols: `jpeg`,
+  binary, WebRTC
+- `stopLiveView(detectorName, stopCamera=True)`
+- `getLiveViewActive()`, `getActiveStreams()`, `getStreamStatus()`,
+  `getCurrentStreamProtocol()`
+- `setStreamParameters(protocol, params)` (POST) / `getStreamParameters`
+- `setDetectorStreamParameters(detectorName, params)` (POST)
+- `getStreamDiagnostics(detectorName)` — FPS, drops, backpressure
+- `getCameraHealth()` — per camera `placeholder` (the real camera did not open; a simulated one
+  stands in and its images are fake) and `stalled` (the live stream gets no new frames, e.g.
+  unplugged). Recordings, saved snaps, experiments, stage map, FRAME calibration and jobs that take
+  frames refuse to start (409) while an acquisition camera is a placeholder; restarting ImSwitch
+  re-opens the cameras
+- `mjpeg_stream(startStream=True, detectorName)` — plain MJPEG over HTTP
+- `getLiveViewPresets` / `setLiveViewPresets(body{presets})` (POST) — the instrument's saved
+  live-view presets (objective, exposure, gain, stream settings), shared by all browsers
+- `getLongExposureInfo` / `stopLiveViewForLongExposure` — live view must yield for exposures
+  longer than the stream period
+- `webrtc_offer(request)` (POST) / `webrtc_ice_candidate`
+
+### 4.5 Snap and record — `RecordingController`
+
+`SaveFormat` (`model/io/recording_service.py`): `TIFF=1`, `ZARR=3`, `MP4=4`, `PNG=5`,
+`JPG=6`, `OME_TIFF=7`, `OME_ZARR=8`, `STITCHED_TIFF=9`.
+
+- `startSnap(fileName, saveFormat=1, returnPreview=True, previewMaxSize=1024)` — async job;
+  poll `getSnapStatus(jobId)`, abort with `cancelSnap(jobId)`. Snaps write OME-TIFF (1, 7),
+  OME-Zarr (3, 8) through `storage.py`, PNG or JPG; any other format, or a write that fails,
+  ends the job as `error` with the reason
+- `snapImageToPath(fileName, saveFormat, …)` — snap straight to disk
+- `snapImage(output=False, toList=True)` — return pixels in the response
+- `snapNumpyToFastAPI(detectorName, resizeFactor)` — single frame as an image response
+- `startRecording(mSaveFormat=1, fileName)` / `stopRecording()`
+- `isRecording()`, `getRecordingStatus()`, `getRecordingDuration()`,
+  `getRecordingFrameCount()`
+- A scan region's stitched canvas (OME-Zarr / OME-TIFF) is kept while its uncompressed size fits in
+  half the free disk space, or under `IMSWITCH_MAX_CANVAS_GIB` where set; else single TIFFs only
+  (`ome_writer.canvas_budget_bytes`)
+
+### 4.6 Focus — `AutofocusController`, `FocusLockController`
+
+Software autofocus (`AutofocusController`), all Z ranges in µm:
+
+- `autoFocus(rangez=100, resolutionz=10, defocusz=0, tSettle=0.1, nGauss=0, nCropsize=2048,
+  focusAlgorithm="LAPE", twoStage=False, …)` — sweep + metric
+- `autoFocusFast(sweep_range=150.0, speed, axis, focusAlgorithm, …)` — continuous sweep
+- `autoFocusHillClimbing(initial_step=20.0, min_step=1.0, step_reduction=0.5,
+  max_iterations=50, …)`
+- `stopAutofocus()`, `getAutofocusStatus()`
+- `findSample(zMin, zMax, step, tSettle, illumination, intensity)` (POST) — coarse search for
+  a slide whose focus is unknown (`model/find_sample.py`): Z up from `zMin`, never above
+  `zMax`, then a fine pass at the three sharpest peaks; it stops at the strongest. Without a
+  clear peak Z returns to where it started. The defaults come from the objective in the beam,
+  40 steps below its stored focus and 20 above (+Z is towards the slide on the FRAME), inside
+  the travel limits. `getFindSampleDefaults()` shows the window and moves nothing.
+  Progress and result are in `getAutofocusStatus().findSample`; stop it with `stopAutofocus`.
+  **Ask first** on hardware: it is a Z sweep
+- `startLiveMonitoring(period, method, nCropsize)` / `stopLiveMonitoring` /
+  `setLiveMonitoringParameters` / `getLiveMonitoringStatus` — continuous focus-metric readout
+
+Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
+
+- `startFocusMeasurement` / `stopFocusMeasurement`, `enableFocusLock(enable)`,
+  `isFocusLocked()`, `unlockFocus()`, `toggleFocus(toLock)`
+- `getFocusLockState()`, `getCurrentFocusValue()`
+- `getFocusLockParams` / `setFocusLockParams`, `getPIParameters` / `setPIParameters(kp, ki)`
+- `runFocusCalibrationDynamic(scan_range_um, num_steps, settle_time, …)` /
+  `stopFocusCalibration` / `getCalibrationStatus` / `getCalibrationResults` — the calibration
+  moves Z; it is refused while an experiment, job, recording or stage-map scan runs
+- `setZStepLimit(limit_nm)` / `getZStepLimit` — **the safety clamp on lock-driven Z moves.
+  Do not raise it to make the lock converge.**
+- `returnLastImage` / `returnLastCroppedImage` — the spot image, for diagnosing a bad lock
+
+### 4.7 Objectives — `ObjectiveController`
+
+- `getCurrentObjective()`, `getstatus()`, `isSlotConfigured(slot)`
+- `moveToObjective(slot, skipZ=False)` — **ask first**; the turret sweeps across the sample.
+  Without skipZ it moves Z by the difference of the stored foci (`z0`/`z1`): measure both on
+  the same spot first, a stale difference drives the high magnification into the slide. The
+  turret keeps each objective's camera exposure and gain (`objective.exposures`/`gains`,
+  `getstatus` → `availableObjectiveExposures`) and sets them on arrival. Turret and Z go in one
+  blocking `ZA` move where the stage has it (ESP32 stage), else Z then A; a refused Z still
+  switches the turret and shows in `getstatus` → `lastFocusError`. `saveCurrentZPosition(slot)`
+  stores the current Z as that objective's focus (Live View: "Store focus")
+- `calibrateObjective(homeDirection, homePolarity)` — **ask first**
+- `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`
+- `setPositions(x0, x1, z0, z1, isBlocking)`, `setObjectivePosition(slot, position)`,
+  `saveCurrentZPosition(slot)`, `setMoveSpeed(speed)`
+
+Objective slots carry the **pixel size**, which every downstream stitching and coordinate
+calculation depends on. Changing an objective without updating its pixel size silently
+corrupts scan geometry. See `docs/OBJECTIVE_INDEXING_CONVENTION.md`.
+
+### 4.8 Experiments and multi-dimensional acquisition — `ExperimentController`
+
+The main high-level acquisition entry point. Models are in
+`controller/controllers/experiment_controller/models.py`.
+
+Capabilities and setup:
+
+- `getHardwareParameters()` — `ExperimentWorkflowParams`: illumination sources, ranges,
+  synthetic LED-matrix channels. **Start here**; it tells you what an experiment may request.
+- `getDetectorPixelSize()`, `getLabwareList()`, `getLabwareDefinition(load_name, offset_x_um,
+  offset_y_um)` — Opentrons-style labware (wells in the labware's own frame, y towards row A)
+- `selectWellsByPattern(request)` / `applyWellSelectionToExperiment(request)`
+- Plates on the stage (`docs/WELL_PLATES.md`, `model/labware/placement.py`): a plate type's
+  placement = stage µm of its first well + the plate's angle (stage = a1 + R(angle) @ (x − x_A1,
+  y_A1 − y), rows along +Y at 0°). `getPlateLayout(load_name)` — wells in stage µm where it puts
+  them; `setPlatePlacement(request{load_name, wells: {A1: [x, y]}, rim_well, rim_points})` (POST) —
+  measured from centred wells (one: position, keeps the angle; two far apart: also the angle) or
+  three rim points; `getPlatePlacement`, `resetPlatePlacement`, `getPlateWells(load_name, wells)`
+  ("A1, B2:D5, C, 12, all" → stage µm). Saved in the setup (`experiment.platePlacements`), shared
+  with SiLA. `getPlateMapRotation` / `setPlateMapRotation(degrees)` (0 or 180): the plate map turned
+  round for a stage whose origin is at the front right (FRAME); unmeasured plates lie that way.
+  All of these move nothing
+
+Running:
+
+- `startWellplateExperiment(mExperiment: Experiment)` — the primary call. `Experiment` =
+  `{name, parameterValue: {illumination, illuIntensities, timeLapsePeriod, numberOfImages,
+  autoFocus, …}, pointList: [{name, x, y, z, iX, iY, wellId, …}], scanAreas?, scanMetadata?,
+  focusMap?, timepoints}`
+- `getExperimentStatus()` (`running` with `phase: "preparing"` while the focus map and the
+  shading reference are measured), `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
+  `forceStopExperiment()`; signal `sigExperimentTileAcquired` {x, y, w, h (stage µm), t, run}
+  once per taken tile
+- Each scan area's stitched image (OME-TIFF export, pyramid, OMERO) is written in the background
+  while the next area is imaged (`model/io/background_finalizer.py`), after the area's queued
+  frames; the run's last step waits for it. Imaging waits instead of losing data: at most two
+  areas in the writer, and before each frame while free RAM would drop below the reserve
+  (`IMSWITCH_MIN_FREE_RAM_MB`, default 10 % of the RAM, 400 MB to 2 GB) and the writer still has
+  work. `getExperimentStatus().writer`: frames queued, stitched images pending, the waits
+- `homeAllAxes()` — **ask first**
+- `startFastStageScanAcquisition(xstart, xstep, nx, ystart, ystep, ny, zstart, …)` /
+  `stopFastStageScanAcquisition` / `startFastStageScanAcquisitionFilePath` — firmware-timed,
+  fastest path
+- `getLastScanAsOMEZARR()`; `getExperimentRuns(limit)` — recent runs with their images (paths
+  below the data folder), tile count, flat-field and timing
+- Flat-field (shading) reference (`model/flatfield.py`, `docs/SLIDE_SCANNER.md`):
+  `captureFlatField(request{x, y, frames, spacingUm, illumination, intensity, …})` (POST) —
+  **moves the stage** on a small grid on blank glass and switches the light on;
+  `getFlatFieldStatus`, `deleteFlatField(key)`. A run with `parameterValue.flatField` divides the
+  stitched image (not the individual tiles) by the reference of its objective and light, or by
+  a fresh one taken at `flatFieldX/Y` first; the reference goes into the run folder
+- `parameterValue.speed = 0` uses the setup's `experiment.scanSpeedXY` (the stage's tested
+  speed, stage units; 20000 without it); `parameterValue.ome_pyramid = true` adds the 2x/4x/8x
+  levels to the stitched canvas (off by default: the long last step of a large scan); a `None` entry in
+  `exposureTimes`/`gains` keeps the camera's value
+- `getZLiftLeveling(group_id, liftSpacingMm=178, adjustPitchUm=500)` — the focus map's tilt as the
+  height difference of the FRAME's two Z lifts (`model/z_leveling.py`); moves nothing. Above 50 µm:
+  `startZStageSync`, then measure again
+
+useq-schema MDA:
+
+- `get_mda_capabilities()`, `get_mda_sequence_info(request)`,
+  `start_mda_experiment(request: MDASequenceRequest)`, `run_native_mda_sequence(sequence_dict)`,
+  `stop_native_mda_sequence()`
+- Examples in `examples/mda_demo.py`, `examples/native_useq_mda_example.py`; docs in
+  `docs/REST_API_MDA.md`, `docs/NATIVE_USEQ_MDA.md`
+
+Focus maps (tilt/curvature compensation over a large scan):
+
+- `computeFocusMap(focusMapConfig, group_id)`, `measureFocusMapFromPoints`,
+  `computeFocusMapFromPoints(request)`
+- `getFocusMap(group_id)`, `getFocusMapPreview(group_id, resolution)`, `clearFocusMap`,
+  `interruptFocusMap`, `saveFocusMaps(path)`, `loadFocusMaps(path)`
+
+Overview / slide registration and stitching:
+
+- `snapOverviewImage(slot_id, camera_name)`, `recaptureSlot`, `refreshOverviewSlideImage`
+- `registerOverviewSlide(registration_data)`, `getOverviewRegistrationStatus`,
+  `getOverviewOverlayData`, `getOverviewOverlayImage`
+- `runAutonomousOverviewScan(camera_name, layout_name, settle_time_s, …)`
+- `getKnownCalibrationLayouts`, `getKnownCalibrationPoint`,
+  `getOverviewRegistrationConfig` / `…ConfigData` / `updateOverviewRegistrationConfig`
+- `runAshlarStitching(pixelSize, maximumShift, alignChannel, experimentDir)` /
+  `stopAshlarStitching`
+
+OMERO export: `getOMEROConfig` / `setOMEROConfig` / `isOMEROEnabled` /
+`getOMEROConnectionParams` / `getOMEWriterConfig`.
+
+### 4.9 Jobs, workflows and stage maps — `AufgabenController`, `WorkflowController`, `StageMapController`
+
+`AufgabenController` — composable acquisition jobs (loops over positions, wells, regions and
+tiles, conditions, variables, capture incl. LED-matrix ring/DPC channels, autofocus and focus maps,
+prescan and firmware stage scans, digital I/O, temperature; plan and format in
+`docs/AUFGABEN_ROADMAP.md`). Output is standard OME-Zarr (NGFF 0.4) and OME-TIFF in
+`<data>/Aufgaben/<timestamp>_<job>/`, optionally with stitched images per position:
+
+- `getAufgabenCatalog()` — control nodes and tasks this setup supports, with JSON schemas
+- `validateAufgabenJob(job)` (POST) — errors, warnings, ask-first steps, motion/light summary
+- `startAufgabenJob(request{job, parameters, confirmed})` (POST) — refused while anything else
+  drives the microscope; homing/objective steps need `confirmed`. **Ask first** on hardware.
+- `getAufgabenStatus()`, `pauseAufgabenJob`, `resumeAufgabenJob`, `finishAufgabenJob`,
+  `abortAufgabenJob(force)`, `answerAufgabenQuestion(answer)`; `getAufgabenTimeline(since)` —
+  step start/end marks `[t_s, node, 1|0]` of the current or last run (poll with `since=next`)
+- `listAufgabenJobs`, `getAufgabenJob(name)`, `saveAufgabenJob(job)` (POST),
+  `deleteAufgabenJob(name)`, `listAufgabenRuns(limit)`, `getAufgabenJobSchema()`
+- `importAufgabenUseq(sequence)` / `exportAufgabenUseq(job)` (POST) — useq-schema bridge
+- Macros: a saved job with `metadata.macro: true` (the "Macro button in Live View" switch) is a
+  button in the Live View sidebar. `listAufgabenMacros()` returns name, title, description and
+  parameters; `runAufgabenMacro(request{name, parameters, confirmed})` (POST) starts one with the
+  same refusals as `startAufgabenJob`. `listAufgabenMacroTemplates()` lists the bundled example
+  macros (autofocus, shutter, bead PSF stack) that the Live View "From template" button copies under a new name. A macro leaves the light as its steps leave it (all off
+  only when it is stopped or fails) and gets a run folder only when it takes frames. Any job
+  switches the camera to software trigger only when it takes frames. `AufgabenController` is
+  loaded on every setup, listed in `availableWidgets` or not. **Ask first** before running a
+  macro on hardware, as for any job.
+- Frontend: the "Aufgaben" app (`frontend/src/components/aufgaben/`) edits, validates, starts and
+  follows jobs; `sigAufgabenEvent` carries state, step, log, question and task-progress events.
+- Peripherals for jobs: the `pumps`, `valves` and `digitalIO` setup blocks (managers in
+  `model/managers/pumps|valves/`, `DigitalIOManager.py`). Pumps and valves drive a laser channel
+  (PWM) or a positioner axis; those laser channels are not light sources for jobs. `send_serial`
+  talks to plain `RS232Manager` devices and is ask-first. The virtual setup has a pump and a valve.
+- Analysis steps (`measure_intensity`, `count_objects`, `focus_metric`, `detect_background`,
+  `points_from_mask`, `regions_from_overview`) read an earlier step's image and return
+  `result.<id>.*`; positions and regions come back in stage µm. `python_script` and
+  `external_process` exist only when the setup sets `"aufgaben": {"allowScripts": true}` and are
+  ask-first.
+- `getAufgabenWellPlate(load_name, wells, offset_x_um, offset_y_um)` — a useq well-plate plan
+  for a job's `well_plate` resource: typed wells ("A1:P24, C, 12, all"), A1 and rotation from the
+  plate placement (§4.8). Jobs read plate plans in the plate map's frame (rows along +Y; useq
+  itself runs them along −Y, `model/aufgaben/plates.py`): the resource's `placement` `stage`
+  (default) takes the wells from the placement when the job runs, `plan` from the plan's A1 and
+  rotation
+
+`WorkflowController` — generic step-based execution engine:
+
+- `uploadWorkflow(definition)`, `start_workflow_api(request)`
+- `pause_workflow` / `resume_workflow` / `stop_workflow` / `force_stop_workflow` /
+  `workflow_status`, `getWorkflowStatus` / `setWorkflowStatus`
+- `computeOptimalScanStepSize2(overlap=0.75)` — derives step size from FOV and overlap; use
+  it instead of guessing
+
+`StageMapController` — live low-magnification map built while you move:
+
+- `startStageMap` / `stopStageMap` / `clearStageMap`, `snapStageMapTile`
+- `getStageMapParams` / `setStageMapParams`, `getStageMapStatus`, `setStageMapChannel`
+- `getStageMapTiles(fromId, includePreviews)`, `gotoStagePosition(x, y, isAbsolute,
+  isBlocking, speed)` (speed 0 = `moveSpeed`, 20000), `saveStitchedOmeTiff(filename)`
+- `startPrescan(minX, maxX, minY, maxY, dy, speedX, objectiveSlot, …, illumination,
+  intensity)` (POST) / `stopPrescan` — fast low-resolution serpentine sweep; switches to
+  `objectiveSlot` and lights `illumination` for it, then puts objective, light and XYZ back;
+  refused, like `startStageMap`, while an experiment, job, recording or
+  calibration runs (`controller/busy.py`). A live map left running is stopped
+  (`stoppedLiveMap`); `startWellplateExperiment` and `findSample` stop it too
+  (`busy.stop_live_map`). Colour cameras give colour strips. Placing a line runs on a worker while
+  the stage drives the next; each line logs "to line, sweep, then" times
+- While a scan runs, each tile is painted at 10 µm/px into a capped mosaic (`model/scan_mosaic.py`);
+  `sigScanPictureUpdated {rev, bbox}` (at most every 3 s) tells the plate map to fetch
+  `getScanPicture(maxSize)` (one JPEG, extent in the `X-Scan-Bbox` header) / `getScanPictureInfo`.
+  A new prescan or `clearStageMap` clears it
+- `detectTissue(request{slides, overlap, odThreshold, rejectInk, …})` (POST) — tissue on the
+  prescanned slides (`model/tissue_detection.py`): per slide regions (outlines, tiles, focus
+  points, `scanPolygon`, stage µm), pen ink (colour only) and a clear-glass spot; moves
+  nothing. The WellPlate "Detect tissue" button turns regions into freehand scan areas
+  (`docs/SLIDE_SCANNER.md`)
+
+### 4.10 Metadata, storage and files
+
+`MetadataController` — the metadata hub feeding OME-TIFF/OME-Zarr writers:
+
+- `getMetadataSnapshot(flat, category)`, `getMetadataCategories`, `getMetadataJSON`
+- `getDetectorContext(detectorName)`, `getAllDetectorContexts`,
+  `getFrameEvents(detectorName, maxEvents)`, `getLatestFrameEvent`
+- `getInstrumentInfo`, `getOMEInstrument`, `getInstrumentComponents`, `getInstrumentFilters`
+- `setTubeLens(focalLengthMm, magnification)`, `setFirmwareVersion`,
+  `loadUC2OptiKitConfig(configPath)`
+- `listActiveSessions(basePath, limit)`, `getSessionMetadata(sessionId)`,
+  `getZarrStoreUrl(sessionPath)`, `getCurrentSessionInfo`
+
+`StorageController`:
+
+- `get_storage_status()`, `list_external_drives()`, `set_active_path(path, persist)`,
+  `get_config_paths()`, `update_config_paths(config_path, data_path, persist)`
+
+File manager (plain FastAPI routes, not `@APIExport`) under `/imswitch/api/FileManager/…`:
+list (`?path&offset&limit`: one folder level, newest first, one page; the folder's entry count in
+the `X-Total-Count` header; a `*.zarr` store is one entry), `datasets` (OME-Zarr stores and
+OME-TIFF files, for the viewer), `folder` (POST), `upload`, `download/{path}`, rename, copy/move,
+delete, `tiffzarr/{file}/{key}` (a TIFF read as a Zarr v2 store, one tile per chunk; the OME-Zarr
+viewer opens OME-TIFF through it). `/imswitch/data/…` serves the data folder as it is now, also
+after `set_active_path`.
+
+`ProcessingController` — 3D deconvolution of stored stacks (`docs/DECONVOLUTION.md`; loaded on
+every setup). The recipe is the package `uc2-deconvolution` (`uc2deconvolution.recipe`, its own
+repo, git-pinned in `pyproject.toml`); large stacks go to a processing worker
+(`uc2deconvolution.worker`, image `ghcr.io/openuc2/uc2-deconvolution`) that the Pi sends planes to.
+The worker URL is the setup's `processing.workerUrl`, else `IMSWITCH_PROCESSING_WORKER_URL`, which
+os-rpi's `processing-worker` feature sets for the worker it runs beside ImSwitch. Methods: `map`,
+`rl`, `lbfgs`, `admm` (`getProcessingDefaults` returns the noise models and penalties each takes),
+and `deepblur` (`uc2deconvolution.deepblur`: blind 2D deconvolution by trained networks, plane by
+plane, no optics; parameters `{method, operator: constant | tiled, stride}`; needs PyTorch, so it
+runs on a worker with `uc2-deconvolution[deepblur]`, else 409; result `<source>_deepblur.ome.zarr`):
+
+- `getProcessingDefaults(path, image)` — recipe defaults and limits, optics per channel (µm; NA
+  from the dataset or the current objective, emission from the channel name) and their origin
+- `previewProcessing(request)` (POST) — a crop deconvolved on the Pi, before/after (xy, xz) as
+  base64 float32; refused (409) while the microscope acquires, and when the run would need more
+  than 75 % of the memory free (`recipe.memory_bytes`). Parameters: `method` map | rl,
+  `loss` poisson | anscombe | gauss, `penalty` good | hessian, `regularization`, `iterations`
+- `startProcessingJob(request)` (POST) — every volume of an image on the registered worker, or
+  on the Pi up to 10 M voxels per volume and within the same memory check; writes `<source>_deconvolved.ome.zarr` with
+  `recipe.json` next to the source. `getProcessingStatus`, `cancelProcessingJob`
+- `getProcessingWorker` / `setProcessingWorker(url)` — the worker URL, saved in the setup file as
+  `processing.workerUrl`
+- `previewProcessingPSF(request{optics, planes})` (POST) — the PSF of `optics.psf_model` (scalar,
+  vectorial, gaussian, measured with `psf_path`): xy and xz as base64 float32, FWHM and the FWHM the
+  optics lead one to expect (µm)
+- `distillProcessingPSF(request{path, image, t, c, window_um})` (POST) — averages the beads of a
+  bead stack into `<stack>_psf.ome.zarr` (the stack's voxels and objective); bead counts and the view
+
+Every OME-TIFF and OME-Zarr `storage.py` writes records the objective it was taken with (OME
+Instrument / Objective linked from the Image; zarr `acquisition` keys `objective_name`,
+`objective_na`, `objective_magnification`, `objective_immersion`), from `ObjectiveController`
+unless the writer passes another (`ImageSpec.objective`, `save_image(objective=)`; `{}` for none).
+Immersion comes from the setup's `objective.immersions` (OME names) or is guessed from the NA.
+
+Logs: `/imswitch/api/LogController/listLogFiles`, `…/downloadLogFile?filename=…`.
+
+### 4.11 Board, firmware and OTA — `UC2ConfigController`
+
+The largest controller (~80 endpoints). **Read-only calls are fine; everything that writes to
+the board needs confirmation.**
+
+Safe to read:
+
+- `uc2_board_is_connected(strict)`, `getFirmwareInfo()`, `getBusStatus()`,
+  `getMicroscopeStandName()`, `getBoardTemperature()`, `getFanState()`, `getGpioStatus()`
+- `listSerialPorts()`, `get_canbus_devices(timeout)`, `scan_canbus(timeout, probe_range)`
+- `getMotorSettings()`, `getMotorSettingsForAxis(axis)`, `getTMCSettingsForAxis(axis)`
+- `getCollisionState()`, `getJoystickDirection()`, `getPtzStatus()`, `getPtzMapping()`,
+  `listPtzActions()`
+- `getDataPath()`, `isImSwitchRunning()`, `getOTAStatus`, `getOTADeviceMapping`,
+  `listAvailableFirmware`, `listAllFirmwareFiles`, `getUSBFlashStatus`
+- `checkFirmwareUpdates(timeout, probe_range)` — installed vs server firmware version per
+  board (reads `<server>/version.json`; runs a CAN scan on a master). See
+  `docs/FIRMWARE_VERSIONING.md`.
+- `getOTAFirmwareServer()` — the firmware source: local server URL or a GitHub release;
+  `listFirmwareReleases(repo, limit)` — GitHub releases of the firmware repo with their image count
+- `getRecommendedFirmware(port)` — the server image that fits a board, from its `/state_get`
+  identity. Empty port = ImSwitch's own board over the open link; another port is opened and
+  may reset that board.
+- `getFirmwareUpdateStatus`, `getFirmwareUpdatePrompt`, `getFirmwareCheckOnConnect`
+- `getPalletUpgradeStatus()` — systemd state + terminal output of the OS pallet upgrade, and the
+  host's pallet versions (`versioning`: current, pending, stored upgrade query);
+  `listPalletVersions()` — branches and tags of github.com/openUC2/os-rpi (GitHub API)
+
+Confirm before calling:
+
+- Motor tuning: `setMotorSettings`, `setMotorSettingsForAxis(axis, settings)`,
+  `setTMCSettingsForAxis`, `setGlobalMotorSettings`, `applyMotorSettingsToDevice`
+- Safety: `setCollisionThreshold`, `setCollisionSensitivity`, `setCollisionReference`,
+  `calibrateCollisionReference`, `setCollisionMode`, `armCollisionProtection`,
+  `resetCollisionAlarm`, `confirmSafeHoming`, `setBusPower`, `rezeroCollisionSensor`,
+  `setCollisionProtectionOnStart(enabled)` (arms the auto-stop at every start; setup
+  `uc2Config.collisionAutoStopOnStart`, off by default). Arming also arms the CAN master's own
+  stop (`/gpio_act {"autostop":1}`: the master cuts bus power on a trip by itself; events then
+  carry `"stopped":1`). The collision sensor (GPIO board, CAN
+  node 60): AUTO trips when the deviation passes 6σ kept between threshold/2 and threshold, for
+  `sensitivity` readings; MANUAL at threshold from a fixed reference
+- `getCollisionTrace(since)` — the sensor over time for the live graph (reads it at 5 Hz only
+  while called, stops 10 s after the last call) plus the status with the crash state
+- Contact probe (**ask first**: it drives the objective into contact on purpose, cap on):
+  `startCollisionProbe(request{axis, direction, stepUm, maxTravelUm, pushUm, …})` (POST),
+  `getCollisionProbeStatus`, `stopCollisionProbe` (`model/collision_probe.py`); steps towards the
+  boundary until the sensor deviates, pushes `pushUm`, always moves back; recommends the threshold
+- Encoder axes: `getAxisEncoderStatus(axis)`, `getAxisEncoderEvents()` (reads);
+  `setAxisEncoderMode(axis, mode)` (0 OPEN_LOOP, 1 MONITOR, 2 CORRECT, 3 SERVO; 2 and 3 move the
+  axis on their own: **ask first**), `resetAxisEncoder(axis, policy)`, `calibrateAxisEncoder(axis)`
+  (**moves the axis**). CAN node per axis A=10, X=11, Y=12, Z=13 or `uc2Config.axisNodes`
+- Transport: `reconnect(port, baudrate)`, `setSerialConfig(port, baudrate, persist)`,
+  `writeSerial(payload)`, `probeDeviceState`
+- Triggers/GPIO: `setDigitalOut`, `setupDigitalOutPin`, `setTrigger(...)`, `sendTrigger`,
+  `resetTriggerTable`, `getDigitalIn`, `actDigitalIn`
+- Lifecycle: `espRestart`, `restartCANDevice`, `stopImSwitch`, `restartImSwitch`,
+  `powerOffHost(reboot)` (POST; stops motors, lights off, then logind power-off/reboot on the host),
+  `moveToSampleMountingPosition`
+- **OS upgrade (experimental, openUC2 OS only):** `startPalletUpgrade(version)` starts the host unit
+  `imswitch-pallet-upgrade.service` over the mounted D-Bus socket, which runs
+  `forklift plt upgrade --force && forklift stage apply` and recreates the ImSwitch container;
+  with a `version` (branch, tag or commit of os-rpi, e.g. `edge`) it starts
+  `imswitch-pallet-upgrade@<version>.service` instead: `forklift plt upgrade --force
+  --allow-downgrade @<version>`, which also stores that version as the upgrade query
+- **Firmware — highest risk:** `flashMasterFirmwareUSB(port, match, baud, firmware_filename)`,
+  `cancelUSBFlash`, `sendCanAddress`, `testDeviceAction` (moves a freshly flashed motor),
+  `reassignCANId(new_id, mac, target)`, `startCANStreamingOTA(can_id, firmware_url, baud)`,
+  `startMultipleCANStreamingOTA`, `cancelCANStreamingOTA`, `setOTAFirmwareServer`,
+  `clearOTAFirmwareCache`, `setOTAFirmwareRelease(release, repo)` (images from a GitHub release
+  instead of the local server, sha256-checked against the asset digests),
+  `startFirmwareUpdate(can_ids, include_master)` (flashes every
+  listed board, master last over USB), `cancelFirmwareUpdate`, `setFirmwareCheckOnConnect`
+  (writes the setup JSON)
+
+Setup files (defined directly on the server, not via `@APIExport`):
+`returnAvailableSetups`, `getCurrentSetupFilename`, `readSetupFile(setupFileName)`,
+`writeNewSetupFile(...)` (POST), `setSetupFileName(setupFileName, restartSoftware)`,
+`getDiskUsage`, `is_connected`.
+
+The CAN-network and firmware endpoints are thin wrappers
+(`controllers/uc2config/can_network_api.py`) around `imswitch/imcontrol/model/canbus`, which has no
+ImSwitch imports: bus scan, node ids, CAN streaming OTA, esptool flashing, the verified update. Firmware
+background: `docs/FIRMWARE_VERSIONING.md`. WiFi OTA (the device downloads over WiFi) was removed.
+
+### 4.12 Specialised imaging modes
+
+Present only when the setup enables them. Discover with `getAvailableControllers`.
+
+| Controller | Purpose |
+|---|---|
+| `SIMController` | Structured illumination microscopy |
+| `STORMReconController` | Single-molecule localisation / STORM |
+| `DPCController` | Differential phase contrast (LED-matrix halves) |
+| `InLineHoloController`, `OffAxisHoloController`, `HoloController` | Digital holography. Off-axis also has `find_sideband_offaxisholo` (selects the +1 order, returns the fringe period) and a fringe trace for interferometer drift: `start_fringe_trace_offaxisholo(x_frac, y_frac, radius)` / `get_fringe_trace_offaxisholo(since)` / `stop_…` (one pixel box per frame, only while a live stream delivers frames). Snapshot reconstruction, the simulator and the build guides run in the browser (`frontend/src/components/holo/`) |
+| `LightsheetController` | Light-sheet scanning |
+| `OPMController` | dvOPM digital twin (`model/opm`, model axes linked to stage axes by setup `opm.axisMap`; `moveOPMAxes(virtual=True)` shifts the drawing onto the real sheet without moving, `setOPMReference` resets it), launch ray trace, sample-X stage scan placed by the measured speed and camera frame counter, optional deskew. `moveOPMAxes` / `setOPMMedium` move linked axes: **ask first** on hardware; `force=True` skips only the twin's own travel check, never the stage's soft limits |
+| `SpectrometerController` | Grating spectrometer on a camera (`model/spectrometer`, setup block `spectrometer`, `docs/SPECTROMETER.md`): live spectrum (px / nm / cm⁻¹), dark, averaging, smile, calibration wizard (`startSpectrometerWizard` → `getSpectrometerWizard` → `continueSpectrometerWizard` for sources switched by hand → `applySpectrometerWizard`), grating alignment with a known line, HDF5/CSV export. The wizard and `setSpectrometerSource` switch lasers (at `laserPowerFraction` of the range) and LED-matrix channels: **ask first** on hardware, like a laser |
+| `GalvoScannerController` | Galvo scanning, incl. FLIM Labs bridge |
+| `SLMController` | SLM / DMD on an external display conjugate to the sample (`docs/SLM.md`): `showSLMPattern` / `showSLMImage` / `showSLMCameraMask` (mask drawn over the camera, warped with the camera→display affine), `runSLMAutoCalibration` / `computeSLMAffine`, `uploadSLMSequence` + `startSLMSequenceAcquisition` (one software-triggered camera frame per pattern, OME-TIFF). `slm.display: "network"` drives a DMD on its own Pi (photondmd, openUC2 Photon Ultra, `host`/`port`) and has a light: `setSLMLight(on, pwm)`, `exposeSLM(durationMs)` (pulse timed in video frames by the DMD controller); calibration and sequence acquisition switch it on for the run. On hardware every `show*`, `setSLMLight` and `exposeSLM` is illumination (the Photon Ultra is UV): **ask first** like a laser |
+| `FLIMLabsController` | FLIM acquisition |
+| `FlowStopController` | Flow-cell / imaging-flow-cytometry |
+| `PixelCalibrationController`, `StageCenterCalibrationController` | Pixel size and stage/camera affine calibration. The image flip comes from the sign of each objective's calibrated scale. All objectives of one camera must agree, and `getAvailableDetectors().flipWarnings` names those that don't (a wrong flip mirrors every tile of a stitched scan). `calibrateStageAffine(detectorName, objectiveId, stepSizeUm, pattern, nSteps)` (POST) moves XY in small relative steps (at 20x: `grid`, 3, 50 µm) and leaves a pending result: `getPendingCalibration`, then `applyPendingCalibration` (writes the setup) |
+| `ReadNoiseCalibrationController` | Camera noise characterisation |
+| `TriggerAcquisitionController` | Hardware/software trigger acquisition |
+| `MMCoreController` | Micro-Manager device layer |
+| `ArkitektController`, `SiLa2Controller` | External integrations |
+
+`ArkitektController` (`docs/ARKITEKT.md`): `getArkitektStatus`, `bindArkitekt(url)` (device-code
+login, returns at once), `cancelArkitekt`, `unbindArkitekt` (forgets the stored login),
+`setArkitektSettings`, `getArkitektUploads`. Binding is network-only, but once connected the server
+can call the declared actions, which move the stage and switch illumination. **Ask first** before
+binding a real instrument.
+
+`SiLa2Controller` (`docs/SILA2.md`): a SiLA 2 server (UniteLabs CDK, setup block `sila2`, port
+50052) for lab-automation workcells. Loaded on every setup; the server runs when the setup lists
+`SiLa2` in availableWidgets and enables the block. `getSiLA2Settings` / `setSiLA2Settings` (POST,
+writes the setup; `restart` applies at once: **ask first** on a real instrument) back the System →
+Lab automation panel. The interface is the contract in
+`controllers/sila2/fdl/` (13 `com.openuc2` features + 4 SiLA standard ones, agreed with UniteLabs
+2026-12-03; DECISIONS.md, IMPLEMENTATION.md), served unchanged by `controllers/sila2/server/`
+with ImSwitch access in `controllers/sila2/io/` (no SiLA imports there). Change the interface
+only through `fdl/_gen/features.py` + `build.py` and UniteLabs' approval;
+`test_sila2_contract.py` fails when the served definitions drift. All SiLA coordinates are in
+the device frame. Every command that moves, lights or acquires is observable, SINGLE and takes a
+server-wide motion reservation (a second one gets InstrumentBusy); StopAll stops SiLA, HTTP and
+UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json; ImageWells as one NGFF
+plate, `plate.ome.zarr`). The `sila2` block also
+holds the policy (`focusCeilingZ`, `zTowardSample`, margins, limits; `io/config.py` refuses an
+invalid value by key); `focusCeilingZ` is enforced by `PositionerManager` for every interface
+(409 detail `{reason: focusCeiling}`). While a SiLA client holds the lock or a plate hand-over is
+open, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
+is the answer, do not release the lock to get past it unless the user says the workcell is gone.
+`getSiLA2Status` / `releaseWorkcellLock` over HTTP. `imswitch-sila-check --host H --port P`
+calls every SiLA command; `--motion`, `--light`, `--teach` (overwrites taught placements, foci
+and the loading position) and `--home` add the steps that move, light up, write the setup or
+home: **ask first** before those on hardware.
+| `StresstestController`, `DebugController`, `DemoController`, `AcceptanceTestController` | Diagnostics and self-test |
+
+---
+
+## 5. Agent role definitions
+
+Roles follow the same shape as Optiland's `agents.md`: scope, commands, stack,
+responsibilities, boundaries. Adopt exactly one per task.
+
+### `imswitch_operator_agent`
+
+**Drives a running microscope over the HTTP API. Does not write repository code.**
+
+This is the role for "take an image", "run this scan", "what is the stage doing". It is the
+role with physical consequences.
+
+- **Reads/writes:** the HTTP API of one ImSwitch server; the data folder (read).
+  Never edits repository source.
+- **Stack:** `requests` / `httpx`, `python-socketio`, `numpy`, `tifffile`, optionally
+  `imswitchclient`.
+- **Responsibilities**
+  - Bootstrap every session: `version` → `getAvailableControllers` → `openapi.json` →
+    `getPositionerNames` / `getDetectorNames` / `getLaserNames` / `getCurrentObjective`.
+  - Read state before writing it; re-read after, and report the delta.
+  - Use blocking calls (`isBlocking=True`) or poll status endpoints. Never assume a move
+    finished because the HTTP call returned.
+  - Turn illumination **off** when done. Stop recordings. Stop `movePositionerForever`.
+  - Prefer high-level entry points (`startWellplateExperiment`, `start_mda_experiment`) over
+    hand-rolled move/snap loops — they handle metadata, focus maps, and storage layout.
+- **Always:** confirm before absolute moves, any Z move, homing, objective changes, and laser
+  power-up. Verify the loaded setup matches the hardware the user described.
+- **Ask first:** anything in [§0 Ask first](#ask-first).
+- **Never:** touch firmware/OTA endpoints; disable safety limits; leave a laser on or a
+  continuous move running at the end of a task.
+
+### `imswitch_backend_agent`
+
+**Python engineer for controllers, managers, and the FastAPI server.**
+
+- **Reads/writes:** `imswitch/imcontrol/controller/`, `imswitch/imcontrol/model/`,
+  `imswitch/imcommon/`. Reads `frontend/` and `_test/`.
+- **Stack:** Python ≥ 3.11, FastAPI, uvicorn, pydantic v2, psygnal, numpy, dask, zarr,
+  tifffile, `python-socketio`.
+- **Responsibilities**
+  - Keep the layering intact: controllers orchestrate, managers own hardware. HTTP concerns
+    stay in the controller; device I/O stays in the manager.
+  - New API method → `@APIExport`, typed signature, docstring. Check the method name is
+    unique across all controllers (`generateAPI` raises `NameError` otherwise).
+  - Use `requestType="POST"` for anything with a structured payload or non-trivial side
+    effects; define a pydantic model for the body.
+  - Never block the event loop. Long acquisitions run on worker threads and report via
+    signals; expose a status endpoint and a stop endpoint for anything long-running.
+  - Signals broadcast to the frontend through `imcommon/framework/noqt.py`. Adding a signal
+    means adding traffic — throttle high-rate ones.
+  - Image files go through `model/aufgaben/storage.py` (`save_image` for one array, `NgffImage`
+    for a growing one) so they open in Fiji, napari and OMERO. Do not call `tifffile` or zarr
+    writers directly.
+- **Always:** verify against `example_virtual_microscope.json` before claiming a change works.
+- **Ask first:** changing an existing endpoint's name, path, or response shape (the React SPA
+  and external clients depend on it); adding a dependency to `pyproject.toml`.
+- **Never:** add Qt/PySide code — this fork is headless-only. Never widen a shared base class
+  to accommodate one device.
+
+### `imswitch_hardware_agent`
+
+**Device integration: cameras, stages, lasers, LED matrices, transports.**
+
+- **Reads/writes:** `imswitch/imcontrol/model/managers/**`, the setup JSONs under
+  `imswitch/_data/user_defaults/imcontrol_setups/`. Reads controllers.
+- **Stack:** `uc2rest`, `pyserial`, `pymmcore-plus`, vendor SDKs, `numpy`.
+- **Responsibilities**
+  - New device → new manager subclassing the right base (`DetectorManager`,
+    `PositionerManager`, `LaserManager`, …), registered by `managerName` in the setup JSON.
+    `TEMPLATECamManager.py` is the worked example; see `docs/adding-device-support.rst`.
+  - Vendor SDK imports must be **lazy and guarded** — an uninstalled SDK must not break
+    startup for every other user.
+  - Every manager needs a mock/virtual counterpart or a documented degradation path.
+  - Respect units: stage distances are **µm** at the ImSwitch layer, **steps** at the
+    firmware layer. Conversion (`stepSize`, direction sign, backlash) belongs in the manager
+    or in `uc2rest`, never sprinkled through controllers.
+- **Always:** test with the device absent as well as present.
+- **Ask first:** editing setup JSONs that describe a user's real instrument; changing
+  `stepSize`, `homeDirection`, `homeEndstoppolarity`, or backlash values.
+- **Never:** hardcode COM ports, IPs, or serial numbers into managers — those are setup-JSON
+  properties.
+
+### `imswitch_frontend_agent`
+
+**React SPA developer.**
+
+- **Reads/writes:** `frontend/`. Reads controllers to learn the API contract.
+- **Stack:** React, Create React App via **craco**, axios, socket.io-client, MUI.
+- **Commands** (run from `frontend/`):
+
+```bash
+npm install
+npm start
+npm run build
+```
+
+- **Responsibilities**
+  - API calls go through the shared axios instance
+    (`frontend/src/backendapi/createAxiosInstance.js`), base URL
+    `${ip}:${apiPort}/imswitch/api`. Do not hand-build URLs in components.
+  - One thin wrapper per endpoint in `frontend/src/backendapi/`; components call the wrapper.
+  - Handle the "controller not available" case — the API surface varies by setup.
+  - The built bundle must be copied/served from the ImSwitch server; the SPA is not deployed
+    independently.
+  - The UI size (Settings menu, 80–125 %, `uiPreferencesState.uiScale`, per browser) scales the
+    root font size, the theme spacing and MUI's pixel sizes (`themes/appTheme.js`); fixed sizes
+    of your own follow `theme.uiScale`. Never use CSS `zoom` on the page. A canvas sizes itself
+    from its box (a `ResizeObserver`, not only on state changes) and maps clicks through
+    `getBoundingClientRect`, so maps stay right at any browser zoom and UI size.
+- **Note:** the locally installed `babel` is v5 and useless for syntax checking. Parse-check
+  with `esbuild`; build with `craco`. Unix-style env-var prefixes in `package.json` scripts
+  fail on Windows `cmd`.
+- **Ask first:** adding npm dependencies; changing the connection-settings model.
+- **Never:** change backend endpoint names to fit the UI — fix the UI, or coordinate a
+  deliberate API change.
+
+### `imswitch_test_agent`
+
+**QA engineer. Tests must run with no hardware attached.**
+
+- **Reads/writes:** `imswitch/imcontrol/_test/`, `examples/conftest.py`. Reads application
+  code.
+- **Commands:**
+
+```bash
+pytest imswitch/imcontrol/_test/unit
+```
+
+```bash
+pytest imswitch/imcontrol/_test/api -m "not hardware"
+```
+
+- **Stack:** pytest ≥ 7. Markers declared in `pytest.ini`: `unit`, `integration`, `slow`,
+  `hardware`. `addopts` already disables the `arkitekt_next` plugin — keep that.
+- **Responsibilities**
+  - Every test runs against virtual devices (`VirtualCameraManager`, `VirtualStageManager`,
+    `MockPositionerManager`) or mocks. Mark anything else `@pytest.mark.hardware`.
+  - API tests assert on the HTTP contract — path, status, response shape — because the React
+    SPA and external clients depend on it.
+  - Cover unit conversion, coordinate frames, and offset arithmetic explicitly. These are
+    where silent physical errors originate.
+- **Always:** run the narrowest relevant selection first; the full suite is slow.
+- **Never:** write a test that moves real hardware without the `hardware` marker.
+
+### `imswitch_lint_agent`
+
+**Style and static cleanliness. Never changes behaviour.**
+
+- **Commands:**
+
+```bash
+ruff check imswitch
+```
+
+```bash
+ruff format imswitch
+```
+
+- **Config** (`pyproject.toml`): line length 100; rules `E`, `F`, `W`, `C90`; max McCabe
+  complexity 10; `F401` ignored in `__init__.py`. Excluded: `imswitch/_data`, `build`,
+  `ImTools`, `imswitch/imcontrol/model/interfaces/pyicic`.
+- **Never:** "fix" a lint error by altering logic; never reformat files unrelated to the
+  current change; never widen the exclude list to silence findings.
+
+### `imswitch_docs_agent`
+
+**Technical writer for `docs/` and docstrings.**
+
+- **Reads:** all source. **Writes:** `docs/`, `README.md`, this file, and docstrings.
+- **Stack:** Sphinx (`docs/conf.py`), Markdown, reStructuredText.
+- **Responsibilities**
+  - Every `@APIExport` method gets a docstring stating units, coordinate frame, blocking
+    behaviour, and side effects. For this codebase, **units and frames are the documentation**
+    — a docstring that omits them is incomplete.
+  - New feature → a `docs/*.md` page, and a line in `docs/ImSwitch_Functionality_Overview.md`.
+  - Keep [§4](#4-function-reference) of this file in sync when endpoints are added or renamed.
+- **Never:** document intended behaviour as if it were implemented; verify against source.
+
+### `uc2rest_agent`
+
+**Direct USB/serial control of a UC2 board, with ImSwitch not running.** See [§6](#6-uc2-rest-standalone).
+
+---
+
+## 6. UC2-REST standalone
+
+`uc2rest` is the Python client for UC2/ESP32 microcontroller firmware. ImSwitch depends on it
+(`uc2-rest` in `pyproject.toml`), but it is usable entirely on its own — for bench tests,
+firmware bring-up, or a rig with no microscope stack.
+
+Repo: <https://github.com/openUC2/UC2-REST> · Firmware: <https://github.com/youseetoo/uc2-esp32>
+
+### 6.1 Connect
+
+```bash
+pip install uc2rest
+```
+
+```python
+import uc2rest
+
+esp = uc2rest.UC2Client(serialport="COM3")          # Windows
+# esp = uc2rest.UC2Client(serialport="/dev/ttyUSB0")  # Linux / macOS
+
+print(esp.is_connected)
+print(esp.state.get_firmware_info())
+```
+
+Constructor arguments worth knowing:
+
+| Argument | Meaning |
+|---|---|
+| `serialport` | Port name. **Required** — this is the only transport |
+| `baudrate` | Default `115200` |
+| `identity` | Expected device identity string, default `"UC2_Feather"` |
+| `NLeds` | LED-matrix pixel count, default `64` |
+| `DEBUG` | Log every serial exchange |
+| `skipFirmwareCheck` | Skip the version handshake |
+| `device_id`, `requireMaster` | Select a specific board / require the CAN master |
+| `SerialManager` | Browser transport (PyScript / Web Serial) |
+| `isPyScript` | Running under PyScript |
+
+**Wi-Fi/HTTP has been removed.** The `host` / `port` arguments are deprecated and ignored;
+passing `host=` without `serialport=` only logs a warning and leaves you unconnected. Serial
+is the only supported transport.
+
+On Linux the user must be in the `dialout` group:
+
+```bash
+sudo usermod -a -G dialout $USER
+```
+
+### 6.2 Device model
+
+Every hardware block is an attribute on the client
+(`uc2rest/UC2Client.py`, one module per block):
+
+| Attribute | Module | Representative calls |
+|---|---|---|
+| `esp.motor` | `motor.py` | `move_x/y/z/t`, `move_xy`, `move_xyz`, `move_xyzt`, `move_axis_by_name`, `move_forever`, `stop`, `get_position`, `set_position`, `setup_motor`, `set_backlash`, `set_motor_acceleration`, `set_motor_enable`, `startStageScanning`, `startFocusScanning`, `setTrigger`, `setAxisMode`, `getAxisFeedback`, `calibrateAxis` |
+| `esp.home` | `home.py` | `home_x/y/z/a`, `home_xy`, `home(axis, …)`, `stop_home` |
+| `esp.led` | `ledmatrix.py` | `setAll`, `setSingle`, `setIntensity`, `setPattern`, `send_LEDMatrix_rings`, `send_LEDMatrix_circles`, `send_LEDMatrix_halves`, `send_LEDMatrix_off`, `send_LEDMatrix_status` |
+| `esp.laser` | `laser.py` | `set_laser(channel, value)`, `set_laserpin`, `set_servo` |
+| `esp.galvo` | `galvo.py` | `set_dac`, `set_galvo_scan`, `stop_galvo_scan`, `set_position`, `set_arbitrary_points`, `generate_circle_points`, `generate_grid_points`, `set_trigger_mode` |
+| `esp.objective` | `objective.py` | `home`, `calibrate`, `move(slot)`, `toggle`, `setPositions`, `getstatus` |
+| `esp.rotator` | `rotator.py` | filter wheel / rotation stage |
+| `esp.gripper` | `gripper.py` | open / close |
+| `esp.state` | `state.py` | `get_state`, `get_firmware_info`, `is_master`, `isBusy`, `set_power`, `get_estop`, `set_estop_polarity`, `register_emergency_callback`, `espRestart`, `pairBT`, `getHeap` |
+| `esp.can` / `esp.canota` | `can.py`, `canota.py` | CAN bus scan/addressing; OTA firmware updates |
+| `esp.digitalout` / `esp.digitalin` / `esp.gpio` | | TTL I/O |
+| `esp.analog` | `analog.py` | analogue outputs |
+| `esp.temperature` / `esp.fan` | | NTC sensor, fan control |
+| `esp.i2c` / `esp.lcd` / `esp.ptz` | | I²C bus, LCD, pan-tilt-zoom |
+| `esp.camera` / `esp.camera_trigger` | | ESP32-camera and trigger lines |
+| `esp.wifi` | `wifi.py` | ESP32 network helpers |
+| `esp.message` | `message.py` | generic callbacks / triggers |
+| `esp.cmdRecorder` | `cmdrecorder.py` | record and replay command sequences |
+
+### 6.3 Protocol
+
+Three JSON endpoints per device block, sent as newline-delimited JSON over serial:
+
+```
+/<device>_act   perform an action   (move, flash, trigger)
+/<device>_set   configure           (speed, pin mapping, limits)
+/<device>_get   query state         (position, temperature, status)
+```
+
+A motor move on the wire:
+
+```json
+{"task": "/motor_act",
+ "motor": {"steppers": [{"stepperid": 1, "position": 1000, "speed": 15000,
+                         "isabs": 0, "isaccel": 1, "isen": 1, "accel": 40000}]}}
+```
+
+Axis indexing at the firmware layer is `XYZT → 1,2,3,0` (`xyztTo1230`). Responses are JSON;
+blocking calls wait for `nResponses` messages or a QID-completion marker.
+
+Raw access when you need it:
+
+```python
+esp.serial.post_json("/motor_get", {"task": "/motor_get"}, getReturn=True, timeout=1)
+```
+
+### 6.4 Units, direction, backlash
+
+`uc2rest` operates in **steps**, not µm. `Motor` applies per-axis `stepSize`, direction sign,
+and backlash compensation on top (`move_stepper`), so wiring polarity stays hidden from
+callers. µm ↔ step conversion for the microscope lives in ImSwitch's `ESP32StageManager`, not
+here. When comparing an ImSwitch position with a `uc2rest` position, expect them to differ by
+the step size and the stage offset — that is not a bug.
+
+### 6.5 Working without hardware
+
+`uc2rest/MockSerial.py` provides a fake serial device. `uc2rest/TEST/` holds ~20 runnable
+scripts (`TEST_ESP32_LEDarray.py`, `TEST_HOME_XY.py`, `TEST_ESP32_Serial.py`, …) that double
+as usage examples. `DOCUMENTATION/` has notebooks (`DOC_UC2Client.ipynb`,
+`DOC_UC2Client-PinConfigurator.ipynb`) and protocol notes
+(`HARD_LIMITS_DOCUMENTATION.md`, `CAN_OTA_STREAMING_PROTOCOL.md`, `QID_TRACKING_DOCUMENTATION.md`).
+
+### 6.6 Do not mix ImSwitch and UC2-REST
+
+A serial port has one owner. If ImSwitch is running with an `ESP32Manager` / `ESP32StageManager`
+bound to `COM3`, a second `UC2Client(serialport="COM3")` will either fail to open or corrupt
+the command stream mid-move — a stage that is moving when its command stream breaks does not
+stop cleanly.
+
+Before opening a `UC2Client`, either:
+
+- confirm no ImSwitch server is up — probe `GET /imswitch/api/version` (or
+  `.../UC2ConfigController/isImSwitchRunning`, which is a bare liveness ping that always
+  returns `true` when reachable). A connection refusal means ImSwitch is down; **or**
+- go through ImSwitch instead: `UC2ConfigController` already exposes most board-level
+  functionality (`writeSerial`, motor settings, CAN, GPIO, triggers, OTA) over HTTP.
+
+**Rule: if ImSwitch is up, use the ImSwitch API. Use `uc2rest` directly only when ImSwitch is
+down.**
+
+### 6.7 `uc2rest_agent` role
+
+- **Reads/writes:** `UC2-REST/uc2rest/`. Reads firmware docs.
+- **Stack:** Python, `pyserial`, `numpy`.
+- **Responsibilities:** wrap firmware endpoints in typed, documented Python; keep step/µm
+  conversion and direction handling in one place; never raise on missing firmware features —
+  degrade to a documented default (the encoder/axis helpers are the pattern to follow).
+- **Always:** verify against `MockSerial` or a bench board, never a mounted sample.
+- **Ask first:** any `esp.canota.*`, `esp.can.*` addressing change, `espRestart`, or
+  `state.set_power`.
+- **Never:** open a serial port that ImSwitch may already hold.
+
+---
+
+## 7. Recipes
+
+### Snap one image from a running server
+
+```python
+import requests
+B = "http://localhost:8001/imswitch/api"
+
+det = requests.get(f"{B}/SettingsController/getDetectorNames").json()[0]
+requests.get(f"{B}/SettingsController/setDetectorExposureTime",
+             params={"detectorName": det, "exposureTime": 50})
+r = requests.get(f"{B}/RecordingController/snapNumpyToFastAPI",
+                 params={"detectorName": det})
+open("snap.png", "wb").write(r.content)
+```
+
+### Move the stage safely
+
+```python
+pos = requests.get(f"{B}/PositionerController/getPositionerPositions").json()
+name = next(iter(pos))
+print("before:", pos[name])
+
+requests.get(f"{B}/PositionerController/movePositioner",
+             params={"positionerName": name, "axis": "X",
+                     "dist": 100, "isAbsolute": False, "isBlocking": True})
+
+print("after:", requests.get(f"{B}/PositionerController/getPositionerPositions").json()[name])
+```
+
+Relative, small, blocking, verified. That is the pattern.
+
+### Start and monitor a wellplate experiment
+
+```python
+hw = requests.get(f"{B}/ExperimentController/getHardwareParameters").json()
+
+exp = {
+  "name": "demo",
+  "timepoints": 1,
+  "parameterValue": {"illumination": [hw["illuSources"][0]], "illuIntensities": [10],
+                     "timeLapsePeriod": 0, "numberOfImages": 1, "autoFocus": False},
+  "pointList": [{"name": "p0", "x": 0.0, "y": 0.0, "iX": 0, "iY": 0}],
+}
+requests.post(f"{B}/ExperimentController/startWellplateExperiment", json=exp)
+
+while True:
+    st = requests.get(f"{B}/ExperimentController/getExperimentStatus").json()
+    print(st)
+    if st.get("status") in ("idle", None):
+        break
+```
+
+`getExperimentStatus` returns `{"status": "idle" | "running" | "paused" | "stopping"}`; in
+performance mode it also carries `running`, `frames_received`, and `expected_frames`.
+
+Stop with `stopExperiment` (graceful) or `forceStopExperiment` (immediate).
+
+### Subscribe to signals
+
+```python
+import socketio, msgpack
+
+sio = socketio.Client(ssl_verify=False)
+
+@sio.on("signal_msgpack")
+def on_signal(data):
+    print(msgpack.unpackb(data, raw=False))
+
+sio.connect("http://localhost:8001", socketio_path="/socket.io")
+sio.wait()
+```
+
+### Add an endpoint (backend)
+
+1. Pick a unique method name — grep `imswitch/imcontrol/controller/controllers/` first.
+2. Add to the relevant controller with a typed signature and a docstring naming units and
+   frame.
+3. Decorate: `@APIExport()` for a read, `@APIExport(requestType="POST")` for a structured
+   write.
+4. Restart the server; confirm it appears in `/imswitch/openapi.json`.
+5. Add a test under `imswitch/imcontrol/_test/api/`.
+6. Add a wrapper in `frontend/src/backendapi/` if the UI needs it.
+
+---
+
+## 8. Failure modes
+
+| Symptom | Likely cause |
+|---|---|
+| `SSLError` / `CERTIFICATE_VERIFY_FAILED` | HTTPS with the bundled self-signed cert. Use `verify=False`, `curl -k`, or start with `--no-ssl` |
+| 404 on an endpoint you expect | The controller is not instantiated — its hardware group is missing from the loaded setup. Check `getAvailableControllers` |
+| `NameError: API method name "..." is already in use` at startup | Two controllers export the same method name. Exported names are global |
+| Server starts but no camera | Vendor SDK missing or camera claimed by another process. Check the log via `LogController/listLogFiles` |
+| `SerialException` on startup | Board not present, wrong port, or missing `dialout` membership |
+| Stage reports a position that does not match reality | Stage offset (user frame vs device frame). Compare `getPositionerPositions` with `getDevicePositionAxis` |
+| Move returns immediately, hardware still moving | `isBlocking=False`. Pass `isBlocking=True` or poll |
+| Live view frozen during a long exposure | Expected — see `getLongExposureInfo` / `stopLiveViewForLongExposure` |
+| Stitching misaligned | Wrong pixel size for the current objective, or a stale affine calibration |
+| Frontend shows stale data | Socket.IO disconnected, or the signal is throttled/suppressed in `noqt.py` |
+
+---
+
+## 9. Reference
+
+- Fork: <https://github.com/openUC2/ImSwitch> — upstream: <https://github.com/ImSwitch/ImSwitch> (unmaintained)
+- UC2-REST: <https://github.com/openUC2/UC2-REST> · ESP32 firmware: <https://github.com/youseetoo/uc2-esp32>
+- Configs: <https://github.com/openUC2/ImSwitchConfig> · OS image: <https://github.com/openUC2/rpi-imswitch-os>
+- Upstream docs: <https://imswitch.readthedocs.io> · openUC2 docs: <https://openuc2.github.io>
+- In-repo: `docs/ImSwitch_Functionality_Overview.md`, `docs/adding-device-support.rst`,
+  `docs/imcontrol-setups.rst`, `docs/REST_API_MDA.md`, `docs/streaming_protocol_api.md`,
+  `docs/metadata_hub.md`, `docs/FOCUS_MAP_DOCUMENTATION.md`, `docs/storage_management.md`
+- Licence: ImSwitch GPL-3.0-or-later; UC2-REST LGPL-3.0-or-later

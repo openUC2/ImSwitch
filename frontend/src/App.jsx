@@ -42,6 +42,7 @@ import { JupyterProvider } from "./context/JupyterContext.js";
 import { PWAProvider } from "./context/PWAContext.js";
 import DemoController from "./components/DemoController.js";
 import StageMapController from "./components/StageMapController.jsx";
+import SlideScanner from "./components/slidescanner/SlideScanner.jsx";
 import OPMController from "./components/OPMController.jsx";
 import SpectrometerController from "./components/spectrometer/SpectrometerController.jsx";
 import AufgabenController from "./components/aufgaben/AufgabenController.jsx";
@@ -760,7 +761,8 @@ function App() {
                 position: "absolute",
                 p:
                   selectedPlugin === "JupyterNotebook" ||
-                  selectedPlugin === "ImJoy"
+                  selectedPlugin === "ImJoy" ||
+                  selectedPlugin === "SlideScanner"
                     ? 0
                     : isMobile || compactLayout
                       ? 1
@@ -777,7 +779,8 @@ function App() {
                 minHeight: `calc(100vh - ${topBarHeight}px)`,
                 overflow:
                   selectedPlugin === "JupyterNotebook" ||
-                  selectedPlugin === "ImJoy"
+                  selectedPlugin === "ImJoy" ||
+                  selectedPlugin === "SlideScanner"
                     ? "hidden"
                     : "auto",
               }}
@@ -892,6 +895,7 @@ function App() {
               )}
               {selectedPlugin === "DemoController" && <DemoController />}
               {selectedPlugin === "StageMap" && <StageMapController />}
+              {selectedPlugin === "SlideScanner" && <SlideScanner />}
               {selectedPlugin === "OPM" && <OPMController />}
               {selectedPlugin === "Spectrometer" && <SpectrometerController />}
               {selectedPlugin === "Aufgaben" && <AufgabenController />}

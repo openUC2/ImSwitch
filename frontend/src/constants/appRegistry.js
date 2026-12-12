@@ -30,6 +30,7 @@ import {
   MenuBook as MenuBookIcon,
   Psychology as PsychologyIcon,
   Map as MapIcon,
+  ViewWeek as ViewWeekIcon,
   AccountTree as AccountTreeIcon,
   Texture as TextureIcon,
   Layers as LayersIcon,
@@ -286,6 +287,20 @@ export const APP_REGISTRY = {
     ],
     pluginId: "StageMap",
     requiredControllers: ["StageMapController"],
+  },
+
+  slideScanner: {
+    id: "slideScanner",
+    name: "Slide Scanner",
+    description:
+      "Histology slides, tray first: take an overview (overview camera or fast prescan), check the tissue sections found, scan them; live view and navigation in the Microscope tab.",
+    category: APP_CATEGORIES.APPS,
+    icon: ViewWeekIcon,
+    enabled: false,
+    essential: false,
+    keywords: ["slide", "scanner", "histology", "tissue", "tray", "overview", "whole slide"],
+    pluginId: "SlideScanner",
+    requiredControllers: ["SlideScannerController", "ExperimentController", "StageMapController"],
   },
 
   demoController: {

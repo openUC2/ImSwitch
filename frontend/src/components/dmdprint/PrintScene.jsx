@@ -1,13 +1,16 @@
-// 3D view of the DMD 3D Print app, in sample µm: x right and y up as the camera shows it,
-// z = build height (the first layer at z = 0). The DMD field (orange floor and build
-// volume), the camera image (dashed cyan) and a µm grid lie in z = 0. Views: 3D (orbit)
-// and the orthographic projections Top (XY), Front (XZ) and Side (YZ).
+// 3D view of the DMD 3D Print app, in sample µm around the DMD's centre: x right and y up as
+// the camera shows it, z = build height (the first layer at z = 0). The DMD field (orange
+// floor and build volume), the tiles a part is printed in (orange outlines), the camera
+// image (dashed cyan) and a µm grid lie in z = 0. Views:
+// 3D (orbit) and the orthographic projections Top (XY), Front (XZ) and Side (YZ).
 import React, { useEffect, useRef } from "react";
 import { Box, Typography } from "@mui/material";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
+import { TransformControls } from "three/examples/jsm/controls/TransformControls";
 import { STLLoader } from "three/examples/jsm/loaders/STLLoader";
 import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRenderer";
+import { layFlat, toAngles, toQuaternion } from "./orientation";
 
 // direction from the target to the camera, the screen's up, and the axis looked along (its
 // numbers would all land on one spot, so they are hidden)
@@ -50,18 +53,21 @@ const lines = (points, color, { loop, segments, opacity = 1, dash } = {}) => {
   return obj;
 };
 
+/** A flat shape with the corners ``pts`` (x, y). */
+const flat = (pts) => new THREE.ShapeGeometry(new THREE.Shape(pts.map(([x, y]) => new THREE.Vector2(x, y))));
+
 const clear = (group) => {
-  group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+  group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); o.material?.dispose(); });
   group.clear();
 };
 
-/** Grid, axes, rulers, DMD field and camera image; returns the grid's box and the box the
- * view frames (the grid with its numbers). */
-const buildField = (group, field, part) => {
+/** Grid, axes, rulers, DMD field, tiles and camera image; returns the box the view frames (the
+ * grid with its numbers). */
+const buildField = (group, field, part, tiles) => {
   clear(group);
   const dmd = field?.dmd_um;
   const cam = field?.camera_um;
-  const pts = [...(dmd || []), ...(cam || [])];
+  const pts = [...(dmd || []), ...(cam || []), ...tiles.flat()];
   if (part) pts.push([part.min.x, part.min.y], [part.max.x, part.max.y]);
   if (!pts.length) pts.push([-50, -50], [50, 50]);
   const xs = pts.map((p) => p[0]);
@@ -85,7 +91,7 @@ const buildField = (group, field, part) => {
   }
   group.add(lines(grid, 0x444444, { segments: true }));
 
-  const len = step * 2;  // axes from the origin = where the model's centre goes
+  const len = step * 2;  // axes from the origin = the DMD's centre
   group.add(lines([[0, 0, 0], [len, 0, 0]], 0xef5350), lines([[0, 0, 0], [0, len, 0]], 0x66bb6a),
     lines([[0, 0, 0], [0, 0, len]], 0x42a5f5));
   group.add(label("x µm", "#ef5350", [len * 1.2, 0, 0], undefined, "x"),
@@ -95,7 +101,9 @@ const buildField = (group, field, part) => {
   const ruler = [[x1, y1, 0], [x1, y1, top]];
   for (let z = 0; z <= top + zStep / 4; z += zStep) {
     ruler.push([x1, y1, z], [x1 + step * 0.15, y1 + step * 0.15, z]);
-    group.add(label(fmt(z), "#42a5f5", [x1 + step * 0.25, y1 + step * 0.25, z], [0, 0.5], "z"));
+    const number = label(fmt(z), "#42a5f5", [x1 + step * 0.25, y1 + step * 0.25, z], [0, 0.5], "z");
+    number.userData.between = z + zStep <= top + zStep / 4;
+    group.add(number);
   }
   group.add(lines(ruler, 0x42a5f5, { segments: true, opacity: 0.7 }));
 
@@ -103,29 +111,30 @@ const buildField = (group, field, part) => {
     group.add(lines(dmd.map(([x, y]) => [x, y, 0]), 0xff9800, { loop: true }));
     group.add(lines(dmd.map(([x, y]) => [x, y, top]), 0xff9800, { loop: true, opacity: 0.3 }));
     group.add(lines(dmd.flatMap(([x, y]) => [[x, y, 0], [x, y, top]]), 0xff9800, { segments: true, opacity: 0.3 }));
-    const floor = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(dmd.map(([x, y]) => new THREE.Vector2(x, y)))),
-      new THREE.MeshBasicMaterial({ color: 0xff9800, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false }));
-    group.add(floor);
+    group.add(new THREE.Mesh(flat(dmd),
+      new THREE.MeshBasicMaterial({ color: 0xff9800, transparent: true, opacity: 0.07, side: THREE.DoubleSide, depthWrite: false })));
     group.add(label(`DMD ${fmt(side(dmd[0], dmd[1]))} × ${fmt(side(dmd[1], dmd[2]))} µm`, "#ff9800",
-      [dmd[1][0], dmd[1][1], top], [1, 1]));  // over a top corner, inside the view in every projection
+      [...dmd.reduce((a, b) => (b[0] + b[1] > a[0] + a[1] ? b : a)), top], [1, 1]));  // top right, however the DMD is turned
   }
+  tiles.forEach((tile) => group.add(lines(tile.map(([x, y]) => [x, y, 0]), 0xff9800, { loop: true })));
   if (cam) {
     group.add(lines(cam.map(([x, y]) => [x, y, 0]), 0x4dd0e1, { loop: true, dash: step / 4 }));
     group.add(label(`camera ${fmt(side(cam[0], cam[1]))} × ${fmt(side(cam[1], cam[2]))} µm`, "#4dd0e1",
       [cam[0][0], cam[0][1], 0], [0, 1]));
   }
-  return [new THREE.Box3(new THREE.Vector3(x0, y0, 0), new THREE.Vector3(x1, y1, top)),
-    new THREE.Box3(new THREE.Vector3(x0 - step * 0.7, y0 - step * 0.5, 0),
-      new THREE.Vector3(x1 + step * 0.6, y1 + step * 0.4, top))];
+  return new THREE.Box3(new THREE.Vector3(x0 - step * 0.7, y0 - step * 0.5, 0),
+    new THREE.Vector3(x1 + step * 0.6, y1 + step * 0.4, top));
 };
 
 /**
- * k: µm per STL unit times the scale; rotationDeg, mirror as the print places the model
- * (mirrored in x, then turned counter-clockwise, footprint centre at the origin). field:
- * getPrintField. layerZ: height of the previewed layer (µm) or null. fits: false paints
- * the part red. frameNonce: change it to frame the view again.
+ * place: the print request; the part lies as its unitUm, scale, mirror, tiltXDeg, tiltYDeg,
+ * rotationDeg, offsetXUm and offsetYUm say. field: getPrintField. tiles: the corners (µm) of
+ * each tile it is printed in. layerZ: height of the
+ * previewed layer (µm) or null. fits: false paints the part red. frame: a new {part: bool}
+ * frames the part or the whole field again. tool: "move" and "rotate" put handles on the
+ * part, "flat" lays the face that is clicked on the floor; onPlace gets the fields changed.
  */
-const PrintScene = ({ modelUrl, k, rotationDeg, mirror, field, layerZ, view, fits, frameNonce, height = 480 }) => {
+const PrintScene = ({ modelUrl, place, field, tiles, layerZ, view, fits, frame, tool, onPlace, height = 480 }) => {
   const boxRef = useRef(null);
   const s = useRef(null);
 
@@ -154,40 +163,71 @@ const PrintScene = ({ modelUrl, k, rotationDeg, mirror, field, layerZ, view, fit
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(),
       new THREE.MeshStandardMaterial({ color: 0x8ab4f8, roughness: 0.55, side: THREE.DoubleSide }));
     part.add(mesh);
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({
-      color: 0xffb74d, transparent: true, opacity: 0.3, side: THREE.DoubleSide, depthWrite: false }));
-    scene.add(fieldGroup, part, plane);
+    const plane = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
+      color: 0xffb74d, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }));
+    const persp = new THREE.PerspectiveCamera(35, 1, 0.1, 1e6);
+    const gizmo = new TransformControls(persp, renderer.domElement);
+    gizmo.setRotationSnap(Math.PI / 36);
+    scene.add(fieldGroup, part, plane, gizmo);
     const st = {
-      renderer, labels, scene, fieldGroup, part, mesh, plane, hasPart: false,
-      persp: new THREE.PerspectiveCamera(35, 1, 0.1, 1e6),
+      renderer, labels, scene, fieldGroup, part, mesh, plane, gizmo, persp, hasPart: false,
       ortho: new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1e6),
       aspect: 1, halfH: 100, view: "3d", bounds: new THREE.Box3(),
     };
     st.camera = st.persp;
+    st.partBox = () => new THREE.Box3().setFromObject(part, true);
+    st.setDown = () => {  // the turned part: its lowest point on the floor, its middle at its place
+      part.updateMatrixWorld(true);
+      const box = st.partBox();
+      if (box.isEmpty()) return;
+      const c = box.getCenter(new THREE.Vector3());
+      part.position.add(new THREE.Vector3(st.place.offsetXUm - c.x, st.place.offsetYUm - c.y, -box.min.z));
+      part.updateMatrixWorld(true);
+    };
+    gizmo.addEventListener("change", () => st.render());
+    gizmo.addEventListener("dragging-changed", (e) => { st.controls.enabled = !e.value; });
+    gizmo.addEventListener("objectChange", () => { if (gizmo.mode === "rotate") st.setDown(); });
+    gizmo.addEventListener("mouseUp", () => {
+      const c = st.partBox().getCenter(new THREE.Vector3());
+      st.onPlace(gizmo.mode === "rotate" ? toAngles(part.quaternion)
+        : { offsetXUm: +c.x.toFixed(1), offsetYUm: +c.y.toFixed(1) });
+    });
+    let down = [0, 0];
+    renderer.domElement.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
+    renderer.domElement.addEventListener("click", (e) => {
+      if (st.tool !== "flat" || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;  // orbited
+      const r = renderer.domElement.getBoundingClientRect();
+      const caster = new THREE.Raycaster();
+      caster.setFromCamera(new THREE.Vector2((2 * (e.clientX - r.left)) / r.width - 1, 1 - (2 * (e.clientY - r.top)) / r.height), st.camera);
+      const hit = caster.intersectObject(mesh)[0];
+      if (!hit) return;
+      const n = hit.face.normal.clone().transformDirection(mesh.matrixWorld);
+      if (n.dot(caster.ray.direction) > 0) n.negate();  // an STL that is inside out
+      st.onPlace(layFlat(st.place, n));
+    });
     st.render = () => { renderer.render(scene, st.camera); labels.render(scene, st.camera); };
     st.orthoFrustum = () => {
       Object.assign(st.ortho, { top: st.halfH, bottom: -st.halfH, left: -st.halfH * st.aspect, right: st.halfH * st.aspect });
       st.ortho.updateProjectionMatrix();
     };
-    st.numbers = () => {  // hide the numbers of the axis the view looks along
+    st.numbers = () => {  // hide the numbers of the axis the view looks along, and of a short z ruler
       const along = (VIEWS[st.view] || VIEWS["3d"]).along;
-      fieldGroup.children.forEach((o) => { if (o.userData.axis) o.visible = o.userData.axis !== along; });
+      fieldGroup.children.forEach(({ userData }, i) => {
+        if (userData.axis) fieldGroup.children[i].visible = userData.axis !== along && !(userData.between && st.view === "3d");
+      });
     };
     st.rebuild = () => {
-      const box = st.hasPart ? new THREE.Box3().setFromObject(part) : null;
-      const [area, bounds] = buildField(fieldGroup, st.field, box);
-      st.bounds = bounds;
+      st.bounds = buildField(fieldGroup, st.field, st.hasPart ? st.partBox() : null, st.tiles || []);
       st.numbers();
-      const size = area.getSize(new THREE.Vector3());
-      const centre = area.getCenter(new THREE.Vector3());
-      plane.scale.set(size.x, size.y, 1);
-      plane.position.set(centre.x, centre.y, plane.position.z);
+      plane.geometry.dispose();
+      plane.geometry = st.field?.dmd_um ? flat(st.field.dmd_um) : new THREE.BufferGeometry();
     };
-    st.frame = () => {
+    st.frame = (onPart) => {
       const v = VIEWS[st.view] || VIEWS["3d"];
       st.numbers();
-      const centre = st.bounds.getCenter(new THREE.Vector3());
-      const size = st.bounds.getSize(new THREE.Vector3());
+      const bounds = onPart && st.hasPart ? st.partBox() : st.bounds;
+      const centre = bounds.getCenter(new THREE.Vector3());
+      const size = bounds.getSize(new THREE.Vector3());
       const dir = new THREE.Vector3(...v.dir).normalize();
       const up = new THREE.Vector3(...v.up);
       const reach = size.length() || 1;
@@ -213,9 +253,11 @@ const PrintScene = ({ modelUrl, k, rotationDeg, mirror, field, layerZ, view, fit
       st.controls.target.copy(centre);
       st.controls.enableRotate = st.view === "3d";
       st.controls.screenSpacePanning = true;
+      st.controls.zoomToCursor = true;
       st.controls.addEventListener("change", st.render);
       st.controls.update();
       st.camera = cam;
+      gizmo.camera = cam;
       st.render();
     };
     const resize = () => {
@@ -237,6 +279,8 @@ const PrintScene = ({ modelUrl, k, rotationDeg, mirror, field, layerZ, view, fit
     st.frame();
     return () => {
       observer.disconnect();
+      gizmo.detach();
+      gizmo.dispose();
       st.controls?.dispose();
       clear(scene);
       renderer.dispose();
@@ -254,6 +298,7 @@ const PrintScene = ({ modelUrl, k, rotationDeg, mirror, field, layerZ, view, fit
       st.mesh.geometry.dispose();
       st.mesh.geometry = geometry;
       st.hasPart = Boolean(geometry.attributes.position);
+      st.setDown();
       st.rebuild();
       st.frame();
     };
@@ -262,9 +307,7 @@ const PrintScene = ({ modelUrl, k, rotationDeg, mirror, field, layerZ, view, fit
       return undefined;
     }
     new STLLoader().load(modelUrl, (geometry) => {
-      geometry.computeBoundingBox();
-      const b = geometry.boundingBox;  // footprint centre to the origin, bottom to z = 0
-      geometry.translate(-(b.min.x + b.max.x) / 2, -(b.min.y + b.max.y) / 2, -b.min.z);
+      geometry.center().computeVertexNormals();  // those in the file may be missing
       done(geometry);
     }, undefined, () => done(new THREE.BufferGeometry()));
     return () => { alive = false; };
@@ -273,12 +316,14 @@ const PrintScene = ({ modelUrl, k, rotationDeg, mirror, field, layerZ, view, fit
   useEffect(() => {  // placement
     const st = s.current;
     if (!st) return;
-    st.mesh.scale.set(k * (mirror ? -1 : 1), k, k);
-    st.part.rotation.z = (rotationDeg * Math.PI) / 180;
-    st.part.updateMatrixWorld(true);
+    const k = (place.unitUm || 1) * (place.scale || 1);
+    st.place = place;
+    st.mesh.scale.set(k * (place.mirror ? -1 : 1), k, k);
+    st.part.quaternion.copy(toQuaternion(place));
+    st.setDown();
     st.rebuild();
     st.render();
-  }, [k, rotationDeg, mirror]);
+  }, [place]);
 
   useEffect(() => {
     const st = s.current;
@@ -288,12 +333,37 @@ const PrintScene = ({ modelUrl, k, rotationDeg, mirror, field, layerZ, view, fit
     st.frame();
   }, [field]);
 
+  const tileKey = JSON.stringify(tiles || []);  // a running print's status brings the same ones again and again
+  useEffect(() => {
+    const st = s.current;
+    if (!st) return;
+    st.tiles = JSON.parse(tileKey);
+    st.rebuild();
+    st.render();
+  }, [tileKey]);
+
   useEffect(() => {
     const st = s.current;
     if (!st) return;
     st.view = view;
-    st.frame();
-  }, [view, frameNonce]);
+    st.frame(frame?.part);
+  }, [view, frame]);
+
+  useEffect(() => {
+    const st = s.current;
+    if (!st) return;
+    st.tool = tool;
+    if (tool === "move" || tool === "rotate") {
+      st.gizmo.setMode(tool === "move" ? "translate" : "rotate");
+      st.gizmo.showZ = tool === "rotate";  // the part always stands on the floor
+      st.gizmo.attach(st.part);
+    } else {
+      st.gizmo.detach();
+    }
+    st.render();
+  }, [tool]);
+
+  useEffect(() => { if (s.current) s.current.onPlace = onPlace; });
 
   useEffect(() => {
     const st = s.current;
@@ -305,7 +375,7 @@ const PrintScene = ({ modelUrl, k, rotationDeg, mirror, field, layerZ, view, fit
   }, [layerZ, fits]);
 
   return (
-    <Box sx={{ position: "relative", width: "100%", height, borderRadius: 1, overflow: "hidden", bgcolor: "#1b1b1b" }}>
+    <Box sx={{ position: "relative", isolation: "isolate", width: "100%", height, borderRadius: 1, overflow: "hidden", bgcolor: "#1b1b1b" }}>
       <Box ref={boxRef} sx={{ position: "absolute", inset: 0 }} />
       {!modelUrl && (
         <Typography variant="caption" sx={{ position: "absolute", left: 8, bottom: 6, color: "#aaa" }}>

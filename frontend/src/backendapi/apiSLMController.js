@@ -28,14 +28,9 @@ export const apiSLMSetSettleTime = (settleTimeMs) => get("setSLMSettleTime", { s
 export const apiSLMShowPattern = (kind, params = {}) => get("showSLMPattern", { kind, ...params });
 export const apiSLMShowImage = (dataB64, fit = "center") =>
   post("showSLMImage", { data_b64: dataB64, fit });
-export const apiSLMShowCameraMask = (maskB64, cameraWidth, cameraHeight, value = 255, invert = false) =>
-  post("showSLMCameraMask", {
-    mask_b64: maskB64,
-    camera_width: cameraWidth,
-    camera_height: cameraHeight,
-    value,
-    invert,
-  });
+// The mask spans the whole camera image, at any resolution.
+export const apiSLMShowCameraMask = (maskB64, value = 255, invert = false) =>
+  post("showSLMCameraMask", { mask_b64: maskB64, value, invert });
 // The preview is an <img src>; a nonce defeats caching.
 export const slmPreviewUrl = (maxSize = 512) =>
   `${createAxiosInstance().defaults.baseURL}${BASE}/getSLMPreview?maxSize=${maxSize}&t=${Date.now()}`;
@@ -48,13 +43,16 @@ export const apiSLMExpose = (durationMs, darkFrames = -1) => get("exposeSLM", { 
 export const apiSLMGetAffine = () => get("getSLMAffine");
 export const apiSLMSetAffine = (coeffs) => get("setSLMAffine", coeffs);
 export const apiSLMResetAffine = () => get("resetSLMAffine");
-export const apiSLMComputeAffine = (cameraPoints, displayPoints) =>
-  post("computeSLMAffine", { camera_points: cameraPoints, display_points: displayPoints });
+// cameraPoints: px of the live image they were clicked on, imageSize = its [width, height]
+export const apiSLMComputeAffine = (cameraPoints, displayPoints, imageSize) =>
+  post("computeSLMAffine", { camera_points: cameraPoints, display_points: displayPoints, image_size: imageSize });
 export const apiSLMGetCalibrationPoints = (nPoints = 5) => get("getSLMCalibrationPoints", { nPoints });
 export const apiSLMRunAutoCalibration = (nPoints = 5, spotRadius = 15, detectorName = "") =>
   get("runSLMAutoCalibration", { nPoints, spotRadius, detectorName });
 export const apiSLMGetCalibrationStatus = () => get("getSLMCalibrationStatus");
 export const apiSLMStopCalibration = () => get("stopSLMCalibration");
+// Lights the whole display for one camera frame: {area: [x0, y0, x1, y1]} display px that are lit
+export const apiSLMMeasureArea = () => post("measureSLMArea");
 
 // Sequences
 export const apiSLMUploadSequence = (name, frames) => post("uploadSLMSequence", { name, frames });

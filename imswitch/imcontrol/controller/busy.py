@@ -117,7 +117,7 @@ STAGE_CHECKS = {
     "OPM": ("an OPM scan drives the stage", lambda c: c.isOPMScanRunning()),
     "FrameCalibration": ("a FRAME calibration drives the stage", _frame_calibration_drives),
     "Autofocus": ("an autofocus or sample search moves Z", lambda c: bool(c.isAutofusRunning)),
-    "DMDPrint": ("a DMD print moves Z", lambda c: c.isPrintDrivingStage()),
+    "DMDPrint": ("a DMD print drives the stage", lambda c: c.isPrintDrivingStage()),
 }
 
 # controller -> HTTP endpoints that move the stage or the turret, or shift the stage frame, on

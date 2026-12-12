@@ -21,6 +21,7 @@ export const printModelFileUrl = (name, nonce = 0) => url("getPrintModelFile", {
 export const apiPrintGetField = (pixelSizeUm = 0, detectorName = "") =>
   get("getPrintField", { pixelSizeUm, detectorName });
 export const apiPrintPlan = (body) => post("planPrint", body);
+export const apiPrintShowLayer = (layer) => get("showPrintLayer", { layer });
 export const printLayerUrl = (layer, maxSize = 512, nonce = 0) => url("getPrintLayer", { layer, maxSize, t: nonce });
 
 // The print

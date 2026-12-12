@@ -4,17 +4,19 @@ layer thickness, an inverse z-stack. ``SLMController`` runs the print; this modu
 the geometry only and has no ImSwitch imports.
 
 Units: an STL file carries none; the caller scales it to µm (one unit = 1000 µm for mm
-files). Layer i (0 = the base, printed at the zero layer) is the cross-section at
-z = zmin + (i + 0.5) * dz. ``to_px`` is a 2x3 matrix from model µm to display pixels
+files). ``orient_model`` lays the model on the print: turned in 3D, standing on z = 0 and
+centred over x = y = 0. Layer i (0 = the base, printed at the zero layer) is its
+cross-section at z = (i + 0.5) * dz. ``to_px`` is a 2x3 matrix from µm to display pixels
 (pixel centres at integers, like the camera->display affine). Filling is even-odd along
 each pixel row, so holes and several bodies need no closed contours; an open (not
 watertight) mesh shows as streaks.
 """
 import re
 import struct
-from typing import Tuple
+from typing import List, Tuple
 
 import numpy as np
+from scipy.spatial.transform import Rotation
 
 _STL_RECORD = np.dtype([("normal", "<f4", 3), ("v", "<f4", (3, 3)), ("attr", "<u2")])
 
@@ -38,17 +40,15 @@ def layer_heights(zmin: float, zmax: float, dz: float) -> np.ndarray:
     return zmin + (np.arange(n) + 0.5) * dz
 
 
-def model_to_px(tris_um: np.ndarray, rotation_deg: float, mirror: bool,
-                um_to_px: np.ndarray) -> np.ndarray:
-    """2x3 model µm -> display px: the centre of the model's footprint goes where
-    ``um_to_px`` puts (0, 0); turned by ``rotation_deg`` (counter-clockwise seen from +z)
-    and mirrored in x first if asked."""
-    xy = tris_um[..., :2].reshape(-1, 2)
-    centre = (xy.min(axis=0) + xy.max(axis=0)) / 2
-    t = np.deg2rad(rotation_deg)
-    turn = np.array([[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]])
-    lin = um_to_px[:, :2] @ turn @ np.diag([-1.0 if mirror else 1.0, 1.0])
-    return np.hstack([lin, (um_to_px[:, 2] - lin @ centre)[:, None]])
+def orient_model(tris: np.ndarray, x_deg: float = 0, y_deg: float = 0, z_deg: float = 0,
+                 mirror: bool = False) -> np.ndarray:
+    """The model as it is printed: mirrored in x if asked, turned about the x, then the y,
+    then the z axis (degrees, counter-clockwise seen from the axis' tip), then set down:
+    lowest point at z = 0, the middle of its footprint at x = y = 0."""
+    turn = Rotation.from_euler("xyz", (x_deg, y_deg, z_deg), degrees=True).as_matrix()
+    out = tris @ (turn @ np.diag([-1.0 if mirror else 1.0, 1.0, 1.0])).T
+    lo, hi = out.min(axis=(0, 1)), out.max(axis=(0, 1))
+    return out - [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2]]
 
 
 def slice_layer(tris: np.ndarray, z: float, to_px: np.ndarray, size: Tuple[int, int],
@@ -82,3 +82,25 @@ def slice_layer(tris: np.ndarray, z: float, to_px: np.ndarray, size: Tuple[int, 
     inside = np.cumsum(flips[:, :w], axis=1) & 1
     return (inside * int(value)).astype(np.uint8)
 
+
+MAX_TILES = 100
+
+
+def tile_shifts(lo, hi, area, overlap: float = 0) -> List[Tuple[int, int]]:
+    """How a part that reaches from ``lo`` to ``hi`` (display px, x y) is printed through the
+    window ``area`` = (x0, y0, x1, y1) of the display: the shifts (dx, dy) px of the window
+    that cover it, ``overlap`` px between neighbours, row by row to and fro. A part inside the
+    window needs the one shift (0, 0). ValueError: it would take more than MAX_TILES."""
+    n, step, middle = [1, 1], [0.0, 0.0], [0.0, 0.0]
+    for a in (0, 1):
+        start, end = area[a], area[a + 2]
+        if lo[a] >= start - 0.5 and hi[a] <= end - 0.5:  # px centres at integers
+            continue
+        step[a] = max(1.0, end - start - overlap)
+        n[a] = max(1, int(np.ceil((hi[a] - lo[a] - overlap) / step[a] - 1e-6)))
+        middle[a] = (lo[a] + hi[a]) / 2 - (start + end - 1) / 2
+    if n[0] * n[1] > MAX_TILES:
+        raise ValueError(f"{n[0]} x {n[1]} tiles are too many ({MAX_TILES} at most)")
+    xs, ys = ([round(middle[a] + (k - (n[a] - 1) / 2) * step[a]) for k in range(n[a])]
+              for a in (0, 1))
+    return [(x, y) for k, y in enumerate(ys) for x in (xs if k % 2 == 0 else xs[::-1])]

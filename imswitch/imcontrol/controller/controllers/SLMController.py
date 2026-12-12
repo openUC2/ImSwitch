@@ -2,8 +2,9 @@
 masks drawn over the camera image, the camera<->display calibration, pattern
 sequences and sequence acquisitions synchronised with the camera.
 
-Coordinates: display pixels unless a name says camera; camera pixels are full-
-sensor pixels (the live stream may be subsampled; multiply by its factor).
+Coordinates: display pixels unless a name says camera; camera pixels are those of the
+camera's own frames. The live stream may be subsampled: clicks and drawings made on it
+come with the size of the image they were made on and are converted here.
 All ``show*`` calls return after the frame is on the display and the settle
 time has passed. A network DMD (``slm.display = "network"``, the openUC2 Photon
 Ultra) also has a light: ``setSLMLight``, ``exposeSLM``; runs that image the display
@@ -15,8 +16,9 @@ import contextlib
 import os
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
+import cv2
 import numpy as np
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, Field
@@ -42,9 +44,10 @@ class SLMImageRequest(BaseModel):
 
 
 class SLMCameraMaskRequest(BaseModel):
-    mask_b64: str = Field(description="PNG mask drawn over the camera image, nonzero = light on")
-    camera_width: int = Field(description="Camera width in sensor pixels the mask spans")
-    camera_height: int = Field(description="Camera height in sensor pixels the mask spans")
+    mask_b64: str = Field(description="PNG mask drawn over the whole camera image (any "
+                                      "resolution), nonzero = light on")
+    camera_width: int = Field(0, description="Camera pixels the mask spans; 0 = the whole image")
+    camera_height: int = Field(0, description="Camera pixels the mask spans; 0 = the whole image")
     value: int = Field(255, ge=0, le=255)
     invert: bool = Field(False, description="Light everywhere except the mask")
 
@@ -52,6 +55,10 @@ class SLMCameraMaskRequest(BaseModel):
 class SLMAffineRequest(BaseModel):
     camera_points: List[List[float]]
     display_points: List[List[float]]
+    image_size: Optional[List[float]] = Field(
+        None, min_length=2, max_length=2,
+        description="[width, height] of the image the camera points were clicked on (the live "
+                    "stream, usually smaller than the camera); None = they are camera pixels")
 
 
 class SLMSequenceFrame(BaseModel):
@@ -89,6 +96,7 @@ class SLMController(ImConWidgetController):
         self._play: Dict = {"running": False}
         self._acquired: List[np.ndarray] = []
         self._pulse: Optional[float] = None  # light ms per grab, None = no pulses
+        self._slm.camera_size = self._camera_size
 
     # ───────────────────────── status / output ─────────────────────────
     @APIExport()
@@ -165,8 +173,10 @@ class SLMController(ImConWidgetController):
             mask = decode_image(base64.b64decode(request.mask_b64.split(",")[-1]))
         except Exception as e:
             raise HTTPException(400, f"bad mask: {e}")
-        frame = self._slm.camera_mask_to_display(
-            mask, (request.camera_width, request.camera_height), request.value, request.invert)
+        size = (request.camera_width, request.camera_height)
+        if not all(size):
+            size = self._camera_size_of_image(mask.shape[1], mask.shape[0])
+        frame = self._slm.camera_mask_to_display(mask, size, request.value, request.invert)
         self._slm.show(frame, source="camera_mask")
         return {**self._slm.status(), "on_pixels": int(np.count_nonzero(frame))}
 
@@ -262,9 +272,16 @@ class SLMController(ImConWidgetController):
     @APIExport(requestType="POST")
     def computeSLMAffine(self, request: SLMAffineRequest) -> dict:
         """Fit the affine from >=3 (camera, display) point pairs, e.g. from the
-        manual wizard: showSLMPattern(disk, cx, cy) then click the spot on the camera."""
+        manual wizard: showSLMPattern(disk, cx, cy) then click the spot on the camera
+        (image_size = the size of the image clicked on)."""
+        cam = np.asarray(request.camera_points, float)
+        if request.image_size:  # image edges at 0 and its size, camera pixel centres at integers
+            size = self._camera_size_of_image(*request.image_size)
+            cam = cam * np.divide(size, request.image_size) - 0.5
+        else:
+            size = self._camera_size_of_image()
         try:
-            return self._slm.compute_affine(request.camera_points, request.display_points)
+            return self._slm.compute_affine(cam.tolist(), request.display_points, size)
         except ValueError as e:
             raise HTTPException(400, str(e))
 
@@ -322,13 +339,48 @@ class SLMController(ImConWidgetController):
                 if len(cam) < 3:
                     raise RuntimeError(f"only {len(cam)} of {len(pts)} spots found; check that "
                                        "the display light reaches the camera and the exposure")
-                self._cal["residual_px"] = self._slm.compute_affine(cam, disp)["calibration"][
-                    "residual_px"]
+                self._cal["residual_px"] = self._slm.compute_affine(
+                    cam, disp, det.shape[:2])["calibration"]["residual_px"]
         except Exception as e:
             self._cal["error"] = str(e)
         finally:
             self._slm.show_pattern("blank", value=0)
             self._cal.update(running=False, finished=True)
+
+    @APIExport(requestType="POST")
+    def measureSLMArea(self, threshold: float = 0.3, detectorName: str = "") -> dict:
+        """Where the display's light arrives: lights all of it for one camera frame (a network
+        DMD: one pulse inside it, see _lit) and returns ``area``, the largest rectangle
+        [x0, y0, x1, y1] of display px (x1, y1 exclusive) the camera sees lit to at least
+        ``threshold`` of the brightest part. Needs the calibration and something that shows
+        the light, e.g. a fluorescent slide; ends blank. On hardware this is illumination:
+        ask first."""
+        self._refuse_if_running()
+        reasons = busy_reasons(self._master, self._logger, ignore=("SLM",))
+        if reasons:
+            raise HTTPException(409, f"Refused: {'; '.join(reasons)}.")
+        if not self._slm.calibrated:
+            raise HTTPException(409, self._slm.calibration_mismatch()
+                                or "Calibrate the camera to the display first")
+        det = self._detector(detectorName or self._slm.calibrationDetector or "")
+        self._cal = {**self._cal, "running": True}  # the display and the camera are taken
+        try:
+            with self._camera(det) as grab, self._lit(det):
+                dark = grab(self._slm.show_pattern("blank", value=0))
+                lit = grab(self._slm.show_pattern("blank", value=255))
+        finally:
+            self._slm.show_pattern("blank", value=0)
+            self._cal["running"] = False
+        light = lit.astype(np.float32) - dark
+        if light.ndim == 3:
+            light = light.mean(axis=2)
+        light = cv2.blur(light, (9, 9))  # noise, dust
+        area = self._slm.area_on_camera(light > threshold * np.percentile(light, 99))
+        w, h = self._slm.size
+        if not area or (area[2] - area[0]) * (area[3] - area[1]) < 0.05 * w * h:
+            raise HTTPException(409, "the camera sees no lit area: is there something that shows "
+                                     "the light, in focus, and is the exposure long enough?")
+        return {"area": area}
 
     # ───────────────────────── sequences ─────────────────────────
     @APIExport(requestType="POST")
@@ -516,6 +568,26 @@ class SLMController(ImConWidgetController):
         except Exception:
             raise HTTPException(404, f"detector {name!r} not found")
 
+    def _camera_size(self) -> Optional[Tuple[int, int]]:
+        """(width, height) px of the calibration camera's image, None without a camera."""
+        try:
+            w, h = self._detector(self._slm.calibrationDetector or "").shape[:2]
+            return int(w), int(h)
+        except (HTTPException, TypeError, ValueError):
+            return None
+
+    def _camera_size_of_image(self, width: float = 0, height: float = 0) -> Tuple[int, int]:
+        """The camera size behind an image of the live stream; refuses one that cannot show
+        the whole camera image (a cropped stream)."""
+        size = self._camera_size()
+        if not size:
+            raise HTTPException(409, "no camera to calibrate with")
+        if width and height and abs(width * size[1] / (height * size[0]) - 1) > 0.03:
+            raise HTTPException(409, f"the live image ({width:.0f}x{height:.0f} px) is not the "
+                                     f"whole camera image ({size[0]}x{size[1]} px): switch the "
+                                     "stream's crop off")
+        return size
+
     def _camera(self, det):
         """Context manager: acquisition running, software trigger when supported;
         yields ``grab(seq) -> frame`` returning a frame exposed after the display
@@ -605,13 +677,14 @@ class SLMController(ImConWidgetController):
     def isSLMPlaying(self) -> bool:
         return bool(self._play.get("running"))
 
-    def _running(self) -> bool:
+    def isSLMInUse(self) -> bool:
+        """The display is taken: an acquisition, calibration, playback or a DMD print."""
         printer = getattr(self._master, "getController", lambda name: None)("DMDPrint")
         return (self.isSLMBusy() or self.isSLMPlaying()
                 or bool(printer is not None and printer.isPrintRunning()))
 
     def _refuse_if_running(self) -> None:
-        if self._running():
+        if self.isSLMInUse():
             raise HTTPException(
                 409, "SLM is busy (acquisition, calibration, playback or a DMD print); stop it "
                      "first")

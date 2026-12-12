@@ -896,6 +896,97 @@ class GalvoScannerController(ImConWidgetController):
             return {"error": str(e)}
 
     # ========================
+    # Circle (ring TIRF) API
+    # ========================
+
+    @APIExport(runOnUIThread=True)
+    def startGalvoCircle(self, scannerName: Optional[str] = None,
+                         r: Optional[float] = None, rx: Optional[float] = None,
+                         ry: Optional[float] = None, cx: Optional[float] = None,
+                         cy: Optional[float] = None, points: int = 100,
+                         period_us: Optional[int] = None, freq_hz: Optional[float] = None,
+                         turns: int = 0, trigger_every: int = 0, phase_deg: float = 0.0,
+                         r2: Optional[float] = None, rx2: Optional[float] = None,
+                         ry2: Optional[float] = None, line_trigger: bool = False,
+                         laser_gate: bool = False, trig_width_us: int = 10,
+                         timeout: int = 1) -> Dict[str, Any]:
+        """
+        Turn the beam on a circle (ring TIRF, spinning spot) until stopped or for `turns` turns.
+
+        Centre (cx, cy, default 2048) and radius (r, or rx/ry for an ellipse) in nominal
+        DAC counts 0-4095; the axis scale is applied like for every other galvo output.
+        One turn takes period_us (or 1e6 / freq_hz, default 5000 us = 200 Hz) at `points`
+        samples (8-1024); the firmware keeps 200 us per turn for itself, so
+        (period_us - 200) / points must be >= 10 us. trigger_every = a pulse on the
+        frame pin every n turns (camera trigger); r2 (rx2/ry2) = radius on every other
+        frame, e.g. the second laser line in alternate frames.
+
+        Example:
+            POST /api/GalvoScannerController/startGalvoCircle?r=300&freq_hz=200&trigger_every=10
+        """
+        if not hasattr(self._master, 'galvoScannersManager'):
+            return {"error": "No galvo scanners manager available"}
+        scannerName = self._resolveScanner(scannerName)
+        if scannerName is None:
+            return {"error": "No galvo scanner available"}
+        try:
+            scanner = self._master.galvoScannersManager[scannerName]
+            result = scanner.start_circle(
+                r=r, rx=rx, ry=ry, cx=cx, cy=cy, points=points, period_us=period_us,
+                freq_hz=freq_hz, turns=turns, trigger_every=trigger_every,
+                phase_deg=phase_deg, r2=r2, rx2=rx2, ry2=ry2, line_trigger=line_trigger,
+                laser_gate=laser_gate, trig_width_us=trig_width_us, timeout=timeout)
+            if "error" in result:
+                return {"error": result["error"], "scannerName": scannerName}
+            self.__logger.info(f"Started galvo circle on {scannerName}: {result['circle']}")
+            return {"status": "started", "scannerName": scannerName,
+                    "circle": result["circle"], "result": result.get("hardware_response")}
+        except Exception as e:
+            self.__logger.error(f"Error starting galvo circle: {e}")
+            return {"error": str(e)}
+
+    @APIExport(runOnUIThread=True)
+    def stopGalvoCircle(self, scannerName: Optional[str] = None,
+                        timeout: int = 1) -> Dict[str, Any]:
+        """
+        Stop the circle, then park the beam if park_on_stop is set.
+
+        Example:
+            POST /api/GalvoScannerController/stopGalvoCircle
+        """
+        if not hasattr(self._master, 'galvoScannersManager'):
+            return {"error": "No galvo scanners manager available"}
+        scannerName = self._resolveScanner(scannerName)
+        if scannerName is None:
+            return {"error": "No galvo scanner available"}
+        try:
+            result = self._master.galvoScannersManager[scannerName].stop_circle(timeout=timeout)
+            if "error" in result:
+                return {"error": result["error"], "scannerName": scannerName}
+            return {"status": "stopped", "scannerName": scannerName,
+                    "result": result.get("hardware_response")}
+        except Exception as e:
+            self.__logger.error(f"Error stopping galvo circle: {e}")
+            return {"error": str(e)}
+
+    @APIExport()
+    def getGalvoCircleState(self, scannerName: Optional[str] = None) -> Dict[str, Any]:
+        """
+        The circle last started (nominal counts) and whether the scanner is circling.
+
+        Example:
+            GET /api/GalvoScannerController/getGalvoCircleState
+        """
+        if not hasattr(self._master, 'galvoScannersManager'):
+            return {"error": "No galvo scanners manager available"}
+        scannerName = self._resolveScanner(scannerName)
+        if scannerName is None:
+            return {"error": "No galvo scanner available"}
+        state = self._master.galvoScannersManager[scannerName].get_circle_state()
+        state["scannerName"] = scannerName
+        return state
+
+    # ========================
     # Affine Transform API
     # ========================
 

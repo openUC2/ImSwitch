@@ -163,6 +163,7 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
                 timeout=timeout
             )
             self._is_scanning = True
+            self._circle = None
             self.__logger.info(f"Started galvo scan: {self._config.nx}x{self._config.ny}")
             return result or {"status": "started", "config": self.get_config_dict()}
         except Exception as e:
@@ -362,6 +363,76 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
             return {"error": str(e)}
 
     # ========================
+    # Circle (ring) scan
+    # ========================
+
+    def start_circle(self, r: float = None, rx: float = None, ry: float = None,
+                     cx: float = None, cy: float = None, points: int = 100,
+                     period_us: int = None, freq_hz: float = None, turns: int = 0,
+                     trigger_every: int = 0, phase_deg: float = 0.0,
+                     r2: float = None, rx2: float = None, ry2: float = None,
+                     line_trigger: bool = False, laser_gate: bool = False,
+                     trig_width_us: int = 10, timeout: int = 1) -> Dict[str, Any]:
+        """
+        Turn the beam on a circle around (cx, cy) without pauses (ring TIRF).
+
+        Centre and radii are nominal DAC counts (0-4095); like every other output they
+        go through the axis scale (centre about 2048, radius x scale_x / scale_y).
+        rx/ry give an ellipse, r2 (rx2/ry2) the radius on every other frame
+        (trigger_every turns per frame). Returns {"status": "started", ...} only once
+        the board acknowledged, else {"error": ...}.
+        """
+        if self._galvo is None:
+            return {"error": "Galvo not initialized"}
+        if not hasattr(self._galvo, "set_circle"):
+            return {"error": "UC2-REST has no Galvo.set_circle: update UC2-REST"}
+        cx = 2048 if cx is None else cx
+        cy = 2048 if cy is None else cy
+        rx = r if rx is None else rx
+        ry = r if ry is None else ry
+        rx2 = r2 if rx2 is None else rx2
+        ry2 = r2 if ry2 is None else ry2
+        if not rx and not ry:
+            return {"error": "give r (or rx and ry) > 0"}
+        bcx, bcy = self.to_board(cx, cy)
+        nominal = dict(cx=cx, cy=cy, rx=rx or 0, ry=ry or 0, rx2=rx2 or 0, ry2=ry2 or 0,
+                       points=points, period_us=period_us, freq_hz=freq_hz, turns=turns,
+                       trigger_every=trigger_every, phase_deg=phase_deg,
+                       line_trigger=line_trigger, laser_gate=laser_gate,
+                       trig_width_us=trig_width_us)
+        try:
+            result = self._galvo.set_circle(
+                cx=bcx, cy=bcy,
+                rx=(rx or 0) * self._scale_x, ry=(ry or 0) * self._scale_y,
+                rx2=(rx2 or 0) * self._scale_x, ry2=(ry2 or 0) * self._scale_y,
+                points=points, period_us=period_us, freq_hz=freq_hz, turns=turns,
+                trigger_every=trigger_every, phase_deg=phase_deg,
+                line_trigger=line_trigger, laser_gate=laser_gate,
+                trig_width_us=trig_width_us, timeout=timeout)
+        except ValueError as e:                 # rejected by UC2-REST before sending
+            return {"error": str(e)}
+        except Exception as e:
+            self.__logger.error(f"Failed to start galvo circle: {e}")
+            return {"error": str(e)}
+        err = self._nack(result)
+        if err:
+            self.__logger.error(f"Circle not acknowledged: {err}")
+            return {"error": f"Circle not acknowledged: {err}"}
+
+        self._circle = nominal
+        self._is_scanning = True
+        self._arb_scan_running = False
+        self.__logger.info(f"Started galvo circle r=({rx}, {ry}) around ({cx}, {cy})")
+        return {"status": "started", "circle": nominal, "hardware_response": result}
+
+    def stop_circle(self, timeout: int = 1) -> Dict[str, Any]:
+        """Stop the circle (the firmware stop ends every scan mode), park if park_on_stop."""
+        out = self.stop_scan(timeout=timeout)
+        if "error" not in out:
+            self._circle = None
+        return out
+
+    # ========================
     # Arbitrary Points Methods
     # ========================
 
@@ -407,6 +478,7 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
 
         self._arbitrary_points = points
         self._arb_laser_trigger = laser_trigger
+        self._circle = None
         self._arb_scan_running = True
         self._arb_scan_paused = False
         self.__logger.info(f"Started arbitrary point scan with {len(points)} points")

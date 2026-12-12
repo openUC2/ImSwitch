@@ -245,6 +245,7 @@ class SlideScannerController(ImConWidgetController):
         det = getattr(self._ctrl("Experiment"), "mDetector", None)
         return {
             "tray": {"name": slide_scan.TRAY_NAME, "slots": slide_scan.SLOTS},
+            "camera": getattr(det, "name", None),   # the camera that scans
             "objectives": self._objectives(),
             "lights": lights,
             "rgb": bool(getattr(det, "isRGB", False)),

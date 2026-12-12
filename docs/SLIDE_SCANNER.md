@@ -1,9 +1,10 @@
 # Slide scanning (histology)
 
-Whole-slide scanning of histology slides runs in the existing **WellPlate**
-(Multi-dimensional acquisition) app and ExperimentController: no separate app.
-What it adds is a tissue finder on the prescan, shading correction, and the
-instrument's tested scan speed.
+Whole-slide scanning of histology slides runs on the ExperimentController, from
+two apps: the **Slide Scanner** app (tray first, see [below](#slide-scanner-app))
+and the **WellPlate** (Multi-dimensional acquisition) app, which takes the steps
+one by one. Both use the tissue finder on the prescan, shading correction, and
+the instrument's tested scan speed.
 
 ```mermaid
 flowchart LR
@@ -20,6 +21,66 @@ flowchart LR
 | Detect tissue | Button next to PRESCAN. Searches the slide slots the prescan covers; each tissue region becomes a freehand area (outline kept, re-tiled when the objective changes, with the run's tile overlap) with its autofocus points, and the focus map is switched on; the slide-wide selection and earlier tissue areas are replaced; pen marks are left out (colour prescans); the clear-glass spot becomes the shading reference and shading correction is switched on. Says so when no light is set under Channels. | `StageMapController.detectTissue` |
 | Scan | START as usual. With the focus map on, the areas' own focus points are measured instead of a grid over their bounds (also in the plate-map preview). Output → *Shading Correction (flat-field)*. XY speed "This instrument" = `experiment.scanSpeedXY`. | `ExperimentController.startWellplateExperiment` |
 | Results | One OME-Zarr (and stitched OME-TIFF) per section; *Open Vizarr*. Recent runs with their images: `getExperimentRuns`. | `ExperimentController` |
+
+## Slide Scanner app
+
+`frontend/src/components/slidescanner`, backend `SlideScannerController` (loaded
+with Experiment). Three tabs:
+
+| Tab | What it does |
+|---|---|
+| Tray | Tick and name the slides in the 4-slide holder; *Take overview*; the sections found are drawn on the tray (click one to leave it out); *How to scan* (objective, light, exposure, focus map, overlap, shading, files); *Scan* with the estimate; progress with the fields taken and the growing scan picture. |
+| Microscope | Live view; the tray as navigator (double-click to go there), objective, light, autofocus; two stage positions on one slide mark an area that is scanned with that slide. |
+| Scanned slides | `getExperimentRuns`: each image opens in the OME-Zarr viewer, each run's folder in the File Manager. |
+
+```mermaid
+flowchart LR
+  A[Tick slides] --> B{Overview camera<br/>calibrated?}
+  B -- yes --> C[captureTrayOverview<br/>snapshots stitched in stage µm]
+  B -- no --> D[startPrescan<br/>objective with the widest field]
+  C --> E[detectTissue<br/>tiles for the scanning objective]
+  D --> E
+  E --> F[planSlideScan<br/>estimate]
+  F --> G[startSlideScan<br/>objective, then startWellplateExperiment]
+```
+
+The run is the WellPlate's: one scan area per section, named after its slide
+("K-0412 HE A", "K-0412 HE B"), area ids new per run (the focus map reuses a fit
+whose id it knows), the section's own focus points, the first slide's clear glass
+for the shading reference, OME-Zarr plus stitched OME-TIFF and the pyramid. The plan
+is a pure function, `model/slide_scan.py` (tests `test_slide_scan.py`). A changed
+objective or overlap finds the sections again (the tiles depend on the field).
+
+### Overview camera
+
+The overview camera is the setup's `experiment.overviewCameraName` (else a
+detector named `ObservationCamera`). It is fixed to the stand and the slides move
+with the stage, so one mapping from camera pixels to stage µm, taken with the
+stage at S₀, places every snapshot:
+
+    stage point = M(pixel) + (S − S₀)
+
+So snapshots at several stage positions stitch into one tray picture
+(`model/overview_stitch.py`, 50 µm/px, feathered overlaps). `captureTrayOverview`
+moves the stage only when one snapshot does not show the ticked slots, returns it
+afterwards, and gives the picture to the StageMap as its prescan
+(`setPrescanPicture`), so `detectTissue` and the plate map work on it unchanged.
+
+The mapping is the newer of two:
+
+- the FRAME calibration's overview step (`frameCalibration.result.overview.H`,
+  calibration plate);
+- points clicked in the app (*Calibrate the overview camera*): one snapshot, the
+  four corners of slot 1 and of slot 4 (skip those not seen, four needed),
+  stored in `<config>/slidescanner/overview_camera.json`.
+
+| Endpoint (`SlideScannerController/…`) | |
+|---|---|
+| `getSlideScannerInfo` | slots, objectives with their field, lights, overview camera state |
+| `snapOverviewCamera` | base64 JPEG, stage position, corners in stage µm once calibrated |
+| `calibrateOverviewCamera` (POST) | `{pixels, stage, stageX, stageY, width, height}` |
+| `captureTrayOverview` (POST) | `{slots, overlap}`; counts as busy for runs and manual moves |
+| `planSlideScan` / `startSlideScan` (POST) | `{slides: [{slot, name, blank, sections}], profile}` |
 
 ## Tissue detection (`imswitch/imcontrol/model/tissue_detection.py`)
 
@@ -328,3 +389,9 @@ image is written.
 - At start-up a position reply can read an axis as 0 (X once read 725 µm instead
   of 52309 µm); any later read corrects it, and prescans and runs read the
   position afresh, but the UI showed the wrong X until then.
+- Slide Scanner app: tested in Jest and on the virtual microscope only. Open on
+  the FRAME: tissue detection on overview-camera pictures (tuned on transmitted
+  light prescans; the overview camera sees the slides under room light), the
+  clicked calibration's accuracy at the slot corners, the light the overview
+  camera needs, and whether a re-homed stage keeps the mapping. The tray is drawn
+  without `plateMapRotationDeg`.

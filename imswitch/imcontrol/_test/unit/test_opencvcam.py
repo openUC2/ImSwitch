@@ -1,4 +1,5 @@
 """The OpenCV webcam driver against a fake capture device (no camera needed)."""
+import sys
 import time
 
 import numpy as np
@@ -90,3 +91,76 @@ def test_flip_follows_the_pixel_calibration(camera, monkeypatch):
     cam = camera(isRGB=True)
     cam.setFlipImage(True, True)
     assert next_frame(cam)[-1, -1, 0] == 255
+
+
+linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="device paths and V4L2: Linux")
+
+
+@linux
+def test_a_named_camera_or_none(camera, tmp_path):
+    node = tmp_path / "usb-cam-video-index0"
+    node.touch()
+    camera(devicePath=str(node))
+    assert ("open", str(node)) in FakeCapture.log
+    FakeCapture.log = []
+    with pytest.raises(RuntimeError):          # unplugged: no other camera in its place
+        camera(devicePath=str(tmp_path / "unplugged"))
+    assert not [e for e in FakeCapture.log if e[0] == "open"]
+
+
+def test_size_is_asked_after_the_format(camera):
+    cam = camera(isRGB=True, captureSize=(1280, 800))
+    props = [e[1] for e in FakeCapture.log if e[0] == "set"]
+    assert props.index(opencvcam.cv2.CAP_PROP_FOURCC) < props.index(opencvcam.cv2.CAP_PROP_FRAME_WIDTH)
+    assert next_frame(cam).shape == (800, 1280, 3)
+    assert (cam.SensorWidth, cam.SensorHeight) == (1280, 800)
+
+
+class FakeV4L2:
+    """V4L2Controls of a camera that forgets its settings when it is unplugged."""
+    DEFAULTS = {"auto_exposure": 3, "exposure_time_absolute": 166, "white_balance_automatic": 1,
+                "white_balance_temperature": 4600, "power_line_frequency": 0}
+    values = {}
+
+    def __init__(self, device):
+        self.device = device
+
+    def controls(self, refresh=False):
+        return {k: {"min": 0, "max": 10000, "value": v} for k, v in FakeV4L2.values.items()}
+
+    def has(self, name):
+        return name in FakeV4L2.values
+
+    def set(self, name, value):
+        FakeV4L2.values[name] = int(round(value))
+        return FakeV4L2.values[name]
+
+
+@linux
+def test_settings_are_sent_again_at_a_reopen(camera, monkeypatch, tmp_path):
+    from imswitch.imcontrol.model.interfaces import v4l2_controls
+    monkeypatch.setattr(v4l2_controls, "V4L2Controls", FakeV4L2)
+    FakeV4L2.values = dict(FakeV4L2.DEFAULTS)
+    node = tmp_path / "usb-cam-video-index0"
+    node.touch()
+    cam = camera(isRGB=True, devicePath=str(node), controls={"power_line_frequency": 1})
+    for name, value in (("exposure", 10), ("exposure_mode", "manual"),
+                        ("white_balance_temperature", 5000), ("awb_mode", "manual")):
+        cam.setPropertyValue(name, value)
+    fixed = {"auto_exposure": 1, "exposure_time_absolute": 100, "white_balance_automatic": 0,
+             "white_balance_temperature": 5000, "power_line_frequency": 1}
+    assert FakeV4L2.values == fixed
+    FakeV4L2.values = dict(FakeV4L2.DEFAULTS)       # unplugged and back: the camera's own defaults
+    cam.close()
+    cam.start_live()
+    assert FakeV4L2.values == fixed
+    assert cam.getPropertyValue("awb_mode") == "manual"
+
+
+def test_v4l2_names_and_requests():
+    pytest.importorskip("fcntl")
+    from imswitch.imcontrol.model.interfaces import v4l2_controls as v
+    assert v.control_name("Exposure Time, Absolute") == "exposure_time_absolute"
+    assert v.control_name("White Balance, Automatic") == "white_balance_automatic"
+    # _IOWR('V', nr, struct) as in videodev2.h
+    assert (v.VIDIOC_QUERYCTRL, v.VIDIOC_G_CTRL, v.VIDIOC_S_CTRL) == (0xC0445624, 0xC008561B, 0xC008561C)

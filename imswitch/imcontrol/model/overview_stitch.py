@@ -67,8 +67,20 @@ def capture_positions(H_ref: np.ndarray, stage_ref: Sequence[float], width: int,
     """
     now = footprint(at_stage(H_ref, stage_ref, stage_now), width, height)
     x0, x1, y0, y1 = _inner_box(now)
-    if x0 <= area["minX"] and x1 >= area["maxX"] and y0 <= area["minY"] and y1 >= area["maxY"]:
-        return [(float(stage_now[0]), float(stage_now[1]))]
+    return tile(area, (x0 - stage_now[0], x1 - stage_now[0], y0 - stage_now[1], y1 - stage_now[1]),
+                stage_now, overlap)
+
+
+def tile(area: Dict[str, float], box: Sequence[float], stage_now: Sequence[float],
+         overlap: float = 0.15) -> List[Tuple[float, float]]:
+    """Stage positions at which ``box`` covers ``area`` (minX, maxX, minY, maxY in µm), in a
+    serpentine. ``box`` = (x0, x1, y0, y1): what the camera sees, relative to the stage
+    position. ``[stage_now]`` when the box already covers the area there."""
+    x0, x1, y0, y1 = (float(v) for v in box)
+    sx, sy = float(stage_now[0]), float(stage_now[1])
+    if sx + x0 <= area["minX"] and sx + x1 >= area["maxX"] and \
+            sy + y0 <= area["minY"] and sy + y1 >= area["maxY"]:
+        return [(sx, sy)]
     if x1 <= x0 or y1 <= y0:
         raise ValueError("The calibrated camera field is not a usable rectangle.")
     step_x, step_y = (x1 - x0) * (1 - overlap), (y1 - y0) * (1 - overlap)
@@ -86,7 +98,7 @@ def capture_positions(H_ref: np.ndarray, stage_ref: Sequence[float], width: int,
         cols = range(nx) if j % 2 == 0 else range(nx - 1, -1, -1)
         for i in cols:
             cx, cy = cx0 + i * pitch_x, cy0 + j * pitch_y
-            positions.append((float(stage_now[0] + cx - box_cx), float(stage_now[1] + cy - box_cy)))
+            positions.append((float(cx - box_cx), float(cy - box_cy)))
     return positions
 
 
@@ -115,34 +127,54 @@ def stitch(shots: Sequence[Tuple[np.ndarray, Sequence[float]]], H_ref: np.ndarra
                              for (img, _), H in zip(shots, homographies)])
         bounds = {"minX": float(corners[:, 0].min()), "maxX": float(corners[:, 0].max()),
                   "minY": float(corners[:, 1].min()), "maxY": float(corners[:, 1].max())}
+    width, height = canvas_size(bounds, upp)
+    to_canvas = np.array([[1.0 / upp, 0.0, -bounds["minX"] / upp],
+                          [0.0, 1.0 / upp, -bounds["minY"] / upp],
+                          [0.0, 0.0, 1.0]])
+
+    def warp(i, frame, weight):
+        M = to_canvas @ homographies[i]
+        return (cv2.warpPerspective(frame, M, (width, height), flags=cv2.INTER_LINEAR, borderValue=0),
+                cv2.warpPerspective(weight, M, (width, height), flags=cv2.INTER_LINEAR, borderValue=0))
+
+    return compose([img for img, _ in shots], (height, width), warp), dict(bounds)
+
+
+def canvas_size(bounds: Dict[str, float], upp: float) -> Tuple[int, int]:
+    """(width, height) in px of a picture of ``bounds`` at ``upp`` µm/px; refuses a huge one."""
     width = int(np.ceil((bounds["maxX"] - bounds["minX"]) / upp))
     height = int(np.ceil((bounds["maxY"] - bounds["minY"]) / upp))
     if not 0 < width <= MAX_SIDE_PX or not 0 < height <= MAX_SIDE_PX:
         raise ValueError(f"The picture would be {width} x {height} px at {upp} µm/px: "
                          "check the overview camera calibration.")
-    to_canvas = np.array([[1.0 / upp, 0.0, -bounds["minX"] / upp],
-                          [0.0, 1.0 / upp, -bounds["minY"] / upp],
-                          [0.0, 0.0, 1.0]])
-    colour = any(img.ndim == 3 and img.shape[2] >= 3 for img, _ in shots)
+    return width, height
+
+
+def compose(images: Sequence[np.ndarray], shape: Tuple[int, int], warp,
+            usable: Optional[np.ndarray] = None) -> np.ndarray:
+    """Images feathered into one uint8 picture of ``shape`` (rows, cols). ``warp(i, frame,
+    weight)`` puts image i (float32, channels last) and its weight on the canvas.
+    ``usable`` (camera pixels, bool) leaves the other pixels out of every image."""
+    height, width = shape
+    colour = any(img.ndim == 3 and img.shape[2] >= 3 for img in images)
     total = np.zeros((height, width, 3 if colour else 1), np.float32)
     weights = np.zeros((height, width, 1), np.float32)
-    is8bit = all(img.dtype == np.uint8 for img, _ in shots)
-    for (img, _), H in zip(shots, homographies):
+    is8bit = all(img.dtype == np.uint8 for img in images)
+    for i, img in enumerate(images):
         frame = img[..., :3] if img.ndim == 3 else img[..., None]
         if colour and frame.shape[2] == 1:
             frame = np.repeat(frame, 3, axis=2)
         frame = frame.astype(np.float32)
-        M = to_canvas @ H
-        w = cv2.warpPerspective(_weight(*frame.shape[:2]), M, (width, height),
-                                flags=cv2.INTER_LINEAR, borderValue=0)[..., None]
-        warped = cv2.warpPerspective(frame, M, (width, height), flags=cv2.INTER_LINEAR,
-                                     borderValue=0)
-        total += warped.reshape(total.shape) * w
-        weights += w
+        weight = _weight(*frame.shape[:2])
+        if usable is not None:
+            weight = weight * usable.astype(np.float32)
+        warped, w = warp(i, frame, weight)
+        total += warped.reshape(total.shape) * w[..., None]
+        weights += w[..., None]
     seen = weights[..., 0] > 1e-6
     picture = np.divide(total, weights, out=np.zeros_like(total), where=weights > 1e-6)
     if not is8bit and seen.any():                         # 12/16 bit: one stretch for all
         top = float(np.percentile(picture[seen], 99.8)) or 1.0
         picture = picture * (255.0 / top)
     picture = np.clip(picture, 0, 255).astype(np.uint8)
-    return (picture if colour else picture[..., 0]), dict(bounds)
+    return picture if colour else picture[..., 0]

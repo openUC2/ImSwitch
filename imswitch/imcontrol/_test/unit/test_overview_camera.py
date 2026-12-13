@@ -1,0 +1,163 @@
+"""Overview camera model: distortion and homography fitted together, masks, coverage, stitching."""
+import numpy as np
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+pytest.importorskip("scipy")
+
+from imswitch.imcontrol.model import overview_camera as oc  # noqa: E402
+
+UPP = 50.0
+SIZE = (1280, 800)
+
+
+def tilted_camera(size=SIZE, f_px=900.0, k=(-0.18, 0.03)):
+    """The FRAME's overview webcam as a pinhole: 75 mm above the slide, 50 mm behind the
+    objective axis (+y), tilted 15° towards it, with barrel distortion. Offsets are the
+    sample points' positions relative to the objective axis, in µm."""
+    t = np.radians(15.0)
+    R = np.array([[1.0, 0.0, 0.0],                      # image right = +x
+                  [0.0, -np.cos(t), np.sin(t)],          # image down
+                  [0.0, -np.sin(t), -np.cos(t)]])        # optical axis: down, towards the objective
+    C = np.array([0.0, 50e3, 75e3])
+    K = np.array([[f_px, 0, (size[0] - 1) / 2], [0, f_px, (size[1] - 1) / 2], [0, 0, 1]])
+    H = K @ np.c_[R[:, 0], R[:, 1], -R @ C]
+    return oc.CameraModel(H, size, k)
+
+
+def calibration_points(model, n=(9, 7), noise_px=0.0, seed=0, margin=0.03):
+    """A mark moved by the stage so that it lands on a grid over the image (the stage
+    positions planned from a first fit): (pixels as found, offsets)."""
+    w, h = model.size
+    gx, gy = np.meshgrid(np.linspace(margin * w, (1 - margin) * w, n[0]),
+                         np.linspace(margin * h, (1 - margin) * h, n[1]))
+    offsets = model.to_offset(np.c_[gx.ravel(), gy.ravel()])
+    rng = np.random.default_rng(seed)
+    return model.to_pixel(offsets) + rng.normal(0.0, noise_px, offsets.shape), offsets
+
+
+def image_error(model, truth, n=(33, 21)):
+    """|pixel the model predicts - pixel the camera shows| over a grid on the whole image."""
+    w, h = truth.size
+    cols, rows = np.meshgrid(np.linspace(0, w - 1, n[0]), np.linspace(0, h - 1, n[1]))
+    pixels = np.c_[cols.ravel(), rows.ravel()]
+    return np.linalg.norm(model.to_pixel(truth.to_offset(pixels)) - pixels, axis=1)
+
+
+def test_undistort_inverts_distort():
+    model = tilted_camera()
+    p = np.random.default_rng(1).uniform([0, 0], SIZE, (500, 2))
+    assert np.abs(model.distort(model.undistort(p)) - p).max() < 1e-6
+
+
+def test_without_distortion_the_model_is_the_homography():
+    M = np.linalg.inv(tilted_camera(k=(0, 0)).H)           # pixel -> offset, as clicked calibrations store it
+    model = oc.CameraModel.from_pixel_to_offset(M, SIZE)
+    p = [[10.0, 20.0], [640.0, 400.0], [1200.0, 790.0]]
+    expected = cv2.perspectiveTransform(np.asarray([p], np.float64), M / M[2, 2])[0]
+    assert np.allclose(model.to_offset(p), expected, rtol=1e-9, atol=1e-6)
+    assert np.allclose(oc.CameraModel.from_dict(model.to_dict()).H, model.H)
+
+
+def test_fit_recovers_a_tilted_distorted_camera():
+    truth = tilted_camera()
+    pixels, offsets = calibration_points(truth)
+    pixels[3] += [8.0, 0.0]                                 # two marks found wrongly
+    pixels[20] += [0.0, -6.0]
+    model, report = oc.fit(pixels, offsets, SIZE)
+    assert image_error(model, truth).max() < 0.2            # px, corners included (W2's criterion)
+    assert model.k == pytest.approx(truth.k, abs=1e-3)
+    assert report["nInliers"] == len(pixels) - 2
+    assert not report["inliers"][3] and not report["inliers"][20]
+    again = oc.CameraModel.from_dict(model.to_dict())
+    assert again.to_pixel(offsets[:5]) == pytest.approx(model.to_pixel(offsets[:5]))
+
+
+def test_fit_with_noisy_marks():
+    truth = tilted_camera()
+    pixels, offsets = calibration_points(truth, noise_px=0.1, seed=1)
+    model, report = oc.fit(pixels, offsets, SIZE)
+    err = image_error(model, truth)
+    assert np.sqrt(np.mean(err ** 2)) < 0.1                 # the noise averages out
+    assert 0.07 < report["rmsPx"] < 0.15
+    um_per_px = np.mean(oc.pixel_size_um(truth, (640, 400)))
+    assert report["rmsUm"] == pytest.approx(report["rmsPx"] * um_per_px, rel=0.3)
+
+
+def test_a_plain_homography_misses_the_distortion():
+    truth = tilted_camera()
+    pixels, offsets = calibration_points(truth)
+    model, report = oc.fit(pixels, offsets, SIZE, distortion=False, outlier_px=1e6)
+    assert image_error(model, truth).max() > 2.0
+    assert report["maxUm"] > 200.0
+
+
+def test_capture_positions_use_only_usable_pixels():
+    model = tilted_camera()
+    usable = np.ones(SIZE[::-1], bool)
+    usable[int(0.55 * SIZE[1]):, :] = False                  # the diffuser in front of the lower part
+    area = {"minX": 10000.0, "maxX": 60000.0, "minY": 20000.0, "maxY": 60000.0}
+    positions = oc.capture_positions(model, area, (0.0, 0.0), overlap=0.1, usable=usable)
+    xs, ys = np.meshgrid(np.linspace(area["minX"], area["maxX"], 30), np.linspace(area["minY"], area["maxY"], 30))
+    points = np.c_[xs.ravel(), ys.ravel()]
+    seen = np.zeros(len(points), bool)
+    for sx, sy in positions:
+        px = model.to_pixel(points - [sx, sy])
+        inside = (px[:, 0] >= 0) & (px[:, 0] <= SIZE[0] - 1) & (px[:, 1] >= 0) & (px[:, 1] <= SIZE[1] - 1)
+        r = np.clip(np.round(px[:, 1]).astype(int), 0, SIZE[1] - 1)
+        c = np.clip(np.round(px[:, 0]).astype(int), 0, SIZE[0] - 1)
+        seen |= inside & usable[r, c]
+    assert seen.all()
+
+
+def _tray(bounds):
+    h, w = int(bounds["maxY"] / UPP), int(bounds["maxX"] / UPP)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    img = 120 + 60 * np.sin(xx / 37.0) * np.cos(yy / 23.0) + 40 * np.sin((xx + yy) / 91.0)
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def _render(model, tray, stage, blocked=None):
+    """What the camera shows with the stage at ``stage``: pixel p sees s = S + o(p)."""
+    w, h = model.size
+    cols, rows = np.meshgrid(np.arange(w), np.arange(h))
+    s = model.to_offset(np.c_[cols.ravel(), rows.ravel()]) + stage
+    mx, my = (s[:, 0] / UPP).astype(np.float32).reshape(h, w), (s[:, 1] / UPP).astype(np.float32).reshape(h, w)
+    frame = cv2.remap(tray, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    if blocked is not None:
+        frame[blocked] = 255                                  # the bright knurled diffuser
+    return frame
+
+
+def test_stitch_through_the_model_leaves_the_blocked_pixels_out():
+    model = tilted_camera(size=(640, 400), f_px=450.0)
+    tray_bounds = {"minX": 0.0, "maxX": 200000.0, "minY": 0.0, "maxY": 160000.0}
+    tray = _tray(tray_bounds)
+    usable = np.ones((400, 640), bool)
+    usable[220:, :] = False
+    area = {"minX": 60000.0, "maxX": 110000.0, "minY": 60000.0, "maxY": 100000.0}
+    positions = oc.capture_positions(model, area, (0.0, 0.0), overlap=0.2, usable=usable)
+    assert len(positions) > 1
+    shots = [(_render(model, tray, p, blocked=~usable), p) for p in positions]
+    picture, bounds = oc.stitch(shots, model, upp=UPP, bounds=area, usable=usable)
+    r0, c0 = int(area["minY"] / UPP), int(area["minX"] / UPP)
+    truth = tray[r0:r0 + picture.shape[0], c0:c0 + picture.shape[1]].astype(float)
+    inner = (slice(5, -5), slice(5, -5))
+    assert picture.shape == truth.shape and bounds == area
+    assert (picture[inner] > 0).all()
+    assert np.abs(picture[inner].astype(float) - truth[inner]).mean() < 4.0
+
+
+def test_masks_from_a_sweep():
+    rng = np.random.default_rng(2)
+    frames = []
+    for i in range(12):
+        f = rng.integers(0, 200, (60, 80)).astype(np.uint8)   # the moving slot: changes everywhere
+        f[40:, :] = 90                                        # the diffuser: never changes
+        if i % 2 == 0:
+            f[5:15, 30:45] = 255                              # glare while glass is under it
+        frames.append(f)
+    m = oc.masks_from_sweep(frames)
+    assert m["blocked"][45:, 10:70].all() and not m["usable"][45:, 10:70].any()
+    assert m["glare"][7:13, 32:43].all() and not m["usable"][7:13, 32:43].any()
+    assert m["usable"][20:35, 5:75].all()

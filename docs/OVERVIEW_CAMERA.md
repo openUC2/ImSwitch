@@ -82,13 +82,13 @@ overview camera is present.
 | Blocked | the height-adjustable diffuser FRAME-6150 hides the slide more than ~17 mm in front of the axis (the black knurled cylinder in the live picture) | CAD, live 2026-12-13 |
 | Background | below the slides: the dark inside of the stage, 60–70 mm down, so the glass looks black | CAD, live |
 | Glare | the lamp's diffuser is mirrored in the slides at y ≈ +10…+25 near x = 0; the module's LEDs, if on, at y ≈ +50 (below the lens); 9.6 % of the pixels saturated in a live frame | est., live |
-| Picture | 640 × 480 on the Pi FRAME (the driver never sets the size), auto exposure and white balance. On a Mac the webcam gave 1920 × 1080, ~80 µm/px, the ⌀6 mm plate hole 69 × 47 px | live; rig 2026-10-29 |
+| Picture | 1280 × 800 MJPEG at most (UVC "Suyin HD Camera"); the driver asked for no size until W1 and got 640 × 480, the same field scaled by 0.6 with 8.5 % cut off left and right. Auto exposure and white balance until the setup fixes them (W1). On a Mac the webcam gave 1920 × 1080, ~80 µm/px, the ⌀6 mm plate hole 69 × 47 px | live 2026-12-13; rig 2026-10-29 |
 | Light | in the dark enclosure the brightfield LED is off up to ~100 and nearly full from ~120; auto exposure saturates its cone; the plate holes were found with the LED on and 10 ms manual exposure | rig 2026-11-02 |
 | Calibration | none: the FRAME calibration of 2026-12-08 skipped the overview step | live |
 
-Against §4 it fails P1, P4/P5 (auto modes), P6 (15°), G3/G4 (wide lens at 75 mm), L1–L5
-(no backlight, glare), C3 (`/dev/video` order) and M3 (printed insert). It meets G1, C1,
-C4 and M1/M2.
+Against §4 it fails P1, P5 (MJPEG gamma), P6 (15°), G3/G4 (wide lens at 75 mm), L1–L5
+(no backlight, glare) and M3 (printed insert). It meets G1, C1, C2, C4 and M1/M2, and P4
+and C3 once the setup fixes the white balance and names the camera (W1, §5.8).
 
 ### B. White background (next)
 
@@ -143,7 +143,7 @@ session, but the software for B covers it: it is set-up B with a better camera.
 | `experiment_controller/overview_api.py`, `model/overview_registration.py`; WellPlate app `axon/OverviewRegistrationWizard.js`, `axon/OverviewScanTab.js` | older per-slide registration: one snapshot per slot, 4 slide corners clicked, a homography per slide that warps an overlay; `runAutonomousOverviewScan` visits each slot's saved position | not combined with stage motion (FRAME_AUTOCALIBRATION_PLAN.md §2) |
 | `model/tissue_detection.py` | `detect_slide` (:636); `_locate_glass` (:400) takes the largest lit blob in a slot as the glass; `_optical_density` (:302) against it | dark glass |
 | `StageMapController.setPrescanPicture` (:1939) | the tray picture becomes the prescan that the plate map and `detectTissue` use | |
-| `model/managers/detectors/OpenCVCamManager.py`, `model/interfaces/opencvcam.py` | UVC webcam: the size is never set (:363–364 commented out); `exposure_mode` manual/auto on V4L2 (:98); gain | white balance, size, identity (index into `/dev/video*`, :233–272) |
+| `model/managers/detectors/OpenCVCamManager.py`, `model/interfaces/opencvcam.py`, `model/interfaces/v4l2_controls.py` | UVC webcam (W1, 2026-12-13): the camera by `cameraDevicePath`, size and format, exposure, white balance and V4L2 controls from the setup, set again at every reopen; RGB frames | the MJPEG gamma (P5) |
 | `frontend/src/components/slidescanner/` | Tray tab (*Take overview*, sections, plan, scan); `OverviewCameraDialog.jsx` (click calibration); `TrayMap.jsx` (stage µm, Y down); Microscope tab (tray as navigator) | live overview; `TrayMap` ignores `plateMapRotationDeg` |
 | Setup JSON | `experiment.overviewCameraName` (else `ObservationCamera`), `experiment.plateMapRotationDeg` (0 or 180), `experiment.scanSpeedXY`, `frameCalibration.result.overview` | overview light, background |
 
@@ -374,15 +374,33 @@ also calls:
 
 The overview picture is in stage µm, so it turns with the drawing.
 
-### 5.8 Setup entries (proposal)
+### 5.8 Setup entries
+
+The camera (W1, in `OpenCVCamManager`), with the FRAME's webcam:
 
 ```json
 "detectors": {"ObservationCamera": {"managerName": "OpenCVCamManager", "forAcquisition": false,
   "managerProperties": {"cameraListIndex": 0,
-    "cameraDevicePath": "/dev/v4l/by-id/usb-VENDOR_PRODUCT_SERIAL-video-index0",
-    "isRGB": 1, "captureWidth": 1920, "captureHeight": 1080, "fourcc": "MJPG",
-    "exposureMode": "manual", "exposureMs": 10, "gain": 0,
-    "whiteBalanceTemperature": 4600, "powerLineFrequency": 1}}},
+    "cameraDevicePath": "/dev/v4l/by-id/usb-Suyin_HD_Camera_200910120001-video-index0",
+    "isRGB": 1, "captureWidth": 1280, "captureHeight": 800, "fourcc": "MJPG",
+    "exposureMode": "manual", "exposureMs": 10, "gain": 0, "whiteBalanceTemperature": 4600,
+    "v4l2Controls": {"power_line_frequency": 1, "exposure_dynamic_framerate": 0,
+                     "backlight_compensation": 0, "sharpness": 0}}}}
+```
+
+- `cameraDevicePath`: a `/dev/v4l/by-id/` or `/dev/v4l/by-path/` name. When it is missing,
+  no other camera is opened in its place: the detector becomes a stand-in and the camera
+  health says so. Without it, `cameraListIndex` counts the `/dev/video*` nodes.
+- `v4l2Controls`: names as `v4l2-ctl --list-ctrls` prints them, set through ioctl (the
+  image has no `v4l2-ctl`). `powerLineFrequency` is short for `power_line_frequency`.
+- `whiteBalanceTemperature` switches the white balance to manual. Exposure and white
+  balance are also detector parameters (`exposure_mode`, `exposure`, `awb_mode`,
+  `white_balance_temperature`); `getCameraStatus().device` lists device, size, format and
+  the control values.
+
+Proposed for the overview itself:
+
+```json
 "experiment": {"overviewCameraName": "ObservationCamera",
   "overviewLight": {"name": "LED", "value": 255}, "overviewBackground": "dark"}
 ```
@@ -650,7 +668,7 @@ T1 (USAF target, P2) and T7 (DataMatrix label) need the new camera (Appendix B).
 
 | # | Question or step | Set-up | Result (numbers) | Pass | Date, data folder |
 |---|---|---|---|---|---|
-| W1 | Webcam: largest size, fps, controls, by-id path | | | | |
+| W1 | Webcam: largest size, fps, controls, by-id path | A | 1280 × 800 MJPEG (30 fps nominal); 14–16 frames/s through the driver on the Pi 5 (CPU busy with a build); auto exposure in the dark ~7 frames/s (`exposure_dynamic_framerate` was on). Controls: `auto_exposure` (manual, aperture priority), `exposure_time_absolute` 50–10000 × 100 µs (5 ms–1 s), `white_balance_temperature` 2800–6500 K, `gamma` 100–500 (400), `sharpness` (93), `backlight_compensation` (1), `power_line_frequency` (was off); no gain. by-id `usb-Suyin_HD_Camera_200910120001-video-index0`: the serial looks generic, so a second module of the same kind would take the same name (then use by-path). Settings came back after a reset to auto | ✓ C2, C3; P5 except the gamma | 2026-12-13, `overview-session-2026-12-13/` |
 | Q3 / M1 | Overview light (name, value, exposure, gain, WB) | A | | | |
 | M2 | Usable field, masks, px size centre/corners, s per position | A | | | |
 | Q2 / M3 | Click calibration error, rms / max (µm) | A | | | |
@@ -798,3 +816,6 @@ WiFi) are too slow or too fragile for this.
 - **`snapNumpyToFastAPI`** clips frames to 8 bit, and it returned 503 for the
   ObservationCamera (2026-12-13). Use the detector, or the stream.
 - **The Hik main camera** hung after ~185 ms exposures; the calibration caps it at 100 ms.
+- **Webcam colours:** OpenCV delivers BGR and the driver passed it on until 2026-12-13, so the
+  webcam's live view and tray picture had red and blue swapped. Its frames are RGB now, as
+  from every other camera.

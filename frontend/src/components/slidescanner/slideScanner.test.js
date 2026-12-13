@@ -9,7 +9,10 @@ import {
   prescanObjective,
   prescanRequest,
   scanObjective,
+  labelAt,
   slotAt,
+  slotRect,
+  turnPoint,
   unionRect,
 } from "./slideScanner";
 
@@ -42,6 +45,22 @@ test("tray geometry: the slots' rectangle and the slot under a point", () => {
   });
   expect(slotAt(SLOTS, 50000, 10000).slot).toBe(2);
   expect(slotAt(SLOTS, 33000, 40000)).toBeNull(); // between slots 1 and 2
+});
+
+test("the tray map turned round: points about the tray centre, labels upright", () => {
+  const box = unionRect(SLOTS, 2000);
+  const p = { x: 10000, y: 5000 };
+  expect(turnPoint(p, box, 0)).toBe(p);
+  expect(turnPoint({ x: box.minX, y: box.minY }, box, 180)).toEqual({ x: box.maxX, y: box.maxY });
+  expect(turnPoint(turnPoint(p, box, 180), box, 180)).toEqual(p); // a click comes back
+  const r = slotRect(SLOTS[0]);
+  expect(labelAt(r, 1000, 0)).toEqual({ x: r.minX, y: r.minY - 1000 });
+  const label = labelAt(r, 1000, 180);
+  expect(label.transform).toBe(`rotate(180 ${label.x} ${label.y})`);
+  // on the turned map the label still sits 1000 µm above the slot's top left corner as seen
+  const seenLabel = turnPoint(label, box, 180);
+  const seenSlot = turnPoint({ x: r.maxX, y: r.maxY }, box, 180);
+  expect(seenLabel).toEqual({ x: seenSlot.x, y: seenSlot.y - 1000 });
 });
 
 test("prescan with the widest objective over the slides to scan, lit as chosen", () => {

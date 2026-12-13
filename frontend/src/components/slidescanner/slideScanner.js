@@ -33,6 +33,23 @@ export function slotAt(slots, x, y) {
   );
 }
 
+/** A point of the tray map turned by ``degrees`` (0 or 180, the setup's
+ * experiment.plateMapRotationDeg) about the centre of ``box``; turning twice gives it back. */
+export function turnPoint(p, box, degrees) {
+  if (degrees !== 180) return p;
+  return { x: box.minX + box.maxX - p.x, y: box.minY + box.maxY - p.y };
+}
+
+/** A label read above the top left corner of rectangle ``r`` as the user sees it, ``gap``
+ * µm above it, on a map turned by ``degrees``: its anchor in stage µm and, when turned,
+ * the SVG transform that keeps it upright. */
+export function labelAt(r, gap, degrees) {
+  if (degrees !== 180) return { x: r.minX, y: r.minY - gap };
+  const x = r.maxX;
+  const y = r.maxY + gap;
+  return { x, y, transform: `rotate(180 ${x} ${y})` };
+}
+
 export const sectionLetter = (i) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1));
 
 /** The slides ticked for scanning, in slot order. */

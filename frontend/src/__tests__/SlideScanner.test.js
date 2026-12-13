@@ -11,6 +11,7 @@ import positionReducer from "../state/slices/PositionSlice";
 import stageMapReducer, * as stageMapSlice from "../state/slices/StageMapSlice";
 import experimentReducer from "../state/slices/ExperimentStateSlice";
 import languageReducer from "../state/slices/LanguageSlice";
+import wellSelectorReducer from "../state/slices/WellSelectorSlice";
 import { APP_REGISTRY, isAppAvailableForControllers } from "../constants/appRegistry";
 
 jest.mock("../axon/LiveViewControlWrapper", () => () => <div data-testid="live-view" />);
@@ -26,6 +27,9 @@ jest.mock("../backendapi/apiExperimentControllerGetExperimentStatus", () => () =
 jest.mock("../backendapi/apiExperimentControllerPauseWorkflow", () => () => Promise.resolve());
 jest.mock("../backendapi/apiExperimentControllerResumeExperiment", () => () => Promise.resolve());
 jest.mock("../backendapi/apiExperimentControllerStopExperiment", () => () => Promise.resolve());
+const mockPlateMapRotation = jest.fn();
+jest.mock("../backendapi/apiExperimentControllerGetPlateMapRotation", () => () =>
+  mockPlateMapRotation());
 
 const SLOTS = [1, 2, 3, 4].map((k) => ({
   slot: k, x: 18400 + 30000 * (k - 1), y: 40600, width: 27000, height: 74000,
@@ -71,6 +75,7 @@ jest.mock("../backendapi/apiStageMapController", () => mockStageMap);
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
+  mockPlateMapRotation.mockResolvedValue({ degrees: 0 });
   mockScanner.apiSlideScannerGetInfo.mockResolvedValue(INFO);
   mockScanner.apiSlideScannerPlan.mockResolvedValue(PLAN);
   mockScanner.apiSlideScannerStart.mockResolvedValue({ run: { status: "running" } });
@@ -120,6 +125,27 @@ test("overview by prescan, sections found and planned, Scan starts that plan", a
   fireEvent.click(await screen.findByText("Scan 1 slide(s)"));
   expect(mockScanner.apiSlideScannerStart).toHaveBeenCalledWith(request);
   await screen.findByText("Scan 1 slide(s)"); // back once the start has answered
+});
+
+test("the tray map turns round with the plate map, its labels upright", async () => {
+  mockPlateMapRotation.mockResolvedValue({ degrees: 180 });
+  const store = configureStore({
+    reducer: {
+      position: positionReducer, stageMapState: stageMapReducer,
+      experimentWorkflowState: experimentReducer, languageState: languageReducer,
+      wellSelectorState: wellSelectorReducer,
+    },
+  });
+  render(<Provider store={store}><SlideScanner /></Provider>);
+
+  // slots 1-4 with 2 mm around them: x 2900-123900, y 1600-79600
+  await waitFor(() =>
+    expect(screen.getByTestId("tray-drawing").getAttribute("transform")).toBe("rotate(180 63400 40600)"));
+  // slot 1's name is read above its top left corner as seen: the slot's (maxX, maxY) corner
+  const label = screen.getByText("SLOT 1");
+  expect(label.getAttribute("x")).toBe("31900");
+  expect(label.getAttribute("transform")).toBe(`rotate(180 31900 ${label.getAttribute("y")})`);
+  expect(Number(label.getAttribute("y"))).toBeGreaterThan(77600);
 });
 
 test("the app is listed only with its controllers", () => {

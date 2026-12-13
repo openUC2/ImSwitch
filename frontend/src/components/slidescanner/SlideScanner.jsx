@@ -19,6 +19,7 @@ import {
   apiStageMapStopPrescan,
 } from "../../backendapi/apiStageMapController";
 import apiExperimentControllerGetExperimentStatus from "../../backendapi/apiExperimentControllerGetExperimentStatus";
+import apiExperimentControllerGetPlateMapRotation from "../../backendapi/apiExperimentControllerGetPlateMapRotation";
 import apiExperimentControllerPauseWorkflow from "../../backendapi/apiExperimentControllerPauseWorkflow";
 import apiExperimentControllerResumeExperiment from "../../backendapi/apiExperimentControllerResumeExperiment";
 import apiExperimentControllerStopExperiment from "../../backendapi/apiExperimentControllerStopExperiment";
@@ -27,6 +28,7 @@ import { useT } from "../../i18n";
 import * as experimentStateSlice from "../../state/slices/ExperimentStateSlice";
 import { getPositionState } from "../../state/slices/PositionSlice";
 import { getStageMapState } from "../../state/slices/StageMapSlice";
+import { setMapRotationDeg } from "../../state/slices/WellSelectorSlice";
 import { Btn, C, Input, Label, Meter, Note, Row, SANS, Section, Select, Tab, Value } from "./bench";
 import MicroscopeTab from "./MicroscopeTab";
 import OverviewCameraDialog from "./OverviewCameraDialog";
@@ -107,6 +109,12 @@ const SlideScanner = () => {
   useEffect(() => {
     loadInfo();
   }, [loadInfo]);
+  // the tray map turns round with the plate map (setup experiment.plateMapRotationDeg)
+  useEffect(() => {
+    apiExperimentControllerGetPlateMapRotation()
+      .then((r) => dispatch(setMapRotationDeg(r?.degrees)))
+      .catch(() => {});
+  }, [dispatch]);
 
   const running = BUSY.includes(run?.status) || busy === "start";
   useEffect(() => {

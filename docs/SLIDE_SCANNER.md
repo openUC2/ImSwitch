@@ -74,7 +74,8 @@ The mapping is the newer of two:
   four corners of slot 1 and of slot 4 (skip those not seen, four needed),
   stored in `<config>/slidescanner/overview_camera.json`.
 
-What a better overview camera has to meet: [OVERVIEW_CAMERA_REQUIREMENTS.md](OVERVIEW_CAMERA_REQUIREMENTS.md).
+Requirements, the two set-ups (dark and white background), the calibration and capture
+plan, and the checks still open on the FRAME: [OVERVIEW_CAMERA.md](OVERVIEW_CAMERA.md).
 
 | Endpoint (`SlideScannerController/…`) | |
 |---|---|
@@ -396,4 +397,5 @@ image is written.
   light prescans; the overview camera sees the slides under room light), the
   clicked calibration's accuracy at the slot corners, the light the overview
   camera needs, and whether a re-homed stage keeps the mapping. The tray is drawn
-  without `plateMapRotationDeg`.
+  without `plateMapRotationDeg`. The plan for checking these on the FRAME:
+  [OVERVIEW_CAMERA.md](OVERVIEW_CAMERA.md) §6.

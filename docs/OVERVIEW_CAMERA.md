@@ -137,7 +137,8 @@ session, but the software for B covers it: it is set-up B with a better camera.
 | Where | What | Missing |
 |---|---|---|
 | `controller/controllers/SlideScannerController.py` | `snapOverviewCamera` (:261); `calibrateOverviewCamera` (:276): a homography from ≥ 4 clicked points; `captureTrayOverview` (:299) and `_shoot` (:336): the stage moves only when one frame does not show the ticked slots, frames stitched at 50 µm/px, handed to the StageMap as its prescan; `_mapping` (:142): the newer of the FRAME calibration's and the clicked mapping | light switching, fixed Z, distortion, masks |
-| `model/overview_stitch.py` | `fit_homography`, `at_stage`, `capture_positions`, `stitch` (feathered overlaps) | distortion, masks |
+| `model/overview_stitch.py` | `fit_homography`, `at_stage`, `capture_positions`, `stitch` (feathered overlaps); `tile`, `canvas_size`, `compose`, shared with the camera model | distortion, masks (in `overview_camera.py`) |
+| `model/overview_camera.py` (W2) | `CameraModel` (H, k1, k2; `to_pixel`, `to_offset`, `to_dict`), `fit` (joint robust fit, errors in µm), `masks_from_sweep`, `usable_box`, `capture_positions`, `stitch` through the full model | used by no controller yet (W3, W4) |
 | `controller/controllers/FrameCalibrationController.py` | settings `overviewCamera`, `overviewIlluminationValue`, `overviewExposureMs` (:49–56); step `axes` (:562): motion directions from the plate's round hole; step `overview` (:959–999): the round hole on a 3 × 3 grid of ±4 mm at the homed top Z, `fit_overview_homography`, stored as `frameCalibration.result.overview` {camera, H, rmsPx, nPoints, opticalAxisPx}; both steps skipped with the `slides` target; `startFrameCalibration()` (:216) always runs all steps | the field beyond ±4 mm, distortion, a run of the overview step alone |
 | `controller/controllers/frame_calibration_tools.py` | `glare_center`, `find_plate_holes`, `track_round_hole`, `fit_overview_homography`, `plate_to_overview_px`, `overview_px_to_plate` (:429–525) | |
 | `experiment_controller/overview_api.py`, `model/overview_registration.py`; WellPlate app `axon/OverviewRegistrationWizard.js`, `axon/OverviewScanTab.js` | older per-slide registration: one snapshot per slot, 4 slide corners clicked, a homography per slide that warps an overlay; `runAutonomousOverviewScan` visits each slot's saved position | not combined with stage motion (FRAME_AUTOCALIBRATION_PLAN.md §2) |
@@ -203,7 +204,7 @@ column is set-up A today. P, G, L, C, M and S are hardware; R is software.
 | | | **Position** | | | |
 | G1 | MUST | Every part of the tray can be brought into view | view centre ≤ ½ field from the objective axis, in X and Y | the tray fills the stage travel | ✓ |
 | G2 | MUST | Error from overview pixel to stage, anywhere on the tray | ≤ 100 µm rms, ≤ 200 µm max | the scan adds 0.4 mm around each section | ? (M3) |
-| G3 | MUST | Lens distortion left after the fit | ≤ 50 µm rms | | ✗ not modelled (W2) |
+| G3 | MUST | Lens distortion left after the fit | ≤ 50 µm rms | | modelled (W2); on the FRAME: ? (W3) |
 | G4 | MUST | Parallax for a slide 0.15 mm higher or lower | ≤ 50 µm | a non-telecentric lens sees a higher slide larger | ✗ up to ~0.15 mm at the edges (est.) |
 | G5 | MUST | Camera stays put: 8 h (room ±3 K), after refitting it or moving the lamp arm | ≤ 30 µm at the slide | else recalibrate | ? (T3) |
 | G6 | MUST | Focus and aperture locked | no ring a user can turn | refocusing changes the scale | ? |
@@ -669,6 +670,7 @@ T1 (USAF target, P2) and T7 (DataMatrix label) need the new camera (Appendix B).
 | # | Question or step | Set-up | Result (numbers) | Pass | Date, data folder |
 |---|---|---|---|---|---|
 | W1 | Webcam: largest size, fps, controls, by-id path | A | 1280 × 800 MJPEG (30 fps nominal); 14–16 frames/s through the driver on the Pi 5 (CPU busy with a build); auto exposure in the dark ~7 frames/s (`exposure_dynamic_framerate` was on). Controls: `auto_exposure` (manual, aperture priority), `exposure_time_absolute` 50–10000 × 100 µs (5 ms–1 s), `white_balance_temperature` 2800–6500 K, `gamma` 100–500 (400), `sharpness` (93), `backlight_compensation` (1), `power_line_frequency` (was off); no gain. by-id `usb-Suyin_HD_Camera_200910120001-video-index0`: the serial looks generic, so a second module of the same kind would take the same name (then use by-path). Settings came back after a reset to auto | ✓ C2, C3; P5 except the gamma | 2026-12-13, `overview-session-2026-12-13/` |
+| W2 | Camera model and fit, synthetic camera (1280 × 800, tilted 15°, k1 −0.18, k2 0.03, ~100 µm/px) | – | marks on a 9 × 7 grid over the image, two found 6–8 px off: recovered to 0.001 px over the whole image, corners included, both wrong marks left out. With 0.1 px noise: 0.02–0.07 px rms over the image for k1 from −0.35 to +0.2 (7 × 5 or 9 × 7 marks). A plain homography leaves > 2 px. Stitch through the model with the lower part blocked: < 4 grey levels from the truth. 8 new tests; 49 with the old ones | ✓ | 2026-12-13, `test_overview_camera.py` |
 | Q3 / M1 | Overview light (name, value, exposure, gain, WB) | A | | | |
 | M2 | Usable field, masks, px size centre/corners, s per position | A | | | |
 | Q2 / M3 | Click calibration error, rms / max (µm) | A | | | |

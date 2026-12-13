@@ -19,6 +19,8 @@ class CameraOpenCV:
         # flip control: (flipY, flipX)
         self.flipImage = flipImage
 
+        self.frame = None
+
         # camera parameters
         self.blacklevel = 0
         self.exposure_time = 10
@@ -388,6 +390,7 @@ class CameraOpenCV:
                 self.SensorHeight = img.shape[0]
                 self.SensorWidth = img.shape[1]
                 self.shape = (self.SensorWidth, self.SensorHeight)
+                self.frame = self._toFrame(img, isRGB)
                 self.camera_is_open = True
 
                 self.__logger.info(f"Camera opened successfully: {self.SensorWidth}x{self.SensorHeight}")
@@ -419,6 +422,17 @@ class CameraOpenCV:
                     self.__logger.error(f"Failed to open camera after {max_retries} attempts")
                     self.camera_is_open = False
                     raise RuntimeError(f"Could not open camera after {max_retries} attempts: {e}")
+
+    def _toFrame(self, frame, isRGB):
+        """A captured frame as ImSwitch carries it: RGB like the other cameras (OpenCV
+        delivers BGR), grey when not ``isRGB``, flipped as calibrated."""
+        if frame.ndim == 3:
+            frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if isRGB else np.uint8(np.mean(frame, -1))
+        if self.flipImage[0]:
+            frame = np.flipud(frame)
+        if self.flipImage[1]:
+            frame = np.fliplr(frame)
+        return frame
 
     def setFrameBuffer(self, isRGB=True):
         """
@@ -479,16 +493,7 @@ class CameraOpenCV:
 
                 # Process frame
                 self.frame_id_last += 1
-
-                if not isRGB and len(frame.shape) > 2:
-                    frame = np.uint8(np.mean(frame, -1))
-
-                # Apply flip based on flipImage settings
-                if self.flipImage[0]:
-                    frame = np.flipud(frame)
-                if self.flipImage[1]:
-                    frame = np.fliplr(frame)
-                self.frame = frame
+                self.frame = self._toFrame(frame, isRGB)
                 self.frame_buffer.append(self.frame)
 
             except Exception as e:

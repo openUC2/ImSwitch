@@ -1995,6 +1995,8 @@ class FrameCalibrationController(ImConWidgetController):
                 img = np.asarray(img)
                 if img.dtype not in (np.uint8, np.uint16):
                     img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+                if img.ndim == 3:      # camera frames are RGB, OpenCV writes BGR
+                    img = cv2.cvtColor(np.ascontiguousarray(img[..., :3]), cv2.COLOR_RGB2BGR)
                 cv2.imwrite(os.path.join(d, f"{name}.png"), img)      # raw counts (16-bit PNG for 12-bit cameras)
             self._status["reportDir"] = d
             meta = []

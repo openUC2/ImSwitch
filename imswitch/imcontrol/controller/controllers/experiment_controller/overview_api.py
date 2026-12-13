@@ -4,6 +4,7 @@ Mixed into ExperimentController; the methods keep their state on ``self``.
 """
 import time
 from fastapi import HTTPException
+import cv2
 import numpy as np
 from typing import Optional, Dict, Any
 
@@ -13,6 +14,15 @@ from imswitch.imcommon.model import APIExport
 
 from imswitch.imcontrol.model.overview_registration import OverviewRegistrationService, PixelPoint, StagePoint
 from imswitch.imcontrol.model import configfiletools
+
+
+def _bgr(frame):
+    """A camera frame for OpenCV's writers, which the registration uses: ImSwitch carries
+    colour frames as RGB, OpenCV takes BGR."""
+    frame = np.ascontiguousarray(frame)
+    if frame.ndim == 3 and frame.shape[2] >= 3:
+        return cv2.cvtColor(np.ascontiguousarray(frame[..., :3]), cv2.COLOR_RGB2BGR)
+    return frame
 
 
 class OverviewRegistrationMixin:
@@ -116,8 +126,7 @@ class OverviewRegistrationMixin:
         except Exception:
             pass
 
-        # Make contiguous copy
-        frame = np.ascontiguousarray(frame)
+        frame = _bgr(frame)
 
         # Save snapshot
         meta = self._overview_registration.save_snapshot(
@@ -131,12 +140,7 @@ class OverviewRegistrationMixin:
         )
 
         # Encode as base64 JPEG for frontend display
-        import cv2
-        if len(frame.shape) == 2:
-            encode_frame = frame
-        else:
-            encode_frame = frame
-        _, jpg_buf = cv2.imencode(".jpg", encode_frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        _, jpg_buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
         import base64
         b64_image = base64.b64encode(jpg_buf.tobytes()).decode("ascii")
 
@@ -397,7 +401,7 @@ class OverviewRegistrationMixin:
             raise HTTPException(status_code=500, detail="No frame from overview camera")
 
 
-        frame = np.ascontiguousarray(frame)
+        frame = _bgr(frame)
 
         try:
             result = self._overview_registration.refresh_overlay_image(
@@ -580,7 +584,7 @@ class OverviewRegistrationMixin:
                 if frame is None:
                     results[slot_id] = {"success": False, "error": "No frame from camera"}
                     continue
-                frame = np.ascontiguousarray(frame)
+                frame = _bgr(frame)
 
                 refresh = self._overview_registration.refresh_overlay_image(
                     camera_name=cam_name,

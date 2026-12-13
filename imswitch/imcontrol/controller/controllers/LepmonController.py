@@ -681,12 +681,14 @@ class LepmonController(LiveUpdatedController):
         
         self.mFrame = frame
         
+        # frames are RGB; OpenCV writes BGR
+        bgr = cv2.cvtColor(np.ascontiguousarray(frame[..., :3]), cv2.COLOR_RGB2BGR) if frame.ndim == 3 else frame
         if fileFormat.upper() == "TIF":
             save_image(fileName + ".tif", frame)
         elif fileFormat.upper() == "JPG":
-            cv2.imwrite(fileName + ".jpg", frame)
+            cv2.imwrite(fileName + ".jpg", bgr)
         elif fileFormat.upper() == "PNG":
-            cv2.imwrite(fileName + ".png", frame)
+            cv2.imwrite(fileName + ".png", bgr)
         
         return frame
 

@@ -396,6 +396,8 @@ image is written.
   the FRAME: tissue detection on overview-camera pictures (tuned on transmitted
   light prescans; the overview camera sees the slides under room light), the
   clicked calibration's accuracy at the slot corners, the light the overview
-  camera needs, and whether a re-homed stage keeps the mapping. The tray is drawn
-  without `plateMapRotationDeg`. The plan for checking these on the FRAME:
+  camera needs, and whether a re-homed stage keeps the mapping. The tray map turns
+  round with `plateMapRotationDeg` (180) like the plate map; whether it then shows
+  the tray as it lies on the FRAME is still to be checked. The plan for checking
+  these on the FRAME:
   [OVERVIEW_CAMERA.md](OVERVIEW_CAMERA.md) §6.

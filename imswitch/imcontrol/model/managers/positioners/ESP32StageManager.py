@@ -229,12 +229,15 @@ class ESP32StageManager(PositionerManager):
         except Exception as e:
             self.__logger.warning(f"Could not apply speed multiplier settings: {e}")
 
-        # Dummy move to get the motor to the right position (net zero: not limit-checked,
-        # a stage parked on its limit must still start)
-        for iAxis in positionerInfo.axes:
-            for v in (-1, 1):
-                self._moveDevice({iAxis: v}, 1000, is_absolute=False, is_blocking=True, isEnable=True,
-                                 timeout=0.2, is_reduced=True)
+        # Optional nudge of -1 / +1 µm per axis (net zero: not limit-checked, a stage parked
+        # on its limit must still start), for old firmware that reported positions only
+        # after a move. Off by default: the positions above come from /motor_get (FRAME,
+        # CAN firmware, 2026-12-13: all axes read right before any move).
+        if mp.get('nudgeOnStart', False):
+            for iAxis in positionerInfo.axes:
+                for v in (-1, 1):
+                    self._moveDevice({iAxis: v}, 1000, is_absolute=False, is_blocking=True, isEnable=True,
+                                     timeout=0.2, is_reduced=True)
 
         # optional: home on startup
         for ax in self._axes:

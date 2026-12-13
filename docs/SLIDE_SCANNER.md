@@ -74,6 +74,8 @@ The mapping is the newer of two:
   four corners of slot 1 and of slot 4 (skip those not seen, four needed),
   stored in `<config>/slidescanner/overview_camera.json`.
 
+What a better overview camera has to meet: [OVERVIEW_CAMERA_REQUIREMENTS.md](OVERVIEW_CAMERA_REQUIREMENTS.md).
+
 | Endpoint (`SlideScannerController/…`) | |
 |---|---|
 | `getSlideScannerInfo` | slots, objectives with their field, lights, overview camera state |

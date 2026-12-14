@@ -79,7 +79,7 @@ overview camera is present.
 |---|---|---|
 | Camera | HBVCAM W202012HD V33 USB module with LEDs beside the lens, in SUB-0081 USBCAMLGT15° (printed insert PRT-2078 INSCAM15°) | CAD |
 | Place | lamp head FRAME-6102, second cube (centre y = +50 mm), lens ≈ 75 mm above the slide, tilted 15° towards the objective axis; view centre on the slide at y ≈ +25 | CAD |
-| Blocked | the height-adjustable diffuser FRAME-6150 hides the slide more than ~17 mm in front of the axis (the black knurled cylinder in the live picture) | CAD, live 2026-12-13 |
+| Blocked | the height-adjustable diffuser FRAME-6150 hid the slide more than ~17 mm in front of the axis (the black knurled cylinder in the live picture); removed on 2026-12-14 | CAD, live 2026-12-13/14 |
 | Background | below the slides: the dark inside of the stage, 60–70 mm down, so the glass looks black | CAD, live |
 | Glare | the lamp's diffuser is mirrored in the slides at y ≈ +10…+25 near x = 0; the module's LEDs, if on, at y ≈ +50 (below the lens); 9.6 % of the pixels saturated in a live frame | est., live |
 | Picture | 1280 × 800 MJPEG at most (UVC "Suyin HD Camera"); the driver asked for no size until W1 and got 640 × 480, the same field scaled by 0.6 with 8.5 % cut off left and right. Auto exposure and white balance until the setup fixes them (W1). On a Mac the webcam gave 1920 × 1080, ~80 µm/px, the ⌀6 mm plate hole 69 × 47 px | live 2026-12-13; rig 2026-10-29 |
@@ -672,6 +672,7 @@ T1 (USAF target, P2) and T7 (DataMatrix label) need the new camera (Appendix B).
 | W1 | Webcam: largest size, fps, controls, by-id path | A | 1280 × 800 MJPEG (30 fps nominal); 14–16 frames/s through the driver on the Pi 5 (CPU busy with a build); auto exposure in the dark ~7 frames/s (`exposure_dynamic_framerate` was on). Controls: `auto_exposure` (manual, aperture priority), `exposure_time_absolute` 50–10000 × 100 µs (5 ms–1 s), `white_balance_temperature` 2800–6500 K, `gamma` 100–500 (400), `sharpness` (93), `backlight_compensation` (1), `power_line_frequency` (was off); no gain. by-id `usb-Suyin_HD_Camera_200910120001-video-index0`: the serial looks generic, so a second module of the same kind would take the same name (then use by-path). Settings came back after a reset to auto | ✓ C2, C3; P5 except the gamma | 2026-12-13, `overview-session-2026-12-13/` |
 | W2 | Camera model and fit, synthetic camera (1280 × 800, tilted 15°, k1 −0.18, k2 0.03, ~100 µm/px) | – | marks on a 9 × 7 grid over the image, two found 6–8 px off: recovered to 0.001 px over the whole image, corners included, both wrong marks left out. With 0.1 px noise: 0.02–0.07 px rms over the image for k1 from −0.35 to +0.2 (7 × 5 or 9 × 7 marks). A plain homography leaves > 2 px. Stitch through the model with the lower part blocked: < 4 grey levels from the truth. 8 new tests; 49 with the old ones | ✓ | 2026-12-13, `test_overview_camera.py` |
 | W7 | Tray map orientation in code (§5.7) | – | with `plateMapRotationDeg` 180 the drawing and the overview picture turn about the tray centre, labels stay upright above the top left corner as seen, a double-click goes back to stage µm; the Slide Scanner reads the setting when it opens. Jest: 14 passed (2 new) | code ✓; M7 on the FRAME open | 2026-12-13 |
+| – | Calibration mark on the holder | A | AprilTag 36h11 id 100 at the holder's lowest X/Y corner; fully in the picture with the stage at X 6 / Y 0 mm (user frame), ≈ 250 px wide, top left. Decoded only with `perspectiveRemovePixelPerCell = 8` (blurred, large). Within the travel it reaches only the picture's top-left corner: an anchor and a re-homing check, not a field-wide calibration | – | 2026-12-13, `overview-session-2026-12-13/apriltag/` |
 | Q3 / M1 | Overview light (name, value, exposure, gain, WB) | A | | | |
 | M2 | Usable field, masks, px size centre/corners, s per position | A | | | |
 | Q2 / M3 | Click calibration error, rms / max (µm) | A | | | |
@@ -704,8 +705,10 @@ For the user:
 6. **The WellPlate app's per-slide registration:** retire it once the new path works?
 7. **Dark background:** if tissue detection stays unreliable, accept "the overview shows,
    the user draws"?
-8. **Hardware:** the straight-down camera and an 8 MP module (Appendix A). The CAD is in
-   openUC2-CAD-new, after the measurements here.
+8. **Hardware:** the straight-down camera and an 8 MP module (Appendix A), and the
+   background (display, LED panel or LED strip with white surfaces). The CAD is in
+   openUC2-CAD-new, after the measurements here; the questions for the CAD session, for the
+   FRAME and the FRAME-OPM: [OVERVIEW_CAMERA_CAD_HANDOVER.md](OVERVIEW_CAMERA_CAD_HANDOVER.md).
 
 Open from the earlier documents:
 

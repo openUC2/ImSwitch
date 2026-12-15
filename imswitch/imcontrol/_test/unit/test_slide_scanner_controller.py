@@ -12,7 +12,8 @@ from fastapi import HTTPException
 
 from imswitch.imcommon.model import dirtools
 from imswitch.imcontrol.controller.controllers.SlideScannerController import (
-    OverviewCalibration, SlideScannerController, TrayCapture)
+    OverviewAnchor, OverviewCalibration, SlideScannerController, StageCalibration, TrayCapture)
+from imswitch.imcontrol.model import overview_camera as oc
 from imswitch.imcontrol.model import overview_stitch as ovs
 
 UPP, T0 = 50.0, -20000.0       # tray texture: 50 µm/px from stage (-20 mm, -20 mm)
@@ -79,7 +80,7 @@ def scanner(tmp_path, monkeypatch):
         experimentManager=SimpleNamespace(overviewCameraName=None),
         getController=lambda name: stage_map if name == "StageMap" else None)
     c = object.__new__(SlideScannerController)
-    c._master, c._capturing = master, False
+    c._master, c._capturing, c._calibration = master, False, {"running": False}
     c._setupInfo = SimpleNamespace(frameCalibration=None)
     c._logger = SimpleNamespace(info=print, warning=print)
     return c, stage, stage_map
@@ -126,3 +127,141 @@ def test_the_newer_calibration_wins(scanner):
     assert found["source"] == "FRAME calibration" and np.allclose(found["M"], other)
     c._setupInfo.frameCalibration["result"]["timestamp"] = "2000-01-01T00:00:00"
     assert c._mapping()["source"].startswith("points clicked")
+
+
+# -- calibration with the stage -----------------------------------------------------------------
+SIZE = (640, 400)
+# a tilted, slightly distorted camera, ~100 µm/px; the pixel under the objective is not the centre
+CAMERA = oc.CameraModel([[0.0105, 0.0003, 300.0], [-0.0002, 0.0095, 170.0], [1e-7, -2.5e-6, 1.0]],
+                        SIZE, (-0.04, 0.02))
+
+
+class LitCamera:
+    """Sees the tray through CAMERA, multiplied by a white background with a dark seam."""
+
+    def __init__(self, stage, tray):
+        self.stage, self.tray, self.n, self.exposure, self.used = stage, tray, 0, 20.0, set()
+        cols, rows = np.meshgrid(np.arange(SIZE[0]), np.arange(SIZE[1]))
+        self.offsets = CAMERA.to_offset(np.c_[cols.ravel(), rows.ravel()]).reshape(SIZE[1], SIZE[0], 2)
+        self.white = np.full((SIZE[1], SIZE[0]), 0.9) - 0.0003 * np.abs(cols - 320)
+        self.white[:120] *= 0.1            # no white behind the upper part
+        self.white[280:290] *= 0.3         # a seam
+
+    def getParameter(self, name):
+        return self.exposure
+
+    def setParameter(self, name, value):
+        self.exposure = value
+
+    def getLatestFrame(self, returnFrameNumber=False):
+        self.n += 1
+        self.used.add((self.exposure, self.stage.z))
+        at = ((self.offsets + [self.stage.x, self.stage.y] - T0) / UPP).astype(np.float32)
+        seen = cv2.remap(self.tray, at[..., 0], at[..., 1], cv2.INTER_LINEAR, borderValue=0)
+        frame = np.repeat((seen * self.white).astype(np.uint8)[..., None], 3, axis=2)
+        return (frame, self.n) if returnFrameNumber else frame
+
+
+class LimitedStage(Stage):
+    zTowardSampleKnown, zTowardSign = True, 1
+
+    def __init__(self):
+        super().__init__()
+        self.z, self.zs, self.misread = 0.0, [], 0
+
+    def getTravelLimitsUser(self):
+        return {"X": {"min": 1000.0, "max": 127000.0, "enabled": True},
+                "Y": {"min": -6000.0, "max": 82000.0, "enabled": True}}
+
+    def getPosition(self):
+        if self.misread:                    # the board reports another axis' value as Y
+            self.misread -= 1
+            return {"X": self.x, "Y": 24807.8, "Z": self.z}
+        return {"X": self.x, "Y": self.y, "Z": self.z}
+
+    def move(self, value, axis, is_absolute=True, is_blocking=True, speed=None):
+        if axis == "Z":
+            self.z = value
+            self.zs.append(value)
+            return
+        super().move(value, axis)
+        self.misread = 2 if len(self.moves) % 7 == 3 else 0
+
+
+def _loaded_tray():
+    """Clear glass with sections and print on it, 50 µm/px from (T0, T0)."""
+    rng = np.random.default_rng(3)
+    tray = np.full((2800, 3600), 230, np.uint8)
+    for _ in range(900):
+        x, y = int(rng.uniform(400, 3200)), int(rng.uniform(400, 2300))
+        axes = (int(rng.uniform(4, 26)), int(rng.uniform(3, 14)))
+        cv2.ellipse(tray, (x, y), axes, float(rng.uniform(0, 180)), 0, 360, int(rng.uniform(60, 190)), -1)
+    return cv2.GaussianBlur(tray, (0, 0), 1.0)
+
+
+@pytest.fixture
+def lit(scanner):
+    c, _, stage_map = scanner
+    stage = LimitedStage()
+    camera = LitCamera(stage, _loaded_tray())
+    c._master.positionersManager["Stage"] = stage
+    c._master.detectorsManager["ObservationCamera"] = camera
+    return c, stage, camera, stage_map
+
+
+def _run(c, stage, **request):
+    return c._runStageCalibration(c._overviewCamera(), stage, StageCalibration(**request), {"done": 0})
+
+
+def test_the_stage_calibrates_the_camera_and_the_tray_comes_out_even(lit):
+    c, stage, camera, stage_map = lit
+    out = _run(c, stage, exposureMs=10.0, speed=60000.0)
+    assert out["rmsUm"] < 60 and out["frames"] == 63 and out["anchored"] is False
+    assert (stage.x, stage.y) == START and stage.zs == [] and camera.exposure == 20.0
+    # a detail known to the stage sets the pixel under the objective
+    model = c._mapping()["model"]
+    detail = np.array([60000.0, 40000.0])
+    shown = model.to_offset(CAMERA.to_pixel([detail - START]))[0] + START
+    c.anchorOverviewCamera(OverviewAnchor(pictureX=shown[0], pictureY=shown[1], stageX=detail[0], stageY=detail[1]))
+    pixels = [[60, 150], [320, 200], [600, 180], [80, 380], [580, 380], [300, 170]]
+    error = c._mapping()["model"].to_offset(pixels) - CAMERA.to_offset(pixels)
+    assert np.linalg.norm(error, axis=1).max() < 150
+
+    stage.z = 8000.0                                    # in focus: Z goes up for it and back
+    camera.used.clear()
+    taken = c.captureTrayOverview(TrayCapture(slots=[2]))
+    assert taken["skipped"] == 0 and taken["source"] == "stage motion"
+    assert stage.zs == [0.0, 8000.0] and camera.used == {(10.0, 0.0)} and camera.exposure == 20.0
+    b, picture = stage_map.bounds, stage_map.picture[..., 0].astype(float)
+    r0, c0 = int((b["minY"] - T0) / UPP), int((b["minX"] - T0) / UPP)
+    truth = _loaded_tray()[r0:r0 + picture.shape[0], c0:c0 + picture.shape[1]].astype(float)
+    assert abs(np.median(picture) - oc.WHITE) < 12      # clear glass, no seam, no shading
+    inner = (slice(60, -60), slice(60, -60))
+    assert np.corrcoef(picture[inner].ravel(), truth[inner].ravel())[0, 1] > 0.93
+
+
+def test_a_capture_does_not_move_z_towards_the_objective(lit):
+    c, stage, _, _ = lit
+    stage.z = 3000.0
+    _run(c, stage)
+    stage.z = 0.0
+    with pytest.raises(HTTPException) as e:
+        c.captureTrayOverview(TrayCapture(slots=[1]))
+    assert e.value.status_code == 409 and stage.zs == []
+
+
+def test_a_wrong_position_reading_is_read_again(lit):
+    c, stage, _, _ = lit
+    stage.moves = [None, None]
+    assert c._moveXY(stage, (5000.0, 6000.0)) == (5000.0, 6000.0)
+    stage.moves, stage.getPosition = [], lambda: {"X": 0.0, "Y": 0.0, "Z": 0.0}
+    with pytest.raises(HTTPException):
+        c._moveXY(stage, (5000.0, 6000.0))
+
+
+def test_the_anchor_needs_a_stage_calibration(scanner):
+    c, _, _ = scanner
+    _calibrate(c)
+    with pytest.raises(HTTPException) as e:
+        c.anchorOverviewCamera(OverviewAnchor(pictureX=0, pictureY=0, stageX=100, stageY=0))
+    assert e.value.status_code == 409

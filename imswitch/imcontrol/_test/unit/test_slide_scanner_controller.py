@@ -250,8 +250,16 @@ def test_a_capture_does_not_move_z_towards_the_objective(lit):
     assert e.value.status_code == 409 and stage.zs == []
 
 
+def test_the_frame_waits_for_the_slower_axis(lit):
+    c, stage, _, _ = lit
+    ys = iter(np.linspace(80000.0, -5000.0, 12))
+    stage.getPosition = lambda: {"X": 1500.0, "Y": next(ys), "Z": 0.0}
+    assert c._moveXY(stage, (1500.0, -5000.0)) == (1500.0, -5000.0)
+
+
 def test_a_wrong_position_reading_is_read_again(lit):
     c, stage, _, _ = lit
+    c.STANDSTILL_S = 0.3
     stage.moves = [None, None]
     assert c._moveXY(stage, (5000.0, 6000.0)) == (5000.0, 6000.0)
     stage.moves, stage.getPosition = [], lambda: {"X": 0.0, "Y": 0.0, "Z": 0.0}

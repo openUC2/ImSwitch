@@ -82,6 +82,7 @@ class SlideScannerController(ImConWidgetController):
     UPP = 50.0         # µm per pixel of the tray picture; the tissue finder works at 50
     MARGIN_UM = 2000.0  # around the slots: the holder's edges are in the picture too
     ARRIVED_UM = 50.0   # a position reading this close to the target is believed
+    STANDSTILL_S = 1.5  # no change of the reading for this long: the stage has stopped
     Z_TOLERANCE_UM = 50.0  # an overview this far off its calibrated Z is still the same picture
 
     def __init__(self, *args, **kwargs):
@@ -393,16 +394,22 @@ class SlideScannerController(ImConWidgetController):
         return float(pos.get("X", 0.0)), float(pos.get("Y", 0.0))
 
     def _moveXY(self, stage, target, speed=None):
-        """Move and return where the stage stands. The board now and then reports one axis'
-        position as another's (A read as Y, 2026-12-15: a frame 30 mm off), so a reading
-        away from the target is taken again."""
+        """Move, wait for the stage to read its target, and return the reading. A combined
+        XY move comes back when its first axis is done, with the other still on its way
+        (FRAME, 2026-12-15), and the board now and then reports one axis' position as
+        another's (A read as Y: a frame 30 mm off). Gives up only when the reading stands
+        still: the next move, the way back included, must not meet a running motor, which
+        lost 54 mm of steps in such a reversal."""
         stage.move(tuple(target), "XY", is_absolute=True, is_blocking=True,
                    **({"speed": speed} if speed else {}))
-        for _ in range(4):
+        last, still = None, time.time()
+        while time.time() - still < self.STANDSTILL_S:
             here = self._xy(stage)
             if max(abs(here[0] - target[0]), abs(here[1] - target[1])) <= self.ARRIVED_UM:
                 return here
-            time.sleep(0.1)
+            if last is None or max(abs(here[0] - last[0]), abs(here[1] - last[1])) > 1.0:
+                last, still = here, time.time()
+            time.sleep(0.05)
         raise HTTPException(status_code=409, detail="The stage did not arrive: it reads X %.0f, Y %.0f µm "
                             "instead of X %.0f, Y %.0f µm." % (*here, *target))
 

@@ -4,14 +4,16 @@ A thin layer over what exists: the StageMap's prescan and tissue finder
 (``startPrescan``, ``detectTissue``), the run engine and its saving
 (``ExperimentController.startWellplateExperiment``), the objective turret. Its
 own parts: the overview camera, whose snapshots are placed and stitched into a
-tray picture in stage µm (``model/overview_stitch.py``), and the plan that turns
+tray picture in stage µm (``model/overview_camera.py``), and the plan that turns
 the sections found into one run (``model/slide_scan.py``).
 Frontend: ``components/slidescanner``; docs: ``docs/SLIDE_SCANNER.md``.
 """
 import base64
 import json
 import os
+import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Dict, List, Optional
 
@@ -21,14 +23,13 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
+from imswitch.imcontrol.model import overview_camera as oc
 from imswitch.imcontrol.model import overview_stitch as ovs
 from imswitch.imcontrol.model import slide_scan
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons, stop_live_map
 from .experiment_controller.models import Experiment
-
-ORIGIN = (0.0, 0.0)   # the mapping is stored for the stage at 0, 0 (overview_stitch: stage_ref)
 
 
 class OverviewCalibration(BaseModel):
@@ -39,6 +40,22 @@ class OverviewCalibration(BaseModel):
     stageY: float = Field(..., description="Stage Y when the snapshot was taken")
     width: int = 0
     height: int = 0
+
+
+class StageCalibration(BaseModel):
+    columns: int = Field(9, ge=3, le=30, description="Stage positions along X")
+    rows: int = Field(7, ge=3, le=30, description="Stage positions along Y")
+    exposureMs: Optional[float] = Field(None, gt=0, description="Overview camera exposure, also for "
+                                                                "the captures; None: as it is set")
+    speed: Optional[float] = Field(None, gt=0, description="XY speed (the stage's unit), also for "
+                                                           "the captures; None: the stage's own")
+
+
+class OverviewAnchor(BaseModel):
+    pictureX: float = Field(..., description="Where the tray picture shows a detail (stage µm)")
+    pictureY: float
+    stageX: float = Field(..., description="Stage position that puts this detail under the objective")
+    stageY: float
 
 
 class TrayCapture(BaseModel):
@@ -64,11 +81,15 @@ class SlideScannerController(ImConWidgetController):
 
     UPP = 50.0         # µm per pixel of the tray picture; the tissue finder works at 50
     MARGIN_UM = 2000.0  # around the slots: the holder's edges are in the picture too
+    ARRIVED_UM = 50.0   # a position reading this close to the target is believed
+    STANDSTILL_S = 1.5  # no change of the reading for this long: the stage has stopped
+    Z_TOLERANCE_UM = 50.0  # an overview this far off its calibrated Z is still the same picture
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._logger = initLogger(self)
         self._capturing = False
+        self._calibration = {"running": False}     # the last run of calibrateOverviewWithStage
 
     def isSlideScannerBusy(self) -> bool:
         """The tray overview moves the stage and takes pictures now."""
@@ -157,8 +178,11 @@ class SlideScannerController(ImConWidgetController):
             with open(self._calibrationFile()) as f:
                 own = json.load(f)
             if camera and own.get("camera") == camera:
-                found.append({**own, "M": np.asarray(own["M"], np.float64),
-                              "source": "points clicked in the slide scanner"})
+                own["M"] = np.asarray(own["M"], np.float64)
+                own.setdefault("source", "points clicked in the slide scanner")
+                if own.get("model"):
+                    own["model"] = oc.CameraModel.from_dict(own["model"])
+                found.append(own)
         except (OSError, ValueError, KeyError):
             pass
         return max(found, key=lambda m: m.get("timestamp") or "", default=None)
@@ -268,8 +292,9 @@ class SlideScannerController(ImConWidgetController):
                "stageX": x, "stageY": y}
         mapping = self._mapping()
         if mapping is not None:
-            H = ovs.at_stage(mapping["M"], ORIGIN, (x, y))
-            out["corners"] = ovs.footprint(H, frame.shape[1], frame.shape[0]).tolist()
+            w, h = frame.shape[1], frame.shape[0]
+            corners = self._model(mapping, frame).to_offset([[0, 0], [w, 0], [w, h], [0, h]])
+            out["corners"] = (corners + [x, y]).tolist()
         return out
 
     @APIExport(requestType="POST")
@@ -288,10 +313,7 @@ class SlideScannerController(ImConWidgetController):
                   "nPoints": len(offsets), "width": calibration.width,
                   "height": calibration.height,
                   "timestamp": datetime.now().isoformat(timespec="seconds")}
-        path = self._calibrationFile()
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            json.dump(record, f, indent=1)
+        self._storeCalibration(record)
         self._logger.info(f"Overview camera calibrated: {len(offsets)} points, {rms:.0f} µm rms")
         return {"success": True, "rmsUm": rms, "nPoints": len(offsets)}
 
@@ -317,14 +339,14 @@ class SlideScannerController(ImConWidgetController):
                 "maxY": max(s["y"] + s["height"] / 2 for s in slots) + m}
         self._capturing = True
         try:
-            shots, skipped = self._shoot(cam, stage, mapping["M"], area, request.overlap)
+            shots, skipped, model, usable, white = self._shoot(cam, stage, mapping, area, request.overlap)
         finally:
             self._capturing = False
         if not shots:
             raise HTTPException(status_code=409, detail="Every overview position lies outside "
                                 "the stage travel.")
         try:
-            picture, bounds = ovs.stitch(shots, mapping["M"], ORIGIN, self.UPP, area)
+            picture, bounds = oc.stitch(shots, model, self.UPP, area, usable, white)
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
         if stage_map is not None:
@@ -333,39 +355,245 @@ class SlideScannerController(ImConWidgetController):
         return {"success": True, "shots": len(shots), "skipped": skipped, "bounds": bounds,
                 "umPerPx": self.UPP, "image": _jpeg(picture), "source": mapping["source"]}
 
-    def _shoot(self, cam, stage, M, area, overlap):
-        """Snapshots [(frame, stage XY)] covering ``area`` and the number of positions
-        outside the travel; the stage goes back to where it stood."""
-        def xy():
-            pos = stage.getPosition()
-            return float(pos.get("X", 0.0)), float(pos.get("Y", 0.0))
-
-        start = here = xy()
+    def _shoot(self, cam, stage, mapping, area, overlap):
+        """Snapshots [(frame, stage XY)] covering ``area``, the number of positions outside
+        the travel, and the model, usable pixels and white reference to stitch them with.
+        Z, exposure and stage go back to where they were."""
+        start = here = self._xy(stage)
         shots, skipped = [], 0
-        frame = self._grab(cam)
-        try:
-            positions = ovs.capture_positions(M, ORIGIN, frame.shape[1], frame.shape[0],
-                                              area, start, overlap)
-        except ValueError as e:
-            raise HTTPException(status_code=409, detail=str(e))
-        try:
-            for target in positions:
-                if target != here:
+        usable, white = self._references(mapping)
+        with self._overviewSettings(cam, stage, mapping):
+            frame = self._grab(cam)
+            model = self._model(mapping, frame)
+            try:
+                positions = oc.capture_positions(model, area, start, overlap, usable)
+            except ValueError as e:
+                raise HTTPException(status_code=409, detail=str(e))
+            try:
+                for target in positions:
+                    if target != here:
+                        try:
+                            here = self._moveXY(stage, target, mapping.get("speed"))
+                        except StageLimitError:
+                            skipped += 1     # outside the travel: that part stays black
+                            continue
+                        frame = self._grab(cam)
+                    shots.append((frame, here))
+            finally:
+                if here != start:
                     try:
-                        stage.move(target, "XY", is_absolute=True, is_blocking=True)
-                    except StageLimitError:
-                        skipped += 1     # outside the travel: that part stays black
-                        continue
-                    frame = self._grab(cam)
-                    here = xy()
-                shots.append((frame, here))
+                        self._moveXY(stage, start, mapping.get("speed"))
+                    except Exception as e:
+                        self._logger.warning(f"Could not return the stage after the overview: {e}")
+        return shots, skipped, model, usable, white
+
+    # -- stage, camera settings and references of the overview ---------------------------------
+    @staticmethod
+    def _xy(stage):
+        pos = stage.getPosition()
+        return float(pos.get("X", 0.0)), float(pos.get("Y", 0.0))
+
+    def _moveXY(self, stage, target, speed=None):
+        """Move, wait for the stage to read its target, and return the reading. A combined
+        XY move comes back when its first axis is done, with the other still on its way
+        (FRAME, 2026-12-15), and the board now and then reports one axis' position as
+        another's (A read as Y: a frame 30 mm off). Gives up only when the reading stands
+        still: the next move, the way back included, must not meet a running motor, which
+        lost 54 mm of steps in such a reversal."""
+        stage.move(tuple(target), "XY", is_absolute=True, is_blocking=True,
+                   **({"speed": speed} if speed else {}))
+        last, still = None, time.time()
+        while time.time() - still < self.STANDSTILL_S:
+            here = self._xy(stage)
+            if max(abs(here[0] - target[0]), abs(here[1] - target[1])) <= self.ARRIVED_UM:
+                return here
+            if last is None or max(abs(here[0] - last[0]), abs(here[1] - last[1])) > 1.0:
+                last, still = here, time.time()
+            time.sleep(0.05)
+        raise HTTPException(status_code=409, detail="The stage did not arrive: it reads X %.0f, Y %.0f µm "
+                            "instead of X %.0f, Y %.0f µm." % (*here, *target))
+
+    @contextmanager
+    def _overviewSettings(self, cam, stage, mapping):
+        """The calibration's Z and exposure for the time of a capture, then the old ones. Z
+        only ever moves away from the objective here; the way back ends where it started."""
+        z, z_cal = float(stage.getPosition().get("Z", 0.0)), mapping.get("z")
+        exposure, moved, before = mapping.get("exposureMs"), False, None
+        if z_cal is not None and abs(z - z_cal) > self.Z_TOLERANCE_UM:
+            toward = stage.zTowardSign if getattr(stage, "zTowardSampleKnown", False) else 0
+            if not toward or (z_cal - z) * toward > 0:
+                raise HTTPException(status_code=409, detail=f"The overview camera is calibrated at Z = {z_cal:.0f} "
+                                    f"µm, the stage stands at {z:.0f} µm: move Z there first.")
+        try:
+            if z_cal is not None and abs(z - z_cal) > self.Z_TOLERANCE_UM:
+                moved = True
+                stage.move(z_cal, "Z", is_absolute=True, is_blocking=True)
+            if exposure:
+                before = cam.getParameter("exposure")
+                cam.setParameter("exposure", exposure)
+            yield
         finally:
-            if here != start:
-                try:
-                    stage.move(start, "XY", is_absolute=True, is_blocking=True)
-                except Exception as e:
-                    self._logger.warning(f"Could not return the stage after the overview: {e}")
-        return shots, skipped
+            if before is not None:
+                cam.setParameter("exposure", before)
+            if moved:
+                stage.move(z, "Z", is_absolute=True, is_blocking=True)
+
+    @staticmethod
+    def _model(mapping, frame) -> oc.CameraModel:
+        size = (frame.shape[1], frame.shape[0])
+        model = mapping.get("model") or oc.CameraModel.from_pixel_to_offset(mapping["M"], size)
+        if model.size != size:
+            raise HTTPException(status_code=409, detail=f"The overview camera sends {size[0]} x {size[1]} px, "
+                                f"calibrated were {model.size[0]} x {model.size[1]}: calibrate it again.")
+        return model
+
+    def _references(self, mapping):
+        """(usable pixels, white reference) of a calibration with the stage, else (None, None)."""
+        if not mapping.get("white"):
+            return None, None
+        folder = os.path.dirname(self._calibrationFile())
+        white = cv2.imread(os.path.join(folder, mapping["white"]), cv2.IMREAD_COLOR)
+        usable = cv2.imread(os.path.join(folder, mapping["usable"]), cv2.IMREAD_GRAYSCALE)
+        if white is None or usable is None:
+            raise HTTPException(status_code=409, detail="The overview camera's white reference is missing: "
+                                "calibrate it again.")
+        return usable > 127, white[..., ::-1].astype(np.float32)
+
+    def _storeCalibration(self, record: Dict):
+        path = self._calibrationFile()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump(record, f, indent=1)
+
+    # -- calibration with the stage --------------------------------------------------------------
+    @APIExport(requestType="POST")
+    def calibrateOverviewWithStage(self, request: StageCalibration) -> Dict:
+        """Calibrate the overview camera from the slides in the tray: the stage carries them
+        through the view on a grid over its XY travel (Z stays), and the details seen again
+        after known steps give scale, tilt and distortion; the same frames give the white
+        reference. Runs in the background, see getOverviewCalibrationState. The pixel under
+        the objective is kept from the last calibration (else: from anchorOverviewCamera)."""
+        cam, stage = self._overviewCamera(), self._stage()
+        stop_live_map(self._master, self._logger, "the overview camera calibration")
+        reasons = busy_reasons(self._master, self._logger)
+        if reasons:
+            raise HTTPException(status_code=409, detail=f"Busy: {', '.join(reasons)}.")
+        self._capturing = True
+        self._calibration = {"running": True, "step": "frames", "done": 0,
+                             "total": request.columns * request.rows}
+        threading.Thread(target=self._calibrateWithStage, args=(cam, stage, request), daemon=True).start()
+        return dict(self._calibration)
+
+    @APIExport()
+    def getOverviewCalibrationState(self) -> Dict:
+        """Progress of calibrateOverviewWithStage: running, step, done / total, then result or error."""
+        return dict(self._calibration)
+
+    @APIExport()
+    def stopOverviewCalibration(self) -> Dict:
+        """Stop calibrateOverviewWithStage after the current frame; nothing is stored."""
+        self._calibration["stop"] = True
+        return dict(self._calibration)
+
+    def _calibrateWithStage(self, cam, stage, request):
+        state = self._calibration
+        try:
+            state["result"] = self._runStageCalibration(cam, stage, request, state)
+            state["step"] = "done"
+        except Exception as e:
+            state["error"] = str(getattr(e, "detail", None) or e)
+            self._logger.warning(f"Overview camera calibration failed: {state['error']}")
+        finally:
+            self._capturing = False
+            state["running"] = False
+
+    def _runStageCalibration(self, cam, stage, request, state) -> Dict:
+        old = self._mapping()
+        start, z = self._xy(stage), float(stage.getPosition().get("Z", 0.0))
+        exposure = request.exposureMs
+        motion, frames, stages = oc.StageMotion(), [], []
+        x0, x1, y0, y1 = self._travel(stage)
+        try:
+            with self._overviewSettings(cam, stage, {"exposureMs": exposure}):
+                if exposure is None and hasattr(cam, "getParameter"):
+                    exposure = cam.getParameter("exposure")
+                for j, y in enumerate(np.linspace(y0, y1, request.rows)):
+                    xs = np.linspace(x0, x1, request.columns)
+                    for x in (xs if j % 2 == 0 else xs[::-1]):
+                        if state.get("stop"):
+                            raise RuntimeError("Stopped.")
+                        here = self._moveXY(stage, (float(x), float(y)), request.speed)
+                        frame = self._grab(cam)
+                        motion.add(frame, here)
+                        frames.append(frame)
+                        stages.append(here)
+                        state["done"] += 1
+        finally:
+            try:
+                self._moveXY(stage, start, request.speed)
+            except Exception as e:
+                self._logger.warning(f"Could not return the stage after the calibration: {e}")
+        state["step"] = "fit"
+        model, report = oc.fit_from_motion(*motion.pairs(), motion.size)
+        if old is not None:      # same pixel under the objective as before
+            under = self._model(old, frames[0]).to_pixel([[0.0, 0.0]])
+            model = model.shifted(*(-model.to_offset(under)[0]))
+        inner = self.MARGIN_UM * 2
+        slots = slide_scan.SLOTS
+        white, usable = oc.white_reference(frames, stages, model, {
+            "minX": min(s["x"] - s["width"] / 2 for s in slots) + inner,
+            "maxX": max(s["x"] + s["width"] / 2 for s in slots) - inner,
+            "minY": min(s["y"] - s["height"] / 2 for s in slots) + inner,
+            "maxY": max(s["y"] + s["height"] / 2 for s in slots) - inner})
+        x0, x1, y0, y1 = oc.usable_box(model, usable)      # raises when there is no white at all
+        folder = os.path.dirname(self._calibrationFile())
+        os.makedirs(folder, exist_ok=True)
+        cv2.imwrite(os.path.join(folder, "overview_white.png"),
+                    np.clip(white, 0, 255).astype(np.uint8)[..., ::-1])
+        cv2.imwrite(os.path.join(folder, "overview_usable.png"), usable.astype(np.uint8) * 255)
+        record = {"camera": self._overviewCameraName(), "source": "stage motion",
+                  "timestamp": datetime.now().isoformat(timespec="seconds"),
+                  "width": model.size[0], "height": model.size[1], "z": z, "exposureMs": exposure,
+                  "speed": request.speed, "anchored": old is not None and old.get("anchored", True),
+                  "white": "overview_white.png", "usable": "overview_usable.png", **report,
+                  "nPoints": report["nInliers"]}
+        self._storeModel(record, model)
+        self._logger.info(f"Overview camera calibrated with the stage: {report['nInliers']} details, "
+                          f"{report['rmsUm']:.0f} µm rms")
+        return {**report, "frames": len(frames), "anchored": record["anchored"],
+                "usableMm": [round((x1 - x0) / 1000, 1), round((y1 - y0) / 1000, 1)]}
+
+    def _storeModel(self, record, model):
+        M = np.linalg.inv(model.H)
+        self._storeCalibration({**record, "model": model.to_dict(), "M": (M / M[2, 2]).tolist()})
+
+    def _travel(self, stage):
+        """(x0, x1, y0, y1) the grid spans: the stage's travel limits, else the tray. User frame, µm."""
+        slots, edge = slide_scan.SLOTS, 500.0
+        span = [min(s["x"] - s["width"] / 2 for s in slots), max(s["x"] + s["width"] / 2 for s in slots),
+                min(s["y"] - s["height"] / 2 for s in slots), max(s["y"] + s["height"] / 2 for s in slots)]
+        limits = stage.getTravelLimitsUser() if hasattr(stage, "getTravelLimitsUser") else {}
+        for i, ax in enumerate(("X", "Y")):
+            lim = limits.get(ax) or {}
+            if lim.get("enabled") and lim.get("min") is not None and lim.get("max") is not None:
+                span[2 * i], span[2 * i + 1] = lim["min"] + edge, lim["max"] - edge
+        return span
+
+    @APIExport(requestType="POST")
+    def anchorOverviewCamera(self, anchor: OverviewAnchor) -> Dict:
+        """Put the tray picture where the stage says: a detail the picture shows at
+        (pictureX, pictureY) is under the objective at (stageX, stageY). Shifts the whole
+        mapping; take the overview again after it."""
+        mapping = self._mapping()
+        if mapping is None or not mapping.get("model"):
+            raise HTTPException(status_code=409, detail="Calibrate the overview camera with the stage first.")
+        dx, dy = anchor.stageX - anchor.pictureX, anchor.stageY - anchor.pictureY
+        model = mapping.pop("model").shifted(dx, dy)
+        mapping.pop("M")
+        self._storeModel({**mapping, "anchored": True,
+                          "timestamp": datetime.now().isoformat(timespec="seconds")}, model)
+        self._logger.info(f"Overview camera anchored: shifted by X {dx:.0f}, Y {dy:.0f} µm")
+        return {"success": True, "shiftX": dx, "shiftY": dy}
 
     @APIExport(requestType="POST")
     def planSlideScan(self, request: slide_scan.PlanRequest) -> Dict:

@@ -160,14 +160,15 @@ def compose(images: Sequence[np.ndarray], shape: Tuple[int, int], warp,
     total = np.zeros((height, width, 3 if colour else 1), np.float32)
     weights = np.zeros((height, width, 1), np.float32)
     is8bit = all(img.dtype == np.uint8 for img in images)
+    if usable is not None:          # full weight 60 px inside the usable area, none at its edge
+        inside = cv2.copyMakeBorder(usable.astype(np.uint8), 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0)
+        fade = np.minimum(cv2.distanceTransform(inside, cv2.DIST_L2, 5)[1:-1, 1:-1] / 60.0, 1.0).astype(np.float32)
     for i, img in enumerate(images):
         frame = img[..., :3] if img.ndim == 3 else img[..., None]
         if colour and frame.shape[2] == 1:
             frame = np.repeat(frame, 3, axis=2)
         frame = frame.astype(np.float32)
-        weight = _weight(*frame.shape[:2])
-        if usable is not None:
-            weight = weight * usable.astype(np.float32)
+        weight = _weight(*frame.shape[:2]) if usable is None else fade
         warped, w = warp(i, frame, weight)
         total += warped.reshape(total.shape) * w[..., None]
         weights += w[..., None]

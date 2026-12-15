@@ -28,6 +28,9 @@ import numpy as np
 from . import overview_stitch as ovs
 
 
+WHITE = 215.0      # grey level of clear glass in a picture divided by its white reference
+
+
 @dataclass
 class CameraModel:
     H: np.ndarray                          # offset µm -> undistorted pixel
@@ -61,6 +64,12 @@ class CameraModel:
     def to_dict(self) -> Dict:
         return {"H": self.H.tolist(), "k": list(self.k), "center": list(self.center),
                 "size": list(self.size)}
+
+    def shifted(self, dx: float, dy: float) -> "CameraModel":
+        """The same camera with every offset moved by (dx, dy) µm: how a known point puts
+        the pixel under the objective where it belongs."""
+        back = np.array([[1.0, 0.0, -dx], [0.0, 1.0, -dy], [0.0, 0.0, 1.0]])
+        return CameraModel(self.H @ back, self.size, self.k, self.center)
 
     # -- pixels and offsets ----------------------------------------------------------------
     def _radial(self, r2):
@@ -186,6 +195,113 @@ def fit(pixels, offsets, size, distortion: bool = True, f_scale_px: float = 1.0,
                    "k": list(model.k), "errorUm": err_um.tolist(), "inliers": inliers.tolist()}
 
 
+# -- calibration from stage motion ------------------------------------------------------------
+class StageMotion:
+    """Frames taken at known stage positions -> pairs of pixels that see the same detail.
+
+    Any detail on the slides serves as the mark (tissue, labels, print, edges): SIFT finds
+    it again in the frames around, and the stage steps between them are the ruler. Keeps
+    only the features, not the frames."""
+
+    def __init__(self, features: int = 1500):
+        self._sift = cv2.SIFT_create(features, contrastThreshold=0.02)
+        self._clahe = cv2.createCLAHE(3.0, (8, 8))
+        self._views = []
+        self.size = None
+
+    def add(self, frame: np.ndarray, stage: Sequence[float]) -> int:
+        """Keep the details of one 8-bit frame taken at ``stage`` (µm); their number."""
+        grey = frame[..., 1] if frame.ndim == 3 else frame        # green: sharp, rarely saturated
+        self.size = (grey.shape[1], grey.shape[0])
+        points, words = self._sift.detectAndCompute(self._clahe.apply(np.ascontiguousarray(grey)), None)
+        self._views.append((np.array([p.pt for p in points], np.float32).reshape(-1, 2), words,
+                            np.asarray(stage, np.float64)))
+        return len(points)
+
+    def pairs(self, reach_um: float = 34e3, neighbours: int = 10,
+              still_px: float = 25.0) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(pixels in one frame, pixels in the other, stage step µm) of the details found in
+        two frames up to ``reach_um`` apart. What stays within ``still_px`` is left out: the
+        stand behind the slides (objectives, background) does not move with the stage."""
+        stages = np.array([v[2] for v in self._views]).reshape(-1, 2)
+        matcher, p, q, d = cv2.BFMatcher(), [], [], []
+        for i, (pi, wi, si) in enumerate(self._views):
+            far = np.linalg.norm(stages[i + 1:] - si, axis=1)
+            near = i + 1 + np.flatnonzero(far <= reach_um)
+            # close frames share most, far ones hold the scale: spread over the distances
+            near = near[np.argsort(far[near - i - 1], kind="stable")]
+            if len(near) > neighbours:
+                near = near[np.unique(np.linspace(0, len(near) - 1, neighbours).astype(int))]
+            for j in near:
+                pj, wj, sj = self._views[j]
+                if wi is None or wj is None or len(wi) < 2 or len(wj) < 2:
+                    continue
+                for m in matcher.knnMatch(wi, wj, k=2):
+                    if len(m) == 2 and m[0].distance < 0.75 * m[1].distance:
+                        a, b = pi[m[0].queryIdx], pj[m[0].trainIdx]
+                        if np.hypot(*(b - a)) > still_px:
+                            p.append(a), q.append(b), d.append(sj - si)
+        return (np.array(p, np.float64).reshape(-1, 2), np.array(q, np.float64).reshape(-1, 2),
+                np.array(d, np.float64).reshape(-1, 2))
+
+
+def fit_from_motion(pixels, pixels_after, steps, size, um_per_px: float = 60.0,
+                    inlier_um: float = 200.0, seed: int = 0) -> Tuple[CameraModel, Dict]:
+    """The camera model from details seen in two frames, the stage ``steps`` (µm) apart.
+
+    A detail at s is seen from S at the offset s - S, so for every pair
+    ``offset(p) - offset(q) = step``: scale, tilt and distortion follow without knowing
+    where the detail lies. What this cannot tell is which pixel lies under the objective:
+    the model returned has offset 0 at the image centre, see ``CameraModel.shifted``.
+    Wrong matches are many (repeating print, reflections), so the fit starts coarse and
+    narrows; every part of the image weighs the same. Offsets in mm inside. """
+    from scipy.optimize import least_squares
+
+    p, q = (np.asarray(v, np.float64).reshape(-1, 2) for v in (pixels, pixels_after))
+    d = np.asarray(steps, np.float64).reshape(-1, 2) / 1000.0
+    if len(p) < 50:
+        raise ValueError(f"Only {len(p)} details found again after a stage move: is the light on, "
+                         "and are there slides with something on them in the tray?")
+    size = (int(size[0]), int(size[1]))
+    c, half = np.array([(size[0] - 1) / 2.0, (size[1] - 1) / 2.0]), 0.5 * float(np.hypot(*size))
+
+    def offset(u, t):          # t = A (2 x 2), v (2), k1, k2;  x undistorted, o = A x / (1 + v x)
+        x = (u - c) / half
+        rd = np.linalg.norm(x, axis=1)
+        r = rd.copy()
+        for _ in range(8):
+            r = r - (r * (1 + t[6] * r ** 2 + t[7] * r ** 4) - rd) / (1 + 3 * t[6] * r ** 2 + 5 * t[7] * r ** 4)
+        x = x * np.divide(r, rd, out=np.ones_like(rd), where=rd > 1e-12)[:, None]
+        return (x @ t[:4].reshape(2, 2).T) / (1 + x @ t[4:6])[:, None]
+
+    def error(t, i):
+        return offset(p[i], t) - offset(q[i], t) - d[i]
+
+    every, a = np.arange(len(p)), um_per_px * half / 1000.0
+    starts = [np.array([a * f * sx, 0, 0, a * f * sy, 0, 0, 0, 0])
+              for f in (0.7, 0.85, 1.0, 1.2, 1.45) for sx in (1, -1) for sy in (1, -1)]
+    t = max(starts, key=lambda t0: (np.linalg.norm(error(t0, every), axis=1) < 2.0).sum())
+    rng, inlier = np.random.default_rng(seed), inlier_um / 1000.0
+    cell = (p[:, 0] // (size[0] / 16)).astype(int) * 100 + (p[:, 1] // (size[1] / 10)).astype(int)
+    for limit in (3.0, 1.5, 4 * inlier, 2 * inlier, inlier, inlier, inlier):
+        good = rng.permutation(np.flatnonzero(np.linalg.norm(error(t, every), axis=1) < limit))
+        if len(good) < 50:
+            raise ValueError("The details found do not move with the stage.")
+        good = np.concatenate([good[cell[good] == v][:100] for v in np.unique(cell[good])])
+        t = least_squares(lambda t: error(t, good).ravel(), t, loss="soft_l1", f_scale=0.05,
+                          x_scale=[a, a, a, a, 1, 1, 0.1, 0.1]).x
+    A = np.vstack([np.c_[t[:4].reshape(2, 2) * 1000.0, [0, 0]], [t[4], t[5], 1.0]])   # x -> offset µm
+    to_x = np.array([[1 / half, 0, -c[0] / half], [0, 1 / half, -c[1] / half], [0, 0, 1]])
+    model = CameraModel(np.linalg.inv(A @ to_x), size, (t[6], t[7]))
+    if not model.monotonic():
+        raise ValueError(f"The fitted lens distortion folds over (k = {model.k}).")
+    e = np.linalg.norm(error(t, every), axis=1) * 1000.0
+    e = e[e < inlier_um]
+    return model, {"nPairs": int(len(p)), "nInliers": int(len(e)), "pairRmsUm": float(np.sqrt(np.mean(e ** 2))),
+                   "rmsUm": float(np.sqrt(np.mean(e ** 2) / 2)),      # of one view: both carry the error
+                   "cells": int(len(np.unique(cell[good]))), "k": list(model.k)}
+
+
 def pixel_size_um(model: CameraModel, pixel) -> Tuple[float, float]:
     """µm per pixel along the image's x and y at ``pixel`` (1 px steps mapped to the slide)."""
     u, v = float(pixel[0]), float(pixel[1])
@@ -215,6 +331,55 @@ def masks_from_sweep(frames: Sequence[np.ndarray], saturated: float = 250.0, gla
     usable = cv2.morphologyEx(cv2.morphologyEx(usable, cv2.MORPH_OPEN, kernel), cv2.MORPH_CLOSE, kernel)
     return {"min": lo, "max": hi, "mean": stack.mean(axis=0), "glare": glare, "blocked": blocked,
             "usable": usable.astype(bool)}
+
+
+def _main_white(mask: np.ndarray, level: np.ndarray, share: float = 0.15) -> np.ndarray:
+    """The largest area of ``mask``, and the others at least ``share`` of its size and lit
+    alike (a seam may cut the sheet in two); the rest are highlights on the stand."""
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=4)
+    if n < 2:
+        return mask
+    sizes = stats[1:, cv2.CC_STAT_AREA]
+    levels = np.array([np.median(level[labels == k + 1]) for k in range(n - 1)])
+    main = int(np.argmax(sizes))
+    keep = (sizes >= share * sizes[main]) & (levels >= 0.7 * levels[main])
+    return np.isin(labels, 1 + np.flatnonzero(keep)).astype(np.uint8)
+
+
+def white_reference(frames: Sequence[np.ndarray], stages: Sequence[Sequence[float]], model: CameraModel,
+                    area: Dict[str, float]) -> Tuple[np.ndarray, np.ndarray]:
+    """The lit white background as the camera sees it through clear glass, and the pixels
+    that have it behind them: (white (h, w, 3) float32, usable (h, w) bool).
+
+    From frames of a sweep over loaded slides: per pixel a high percentile over the frames
+    in which it looks into ``area`` (minX .. maxY, stage µm), where most is clear glass.
+    Usable is the white sheet: the largest bright area and what matches it in brightness,
+    without seams and without bright metal such as an objective's barrel."""
+    w, h = model.size
+    cols, rows = np.meshgrid(np.arange(w), np.arange(h))
+    o = model.to_offset(np.c_[cols.ravel(), rows.ravel()]).reshape(h, w, 2).astype(np.float32)
+    S = np.asarray(stages, np.float32).reshape(-1, 2)
+    white = np.zeros((h, w, 3), np.float32)
+    for r in range(0, h, 20):                       # in stripes: the Pi has little memory
+        x = S[:, 0, None, None] + o[None, r:r + 20, :, 0]
+        y = S[:, 1, None, None] + o[None, r:r + 20, :, 1]
+        seen = (x > area["minX"]) & (x < area["maxX"]) & (y > area["minY"]) & (y < area["maxY"])
+        stack = np.stack([np.atleast_3d(f[r:r + 20])[..., :3] for f in frames]).astype(np.float32)
+        stack = np.where(seen[..., None], stack, np.inf)
+        stack.sort(axis=0)
+        n = seen.sum(axis=0)
+        i = np.clip(np.round(0.8 * (n - 1)), 0, None).astype(int)
+        level = np.take_along_axis(stack, np.broadcast_to(i[None, ..., None], (1,) + stack.shape[1:]), 0)[0]
+        white[r:r + 20] = np.where((n >= 4)[..., None], level, 0)
+    green = cv2.medianBlur(np.clip(white[..., 1], 0, 255).astype(np.uint8), 9).astype(np.float32)
+    around = cv2.morphologyEx(green, cv2.MORPH_CLOSE, np.ones((61, 61), np.uint8))
+    mask = ((green > 0.5 * np.percentile(green, 90)) & (green > 0.85 * around)).astype(np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8))
+    mask = cv2.erode(mask, np.ones((13, 13), np.uint8), borderValue=0)
+    mask = _main_white(mask, green)
+    share = np.maximum(cv2.blur(mask.astype(np.float32), (41, 41)), 1e-3)
+    smooth = np.dstack([cv2.blur(white[..., c] * mask, (41, 41)) / share for c in range(3)])
+    return np.where(mask[..., None] > 0, smooth, white).astype(np.float32), mask.astype(bool)
 
 
 # -- coverage and stitching -------------------------------------------------------------------
@@ -284,11 +449,13 @@ def capture_positions(model: CameraModel, area: Dict[str, float], stage_now: Seq
 
 def stitch(shots: Sequence[Tuple[np.ndarray, Sequence[float]]], model: CameraModel, upp: float = 50.0,
            bounds: Optional[Dict[str, float]] = None,
-           usable: Optional[np.ndarray] = None) -> Tuple[np.ndarray, Dict[str, float]]:
+           usable: Optional[np.ndarray] = None,
+           white: Optional[np.ndarray] = None) -> Tuple[np.ndarray, Dict[str, float]]:
     """Frames ``[(image, (stageX, stageY))]`` -> (uint8 picture, its bounds in µm), every
     canvas pixel looked up through the full model (one interpolation). Only ``usable``
     pixels count; parts no frame shows stay black. Pixel (row, col) covers stage
-    ``minX + col*upp``, ``minY + row*upp``, as in overview_stitch.stitch."""
+    ``minX + col*upp``, ``minY + row*upp``, as in overview_stitch.stitch. With ``white``
+    (``white_reference``) every frame is divided by it: clear glass comes out at WHITE."""
     if not shots:
         raise ValueError("No snapshots to stitch.")
     outline = footprint(model, usable)
@@ -298,6 +465,12 @@ def stitch(shots: Sequence[Tuple[np.ndarray, Sequence[float]]], model: CameraMod
         bounds = {"minX": float(allx.min()), "maxX": float(allx.max()),
                   "minY": float(ally.min()), "maxY": float(ally.max())}
     width, height = ovs.canvas_size(bounds, upp)
+
+    def flat(img):
+        if white is None:
+            return img
+        out = np.atleast_3d(img)[..., :3].astype(np.float32) * (WHITE / np.maximum(white, 8.0))
+        return np.clip(out, 0, 255).astype(np.uint8)
 
     def warp(i, frame, weight):
         sx, sy = shots[i][1]
@@ -320,4 +493,4 @@ def stitch(shots: Sequence[Tuple[np.ndarray, Sequence[float]]], model: CameraMod
                                         borderValue=0)
         return out_f, out_w
 
-    return ovs.compose([img for img, _ in shots], (height, width), warp, usable), dict(bounds)
+    return ovs.compose([flat(img) for img, _ in shots], (height, width), warp, usable), dict(bounds)

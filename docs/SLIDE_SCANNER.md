@@ -61,13 +61,22 @@ stage at S₀, places every snapshot:
     stage point = M(pixel) + (S − S₀)
 
 So snapshots at several stage positions stitch into one tray picture
-(`model/overview_stitch.py`, 50 µm/px, feathered overlaps). `captureTrayOverview`
+(`model/overview_camera.py`, 50 µm/px, feathered overlaps). `captureTrayOverview`
 moves the stage only when one snapshot does not show the ticked slots, returns it
 afterwards, and gives the picture to the StageMap as its prescan
 (`setPrescanPicture`), so `detectTissue` and the plate map work on it unchanged.
 
-The mapping is the newer of two:
+The mapping is the newest of three:
 
+- the calibration with the stage (`calibrateOverviewWithStage`, best): the stage
+  carries the loaded slides through the view, and details seen again after known
+  steps give scale, tilt and lens distortion. The same frames give the white
+  reference: where the camera sees lit white behind the slides, and how bright it is.
+  Captures then use only those pixels and divide by the white, at the calibration's Z
+  and exposure. Z only moves away from the objective for it, and returns. What it
+  cannot know is the pixel under the objective: it keeps the last one, else set it
+  with `anchorOverviewCamera` (a detail's place in the tray picture, and the stage
+  position that brings it under the objective);
 - the FRAME calibration's overview step (`frameCalibration.result.overview.H`,
   calibration plate);
 - points clicked in the app (*Calibrate the overview camera*): one snapshot, the
@@ -82,6 +91,9 @@ plan, and the checks still open on the FRAME: [OVERVIEW_CAMERA.md](OVERVIEW_CAME
 | `getSlideScannerInfo` | slots, objectives with their field, lights, overview camera state |
 | `snapOverviewCamera` | base64 JPEG, stage position, corners in stage µm once calibrated |
 | `calibrateOverviewCamera` (POST) | `{pixels, stage, stageX, stageY, width, height}` |
+| `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`; moves X and Y over the whole travel, in the background |
+| `getOverviewCalibrationState` / `stopOverviewCalibration` | `{running, step, done, total, result, error}` |
+| `anchorOverviewCamera` (POST) | `{pictureX, pictureY, stageX, stageY}`: shifts the mapping |
 | `captureTrayOverview` (POST) | `{slots, overlap}`; counts as busy for runs and manual moves |
 | `planSlideScan` / `startSlideScan` (POST) | `{slides: [{slot, name, blank, sections}], profile}` |
 

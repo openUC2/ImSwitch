@@ -26,6 +26,19 @@ The old Hamamatsu phase-mask code that lived under the same name is gone.
 }
 ```
 
+for a printer (e.g. DLP )
+
+```json
+"availableWidgets": [..., "SLM"],
+"slm": {
+    "display": "network",
+    "host": "192.168.9.2",
+    "port": 8000,
+    "settleTimeMs": 50,
+}
+```
+
+
 | Key | Meaning |
 |---|---|
 | `display` | `virtual` (nothing shown; tests, the virtual microscope), `framebuffer` (Linux `/dev/fb<displayIndex>`: the Raspberry Pi HDMI output, no X/Wayland needed), `window` (fullscreen window on monitor `displayIndex`, `pip install pygame-ce` / `imswitch[slm]`), `network` (a DMD on its own Pi running photondmd, see below) |

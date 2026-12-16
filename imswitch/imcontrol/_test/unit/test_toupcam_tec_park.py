@@ -215,11 +215,13 @@ class TestSettingsThatNeedAStoppedStream:
 
         cam.set_conversion_gain("HCG")
         cam.set_low_noise(True)
+        cam.set_low_power(False)
         cam.set_pixel_format("mono16")
         cam.setROI(0, 0, 0, 0)
 
         assert hcam.stops == 0
         assert cam.conversionGain == "HCG" and cam.lowNoise is True
+        assert cam.lowPower is False
 
     def test_changed_value_restarts_once_and_parks_again(self):
         cam, hcam = _make_tec_camera()
@@ -232,6 +234,12 @@ class TestSettingsThatNeedAStoppedStream:
         assert hcam.stops == 1 and hcam.starts == 2
         assert hcam.running and cam._parked
         assert hcam.trigger_mode() == PARK_TRIGGER_MODE
+
+        cam.set_low_power(True)
+
+        assert hcam.options[toupcam.TOUPCAM_OPTION_LOW_POWERCONSUMPTION] == 1
+        assert hcam.stops == 2 and hcam.starts == 3
+        assert hcam.running and cam._parked
 
     def test_changed_value_while_acquiring_resumes_acquiring(self):
         cam, hcam = _make_tec_camera()

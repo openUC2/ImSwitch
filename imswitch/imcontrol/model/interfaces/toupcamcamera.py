@@ -119,7 +119,8 @@ class CameraToupcam:
     def __init__(self, cameraNo=None, exposure_time=100, gain=0, frame_rate=-1,
                  blacklevel=200, isRGB=False, binning=1, flipImage=(False, False),
                  heat=False, lowNoise=True, conversionGain="HCG",
-                 blacklevelAutoAdjust=None, readSaveTemperature=True):
+                 blacklevelAutoAdjust=None, readSaveTemperature=True,
+                 lowPower=None):
         super().__init__()
         self.__logger = initLogger(self, tryInheritParent=False)
 
@@ -149,11 +150,15 @@ class CameraToupcam:
         #   conversionGain  -- "LCG" / "HCG" / "HDR"; HCG gives the lower read
         #                      noise (at reduced full-well), which is what you
         #                      want for faint, long-exposure signal
+        #   lowPower        -- the SDK's low power mode, which may lower the
+        #                      dark current of long exposures (see
+        #                      set_low_power). Untested, so None by default
         # blacklevelAutoAdjust re-derives the offset from the optical-black
         # pixels; it is switched off automatically whenever a manual black
         # level is set (see set_blacklevel).
         self.heat = heat
         self.lowNoise = lowNoise
+        self.lowPower = lowPower
         self.conversionGain = conversionGain
         self.blacklevelAutoAdjust = blacklevelAutoAdjust
         self.exposure_time = exposure_time  # ms (UI convention, like CameraHIK)
@@ -251,6 +256,8 @@ class CameraToupcam:
                 self.set_conversion_gain(conversionGain)
             if lowNoise is not None:
                 self.set_low_noise(lowNoise)
+            if lowPower is not None:
+                self.set_low_power(lowPower)
             if heat is not None:
                 self.set_heat(heat)
             if blacklevelAutoAdjust is not None:
@@ -304,6 +311,7 @@ class CameraToupcam:
         # Long-exposure / low-noise capabilities.
         self._hasHeat = bool(flag & toupcam.TOUPCAM_FLAG_HEAT)
         self._hasLowNoise = bool(flag & toupcam.TOUPCAM_FLAG_LOW_NOISE)
+        self._hasLowPower = self._probeLowPower()
         self._hasCGHDR = bool(flag & toupcam.TOUPCAM_FLAG_CGHDR)
         # TOUPCAM_FLAG_CG = LCG/HCG, TOUPCAM_FLAG_CGHDR adds an HDR step.
         self._hasCG = bool(flag & toupcam.TOUPCAM_FLAG_CG) or self._hasCGHDR
@@ -442,6 +450,7 @@ class CameraToupcam:
             f"TEC={self._hasTEC}, fan={self._hasFan}, blacklevel={self._hasBlacklevel}, "
             f"swTrigger={self._hasSoftwareTrigger}, extTrigger={self._hasExternalTrigger}, "
             f"heat={self._hasHeat}, lowNoise={self._hasLowNoise}, "
+            f"lowPower={self._hasLowPower}, "
             f"conversionGain={self._hasCG}{' (+HDR)' if self._hasCGHDR else ''}"
             + (f", tecTarget {self._tecTargetRange[0]:.1f}.."
                f"{self._tecTargetRange[1]:.1f} °C"
@@ -499,6 +508,8 @@ class CameraToupcam:
                 self.set_conversion_gain(self.conversionGain)
             if self.lowNoise is not None:
                 self.set_low_noise(self.lowNoise)
+            if self.lowPower is not None:
+                self.set_low_power(self.lowPower)
             if self.heat is not None:
                 self.set_heat(self.heat)
             if self.blacklevelAutoAdjust is not None:
@@ -1243,6 +1254,75 @@ class CameraToupcam:
         except Exception:
             return None
 
+    def _probeLowPower(self) -> bool:
+        """True if the camera knows the low power option. The SDK has no
+        capability flag for it, so reading it is the only test."""
+        try:
+            self.hcam.get_Option(toupcam.TOUPCAM_OPTION_LOW_POWERCONSUMPTION)
+            return True
+        except toupcam.HRESULTException:
+            return False
+
+    def set_low_power(self, enable):
+        """Switch the SDK's "low power consumption" mode on or off.
+
+        The SDK does not say what the mode switches off in the sensor. It may be
+        Sony's low dark current mode, which powers down readout amplifiers
+        during a long integration; whether it lowers the dark current of a given
+        camera has to be measured (dark ladder of the BIOPHOTON E2 notebook).
+        """
+        if not self._hasLowPower:
+            self.__logger.debug("Camera does not support the low power mode")
+            return
+        enable = bool(enable)
+        if self._sdkRunning and self.get_low_power() == enable:
+            # Already set: skip the stream restart, it stops the cooler.
+            self.lowPower = enable
+            return
+
+        # Written with the stream stopped, like the low noise mode: the SDK does
+        # not say whether a running stream picks it up.
+        def apply():
+            try:
+                self.hcam.put_Option(toupcam.TOUPCAM_OPTION_LOW_POWERCONSUMPTION,
+                                     1 if enable else 0)
+            except toupcam.HRESULTException as ex:
+                self.__logger.error(
+                    f"Set low power mode failed hr=0x{ex.hr & 0xffffffff:x}")
+                return
+            if self.get_low_power() != enable:
+                self.__logger.warning(
+                    f"Low power mode written as {enable} but reads back "
+                    f"{self.get_low_power()}")
+                return
+            self.lowPower = enable
+            self.__logger.info(f"Low power mode {'on' if enable else 'off'}")
+
+        self._reconfigureStopped(apply)
+
+    def get_low_power(self):
+        """Current low power state, or None if unsupported."""
+        if not self._hasLowPower:
+            return None
+        try:
+            return bool(self.hcam.get_Option(
+                toupcam.TOUPCAM_OPTION_LOW_POWERCONSUMPTION))
+        except Exception:
+            return None
+
+    def get_low_power_expotime(self):
+        """Raw TOUPCAM_OPTION_LOW_POWER_EXPOTIME, or None if unsupported.
+
+        The SDK only says "Enable if exposure time is greater than the set
+        value" and gives no unit. It is reported, never written: it may decide
+        at which exposures the low power mode is active.
+        """
+        try:
+            return int(self.hcam.get_Option(
+                toupcam.TOUPCAM_OPTION_LOW_POWER_EXPOTIME))
+        except Exception:
+            return None
+
     def set_heat(self, level):
         """Window heater level, ``True`` meaning the camera's maximum.
 
@@ -1285,6 +1365,11 @@ class CameraToupcam:
         parts.append(f"conversionGain={self.get_conversion_gain() or 'n/a'}")
         lowNoise = self.get_low_noise()
         parts.append(f"lowNoise={'n/a' if lowNoise is None else lowNoise}")
+        lowPower = self.get_low_power()
+        parts.append(f"lowPower={'n/a' if lowPower is None else lowPower}")
+        expotime = self.get_low_power_expotime()
+        if expotime is not None:
+            parts.append(f"lowPowerExpotime={expotime}")
         heat = self.get_heat()
         parts.append(
             "heat=n/a" if heat is None else f"heat={heat}/{self._heatMax}")
@@ -1889,6 +1974,8 @@ class CameraToupcam:
             self.set_conversion_gain(property_value)
         elif property_name in ("low_noise", "lowNoise"):
             self.set_low_noise(property_value)
+        elif property_name in ("low_power", "lowPower"):
+            self.set_low_power(property_value)
         elif property_name == "heat":
             self.set_heat(property_value)
         elif property_name in ("blacklevel_autoadjust", "blacklevelAutoAdjust"):
@@ -1942,6 +2029,8 @@ class CameraToupcam:
             return self.get_conversion_gain()
         elif property_name in ("low_noise", "lowNoise"):
             return self.get_low_noise()
+        elif property_name in ("low_power", "lowPower"):
+            return self.get_low_power()
         elif property_name == "heat":
             return self.get_heat()
         elif property_name in ("blacklevel_autoadjust", "blacklevelAutoAdjust"):
@@ -2011,10 +2100,13 @@ class CameraToupcam:
         try:
             params["supports_heat"] = self._hasHeat
             params["supports_low_noise"] = self._hasLowNoise
+            params["supports_low_power"] = self._hasLowPower
             params["supports_conversion_gain"] = self._hasCG
             params["supports_blacklevel"] = self._hasBlacklevel
             params["conversion_gain"] = self.get_conversion_gain()
             params["low_noise"] = self.get_low_noise()
+            params["low_power"] = self.get_low_power()
+            params["low_power_expotime"] = self.get_low_power_expotime()
             params["heat"] = self.get_heat()
             params["heat_max"] = self._heatMax
             params["blacklevel_autoadjust"] = self.get_blacklevel_autoadjust()

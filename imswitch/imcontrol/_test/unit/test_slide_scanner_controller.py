@@ -11,8 +11,10 @@ import pytest
 from fastapi import HTTPException
 
 from imswitch.imcommon.model import dirtools
+from imswitch.imcontrol.controller.controllers import SlideScannerController as module
 from imswitch.imcontrol.controller.controllers.SlideScannerController import (
-    OverviewAnchor, OverviewCalibration, SlideScannerController, StageCalibration, TrayCapture)
+    OverviewAnchor, OverviewCalibration, OverviewLight, SlideScannerController, StageCalibration,
+    TrayCapture)
 from imswitch.imcontrol.model import overview_camera as oc
 from imswitch.imcontrol.model import overview_stitch as ovs
 
@@ -265,6 +267,105 @@ def test_a_wrong_position_reading_is_read_again(lit):
     stage.moves, stage.getPosition = [], lambda: {"X": 0.0, "Y": 0.0, "Z": 0.0}
     with pytest.raises(HTTPException):
         c._moveXY(stage, (5000.0, 6000.0))
+
+
+# -- light of the overview pictures --------------------------------------------------------------
+class Lamp:
+    valueRangeMin, valueRangeMax = 0, 255
+
+    def __init__(self, power, enabled):
+        self.power, self.enabled = power, enabled
+
+    def setValue(self, value):
+        self.power = value
+
+    def setEnabled(self, enabled):
+        self.enabled = enabled
+
+
+@pytest.fixture
+def lamps(lit, monkeypatch):
+    """The lamp is on, the strip off; camera.lights: which were on, how bright, in each frame."""
+    c, stage, camera, _ = lit
+    lamps = Devices(Lamp=Lamp(100, True), Strip=Lamp(0, False))
+    c._master.lasersManager = lamps
+    monkeypatch.setattr(module.configfiletools, "loadOptions", lambda: (None, None))
+    monkeypatch.setattr(module.configfiletools, "saveSetupInfo", lambda _, info: c.saved.append(info.experiment))
+    c.saved, camera.lights, see = [], [], camera.getLatestFrame
+
+    def look(**kw):
+        camera.lights.append({n: lamp.power for n, lamp in lamps.items() if lamp.enabled})
+        return see(**kw)
+    camera.getLatestFrame = look
+    return c, stage, camera, lamps
+
+
+def test_overview_pictures_are_taken_in_their_own_light(lamps):
+    c, stage, camera, lights = lamps
+    c.snapOverviewCamera()                                    # none chosen: as it was set by hand
+    assert camera.lights[-1] == {"Lamp": 100}
+    assert c.setOverviewLight(OverviewLight(name="Strip", value=200)) == {"light": {"name": "Strip", "value": 200.0}}
+    assert c.saved[-1].overviewLight == {"name": "Strip", "value": 200.0}
+    for take in (c.snapOverviewCamera, lambda: _run(c, stage),
+                 lambda: c.captureTrayOverview(TrayCapture(slots=[2]))):
+        camera.lights.clear()
+        take()
+        assert camera.lights and all(on == {"Strip": 200} for on in camera.lights)
+        assert lights["Lamp"].enabled and lights["Lamp"].power == 100
+        assert not lights["Strip"].enabled and not c.isSlideScannerBusy()
+    info = c.getSlideScannerInfo()["overviewCamera"]          # calibrated in this light
+    assert info["light"] == {"name": "Strip", "value": 200.0} and info["lightChanged"] is False
+
+
+@pytest.mark.parametrize("white, changed", [("overview_white.png", True), (None, False)])
+def test_a_white_reference_belongs_to_its_light(lamps, white, changed):
+    c = lamps[0]
+    c._storeCalibration({"camera": "ObservationCamera", "M": M.tolist(), "white": white})   # from before
+    assert c.getSlideScannerInfo()["overviewCamera"]["lightChanged"] is False
+    c.setOverviewLight(OverviewLight(name="Strip", value=200))
+    assert c.getSlideScannerInfo()["overviewCamera"]["lightChanged"] is changed
+    c.setOverviewLight(OverviewLight())
+    info = c.getSlideScannerInfo()["overviewCamera"]
+    assert info["light"] is None and info["lightChanged"] is False
+
+
+def test_the_chosen_light_must_exist(lamps):
+    c, _, camera, lights = lamps
+    assert {"name": "Strip", "min": 0, "max": 255} in c.getSlideScannerInfo()["overviewLights"]
+    for name, value, status in (("Sun", 10, 404), ("Strip", 300, 422), ("Strip", 0, 422)):
+        with pytest.raises(HTTPException) as e:
+            c.setOverviewLight(OverviewLight(name=name, value=value))
+        assert e.value.status_code == status
+    assert c.saved == []
+    c._setupInfo.experiment = SimpleNamespace(overviewLight={"name": "Sun"})      # from the setup file
+    with pytest.raises(HTTPException) as e:
+        c.snapOverviewCamera()
+    assert e.value.status_code == 503 and "Sun" in e.value.detail
+    assert camera.lights == [] and lights["Lamp"].enabled and not c.isSlideScannerBusy()
+
+
+def test_a_snapshot_leaves_a_running_scan_its_light(lamps):
+    c, _, camera, _ = lamps
+    recording, controllers = SimpleNamespace(isRecording=lambda: True), c._master.getController
+    c._master.getController = lambda name: recording if name == "Recording" else controllers(name)
+    c.snapOverviewCamera()                                    # switches no light: allowed
+    c.setOverviewLight(OverviewLight(name="Strip", value=200))
+    camera.lights.clear()
+    with pytest.raises(HTTPException) as e:
+        c.snapOverviewCamera()
+    assert e.value.status_code == 409 and camera.lights == []
+
+
+def test_a_camera_on_automatic_exposure_gets_time_for_the_new_light(lamps, monkeypatch):
+    c, _, camera, _ = lamps
+    waits = []
+    monkeypatch.setattr(module.time, "sleep", waits.append)
+    c.setOverviewLight(OverviewLight(name="Strip", value=200))
+    c.snapOverviewCamera()
+    assert c.AUTO_EXPOSURE_S not in waits
+    camera.getParameter = lambda name: "auto"
+    c.snapOverviewCamera()
+    assert c.AUTO_EXPOSURE_S in waits
 
 
 def test_the_anchor_needs_a_stage_calibration(scanner):

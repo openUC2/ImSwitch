@@ -23,12 +23,15 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
+from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model import overview_camera as oc
 from imswitch.imcontrol.model import overview_stitch as ovs
 from imswitch.imcontrol.model import slide_scan
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from imswitch.imcontrol.model.SetupInfo import ExperimentInfo
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons, stop_live_map
+from ..lights import LightError, light_names, light_range, only_light
 from .experiment_controller.models import Experiment
 
 
@@ -58,6 +61,12 @@ class OverviewAnchor(BaseModel):
     stageY: float
 
 
+class OverviewLight(BaseModel):
+    name: str = Field("", description="One of getSlideScannerInfo's overviewLights; empty: the "
+                                      "lights stay as they are")
+    value: float = Field(255.0, description="Its intensity, up to its max")
+
+
 class TrayCapture(BaseModel):
     slots: List[int] = Field(default_factory=lambda: [1, 2, 3, 4])
     overlap: float = Field(0.15, ge=0.0, lt=0.9)
@@ -84,6 +93,7 @@ class SlideScannerController(ImConWidgetController):
     ARRIVED_UM = 50.0   # a position reading this close to the target is believed
     STANDSTILL_S = 1.5  # no change of the reading for this long: the stage has stopped
     Z_TOLERANCE_UM = 50.0  # an overview this far off its calibrated Z is still the same picture
+    AUTO_EXPOSURE_S = 2.0  # a webcam that sets its own exposure has followed the new light by then
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -258,34 +268,104 @@ class SlideScannerController(ImConWidgetController):
     # -- API ---------------------------------------------------------------------------------
     @APIExport()
     def getSlideScannerInfo(self) -> Dict:
-        """Tray slots (stage µm), objectives with their field, lights, and the overview
-        camera: its name and whether and how it is calibrated."""
-        lights = []
-        for name in self._master.lasersManager.getAllDeviceNames():
-            laser = self._master.lasersManager[name]
-            lights.append({"name": name, "min": getattr(laser, "valueRangeMin", 0),
-                           "max": getattr(laser, "valueRangeMax", 100)})
-        mapping = self._mapping()
+        """Tray slots (stage µm), objectives with their field, the lights a scan can use, and
+        the overview camera: its name, whether and how it is calibrated, its light (see
+        setOverviewLight; overviewLights: the ones to choose from) and lightChanged: its white
+        reference was taken in another light."""
+        def lights(names):
+            return [{"name": name, "min": low, "max": high} for name in names
+                    for low, high in [light_range(self._master, name)]]
+
+        mapping, light = self._mapping(), self._overviewLight()
         det = getattr(self._ctrl("Experiment"), "mDetector", None)
         return {
             "tray": {"name": slide_scan.TRAY_NAME, "slots": slide_scan.SLOTS},
             "camera": getattr(det, "name", None),   # the camera that scans
             "objectives": self._objectives(),
-            "lights": lights,
+            "lights": lights(self._master.lasersManager.getAllDeviceNames()),
+            "overviewLights": lights(light_names(self._master)),
             "rgb": bool(getattr(det, "isRGB", False)),
             "overviewCamera": {
                 "name": self._overviewCameraName(),
+                "light": light,
+                "lightChanged": bool(mapping and mapping.get("white") and mapping.get("light") != light),
                 "calibrated": mapping is not None,
                 **({k: mapping.get(k) for k in ("source", "timestamp", "rmsUm", "rmsPx", "nPoints")}
                    if mapping else {}),
             },
         }
 
-    @APIExport()
+    @APIExport(requestType="POST")
+    def setOverviewLight(self, light: OverviewLight) -> Dict:
+        """Choose the light for overview pictures (snapOverviewCamera, captureTrayOverview,
+        calibrateOverviewWithStage): it goes on and every other light off while they are
+        taken, then all as before. Saved in the setup (experiment.overviewLight); switches
+        nothing now. The exposure and the white reference belong to the old light: calibrate
+        the overview camera again."""
+        if light.name:
+            if light.name not in light_names(self._master):
+                raise HTTPException(status_code=404, detail=f"No light {light.name!r} in this setup.")
+            high = light_range(self._master, light.name)[1]
+            if not 0 < light.value <= high:
+                raise HTTPException(status_code=422, detail=f"{light.name} needs an intensity above 0 and "
+                                    f"up to {high:g}.")
+        if getattr(self._setupInfo, "experiment", None) is None:
+            self._setupInfo.experiment = ExperimentInfo()
+        self._setupInfo.experiment.overviewLight = light.model_dump() if light.name else None
+        try:
+            configfiletools.saveSetupInfo(configfiletools.loadOptions()[0], self._setupInfo)
+        except Exception as e:
+            self._logger.warning(f"Could not save the overview light in the setup file: {e}")
+        return {"light": self._overviewLight()}
+
+    def _overviewLight(self) -> Optional[Dict]:
+        """{"name", "value"} of the setup's experiment.overviewLight, None without one."""
+        light = getattr(getattr(self._setupInfo, "experiment", None), "overviewLight", None) or {}
+        return {"name": light["name"], "value": float(light.get("value", 255))} if light.get("name") else None
+
+    @contextmanager
+    def _overviewLit(self, cam):
+        """The overview light on and every other light off while pictures are taken, then all as
+        before. Without one in the setup the lights stay as they are."""
+        light, capturing = self._overviewLight(), self._capturing
+        if light is None:
+            yield
+            return
+        self._capturing = True      # nothing may start now and have its light switched
+        try:
+            with only_light(self._master, light["name"], light["value"], self._logger):
+                if self._exposesItself(cam):
+                    time.sleep(self.AUTO_EXPOSURE_S)
+                yield
+        except LightError as e:
+            raise HTTPException(status_code=503, detail=str(e))
+        finally:
+            self._capturing = capturing
+
+    @staticmethod
+    def _exposesItself(cam) -> bool:
+        try:
+            return cam.getParameter("exposure_mode") == "auto"
+        except Exception:           # a camera without this parameter
+            return False
+
+    def _getReady(self, what: str, camera=False):
+        """Stop a live map left running; refuse (409) while anything else runs."""
+        stop_live_map(self._master, self._logger, what)
+        reasons = busy_reasons(self._master, self._logger, camera=camera)
+        if reasons:
+            raise HTTPException(status_code=409, detail=f"Busy: {', '.join(reasons)}.")
+
+    @APIExport(runInThreadpool=True)
     def snapOverviewCamera(self) -> Dict:
-        """One frame of the overview camera (base64 JPEG), the stage position it was taken
-        at and, once calibrated, where its corners lie in stage µm (TL, TR, BR, BL)."""
-        frame = self._grab(self._overviewCamera())
+        """One frame of the overview camera (base64 JPEG) in the overview light (see
+        setOverviewLight), the stage position it was taken at and, once calibrated, where its
+        corners lie in stage µm (TL, TR, BR, BL)."""
+        cam = self._overviewCamera()
+        if self._overviewLight() is not None:    # it would fall into the pictures of a scan
+            self._getReady("the overview snapshot")
+        with self._overviewLit(cam):
+            frame = self._grab(cam)
         pos = self._stage().getPosition()
         x, y = float(pos.get("X", 0.0)), float(pos.get("Y", 0.0))
         out = {"image": _jpeg(frame), "width": int(frame.shape[1]), "height": int(frame.shape[0]),
@@ -326,10 +406,7 @@ class SlideScannerController(ImConWidgetController):
         mapping = self._mapping()
         if mapping is None:
             raise HTTPException(status_code=409, detail="The overview camera is not calibrated.")
-        stop_live_map(self._master, self._logger, "the tray overview")
-        reasons = busy_reasons(self._master, self._logger)
-        if reasons:
-            raise HTTPException(status_code=409, detail=f"Busy: {', '.join(reasons)}.")
+        self._getReady("the tray overview")
         cam, stage, stage_map = self._overviewCamera(), self._stage(), self._ctrl("StageMap")
         slots = [s for s in slide_scan.SLOTS if s["slot"] in request.slots] or slide_scan.SLOTS
         m = self.MARGIN_UM
@@ -358,11 +435,11 @@ class SlideScannerController(ImConWidgetController):
     def _shoot(self, cam, stage, mapping, area, overlap):
         """Snapshots [(frame, stage XY)] covering ``area``, the number of positions outside
         the travel, and the model, usable pixels and white reference to stitch them with.
-        Z, exposure and stage go back to where they were."""
+        Light, Z, exposure and stage go back to where they were."""
         start = here = self._xy(stage)
         shots, skipped = [], 0
         usable, white = self._references(mapping)
-        with self._overviewSettings(cam, stage, mapping):
+        with self._overviewLit(cam), self._overviewSettings(cam, stage, mapping):
             frame = self._grab(cam)
             model = self._model(mapping, frame)
             try:
@@ -471,13 +548,11 @@ class SlideScannerController(ImConWidgetController):
         """Calibrate the overview camera from the slides in the tray: the stage carries them
         through the view on a grid over its XY travel (Z stays), and the details seen again
         after known steps give scale, tilt and distortion; the same frames give the white
-        reference. Runs in the background, see getOverviewCalibrationState. The pixel under
-        the objective is kept from the last calibration (else: from anchorOverviewCamera)."""
+        reference, in the overview light (setOverviewLight). Runs in the background, see
+        getOverviewCalibrationState. The pixel under the objective is kept from the last
+        calibration (else: from anchorOverviewCamera)."""
         cam, stage = self._overviewCamera(), self._stage()
-        stop_live_map(self._master, self._logger, "the overview camera calibration")
-        reasons = busy_reasons(self._master, self._logger)
-        if reasons:
-            raise HTTPException(status_code=409, detail=f"Busy: {', '.join(reasons)}.")
+        self._getReady("the overview camera calibration")
         self._capturing = True
         self._calibration = {"running": True, "step": "frames", "done": 0,
                              "total": request.columns * request.rows}
@@ -514,7 +589,7 @@ class SlideScannerController(ImConWidgetController):
         motion, frames, stages = oc.StageMotion(), [], []
         x0, x1, y0, y1 = self._travel(stage)
         try:
-            with self._overviewSettings(cam, stage, {"exposureMs": exposure}):
+            with self._overviewLit(cam), self._overviewSettings(cam, stage, {"exposureMs": exposure}):
                 if exposure is None and hasattr(cam, "getParameter"):
                     exposure = cam.getParameter("exposure")
                 for j, y in enumerate(np.linspace(y0, y1, request.rows)):
@@ -554,7 +629,8 @@ class SlideScannerController(ImConWidgetController):
         record = {"camera": self._overviewCameraName(), "source": "stage motion",
                   "timestamp": datetime.now().isoformat(timespec="seconds"),
                   "width": model.size[0], "height": model.size[1], "z": z, "exposureMs": exposure,
-                  "speed": request.speed, "anchored": old is not None and old.get("anchored", True),
+                  "light": self._overviewLight(), "speed": request.speed,
+                  "anchored": old is not None and old.get("anchored", True),
                   "white": "overview_white.png", "usable": "overview_usable.png", **report,
                   "nPoints": report["nInliers"]}
         self._storeModel(record, model)
@@ -611,10 +687,7 @@ class SlideScannerController(ImConWidgetController):
     def startSlideScan(self, request: slide_scan.PlanRequest) -> Dict:
         """Switch to the profile's objective (with its stored focus) and start the run with
         startWellplateExperiment, which returns after the focus map was measured."""
-        stop_live_map(self._master, self._logger, "the slide scan")
-        reasons = busy_reasons(self._master, self._logger, camera=True)
-        if reasons:
-            raise HTTPException(status_code=409, detail=f"Busy: {', '.join(reasons)}.")
+        self._getReady("the slide scan", camera=True)
         self._useObjective(request.profile.objectiveSlot)
         try:
             plan = slide_scan.build_plan(request, self._instrument(request.profile.objectiveSlot),

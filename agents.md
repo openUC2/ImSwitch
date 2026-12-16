@@ -373,8 +373,13 @@ Backends live in `model/managers/detectors/`: `HikCamManager`, `ToupCamManager`,
 `LEDController` covers the simple `LEDs` block: `getLEDNames`, `getLEDValueRange(ledName)`,
 `setLEDValue(ledName, value)`, `setLEDActive(ledName, active)`.
 
-`LEDMatrixController` drives the UC2 8×8 RGB matrix:
+`LEDMatrixController` drives the LED matrices of the `LEDMatrixs` block: the UC2 8×8 RGB matrix
+(the lamp) and other LED boards on the CAN bus, named by `managerProperties.ledNodeId`, such as the
+light strip of the overview camera (node 31, `docs/OVERVIEW_CAMERA.md` §5.8):
 
+- `getLEDMatrices()` — `[{name, nLedsX, nLedsY, isStrip, rgb}]`. All endpoints below take
+  `ledMatrixName`; without it they mean the lamp, the first matrix that is no strip (one row).
+  503: the board at its own node did not confirm
 - `setAllLEDOn` / `setAllLEDOff` / `setAllLED(state, intensity, intensity_r/g/b)`
 - `setLED(LEDid, state)`, `setIntensity(intensity)`
 - `setRing(ringRadius, intensity, r, g, b)`, `setCircle(...)` — darkfield / oblique
@@ -639,6 +644,11 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   `sigScanPictureUpdated {rev, bbox}` (at most every 3 s) tells the plate map to fetch
   `getScanPicture(maxSize)` (one JPEG, extent in the `X-Scan-Bbox` header) / `getScanPictureInfo`.
   A new prescan or `clearStageMap` clears it
+- The overview camera's light (`SlideScannerController`): `setOverviewLight(light{name, value})`
+  (POST) saves a laser/LED channel or LED matrix as `experiment.overviewLight` and switches nothing.
+  `snapOverviewCamera`, `captureTrayOverview` and `calibrateOverviewWithStage` then switch it on and
+  all other lights off while they take pictures, and put all back (`controller/lights.py`,
+  `only_light`)
 - `detectTissue(request{slides, overlap, odThreshold, rejectInk, …})` (POST) — tissue on the
   prescanned slides (`model/tissue_detection.py`): per slide regions (outlines, tiles, focus
   points, `scanPolygon`, stage µm), pen ink (colour only) and a clear-glass spot; moves

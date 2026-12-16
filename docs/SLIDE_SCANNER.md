@@ -83,12 +83,19 @@ The mapping is the newest of three:
   four corners of slot 1 and of slot 4 (skip those not seen, four needed),
   stored in `<config>/slidescanner/overview_camera.json`.
 
+The overview camera can have a light of its own, for example an LED strip next to the stage:
+choose it in the *Overview* section. While overview pictures are taken it is on and all other
+lights are off, then everything is as before. After choosing another light, calibrate with the
+stage again: the white reference belongs to the light. How to add a strip to the setup:
+[OVERVIEW_CAMERA.md](OVERVIEW_CAMERA.md), §5.8.
+
 Requirements, the two set-ups (dark and white background), the calibration and capture
 plan, and the checks still open on the FRAME: [OVERVIEW_CAMERA.md](OVERVIEW_CAMERA.md).
 
 | Endpoint (`SlideScannerController/…`) | |
 |---|---|
-| `getSlideScannerInfo` | slots, objectives with their field, lights, overview camera state |
+| `getSlideScannerInfo` | slots, objectives with their field, lights, overview camera state and its light |
+| `setOverviewLight` (POST) | `{name, value}`: the light for overview pictures, saved in the setup; empty name: lights stay as set by hand |
 | `snapOverviewCamera` | base64 JPEG, stage position, corners in stage µm once calibrated |
 | `calibrateOverviewCamera` (POST) | `{pixels, stage, stageX, stageY, width, height}` |
 | `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`; moves X and Y over the whole travel, in the background |

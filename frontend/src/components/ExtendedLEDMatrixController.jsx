@@ -10,13 +10,14 @@ import {
   Paper,
   Select,
   Slider,
+  Switch,
   Tab,
   Tabs,
   Tooltip,
   Typography,
 } from "@mui/material";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 
 import {
@@ -28,7 +29,9 @@ import {
   setMode,
   setRingRadius,
 } from "../state/slices/LEDMatrixSlice";
+import { setNotification } from "../state/slices/NotificationSlice";
 
+import apiLEDMatrixControllerGetLEDMatrices from "../backendapi/apiLEDMatrixControllerGetLEDMatrices";
 import apiLEDMatrixControllerSetAllLED from "../backendapi/apiLEDMatrixControllerSetAllLED";
 import apiLEDMatrixControllerSetCircle from "../backendapi/apiLEDMatrixControllerSetCircle";
 import apiLEDMatrixControllerSetHalves from "../backendapi/apiLEDMatrixControllerSetHalves";
@@ -46,12 +49,13 @@ const OVERHEAT_THRESHOLD = Math.round(LED_FULL_SCALE * OVERHEAT_FRACTION); // 17
  * Reusable RGB illumination controls: a master "white" slider that drives all
  * three channels together, plus individual R / G / B sliders — mirroring the
  * LED-matrix Ring / DPC controls in the Experiment Designer. Also renders the
- * overheating warning when any channel exceeds 70 % of full power.
+ * overheating warning when any channel exceeds 70 % of full power, unless the
+ * LEDs have no such switch-off. `onCommit` gets the colour when a slider is let go.
  */
-const RgbIntensityControls = ({ rgb, onChange }) => {
+const RgbIntensityControls = ({ rgb, onChange, onCommit, switchesOff = true }) => {
   const { r, g, b } = rgb;
   const maxChannel = Math.max(r, g, b);
-  const overheating = maxChannel > OVERHEAT_THRESHOLD;
+  const overheating = switchesOff && maxChannel > OVERHEAT_THRESHOLD;
   const percent = Math.round((maxChannel / LED_FULL_SCALE) * 100);
 
   const channels = [
@@ -82,6 +86,7 @@ const RgbIntensityControls = ({ rgb, onChange }) => {
         max={LED_FULL_SCALE}
         step={1}
         onChange={(e, val) => onChange({ r: val, g: val, b: val })}
+        onChangeCommitted={(e, val) => onCommit?.({ r: val, g: val, b: val })}
         sx={{ mb: 1.5 }}
       />
 
@@ -101,6 +106,7 @@ const RgbIntensityControls = ({ rgb, onChange }) => {
             max={LED_FULL_SCALE}
             step={1}
             onChange={(e, val) => onChange({ ...rgb, [key]: val })}
+            onChangeCommitted={(e, val) => onCommit?.({ ...rgb, [key]: val })}
             sx={{ flex: 1, color }}
           />
           <Typography
@@ -123,7 +129,56 @@ const RgbIntensityControls = ({ rgb, onChange }) => {
   );
 };
 
-const ExtendedLEDMatrixController = () => {
+/** A light strip, e.g. the one of the overview camera: on or off, in one colour. */
+const LightStripPanel = ({ strip }) => {
+  const dispatch = useDispatch();
+  const lit = !!strip.rgb?.some((v) => v > 0);
+  const [on, setOn] = useState(lit);
+  const [rgb, setRgb] = useState(() => {
+    const [r, g, b] = lit ? strip.rgb : [LED_FULL_SCALE, LED_FULL_SCALE, LED_FULL_SCALE];
+    return { r, g, b };
+  });
+
+  const send = (nextOn, { r, g, b }) =>
+    apiLEDMatrixControllerSetAllLED({
+      state: nextOn ? 1 : 0,
+      intensity_r: nextOn ? r : 0,
+      intensity_g: nextOn ? g : 0,
+      intensity_b: nextOn ? b : 0,
+      getReturn: true,
+      ledMatrixName: strip.name,
+    })
+      .then(() => setOn(nextOn))
+      .catch((e) =>
+        dispatch(
+          setNotification({
+            message: e?.response?.data?.detail || `${strip.name}: ${e?.message}`,
+            type: "error",
+          })
+        )
+      );
+
+  return (
+    <Paper style={{ padding: "20px", marginTop: "20px" }}>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1 }}>
+        <Typography variant="h6">{strip.name}</Typography>
+        <Switch
+          checked={on}
+          onChange={(e) => send(e.target.checked, rgb)}
+          inputProps={{ "aria-label": `${strip.name} on` }}
+        />
+      </Box>
+      <RgbIntensityControls
+        rgb={rgb}
+        onChange={setRgb}
+        onCommit={(next) => on && send(true, next)}
+        switchesOff={false}
+      />
+    </Paper>
+  );
+};
+
+const LEDMatrixPanel = ({ name, title }) => {
   const dispatch = useDispatch();
   const LEDMatrixState = useSelector(getLEDMatrixState);
 
@@ -159,6 +214,7 @@ const ExtendedLEDMatrixController = () => {
 
   // Common RGB payload forwarded to every pattern endpoint.
   const rgbPayload = () => ({
+    ledMatrixName: name,
     intensity: scalarIntensity,
     intensity_r: rgb.r,
     intensity_g: rgb.g,
@@ -198,7 +254,8 @@ const ExtendedLEDMatrixController = () => {
     dispatch(setIsOn(allState === 1));
 
     apiLEDMatrixControllerSetAllLED({
-      ...(allState === 1 ? rgbPayload() : { intensity: 0, intensity_r: 0, intensity_g: 0, intensity_b: 0 }),
+      ...rgbPayload(),
+      ...(allState === 1 ? {} : { intensity: 0, intensity_r: 0, intensity_g: 0, intensity_b: 0 }),
       state: allState,
       getReturn: true,
     })
@@ -208,7 +265,7 @@ const ExtendedLEDMatrixController = () => {
 
   return (
     <Paper style={{ padding: "20px", marginTop: "20px" }}>
-      <Typography variant="h6">LED Matrix Controller</Typography>
+      <Typography variant="h6">{title}</Typography>
       <Tabs
         value={activeTab}
         onChange={handleTabChange}
@@ -358,6 +415,28 @@ const ExtendedLEDMatrixController = () => {
         </Grid>
       )}
     </Paper>
+  );
+};
+
+/** One panel per LED matrix of the setup. */
+const ExtendedLEDMatrixController = () => {
+  const [matrices, setMatrices] = useState([]);
+  useEffect(() => {
+    apiLEDMatrixControllerGetLEDMatrices()
+      .then(setMatrices)
+      .catch(() => setMatrices([{}])); // an older backend: its one matrix, without a name
+  }, []);
+
+  return matrices.map((m) =>
+    m.isStrip ? (
+      <LightStripPanel key={m.name} strip={m} />
+    ) : (
+      <LEDMatrixPanel
+        key={m.name || "lamp"}
+        name={m.name}
+        title={matrices.length > 1 ? m.name : "LED Matrix Controller"}
+      />
+    )
   );
 };
 

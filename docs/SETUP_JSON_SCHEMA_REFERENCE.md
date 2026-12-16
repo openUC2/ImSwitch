@@ -137,12 +137,9 @@ Only two features actually behave this way today:
   (`ObjectiveManager.py:20-45`). `ObjectiveController.__init__` does
   `self._master.objectiveManager`, which raises `AttributeError` only if
   `"Objective"` was missing from `availableWidgets` in the first place.
-- **LEDMatrix**: `LEDMatrixController.__init__`
-  (`imswitch/imcontrol/controller/controllers/LEDMatrixController.py:11-24`) does a
-  **hard-coded lookup** `self._master.LEDMatrixsManager._subManagers['ESP32 LEDMatrix']`.
-  This raises `KeyError` — and the controller fails to construct — unless a device
-  in `LEDMatrixs` is named **exactly** `"ESP32 LEDMatrix"`. ⚠ A real LED matrix
-  configured under any other name is silently treated the same as "not configured."
+- **LEDMatrix**: `LEDMatrixController.__init__` raises `ValueError` — and the controller
+  fails to construct — when `LEDMatrixs` is empty. The names are free (until 2026-12 one
+  had to be exactly `"ESP32 LEDMatrix"`).
 
 **(b) Constructs successfully, degrades gracefully — still counts as "available."**
 `FocusLockController`, `FOVLockController` do a plain `if setupInfo.focusLock is
@@ -297,7 +294,7 @@ before trusting this column**, since "gates" here means "the key must be in
 | `detectors` | `Dict[str, DetectorInfo]` | `{}` | — (always on) | n/a | Cameras. Name → device config (§3.2). |
 | `lasers` | `Dict[str, LaserInfo]` | `{}` | — | n/a | Laser lines. |
 | `LEDs` | `Dict[str, LEDInfo]` | `{}` | — | n/a | Single-channel LEDs (as opposed to LED matrices). |
-| `LEDMatrixs` | `Dict[str, LEDMatrixInfo]` | `{}` | `ExtendedLEDMatrix` (frontend, via `requiredControllers`) | Controller **hard-fails** unless a device is named exactly `"ESP32 LEDMatrix"` (§2.3a) — a real matrix under any other name is treated as absent too. | Addressable LED matrices (illumination patterns, DPC). |
+| `LEDMatrixs` | `Dict[str, LEDMatrixInfo]` | `{}` | `ExtendedLEDMatrix` (frontend, via `requiredControllers`) | Controller **hard-fails** without any (§2.3a). | Addressable LED matrices (illumination patterns, DPC) and light strips. The first one with more than one row is the lamp. `managerProperties.ledNodeId`: CAN node of a second LED board (`docs/OVERVIEW_CAMERA.md` §5.8). |
 | `positioners` | `Dict[str, PositionerInfo]` | `{}` | — | n/a | Motorized stage axes. |
 | `galvoScanners` | `Dict[str, GalvoScannerInfo]` | `{}` | `GalvoScanner` (frontend) | n/a | Galvo-mirror laser scanners. |
 | `flimLabs` | `dict?` | `null` | — | n/a | Persisted FLIM LABS bridge settings (browser-side panel state; free-form, written by the controller, not hand-authored). |
@@ -406,7 +403,8 @@ Grouped by theme; field lists are exhaustive per the dataclass, required fields
 
 **Integrations**
 - `ExperimentInfo`: OMERO server/credentials/timeouts (all optional, defaults
-  point at `localhost`/disabled), `overviewCameraName`.
+  point at `localhost`/disabled), `overviewCameraName`, `overviewLight`
+  (`{name, value}`, the light while the overview camera takes pictures).
 - `ArkitektInfo`: `enabled`, `appName`, `redeemToken`, `url`, `syncInAsync`,
   `deconvolveActionHash`.
 - `SiLA2Info`: `enabled`, `serverName/Description/Host/Port/Version`, `vendorUrl`.

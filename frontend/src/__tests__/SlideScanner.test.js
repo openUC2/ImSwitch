@@ -62,7 +62,7 @@ const PLAN = {
 const mockScanner = {
   apiSlideScannerGetInfo: jest.fn(), apiSlideScannerPlan: jest.fn(), apiSlideScannerStart: jest.fn(),
   apiSlideScannerCaptureTray: jest.fn(), apiSlideScannerSnapOverview: jest.fn(),
-  apiSlideScannerCalibrateOverview: jest.fn(),
+  apiSlideScannerCalibrateOverview: jest.fn(), apiSlideScannerSetOverviewLight: jest.fn(),
 };
 const mockStageMap = {
   apiStageMapStartPrescan: jest.fn(), apiStageMapStopPrescan: jest.fn(),
@@ -146,6 +146,40 @@ test("the tray map turns round with the plate map, its labels upright", async ()
   expect(label.getAttribute("x")).toBe("31900");
   expect(label.getAttribute("transform")).toBe(`rotate(180 31900 ${label.getAttribute("y")})`);
   expect(Number(label.getAttribute("y"))).toBeGreaterThan(77600);
+});
+
+test("the light for overview pictures is chosen and its intensity set", async () => {
+  const strip = { name: "Overview strip", min: 0, max: 255 };
+  const withLight = (light, lightChanged = false) => ({
+    ...INFO,
+    overviewLights: [...INFO.lights, strip],
+    overviewCamera: { name: "ObservationCamera", calibrated: true, source: "stage motion", light, lightChanged },
+  });
+  const setLight = mockScanner.apiSlideScannerSetOverviewLight.mockResolvedValue({});
+  mockScanner.apiSlideScannerGetInfo.mockResolvedValue(withLight(null));
+  const store = configureStore({
+    reducer: {
+      position: positionReducer, stageMapState: stageMapReducer,
+      experimentWorkflowState: experimentReducer, languageState: languageReducer,
+    },
+  });
+  render(<Provider store={store}><SlideScanner /></Provider>);
+
+  const choice = await screen.findByTitle(/while the overview camera takes pictures/);
+  expect(choice.value).toBe("");
+  expect(screen.queryByLabelText("Intensity of the overview light")).toBeNull();
+  mockScanner.apiSlideScannerGetInfo.mockResolvedValue(withLight({ name: strip.name, value: 255 }, true));
+  fireEvent.change(choice, { target: { value: strip.name } });
+  expect(setLight).toHaveBeenLastCalledWith({ name: strip.name, value: 255 });
+
+  const intensity = await screen.findByLabelText("Intensity of the overview light");
+  expect(intensity.value).toBe("255");
+  screen.getByText(/white reference was taken in another light/);
+  fireEvent.change(intensity, { target: { value: "120" } });
+  expect(setLight).toHaveBeenCalledTimes(1);      // sent when the field is left
+  fireEvent.blur(intensity);
+  expect(setLight).toHaveBeenLastCalledWith({ name: strip.name, value: 120 });
+  await waitFor(() => expect(mockScanner.apiSlideScannerGetInfo).toHaveBeenCalledTimes(3));
 });
 
 test("the app is listed only with its controllers", () => {

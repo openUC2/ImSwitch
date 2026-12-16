@@ -10,6 +10,7 @@ import {
   apiSlideScannerCaptureTray,
   apiSlideScannerGetInfo,
   apiSlideScannerPlan,
+  apiSlideScannerSetOverviewLight,
   apiSlideScannerStart,
 } from "../../backendapi/apiSlideScannerController";
 import {
@@ -417,6 +418,12 @@ const SlideScanner = () => {
               }}
               onDetect={() => detect()}
               onCalibrate={() => setCalibrating(true)}
+              onLight={(light) => {
+                setMessage(null);
+                apiSlideScannerSetOverviewLight(light)
+                  .then(loadInfo)
+                  .catch((e) => fail(e, t("The overview light was not changed.")));
+              }}
             />
             <ProfileSection
               t={t}
@@ -587,6 +594,7 @@ const OverviewSection = ({
   onStopPrescan,
   onDetect,
   onCalibrate,
+  onLight,
 }) => {
   const camera = info?.overviewCamera || {};
   const lens = info && prescanObjective(info.objectives);
@@ -627,7 +635,62 @@ const OverviewSection = ({
           </Box>
         )}
       </Note>
+      {camera.name && info.overviewLights?.length > 0 && (
+        <OverviewLight
+          key={`${camera.light?.name} ${camera.light?.value}`}
+          t={t}
+          light={camera.light}
+          lights={info.overviewLights}
+          changed={camera.lightChanged}
+          disabled={!!busy || running}
+          onChange={onLight}
+        />
+      )}
     </Section>
+  );
+};
+
+/** The light for overview pictures, on only while they are taken; saved in the setup. */
+const OverviewLight = ({ t, light, lights, changed, disabled, onChange }) => {
+  const [value, setValue] = useState(light?.value ?? 0);
+  const max = lights.find((l) => l.name === light?.name)?.max;
+  return (
+    <>
+      <Row label={t("Camera light")}>
+        <Select
+          value={light?.name || ""}
+          disabled={disabled}
+          title={t("On, and all other lights off, while the overview camera takes pictures")}
+          onChange={(name) =>
+            onChange({ name, value: Math.min(255, lights.find((l) => l.name === name)?.max ?? 255) })
+          }
+          options={[{ value: "", label: t("As set by hand") }].concat(
+            lights.map((l) => ({ value: l.name, label: l.name })),
+          )}
+          sx={{ flex: 1 }}
+        />
+        {light && (
+          <Input
+            type="number"
+            min={1}
+            max={max}
+            value={value}
+            disabled={disabled}
+            aria-label={t("Intensity of the overview light")}
+            title={t("Intensity ({min}–{max})", { min: 1, max })}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+            onBlur={() => Number(value) !== light.value && onChange({ name: light.name, value: Number(value) })}
+            sx={{ width: 84, flex: "0 0 84px" }}
+          />
+        )}
+      </Row>
+      {changed && (
+        <Note tone="warn">
+          {t("The white reference was taken in another light: calibrate the overview camera with the stage again.")}
+        </Note>
+      )}
+    </>
   );
 };
 

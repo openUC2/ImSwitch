@@ -8,6 +8,11 @@ class LEDMatrixsManager(MultiManager):
     def __init__(self, LEDMatrixInfos, **lowLevelManagers):
         super().__init__(LEDMatrixInfos, 'LEDMatrixs', **lowLevelManagers)
 
+    def lampName(self):
+        """ The matrix that lights the sample, with rings and halves: the first one that is no
+        strip (one row, e.g. the light of the overview camera). None: the setup has none. """
+        return next((name for name, matrix in self if not matrix.isStrip), None)
+
 
         # Copyright (C) 2020-2024 ImSwitch developers
         # This file is part of ImSwitch.

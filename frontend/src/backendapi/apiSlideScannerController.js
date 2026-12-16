@@ -18,6 +18,8 @@ const post = async (path, body) => {
 
 export const apiSlideScannerGetInfo = () => get("getSlideScannerInfo");
 export const apiSlideScannerSnapOverview = () => get("snapOverviewCamera");
+// {name, value}: on, alone, while overview pictures are taken; name "": the lights stay as they are
+export const apiSlideScannerSetOverviewLight = (light) => post("setOverviewLight", light);
 // {pixels: [[u, v]], stage: [[x, y]], stageX, stageY, width, height}
 export const apiSlideScannerCalibrateOverview = (calibration) =>
   post("calibrateOverviewCamera", calibration);

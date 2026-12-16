@@ -47,16 +47,15 @@ class HardwareMixin:
             self.availableIlluminations.append(self._master.lasersManager[iDevice])
 
         # Detect LED matrix presence so we can offer synthetic "Ring" and
-        # "DPC" channels in the Wellplate designer.  We grab the *first*
-        # LED matrix (multi-matrix setups are out of scope for now).
+        # "DPC" channels in the Wellplate designer: the matrix that lights
+        # the sample, not e.g. the light strip of the overview camera.
         self._ledMatrix = None
         self._ledMatrixName = None
         try:
             ledMatrixManager = getattr(self._master, "LEDMatrixsManager", None)
             if ledMatrixManager is not None:
-                ledMatrixNames = ledMatrixManager.getAllDeviceNames()
-                if ledMatrixNames:
-                    self._ledMatrixName = ledMatrixNames[0]
+                self._ledMatrixName = ledMatrixManager.lampName()
+                if self._ledMatrixName is not None:
                     self._ledMatrix = ledMatrixManager[self._ledMatrixName]
         except Exception as e:  # noqa: BLE001 - best-effort detection
             self._logger.warning(f"LEDMatrix detection failed: {e}")
@@ -218,14 +217,9 @@ class HardwareMixin:
         if displayText is not None:
             self._announceDisplay(displayText)
         try:
-            # Check if LED matrix manager is available
-            if hasattr(self._master, 'LEDMatrixsManager'):
-                led_names = self._master.LEDMatrixsManager.getAllDeviceNames()
-                if led_names and len(led_names) > 0:
-                    # Set status on first LED matrix
-                    led_matrix = self._master.LEDMatrixsManager[led_names[0]]
-                    led_matrix.setStatus(status=status)
-                    self._logger.debug(f"LED status set to: {status}")
+            if self._ledMatrix is not None:
+                self._ledMatrix.setStatus(status=status)
+                self._logger.debug(f"LED status set to: {status}")
         except Exception as e:
             self._logger.debug(f"Could not set LED status: {e}")
 
@@ -694,6 +688,15 @@ class HardwareMixin:
             # set_led_matrix_pattern self-guards when no matrix is configured.
             if getattr(self, "_ledMatrix", None) is not None:
                 self.set_led_matrix_pattern(kind="off", settle_s=0)
+
+            # The other LED matrices, e.g. the light strip of the overview camera. One that is
+            # dark already is left alone: a command takes about 0.1 s.
+            for name, matrix in getattr(self._master, "LEDMatrixsManager", None) or ():
+                if matrix is not self._ledMatrix and matrix.rgb != (0, 0, 0):
+                    try:
+                        matrix.setAll((0, 0, 0))
+                    except Exception as e:
+                        self._logger.warning(f"Could not turn off {name}: {e}")
 
             self._logger.debug("All illumination sources switched off before scan")
         except Exception as e:

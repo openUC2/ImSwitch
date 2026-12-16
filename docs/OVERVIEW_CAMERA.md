@@ -136,7 +136,7 @@ session, but the software for B covers it: it is set-up B with a better camera.
 
 | Where | What | Missing |
 |---|---|---|
-| `controller/controllers/SlideScannerController.py` | `snapOverviewCamera` (:261); `calibrateOverviewCamera` (:276): a homography from ≥ 4 clicked points; `captureTrayOverview` (:299) and `_shoot` (:336): the stage moves only when one frame does not show the ticked slots, frames stitched at 50 µm/px, handed to the StageMap as its prescan; `_mapping` (:142): the newer of the FRAME calibration's and the clicked mapping | light switching, fixed Z, distortion, masks |
+| `controller/controllers/SlideScannerController.py` | `snapOverviewCamera` (:261); `calibrateOverviewCamera` (:276): a homography from ≥ 4 clicked points; `captureTrayOverview` (:299) and `_shoot` (:336): the stage moves only when one frame does not show the ticked slots, frames stitched at 50 µm/px, handed to the StageMap as its prescan; `_mapping` (:142): the newer of the FRAME calibration's and the clicked mapping | fixed Z, distortion, masks; the light came on 2026-12-16 (§5.8) |
 | `model/overview_stitch.py` | `fit_homography`, `at_stage`, `capture_positions`, `stitch` (feathered overlaps); `tile`, `canvas_size`, `compose`, shared with the camera model | distortion, masks (in `overview_camera.py`) |
 | `model/overview_camera.py` (W2) | `CameraModel` (H, k1, k2; `to_pixel`, `to_offset`, `to_dict`), `fit` (joint robust fit, errors in µm), `masks_from_sweep`, `usable_box`, `capture_positions`, `stitch` through the full model | used by no controller yet (W3, W4) |
 | `controller/controllers/FrameCalibrationController.py` | settings `overviewCamera`, `overviewIlluminationValue`, `overviewExposureMs` (:49–56); step `axes` (:562): motion directions from the plate's round hole; step `overview` (:959–999): the round hole on a 3 × 3 grid of ±4 mm at the homed top Z, `fit_overview_homography`, stored as `frameCalibration.result.overview` {camera, H, rmsPx, nPoints, opticalAxisPx}; both steps skipped with the `slides` target; `startFrameCalibration()` (:216) always runs all steps | the field beyond ±4 mm, distortion, a run of the overview step alone |
@@ -146,7 +146,7 @@ session, but the software for B covers it: it is set-up B with a better camera.
 | `StageMapController.setPrescanPicture` (:1939) | the tray picture becomes the prescan that the plate map and `detectTissue` use | |
 | `model/managers/detectors/OpenCVCamManager.py`, `model/interfaces/opencvcam.py`, `model/interfaces/v4l2_controls.py` | UVC webcam (W1, 2026-12-13): the camera by `cameraDevicePath`, size and format, exposure, white balance and V4L2 controls from the setup, set again at every reopen; RGB frames | the MJPEG gamma (P5) |
 | `frontend/src/components/slidescanner/` | Tray tab (*Take overview*, sections, plan, scan); `OverviewCameraDialog.jsx` (click calibration); `TrayMap.jsx` (stage µm, Y down; turned round with `plateMapRotationDeg` 180, W7); Microscope tab (tray as navigator) | live overview |
-| Setup JSON | `experiment.overviewCameraName` (else `ObservationCamera`), `experiment.plateMapRotationDeg` (0 or 180), `experiment.scanSpeedXY`, `frameCalibration.result.overview` | overview light, background |
+| Setup JSON | `experiment.overviewCameraName` (else `ObservationCamera`), `experiment.plateMapRotationDeg` (0 or 180), `experiment.scanSpeedXY`, `frameCalibration.result.overview`, `experiment.overviewLight` (§5.8) | background |
 
 `docs/overview_calibration_api.md` and `docs/APRILTAG_*.md` describe AprilTag endpoints
 that `d0b194126` removed; do not use them (roadmap item `DOCX-apriltag-docs`).
@@ -182,7 +182,7 @@ From the slide-scanner work, tested only in Jest and on the virtual microscope:
 |---|---|---|
 | Q1 | Does the tissue finder work on overview-camera pictures? It was tuned on transmitted-light prescans, and in set-up A the glass is black. | M6 |
 | Q2 | How accurate is the clicked calibration? | M3 |
-| Q3 | Which light does the overview camera need? The capture switches none on. | M1 |
+| Q3 | Which light does the overview camera need, and how bright? (The capture switches on the one the setup names, §5.8.) | M1 |
 | Q4 | Does re-homing the stage keep the calibration valid? | M4 |
 | Q5 | The tray map ignores `plateMapRotationDeg`. | M7 |
 | Q6 | The focus map: the virtual camera cannot focus, so autofocus always failed there and the run went on without one. Does it work in a slide scan on the FRAME? | M8 |
@@ -302,7 +302,8 @@ How the capture uses them:
 - **Z.** The homed top (`zTop`, the Z the step uses today), stored as Z_ov in the device
   frame. Z_ov is at the top of the range, so the move goes away from the objective (check
   the sign with `zTowardSample`).
-- **Light.** The setup's overview light (M1), on for the step, restored afterwards.
+- **Light.** The setup's overview light (M1), on for the step, restored afterwards. Today
+  only the slide scanner's own captures and its calibration switch it (§5.8), not this step.
 - **Mark.** It must be in the tissue plane:
   - plate target: the round hole, if the field is lit beyond the LED cone;
   - slides target: a mark on the underside of a slide (white dot for A, black for B), or
@@ -399,14 +400,38 @@ The camera (W1, in `OpenCVCamManager`), with the FRAME's webcam:
   `white_balance_temperature`); `getCameraStatus().device` lists device, size, format and
   the control values.
 
-Proposed for the overview itself:
+The light for the overview camera, here a NeoPixel strip on its own CAN board (2026-12-16):
 
 ```json
+"LEDMatrixs": {
+  "ESP32 LEDMatrix": {"...": "the lamp, as before"},
+  "Overview strip": {"analogChannel": null, "digitalLine": null,
+    "managerName": "ESP32LEDMatrixManager",
+    "managerProperties": {"rs232device": "ESP32", "ledNodeId": 31, "Nx": 41, "Ny": 1}}},
 "experiment": {"overviewCameraName": "ObservationCamera",
-  "overviewLight": {"name": "LED", "value": 255}, "overviewBackground": "dark"}
+  "overviewLight": {"name": "Overview strip", "value": 255}}
 ```
 
-Z_ov, the model and the masks belong to the calibration result, not to these entries.
+- `ledNodeId` is the board's CAN node id. A matrix without it is the lamp, which the firmware
+  finds by itself (node 30). `Nx` is the number of LEDs and `Ny` 1: a matrix of one row is a
+  strip, with one colour and a brightness but no rings or halves.
+- `overviewLight` names a laser or LED channel, or an LED matrix (white, 0 to 255). The Slide
+  Scanner's *Overview* section sets it too (`setOverviewLight`). Without it the lights stay as
+  they were set by hand.
+- It is switched by `snapOverviewCamera`, `captureTrayOverview` and
+  `calibrateOverviewWithStage`: this light on, all others off, then all as before. If it does
+  not switch on, no picture is taken (503). The WellPlate app's per-slide registration and the
+  FRAME calibration do not switch it yet.
+- **After a change of the light, calibrate with the stage again:** exposure and white reference
+  belong to the light they were taken in. The app says so until that is done.
+- The board is the GPIO XIAO with the firmware image `UC2_canopen_slave_gpio_led`: strip on
+  GPIO 1, node 31. It needs a CAN master with firmware from 2026-12 and uc2-rest 0.2.0.52. With
+  an older master the strip stays dark and ImSwitch says why.
+- 255 is the brightest the firmware allows, not the LEDs' maximum: it keeps 41 LEDs below
+  0.9 A, what one plug of the board carries.
+
+Still a proposal: `"overviewBackground": "dark"`. Z_ov, the model and the masks belong to the
+calibration result, not to these entries.
 
 ### 5.9 The older paths
 

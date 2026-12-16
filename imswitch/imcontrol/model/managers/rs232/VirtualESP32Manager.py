@@ -20,8 +20,11 @@ Simulated:
   ``collisionCountsPerUm`` per µm (the objective pushed into the slide). AUTO
   and MANUAL detection as in the firmware, evaluated on every status read;
   trip edges go to the registered collision callbacks.
+- LED boards: the lamp (CAN node 30) and further ones by node id (``ledNodes``)
+  confirm their commands, any other node does not answer. Nothing lights up in
+  the simulated pictures; ``_esp32.leds.shown`` has the last command per node.
 
-Not modelled: CAN, PTZ, galvo. Their getters return empty results; their
+Not modelled: the rest of the CAN bus, PTZ, galvo. Their getters return empty results; their
 setters raise NotImplementedError, which the callers log.
 
 Setup JSON::
@@ -30,13 +33,16 @@ Setup JSON::
         "managerProperties": {"ambientC": 22, "heaterTauS": 60, "heaterMaxRiseC": 30,
                               "noiseC": 0.02, "humidityPct": 45, "lux": 120,
                               "digitalIn": {"1": {"mirrorOut": 1},
-                                            "2": {"schedule": [[30, 1], [60, 0]]}}}}}
+                                            "2": {"schedule": [[30, 1], [60, 0]]}},
+                              "ledNodes": [30, 31]}}}
 """
 import json
 import math
 import random
 import threading
 import time
+
+from uc2rest.ledmatrix import LedMatrix
 
 from imswitch.imcommon.model import initLogger
 
@@ -404,6 +410,24 @@ class _Serial:
         return reply
 
 
+class _LedBoards:
+    """What uc2rest's LedMatrix talks to: /ledarr_act as the CAN master answers it."""
+
+    LAMP = 30
+
+    def __init__(self, nodes):
+        self.logger = initLogger(self)
+        self.nodes = nodes
+        self.shown = {}
+
+    def post_json(self, path, payload, **_):
+        node = payload.get("node", self.LAMP)
+        confirmed = node in self.nodes and "led" in payload
+        if confirmed:
+            self.shown[node] = payload["led"]
+        return [{"return": int(confirmed), **({"node": node} if "node" in payload else {})}]
+
+
 class _CallbackStub:
     """message / camera_trigger: accept registrations; nothing fires them."""
 
@@ -555,11 +579,16 @@ class VirtualUC2Client:
         self.message = _CallbackStub()
         self.camera_trigger = _CallbackStub()
         self.gpio = _CollisionSensor(props)
+        self.leds = _LedBoards(props.get("ledNodes", [30, 31]))
+        self.led = LedMatrix(self.leds)
         self.ptz = _NotModelled("PTZ keyboard")
         self.motor = _NotModelled("motor settings")
         self.config = _NotModelled("config store")
         self.can = None
         self.is_connected = True
+
+    def get_led(self, node, Nx=8, Ny=8):
+        return LedMatrix(self.leds, node=node, Nx=Nx, Ny=Ny)
 
     def close(self):
         self.serial.closeSerial()
@@ -572,7 +601,7 @@ class VirtualESP32Manager:
         self.__logger = initLogger(self, instanceName=name)
         props = dict(getattr(rs232Info, "managerProperties", None) or {})
         self._esp32 = VirtualUC2Client(props)
-        self.__logger.info("Virtual ESP32: temperature, digital I/O, I2C sensors, fan, bus power")
+        self.__logger.info("Virtual ESP32: temperature, digital I/O, I2C sensors, fan, bus power, LED boards")
 
     def query(self, arg: str) -> str:
         return ""

@@ -57,7 +57,7 @@ dependencies = [
     "NanoImagingPack==2.1.5",
     # Pin below 0.1.7: that PyPI release added imswitchuc2 as a dep, creating a
     # circular dependency and an av==17 conflict with our aiortc-compatible av==13.
-    "imswitchclient>=0.2.0",
+    "imswitchclient>=0.3.0",
     "psygnal",
     "python-socketio[asyncio]>=5.11,<6", # Used to be: "python-socketio[asyncio]==5.11.4",
     "jupyterlab==4.2.5",

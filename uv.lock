@@ -1779,19 +1779,18 @@ wheels = [
 
 [[package]]
 name = "imswitchclient"
-version = "0.2.0"
+version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "matplotlib" },
+    { name = "msgpack" },
     { name = "numpy" },
-    { name = "opencv-python", marker = "sys_platform == 'never'" },
     { name = "pillow" },
     { name = "python-socketio" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b0/51/a4f6ff32a2c04ca43a3e254144c349b08b4ef251948a54b63d60992d295d/imswitchclient-0.2.0.tar.gz", hash = "sha256:6a76f252a918bd798239232d0b6dbf6c84e18a61cd438a29601008a036f42938", size = 45269, upload-time = "2026-10-24T11:04:51.366Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5f/06/82924e5147d908e7b004a2749af5a37e2de86ff0828af9a1209f634a1b94/imswitchclient-0.3.0.tar.gz", hash = "sha256:c55740e945db47e1d7fee02125a1eac76ea01fa06ae16f3422d36e3f72d622cb", size = 70294, upload-time = "2026-12-09T20:38:36.252Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/91/04/5e67eb1dc63f826342fe917e643263429dc447bcd7e1f1badb6edbb92c44/imswitchclient-0.2.0-py2.py3-none-any.whl", hash = "sha256:10dc07ed9e2c4c6ae9284427d73d26154d30f7e9d5ba4a5c2145d61e13f8540e", size = 38489, upload-time = "2026-10-24T11:04:50.206Z" },
+    { url = "https://files.pythonhosted.org/packages/83/d2/a163e9e75b85a2e4479059b2bdae4d5f1271a86395dab8873b30af27fcfb/imswitchclient-0.3.0-py3-none-any.whl", hash = "sha256:f278296c47845300972284abc831a2cb761834b17085c883d511630a75c25b50", size = 56199, upload-time = "2026-12-09T20:38:35.297Z" },
 ]
 
 [[package]]
@@ -1907,7 +1906,7 @@ requires-dist = [
     { name = "fakts", extras = ["crypto"], specifier = "==6.8.2" },
     { name = "fastapi", specifier = ">=0.86.0" },
     { name = "h5py", specifier = ">=2.10" },
-    { name = "imswitchclient", specifier = ">=0.2.0" },
+    { name = "imswitchclient", specifier = ">=0.3.0" },
     { name = "ipympl", specifier = ">=0.9.2" },
     { name = "jeepney", marker = "sys_platform == 'linux'", specifier = ">=0.9" },
     { name = "jsonschema", specifier = ">=4.0" },
@@ -3455,14 +3454,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/2b/0a/3194fdf035ef5123bd8cc3e3ad1a96c1ddeeedd0fdd12aaa0d2cfeb1649a/opencv_contrib_python_headless-4.13.0.92-cp37-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:9e26469baed9069f627ea56fa46819690c4545580362071dd09f1dcf47a40f2f", size = 66610130, upload-time = "2026-02-05T10:23:32.427Z" },
     { url = "https://files.pythonhosted.org/packages/ca/4b/afe9b43c02b86b675a3d3ac6fc220473a88016e1acb487f5138efd2d2630/opencv_contrib_python_headless-4.13.0.92-cp37-abi3-win32.whl", hash = "sha256:696a6dd84d309a499efc63644e375f035447b1da777faa2954f2dea7626cc0e7", size = 36708602, upload-time = "2026-02-05T07:02:36.041Z" },
     { url = "https://files.pythonhosted.org/packages/23/22/9fdc70520eb915b46d816f9cc5415458b1bd114a65d7a7e657cbd9b863e5/opencv_contrib_python_headless-4.13.0.92-cp37-abi3-win_amd64.whl", hash = "sha256:dcbb12d04ae74f5dcd782e3b166e1894c6fbdfaaf30866588746205d2a0cde5a", size = 46345416, upload-time = "2026-02-05T07:02:33.446Z" },
-]
-
-[[package]]
-name = "opencv-python"
-version = "4.13.0.92"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
 ]
 
 [[package]]

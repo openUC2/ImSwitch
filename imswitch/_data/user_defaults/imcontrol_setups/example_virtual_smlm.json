@@ -1,0 +1,142 @@
+{
+  "positioners": {
+    "VirtualStage": {
+      "managerName": "VirtualStageManager",
+      "managerProperties": {
+        "rs232device": "VirtualMicroscope",
+        "isEnable": true,
+        "enableauto": false,
+        "stepsizeX": 1,
+        "stepsizeY": 1,
+        "stepsizeZ": 1,
+        "stepsizeA": 1,
+        "initialSpeed": {
+          "X": 15000,
+          "Y": 15000,
+          "Z": 15000,
+          "A": 15000
+        }
+      },
+      "axes": [
+        "X",
+        "Y",
+        "Z",
+        "A"
+      ],
+      "forScanning": true,
+      "forPositioning": true
+    }
+  },
+  "rs232devices": {
+    "VirtualMicroscope": {
+      "managerName": "VirtualMicroscopeManager",
+      "managerProperties": {
+        "imagePath": "smlm",
+        "smlm": {
+          "width": 256,
+          "height": 256,
+          "pixelUm": 0.1,
+          "excitationChannel": 1,
+          "activationChannel": 2,
+          "maxPower": 1000
+        }
+      }
+    }
+  },
+  "lasers": {
+    "640 Laser": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "VirtualLaserManager",
+      "managerProperties": {
+        "rs232device": "VirtualMicroscope",
+        "channel_index": 1
+      },
+      "wavelength": 640,
+      "valueRangeMin": 0,
+      "valueRangeMax": 1000
+    },
+    "405 Laser": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "VirtualLaserManager",
+      "managerProperties": {
+        "rs232device": "VirtualMicroscope",
+        "channel_index": 2
+      },
+      "wavelength": 405,
+      "valueRangeMin": 0,
+      "valueRangeMax": 1000
+    }
+  },
+  "detectors": {
+    "SMLMCamera": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "VirtualCameraManager",
+      "managerProperties": {
+        "isRGB": 0,
+        "cameraListIndex": 0,
+        "cameraEffPixelsize": 0.1,
+        "virtcam": {
+          "exposure": 10,
+          "gain": 0,
+          "blacklevel": 100,
+          "image_width": 256,
+          "image_height": 256
+        }
+      },
+      "forAcquisition": true,
+      "forFocusLock": false
+    }
+  },
+  "PixelCalibration": {},
+  "availableWidgets": [
+    "Settings",
+    "Positioner",
+    "View",
+    "Recording",
+    "Image",
+    "Laser",
+    "LiveView",
+    "Experiment",
+    "Objective",
+    "PixelCalibration",
+    "STORMRecon"
+  ],
+  "nonAvailableWidgets": [
+    "LEDMatrix",
+    "Joystick",
+    "ROIScan",
+    "MCT",
+    "FocusLock"
+  ],
+  "objective": {
+    "pixelsizes": [
+      0.1,
+      0.1
+    ],
+    "NAs": [
+      1.4,
+      1.4
+    ],
+    "magnifications": [
+      100,
+      100
+    ],
+    "objectiveNames": [
+      "100x",
+      "100x"
+    ],
+    "objectivePositions": [
+      0,
+      1
+    ],
+    "zPositions": [
+      0,
+      0
+    ],
+    "calibrateOnStart": false,
+    "active": true
+  }
+}

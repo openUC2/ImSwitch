@@ -283,7 +283,20 @@ class TucsenCamManager(DetectorManager):
         self.__logger.info(f"Updated flip settings: flipY={flipY}, flipX={flipX}")
 
     def crop(self, hpos, vpos, hsize, vsize):
-        pass
+        """Read out only this part of the sensor (px, see CameraTucsen.setROI)."""
+        if not hasattr(self._camera, 'setROI'):
+            return
+
+        def cropAction():
+            full = (hpos, vpos, hsize, vsize) == (0, 0) + tuple(self.fullShape[:2])
+            x, y, w, h = self._camera.setROI(hpos, vpos, hsize, vsize, enable=not full)
+            self._shape = (w, h)
+            self._frameStart = (x, y)
+
+        try:
+            self._performSafeCameraAction(cropAction)
+        except Exception as e:
+            self.__logger.error(f'Failed to set the ROI: {e}')
 
     def _performSafeCameraAction(self, function):
         """ This method is used to change those camera properties that need

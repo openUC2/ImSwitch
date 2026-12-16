@@ -54,6 +54,7 @@ import * as connectionSettingsSlice from "../../state/slices/ConnectionSettingsS
 import * as focusMapSlice from "../../state/slices/FocusMapSlice";
 import * as parameterRangeSlice from "../../state/slices/ParameterRangeSlice";
 import * as positionSlice from "../../state/slices/PositionSlice";
+import { getDetectorParameters } from "../../state/slices/DetectorParametersSlice";
 import { getStorageState } from "../../state/slices/StorageSlice";
 import { setNotification } from "../../state/slices/NotificationSlice";
 import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
@@ -68,6 +69,8 @@ import apiExperimentControllerRunAshlarStitching from "../../backendapi/apiExper
 import apiExperimentControllerGetOverviewAsyncStatus from "../../backendapi/apiExperimentControllerGetOverviewAsyncStatus";
 import fetchGetExperimentStatus from "../../middleware/fetchExperimentControllerGetExperimentStatus";
 import WriterStatusLine from "./WriterStatusLine";
+import RecordingStatusLine from "../../components/RecordingStatusLine";
+import { timeParameters } from "./burst";
 
 // Status enum
 const Status = Object.freeze({
@@ -97,6 +100,7 @@ const ExperimentDesigner = () => {
   );
   const experimentState = useSelector(experimentSlice.getExperimentState);
   const experimentUI = useSelector(experimentUISlice.getExperimentUIState);
+  const cameraExposureMs = Number(useSelector(getDetectorParameters).exposure) || null;
   const experimentStatus = useSelector(
     experimentStatusSlice.getExperimentStatusState,
   );
@@ -234,6 +238,7 @@ const ExperimentDesigner = () => {
     // was always shown but never compared to the drive it would be written to.
     const needMB = computeSummary({
       experimentState, experimentUI, parameterRange, objectiveState, wellSelectorState,
+      cameraExposureMs,
     }).dataSizeMB;
     const drive = checkFitsOnDrive(needMB, storageState?.status?.active_device);
     if (drive && !drive.fits) {
@@ -417,6 +422,7 @@ const ExperimentDesigner = () => {
         exposureTimes: exposureTimes.slice(0, nDefault).map((v) => (v == null ? 0 : v)),
         gains: gains.slice(0, nDefault).map((v) => (v == null ? -1 : v)),
         syntheticChannels: syntheticChannelsPayload,
+        ...timeParameters(pv, experimentUI.dimensions[DIMENSIONS.TIME]?.enabled),
         resortPointListToSnakeCoordinates: false,
         is_snakescan: wellSelectorState.areaSelectSnakescan,
         overlapWidth:
@@ -461,8 +467,10 @@ const ExperimentDesigner = () => {
         dispatch(experimentStatusSlice.setStatus(Status.RUNNING));
         infoPopupRef.current?.showMessage("Experiment started");
       })
-      .catch(() => {
-        infoPopupRef.current?.showMessage("Start Experiment failed");
+      .catch((e) => {
+        const reason = e?.response?.data?.detail;
+        infoPopupRef.current?.showMessage(
+          typeof reason === "string" ? reason : "Start Experiment failed");
       })
       .finally(() => {
         startRequestedRef.current = false;
@@ -555,7 +563,8 @@ const ExperimentDesigner = () => {
   const showStart =
     experimentStatus.status === Status.IDLE ||
     experimentStatus.status === Status.STOPPING;
-  const showPause = experimentStatus.status === Status.RUNNING;
+  const burstRunning = Boolean(experimentStatus.burst?.running);
+  const showPause = experimentStatus.status === Status.RUNNING && !burstRunning;
   const showResume = experimentStatus.status === Status.PAUSED;
   const showStop = experimentStatus.status !== Status.IDLE;
   // Rows in the position list but none checked: an empty scan would fall back
@@ -599,7 +608,7 @@ const ExperimentDesigner = () => {
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Pause experiment">
+          <Tooltip title={burstRunning ? "A burst cannot be paused, only stopped" : "Pause experiment"}>
             <span>
               <Button onClick={handlePause} disabled={!showPause}>
                 <PauseIcon />
@@ -723,6 +732,7 @@ const ExperimentDesigner = () => {
 
       {/* Stitched images written in the background, and waits for the writer */}
       <WriterStatusLine writer={experimentStatus.writer} />
+      <RecordingStatusLine status={experimentStatus.burst} sx={{ px: 1.5 }} />
 
       {/* The newest run, to open its image or folder once nothing runs */}
       <LastScanBar status={experimentStatus.status} />

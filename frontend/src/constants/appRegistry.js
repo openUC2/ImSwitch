@@ -240,14 +240,14 @@ export const APP_REGISTRY = {
 
   stormLocal: {
     id: "stormLocal",
-    name: "STORM Local",
+    name: "STORM / SMLM",
     description:
-      "Super-resolution STORM microscopy processing. Local reconstruction and analysis of single-molecule data.",
+      "Single-molecule localization: records every camera frame at full speed and localizes blinking molecules meanwhile, with a live super-resolved image, density and precision, and webSMLM as a cross-check.",
     category: APP_CATEGORIES.APPS,
     icon: AutoFixHighIcon,
     enabled: false,
     essential: false,
-    keywords: ["storm", "superresolution", "reconstruction", "singlemolecule"],
+    keywords: ["storm", "palm", "paint", "smlm", "blinking", "superresolution", "reconstruction", "singlemolecule", "websmlm"],
     pluginId: "STORMLocal",
   },
 

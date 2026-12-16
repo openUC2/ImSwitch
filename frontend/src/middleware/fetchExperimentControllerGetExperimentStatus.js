@@ -10,6 +10,7 @@ const fetchExperimentControllerGetExperimentStatus = (dispatch) => {
       // Update Redux
       dispatch(expermentStatusSlice.setStatus(data.status));
       dispatch(expermentStatusSlice.setWriter(data.writer));
+      dispatch(expermentStatusSlice.setBurst(data.burst));
     })
     .catch((err) => {
       console.error("Failed to fetch experiment parameters", err);

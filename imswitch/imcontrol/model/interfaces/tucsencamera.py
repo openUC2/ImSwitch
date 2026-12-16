@@ -113,6 +113,10 @@ class CameraTucsen:
             success = 0
         return CameraTucsen._rc(ret) == success
 
+    # tap(frame, frame_number, timestamp): gets every frame (see setFrameTap)
+    frame_tap = None
+    _last_index = None   # the camera's own counter of the last frame
+
     def __init__(self, cameraNo=None, exposure_time=10, gain=0, frame_rate=-1, blacklevel=100, isRGB=False, binning=1, flipImage=(False, False)):
         super().__init__()
         self.__logger = initLogger(self, tryInheritParent=False)
@@ -275,14 +279,17 @@ class CameraTucsen:
                 self.SensorHeight = frame.shape[0]
                 self.shape = (self.SensorHeight, self.SensorWidth)
 
+            # The camera's index rolls over after 255: unwrap it, so that a lost
+            # frame leaves a gap in the frame number. A constant index counts by one.
+            step = 1 if self._last_index is None else frame_id - self._last_index
+            self._last_index = frame_id
+            self.global_frameid += step if step > 0 else (step & 0xFF) or 1
             self.frame_buffer.append(frame)
-            self.global_frameid += 1
-            # interestingly the camera produces frames with number of 8bit rollovers,
-            # hence we need to detect if the last frame is 255, so that we can increment
-            # the frame id with the inverse modulo operation
-            # in a way we need to unwrap the frame id
             self.frameid_buffer.append(self.global_frameid)
             self._current_frame = frame
+            tap = self.frame_tap
+            if tap is not None:
+                tap(frame, self.global_frameid, timestamp)
 
         except Exception as e:
             self.__logger.error(f"Frame handling error: {e}")
@@ -585,6 +592,7 @@ class CameraTucsen:
 
         self.__logger.info("Starting Tucsen callback-based streaming...")
         self.flushBuffer()
+        self._last_index = None   # the camera counts from the start of the stream
 
         try:
             # Configure trigger mode for continuous capture
@@ -592,7 +600,9 @@ class CameraTucsen:
             try:
                 TUCAM_Cap_GetTrigger(self.camera_handle, pointer(m_tgr))
                 m_tgr.nTgrMode = TUCAM_CAPTURE_MODES.TUCCM_SEQUENCE.value
-                m_tgr.nBufFrames = 10
+                frame_bytes = max(1, self.SensorWidth * self.SensorHeight * 2)
+                m_tgr.nBufFrames = 10 if self.frame_tap is None \
+                    else int(min(1000, max(10, 256 * 2**20 // frame_bytes)))
                 TUCAM_Cap_SetTrigger(self.camera_handle, m_tgr)
             except Exception as e:
                 self.__logger.warning(f"Could not set trigger mode: {e}")
@@ -791,7 +801,38 @@ class CameraTucsen:
         except Exception as e:
             self.__logger.error(f"Failed to set binning: {e}")
 
+    def setROI(self, hpos, vpos, hsize, vsize, enable=True):
+        """Read out only this part of the sensor (px); fewer rows read out faster.
+
+        Call while not streaming. Sizes and offsets are rounded down to multiples
+        of 8. ``enable=False`` switches the ROI off (the size is then the full
+        sensor's). Returns (hpos, vpos, hsize, vsize) as the camera reports them.
+        Not yet tried on a camera.
+        """
+        if enable:
+            hpos, vpos, hsize, vsize = (int(v) // 8 * 8 for v in (hpos, vpos, hsize, vsize))
+        roi = TUCAM_ROI_ATTR()
+        roi.bEnable = int(enable)
+        roi.nHOffset, roi.nVOffset, roi.nWidth, roi.nHeight = hpos, vpos, hsize, vsize
+        ret = TUCAM_Cap_SetROI(self.camera_handle, roi)
+        if not self._ok(ret):
+            raise RuntimeError(f"TUCAM_Cap_SetROI({hpos}, {vpos}, {hsize}, {vsize}) failed: {ret}")
+        TUCAM_Cap_GetROI(self.camera_handle, pointer(roi))
+        if roi.bEnable:
+            hpos, vpos, hsize, vsize = roi.nHOffset, roi.nVOffset, roi.nWidth, roi.nHeight
+        self.SensorWidth, self.SensorHeight = int(hsize), int(vsize)
+        self.shape = (self.SensorHeight, self.SensorWidth)
+        return hpos, vpos, hsize, vsize
+
     # -------- Buffer & retrieval --------------------------------------------
+    def setFrameTap(self, tap):
+        """Hand every frame to ``tap(frame, frame_number, timestamp)``; None ends it.
+
+        Runs on the SDK's delivery thread with an array of its own: queue it and
+        return. Call while not streaming: start_live sizes the SDK queue.
+        """
+        self.frame_tap = tap
+
     def getLast(self, returnFrameNumber: bool = False, timeout: float = 1.0, auto_trigger: bool = True):
         t0 = time.time()
         while not self.frame_buffer:
@@ -850,7 +891,7 @@ class CameraTucsen:
     # -------- Close ----------------------------------------------------------
     def close(self):
         try:
-            if self._is_streaming.is_set():
+            if self.is_streaming:
                 self.stop_live()
             if TUCSEN_PLATFORM == "linux":
                 self._close_camera_linux()

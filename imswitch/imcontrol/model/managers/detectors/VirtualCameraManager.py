@@ -172,7 +172,7 @@ class VirtualCameraManager(DetectorManager):
         self._camera.flipImage = (flipY, flipX)
 
     def _performSafeCameraAction(self, function):
-        pass
+        function()      # a simulated camera need not be idle
 
     def setTriggerSource(self, source):
         """Set the trigger source for the virtual camera."""

@@ -213,3 +213,14 @@ def test_websmlm_gets_the_frames_and_the_stop():
         assert old.frames == 0 and new.frames == 400 and new.stopped
     logging.getLogger("asyncio").setLevel(logging.WARNING)
     asyncio.run(run())
+
+
+def test_only_recording_leaves_localizing_to_websmlm(controller, tmp_path):
+    started = controller.startSTORMReconstructionLocal(STORMReconstructionRequest(
+        acquisition_parameters=STORMAcquisitionParameters(max_frames=40, process_locally=False)))
+    controller._finisher.join(20)
+    status = controller.getSTORMReconstructionStatus()
+    assert status["analysis"] is None and status["recording"]["written"] == 40
+    assert 80 < status["offsetAdu"] < 110               # webSMLM needs it; the camera has 100
+    assert status["data_folder"] == f"/STORMController/{started['session_id']}"
+    assert (tmp_path / status["data_folder"][1:]).is_dir()

@@ -2,31 +2,44 @@
 // (STORMReconController, docs/STORM_INLOOP_ANALYSIS.md). Status is polled once a second, the
 // pictures are JPEGs fetched when the number of analysed frames changed.
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { Line } from "react-chartjs-2";
 import {
   Alert, Box, Button, FormControl, FormControlLabel, Grid, InputLabel, MenuItem, Paper, Select,
   Switch, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
-import { FiberManualRecord, Stop } from "@mui/icons-material";
+import { FiberManualRecord, FolderOpen, Stop } from "@mui/icons-material";
 import "../../utils/chartSetup";
 import * as api from "../../backendapi/apiSTORMReconController";
+import apiLiveViewControllerGetStreamParameters from "../../backendapi/apiLiveViewControllerGetStreamParameters";
+import apiLiveViewControllerSetStreamParameters from "../../backendapi/apiLiveViewControllerSetStreamParameters";
 import setDetectorROI from "../../backendapi/apiSettingsControllerSetDetectorROI";
 import { getConnectionSettingsState } from "../../state/slices/ConnectionSettingsSlice";
+import { getDetectorParameters } from "../../state/slices/DetectorParametersSlice";
+import { getLiveStreamState, setMaxVal, setMinVal } from "../../state/slices/LiveStreamSlice";
+import { openInFileManager } from "../../utils/openInFileManager";
 import LiveViewControlWrapper from "../../axon/LiveViewControlWrapper";
 import DetectorParameters from "../DetectorParameters";
 import FreeNumberField from "../FreeNumberField";
 import IlluminationController from "../IlluminationController";
 import RecordingStatusLine from "../RecordingStatusLine";
+import SensorRegionInset, { isCropped } from "./SensorRegionInset";
 import WebSMLMPanel from "./WebSMLMPanel";
 
 const POLL_MS = 1000;
 const REGIONS = [["full", "Full"], [1024, "1024²"], [512, "512²"], [256, "256²"], [128, "128²"]];
 const VIEWS = [
   ["reconstruction", "Reconstruction"], ["frame", "Latest frame"], ["widefield", "Mean frame"],
-  ["live", "Live view"],
+  ["live", "Live view"], ["websmlm", "webSMLM"],
 ];
+// Who localizes: ImSwitch on its own computer, webSMLM in this browser, or both to compare
+const ENGINES = [["imswitch", "ImSwitch"], ["websmlm", "webSMLM"], ["both", "Both"]];
+const ENGINE_HINTS = {
+  imswitch: "Localizes on the microscope's computer and saves the localizations.",
+  websmlm: "Localizes in this browser only (webSMLM tab). ImSwitch records the frames but saves no localizations.",
+  both: "Two independent analyses to compare. webSMLM has its own tab.",
+};
 const WAITING = {
   reconstruction: "The reconstruction grows here while a run is analysed.",
   frame: "The latest frame with its localizations circled.",
@@ -96,6 +109,14 @@ function History({ title, history, column }) {
   );
 }
 
+// The button of REGIONS that matches what the camera reads out; null: another region
+export const regionValue = (region) => {
+  if (!region) return null;
+  if (!isCropped(region)) return "full";
+  const [w, h] = region.shape;
+  return w === h && REGIONS.some(([value]) => value === w) ? w : null;
+};
+
 function Analysis({ info, offsetInUse, onChange }) {
   const { parameters: p, schema } = info;
   const hint = (key) => schema.properties[key]?.description;
@@ -158,21 +179,24 @@ function Analysis({ info, offsetInUse, onChange }) {
 }
 
 export default function STORMController() {
+  const dispatch = useDispatch();
   const { ip, apiPort } = useSelector(getConnectionSettingsState);
+  const { binning, exposure } = useSelector(getDetectorParameters);
+  const { imageFormat } = useSelector(getLiveStreamState);
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState(null);
   const [error, setError] = useState(null);
   const [missing, setMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState("storm");
-  const [region, setRegion] = useState(null); // null: as the camera is
   const [stop, setStop] = useState("manual");
   const [frames, setFrames] = useState(10000);
   const [seconds, setSeconds] = useState(60);
   const [save, setSave] = useState(true);
   const [format, setFormat] = useState("tiff");
   const [view, setView] = useState("reconstruction");
-  const [webSMLM, setWebSMLM] = useState(false);
+  const [engine, setEngine] = useState("imswitch");
+  const [autoContrast, setAutoContrast] = useState(false);
 
   const attempt = useCallback(async (action) => {
     setBusy(true);
@@ -198,17 +222,26 @@ export default function STORMController() {
   const loadInfo = useCallback(
     () => api.apiSTORMGetParameters().then(setInfo).catch(() => {}), []);
 
+  // binning switches the region off, the exposure limits the frame rate
+  useEffect(() => { loadInfo(); }, [loadInfo, binning, exposure]);
   useEffect(() => {
-    loadInfo();
+    apiLiveViewControllerGetStreamParameters()
+      .then((r) => setAutoContrast(Boolean(r.protocols?.jpeg?.auto_contrast))).catch(() => {});
     refresh();
     const id = setInterval(() => !document.hidden && refresh(), POLL_MS);
     return () => clearInterval(id);
-  }, [refresh, loadInfo]);
+  }, [refresh]);
 
   const running = Boolean(status?.isReconstructing);
   const recording = status?.recording;
   const analysis = status?.analysis;
   const history = analysis?.history || [];
+  // ImSwitch's own analysis starts with the run, webSMLM can join and leave at any time
+  const localizesHere = running ? Boolean(analysis) : engine !== "websmlm";
+  const shownEngine = localizesHere ? engine.replace("websmlm", "imswitch") : "websmlm";
+  const webSMLM = shownEngine !== "imswitch";
+  const views = VIEWS.filter(([key]) => key === "live" || (key === "websmlm" ? webSMLM : localizesHere));
+  const shownView = views.some(([key]) => key === view) ? view : localizesHere ? views[0][0] : "websmlm";
 
   const start = () => attempt(async () => {
     await api.apiSTORMStart({
@@ -218,9 +251,10 @@ export default function STORMController() {
         save_format: format,
         max_frames: stop === "frames" ? Math.round(frames) : -1,
         duration_s: stop === "time" ? seconds : null,
+        process_locally: localizesHere,
       },
     });
-    if (view === "live") setView("reconstruction");
+    if (shownView === "live") setView(localizesHere ? "reconstruction" : "websmlm");
     await Promise.all([refresh(), loadInfo()]);
   });
   const end = () => attempt(async () => {
@@ -230,7 +264,13 @@ export default function STORMController() {
   });
   const changeRegion = (value) => attempt(async () => {
     await setDetectorROI(value === "full" ? null : value);
-    setRegion(value);
+    await loadInfo();
+  });
+  const changeAutoContrast = (on) => attempt(async () => {
+    await apiLiveViewControllerSetStreamParameters("jpeg", { auto_contrast: on });
+    setAutoContrast(on);
+    dispatch(setMinVal(0)); // a range set for the other contrast would hide the picture
+    dispatch(setMaxVal(255));
   });
   const changeParameters = (parameters) => attempt(async () => {
     const result = await api.apiSTORMSetParameters(parameters);
@@ -241,9 +281,9 @@ export default function STORMController() {
   const optics = useMemo(() => ({
     pixelNm: info?.pixelSizeNm,
     gain: info?.parameters.electrons_per_adu,
-    offset: analysis?.offsetAdu,
+    offset: status?.offsetAdu,
     sigma: info?.parameters.psf_sigma_px,
-  }), [info, analysis?.offsetAdu]);
+  }), [info, status?.offsetAdu]);
 
   if (missing) {
     return (
@@ -273,11 +313,33 @@ export default function STORMController() {
                     : "Camera region (fewer rows read out faster)"}
                 </Typography>
                 <ToggleButtonGroup
-                  size="small" exclusive value={region} disabled={running || busy || info?.croppable === false}
+                  size="small" exclusive value={regionValue(info?.region)} disabled={running || busy || info?.croppable === false}
                   onChange={(_, value) => value && changeRegion(value)} aria-label="Camera region"
                 >
                   {REGIONS.map(([value, label]) => <ToggleButton key={value} value={value}>{label}</ToggleButton>)}
                 </ToggleButtonGroup>
+                {info?.region && (
+                  <Typography variant="caption" color="text.secondary" component="div">
+                    {`Reads ${info.region.shape.join(" × ")} of ${info.region.fullShape.join(" × ")} px`}
+                  </Typography>
+                )}
+              </Box>
+              <Box>
+                <Typography variant="caption" color="text.secondary" component="div">Localize with</Typography>
+                <ToggleButtonGroup
+                  size="small" exclusive value={shownEngine} aria-label="Localize with"
+                  onChange={(_, value) => value && setEngine(value)}
+                >
+                  {ENGINES.map(([value, label]) => (
+                    <ToggleButton key={value} value={value}
+                      disabled={running && (value !== "websmlm") !== localizesHere}>
+                      {label}
+                    </ToggleButton>
+                  ))}
+                </ToggleButtonGroup>
+                <Typography variant="caption" color="text.secondary" component="div">
+                  {ENGINE_HINTS[shownEngine]}
+                </Typography>
               </Box>
               <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
                 <ToggleButtonGroup
@@ -318,7 +380,7 @@ export default function STORMController() {
                 variant="contained" size="large" disabled={busy} color={running ? "error" : "primary"}
                 startIcon={running ? <Stop /> : <FiberManualRecord />} onClick={running ? end : start}
               >
-                {running ? (busy ? "Writing the last frames…" : "Stop") : save ? "Record and localize" : "Localize (preview)"}
+                {running ? (busy ? "Writing the last frames…" : "Stop") : !save ? "Localize (preview)" : localizesHere ? "Record and localize" : "Record"}
               </Button>
               <Box>
                 <RecordingStatusLine status={recording} />
@@ -332,18 +394,23 @@ export default function STORMController() {
                     {status.data_directory}
                   </Typography>
                 )}
+                {status?.data_folder && (
+                  <Button size="small" startIcon={<FolderOpen />} onClick={() => openInFileManager(status.data_folder)}>
+                    Show in File Manager
+                  </Button>
+                )}
               </Box>
             </Paper>
             <Paper variant="outlined" sx={{ p: 2 }}>
               <Typography variant="subtitle1" gutterBottom>Light</Typography>
               <IlluminationController hostIP={ip} hostPort={apiPort} />
             </Paper>
-            {info && <Analysis info={info} offsetInUse={analysis?.offsetAdu} onChange={changeParameters} />}
+            {info && <Analysis info={info} offsetInUse={status?.offsetAdu} onChange={changeParameters} />}
           </Box>
         </Grid>
         <Grid item xs={12} md={7} lg={8} xl={9}>
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+            {localizesHere && <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
               <Tile label="Per frame" value={number(analysis?.locsPerFrame)} unit="localizations"
                 hint="In the last second. Too many overlap and cannot be told apart; too few make the run long." />
               <Tile label="Total" value={number(analysis?.localizations, 0)} unit="localizations"
@@ -354,7 +421,7 @@ export default function STORMController() {
                 hint="Median per molecule and frame; right only with the camera's gain set" />
               <Tile label="Width" value={number(analysis?.sigma_px, 2)} unit="px"
                 hint="Median fitted sigma. Larger than the PSF sigma set: out of focus, or the setting is too small" />
-            </Box>
+            </Box>}
             {analysis?.error && <Alert severity="error">{analysis.error}</Alert>}
             {analysis?.skipped > 0 && (
               <Alert severity="info">
@@ -363,39 +430,52 @@ export default function STORMController() {
                   + "smaller region is faster."}
               </Alert>
             )}
-            <ToggleButtonGroup size="small" exclusive value={view} onChange={(_, v) => v && setView(v)} aria-label="Picture">
-              {VIEWS.map(([key, label]) => <ToggleButton key={key} value={key}>{label}</ToggleButton>)}
-            </ToggleButtonGroup>
-            {view === "live" ? <LiveViewControlWrapper /> : (
+            <Box sx={{ display: "flex", gap: 2, alignItems: "center", flexWrap: "wrap" }}>
+              <ToggleButtonGroup size="small" exclusive value={shownView} onChange={(_, v) => v && setView(v)} aria-label="Picture">
+                {views.map(([key, label]) => <ToggleButton key={key} value={key}>{label}</ToggleButton>)}
+              </ToggleButtonGroup>
+              {shownView === "live" && imageFormat === "jpeg" && (
+                <Tooltip arrow title="Spreads the darkest to the brightest pixels over the 8 bits of the JPEG stream. Without it, dim 16-bit images are nearly black. Applies to every live view; recordings are not changed.">
+                  <FormControlLabel
+                    control={<Switch size="small" checked={autoContrast} onChange={(e) => changeAutoContrast(e.target.checked)} />}
+                    label="Auto contrast"
+                  />
+                </Tooltip>
+              )}
+            </Box>
+            {shownView === "live" && (
+              <Box sx={{ position: "relative" }}>
+                <LiveViewControlWrapper />
+                <SensorRegionInset region={info?.region} />
+              </Box>
+            )}
+            {shownView !== "live" && shownView !== "websmlm" && (
               <Paper variant="outlined" sx={{
                 bgcolor: "#000", display: "flex", alignItems: "center", justifyContent: "center",
                 height: "60vh", overflow: "hidden",
               }}>
                 {analysis?.frames ? (
                   <Box
-                    component="img" alt={VIEWS.find(([key]) => key === view)[1]}
-                    src={api.apiSTORMImageUrl(view, `${status.session_id}-${analysis.frames}`)}
+                    component="img" alt={VIEWS.find(([key]) => key === shownView)[1]}
+                    src={api.apiSTORMImageUrl(shownView, `${status.session_id}-${analysis.frames}`)}
                     sx={{ width: "100%", height: "100%", objectFit: "contain" }}
                   />
-                ) : <Typography sx={{ color: "#bbb" }}>{WAITING[view]}</Typography>}
+                ) : <Typography sx={{ color: "#bbb" }}>{WAITING[shownView]}</Typography>}
               </Paper>
             )}
-            {history.length > 1 && (
+            {shownView !== "websmlm" && history.length > 1 && (
               <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
                 <History title="Localizations per frame" history={history} column={1} />
                 <History title="Precision (nm)" history={history} column={3} />
               </Box>
             )}
-            <Paper variant="outlined" sx={{ p: 2 }}>
-              <FormControlLabel
-                control={<Switch checked={webSMLM} onChange={(e) => setWebSMLM(e.target.checked)} />}
-                label="Cross-check with webSMLM in this browser"
-              />
-              {webSMLM && (
+            {/* Stays mounted, with its size, behind the other tabs: webSMLM keeps analysing */}
+            {webSMLM && (
+              <Box sx={shownView === "websmlm" ? {} : { visibility: "hidden", height: 0, overflow: "hidden" }}>
                 <WebSMLMPanel running={running} optics={optics} bridge={status?.webSMLM}
                   ownLocsPerFrame={analysis?.locsPerFrame} />
-              )}
-            </Paper>
+              </Box>
+            )}
           </Box>
         </Grid>
       </Grid>

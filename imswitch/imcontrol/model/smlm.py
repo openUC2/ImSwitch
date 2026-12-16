@@ -177,7 +177,7 @@ class Localizer:
         s = self.settings
         radius = max(3, int(round(2.5 * s.psf_sigma_px)))
         if self.offset is None:
-            self.offset = float(np.percentile(frames[0], 0.1))
+            self.offset = estimate_offset(frames[0])
         windows: List[np.ndarray] = []
         places = []
         grid = np.arange(-radius, radius + 1)
@@ -309,6 +309,11 @@ def render_detections(frame: np.ndarray, found: np.ndarray, sigma: float,
         cv2.circle(picture, (int((x + 0.5) * scale), int((y + 0.5) * scale)), radius,
                    (80, 220, 80), 1, cv2.LINE_AA)
     return picture
+
+
+def estimate_offset(frame: np.ndarray) -> float:
+    """Camera value without light, guessed from the darkest pixels (a little low in the dark)."""
+    return float(np.percentile(frame, 0.1))
 
 
 class LiveLocalization:

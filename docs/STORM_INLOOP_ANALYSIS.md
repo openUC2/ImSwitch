@@ -4,8 +4,9 @@ Blinking and fluctuation data (dSTORM, PALM, PAINT, SOFI, SRRF) need every frame
 delivers. This page says how ImSwitch records them, how the STORM app localizes on the fly, how
 webSMLM checks the result, and what still has to be tried on hardware.
 
-**State, 2026-12-15:** tested with the virtual SMLM microscope and with unit tests. Not yet tried
-with a HIK, Toupcam or Tucsen camera; see [Trying it on hardware](#trying-it-on-hardware).
+**State, 2026-12-16:** tested with the virtual SMLM microscope, with unit tests and in the dark with a
+Tucsen Libra 16 on a Raspberry Pi 5. Not yet tried with blinking dyes or with a HIK or Toupcam
+camera; see [Trying it on hardware](#trying-it-on-hardware).
 
 ## Recording every frame
 
@@ -54,6 +55,13 @@ Manager. It records until stopped, for a number of frames or for a time, and loc
 3. rendering on a fine pixel grid, plus localizations per frame, precision, photons and PSF width
    over time.
 
+**Localize with** chooses who does it: ImSwitch (as above), webSMLM in the browser, or both. With webSMLM
+alone ImSwitch records the frames and saves no localizations (`process_locally: false`).
+
+The live view shows only the camera region that is read out; a small map in its corner shows where that
+lies on the sensor. **Auto contrast** (JPEG stream) spreads the 16-bit values over the 8 bits of the
+preview (`auto_contrast` in `setStreamParameters`); without it, values below some 100 counts look black.
+
 Localizing runs on its own thread. When it is slower than the camera it leaves frames out and says
 so; the recording never waits for it. A 256² frame with five blinks takes about 1.3 ms on a laptop;
 a Raspberry Pi has not been measured.
@@ -79,7 +87,7 @@ Endpoints: AGENTS.md §4.12.
 
 [webSMLM](https://github.com/HohlbeinLab/webSMLM) (Johannes Hohlbein, MIT) analyses SMLM data in the
 browser with its own detection and fits. A pinned, unmodified copy (v0.13.7) is in
-`frontend/public/websmlm/`. "Cross-check with webSMLM in this browser" in the STORM app opens it in the page, sets pixel
+`frontend/public/websmlm/`. "Localize with: webSMLM" or "Both" in the STORM app opens it in its own tab, sets pixel
 size, gain, offset and PSF width, and connects it to `/imswitch/ws/websmlm`
 (`model/websmlm.py`). It then gets the running acquisition as ImageJ-TIFF chunks of 32 frames. The
 app shows its localizations per frame next to ImSwitch's own. Two independent analyses that agree
@@ -107,7 +115,7 @@ the 640 laser on (1000) first. The virtual camera has 0.5 electrons per ADU. The
 takes the values listed in `DEFAULTS` of that file.
 
 The normal live view is a subsampled 8-bit picture and shows dim blinks badly, as it does for a real
-camera. Use "Latest frame" in the STORM app, or Live View's histogram → Auto.
+camera. Switch on "Auto contrast" in the STORM app, or use "Latest frame".
 
 ## Trying it on hardware
 
@@ -116,12 +124,22 @@ Start with the light off, then with low power.
 1. Live View → Record, 10 s at a short exposure. Compare fps with the camera's data sheet and look at
    "lost". If frames are lost at the camera, note resolution, exposure and the log lines about SDK
    buffers.
-2. The same with a small region (STORM app → camera region). On the **Tucsen** the region is new code
-   that has never run on a camera; check that the picture is the part you expect.
+2. The same with a small region (STORM app → camera region). On the **Tucsen** the region
+   has the right size and speed (Libra 16: 512² at 94 fps); check with a sample that the picture is the
+   part you expect.
 3. Open the file in Fiji; the number of images must match.
 4. Multi-dimensional acquisition, one position, period 0, "Until stopped"; click Stop and check that
    the light goes off and the file opens.
 5. STORM app with beads or dim blinking dyes; set gain and offset from the data sheet.
+
+Tucsen Libra 16, measured in the dark:
+
+- 3000 × 3000 (3.76 µm pixels) without binning, 1500 × 1500 with 2 × 2.
+- The gain is a mode, 0 to 3.
+- One step of black level is about 50 counts. The setup's `blacklevel: 100` therefore puts the dark level
+  at 5000; the camera's default is 8 (400 counts).
+- The SDK keeps its settings in an XML file in the folder ImSwitch was started in, so a value that the
+  setup does not set can differ between a checkout and the container.
 
 Vendor specifics to watch: HIK (does the SDK accept the number of buffers and the "one by one"
 strategy), Toupcam (queue options accepted), Tucsen (frame index counts by one per frame).

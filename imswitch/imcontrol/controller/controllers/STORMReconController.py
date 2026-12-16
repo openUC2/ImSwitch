@@ -18,7 +18,7 @@ from fastapi import HTTPException, Response
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcontrol.model.aufgaben.storage import save_image
 from imswitch.imcontrol.model.io.burst import BurstRecorder
-from imswitch.imcontrol.model.smlm import LiveLocalization, render_detections
+from imswitch.imcontrol.model.smlm import LiveLocalization, estimate_offset, render_detections
 from imswitch.imcontrol.model.storm_models import (
     STORMAcquisitionParameters, STORMProcessingParameters, STORMProcessingRequest,
     STORMReconstructionRequest)
@@ -42,6 +42,7 @@ class STORMReconController(ImConWidgetController):
         self._session: Optional[str] = None
         self._folder: Optional[Path] = None
         self._reconstruction_path: Optional[str] = None
+        self._offset: Optional[float] = None    # for webSMLM when nothing is localized here
 
     # ------------------------------------------------------------------ run
     @APIExport(requestType="POST")
@@ -85,7 +86,7 @@ class STORMReconController(ImConWidgetController):
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         session = re.sub(r"[^\w.-]+", "_", session or "storm").strip("._") or "storm"
         self._session = f"{stamp}_{session}"
-        self._folder = self._live = self._reconstruction_path = None
+        self._folder = self._live = self._reconstruction_path = self._offset = None
         path = csv = None
         if save:
             self._folder = (Path(dirtools.UserFileDirs.getValidatedDataPath())
@@ -122,6 +123,10 @@ class STORMReconController(ImConWidgetController):
     def _on_frames(self, frames, first_index: int) -> None:
         if self._live is not None:
             self._live.on_frames(frames, first_index)
+        elif self._offset is None:
+            self._offset = self._settings.offset_adu
+            if self._offset is None:
+                self._offset = estimate_offset(frames[0])
         BRIDGE.on_frames(frames, first_index)
 
     def _finish(self, burst: BurstRecorder, live: Optional[LiveLocalization],
@@ -197,14 +202,24 @@ class STORMReconController(ImConWidgetController):
 
     @APIExport()
     def getSTORMProcessingParameters(self) -> Dict[str, Any]:
-        """The settings, their JSON schema (ranges, descriptions) and the camera pixel in the
-        sample (nm) that applies."""
+        """The settings, their JSON schema (ranges, descriptions), the camera pixel in the
+        sample (nm) that applies and ``region``, the part of the sensor that is read out
+        (``frameStart``, ``shape``, ``fullShape``, all (x, y) in px)."""
         detector = self._detector(None)
         return {"success": True, "parameters": self._settings.model_dump(),
                 "schema": STORMProcessingParameters.model_json_schema(),
                 "pixelSizeNm": self._pixel_nm(detector),
                 "exposureMs": self._exposure_ms(detector), "detectorName": detector.name,
-                "croppable": bool(getattr(detector, "croppable", False))}
+                "croppable": bool(getattr(detector, "croppable", False)),
+                "region": self._region(detector)}
+
+    @staticmethod
+    def _region(detector) -> Optional[Dict[str, Any]]:
+        try:
+            return {key: [int(v) for v in getattr(detector, key)[:2]]
+                    for key in ("frameStart", "shape", "fullShape")}
+        except Exception:
+            return None
 
     def _pixel_nm(self, detector) -> float:
         return float(self._settings.pixel_size_nm or 1000 * detector.pixelSizeUm[-1])
@@ -221,12 +236,16 @@ class STORMReconController(ImConWidgetController):
     def getSTORMReconstructionStatus(self) -> Dict[str, Any]:
         """The running or last run: ``recording`` (frames, fps, lost frames), ``analysis``
         (localizations, medians of the latest ones, skipped frames, one line of history per
-        second) and ``webSMLM`` (the connected page)."""
+        second; None when only webSMLM localizes) and ``webSMLM`` (the connected page).
+        ``data_folder`` is the run's folder below the data folder, for the File Manager."""
         running = self.isSTORMRunning()
         return {
             "isReconstructing": running, "acquisition_active": running,
             "session_id": self._session,
             "data_directory": str(self._folder) if self._folder else None,
+            "data_folder": f"/{self._folder.parent.name}/{self._folder.name}"
+                           if self._folder else None,
+            "offsetAdu": self._live.stats()["offsetAdu"] if self._live else self._offset,
             "last_reconstruction_path": self._reconstruction_path,
             "recording": self._burst.status() if self._burst else None,
             "analysis": self._live.stats() if self._live else None,

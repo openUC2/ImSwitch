@@ -73,9 +73,6 @@ class TucsenCamManager(DetectorManager):
         self._running = False
         self._adjustingParameters = False
 
-        # TODO: Not implemented yet
-        self.crop(hpos=0, vpos=0, hsize=fullShape[0], vsize=fullShape[1])
-
         # Read actual values and limits from the camera where it can report them
         exposure_min = exposure_max = None
         try:
@@ -91,6 +88,9 @@ class TucsenCamManager(DetectorManager):
             gain_min, gain_max = hw_gain[1], hw_gain[2]
         except Exception:
             initial_gain = 1
+        blacklevel, blacklevel_min, blacklevel_max = self._camera.blacklevel, None, None
+        if hasattr(self._camera, 'get_blacklevel'):
+            blacklevel, blacklevel_min, blacklevel_max = self._camera.get_blacklevel()
 
         # Prepare parameters
         parameters = {
@@ -99,8 +99,9 @@ class TucsenCamManager(DetectorManager):
                                                 valueMax=exposure_max),
             'gain': DetectorNumberParameter(group='Misc', value=initial_gain, valueUnits='arb.u.',
                                             editable=True, valueMin=gain_min, valueMax=gain_max),
-            'blacklevel': DetectorNumberParameter(group='Misc', value=100, valueUnits='arb.u.',
-                                            editable=True),
+            'blacklevel': DetectorNumberParameter(group='Misc', value=blacklevel, valueUnits='arb.u.',
+                                            editable=True, valueMin=blacklevel_min,
+                                            valueMax=blacklevel_max),
             'image_width': DetectorNumberParameter(group='Misc', value=fullShape[0], valueUnits='arb.u.',
                         editable=False),
             'image_height': DetectorNumberParameter(group='Misc', value=fullShape[1], valueUnits='arb.u.',
@@ -115,7 +116,8 @@ class TucsenCamManager(DetectorManager):
             'mode': DetectorBooleanParameter(group='Misc', value=name, editable=False), # auto or manual exposure settings
             'previewMinValue': DetectorNumberParameter(group='Misc', value=0, valueUnits='arb.u.',
                                     editable=True),
-            'previewMaxValue': DetectorNumberParameter(group='Misc', value=255, valueUnits='arb.u.',
+            # 2**16 - 1: frames are 16 bit (DetectorManager.bitDepth reads this)
+            'previewMaxValue': DetectorNumberParameter(group='Misc', value=65535, valueUnits='arb.u.',
                                     editable=True),
             'trigger_source': DetectorListParameter(group='Acquisition mode',
                             value='Continous',
@@ -176,6 +178,8 @@ class TucsenCamManager(DetectorManager):
             raise AttributeError(f'Non-existent parameter "{name}" specified')
 
         value = self._camera.setPropertyValue(name, value)
+        if value is not None:       # what the camera took, e.g. a clamped gain
+            self.parameters[name].value = value
         return value
 
     def getParameter(self, name):

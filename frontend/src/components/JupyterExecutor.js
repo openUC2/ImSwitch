@@ -42,11 +42,15 @@ const JupyterExecutor = () => {
         //   1. proxied on the API port  - Docker/Caddy, e.g. http://192.168.178.76:80/jupyter/
         //   2. direct on the Jupyter port - local instance, e.g. http://100.100.43.118:8888/jupyter/
         //   3. whatever the server reported - browser running on the server itself
+        // Jupyter runs with a token; the first visit sets its cookie.
+        const query = data["token"]
+          ? `?token=${encodeURIComponent(data["token"])}`
+          : "";
         const candidates = [
           `${hostIP}:${hostPort}${jupyterPath}`,
           `${hostIP}:${jupyterPort}${jupyterPath}`,
-          notebookUrl,
-        ];
+          `${serverUrl.origin}${jupyterPath}`,
+        ].map((url) => `${url}${query}`);
 
         setJupyterUrl(candidates[0]);
         setEditableUrl(candidates[0]);

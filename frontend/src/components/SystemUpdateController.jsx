@@ -381,7 +381,7 @@ const SystemUpdateController = () => {
     ...palletVersions.tags,
   ];
   const palletCommand = palletVersion.trim()
-    ? `forklift plt upgrade --force --allow-downgrade @${palletVersion.trim()} && forklift stage apply`
+    ? `forklift plt upgrade --force --allow-downgrade --set-upgrade-query @${palletVersion.trim()} && forklift stage apply`
     : "forklift plt upgrade --force && forklift stage apply";
 
   const refreshPalletVersions = async () => {

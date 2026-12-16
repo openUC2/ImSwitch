@@ -22,6 +22,7 @@ import InfoPopup from "../InfoPopup";
 import ConfirmDialog from "../../mobile/components/ConfirmDialog.jsx";
 import apiPositionerControllerMovePositionerXYZ from "../../backendapi/apiPositionerControllerMovePositionerXYZ.js";
 
+import { isScanned } from "../CoordinateCalculator";
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
 import * as positionSlice from "../../state/slices/PositionSlice";
 import * as wellSelectorSlice from "../../state/slices/WellSelectorSlice";
@@ -29,13 +30,14 @@ import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
 
 /**
- * One line of the position list: #, name, X, Y, Z, then the row's buttons.
- * The header uses it too (without buttons), so the columns line up. The fields
- * never shrink below what X/Y/Z need; when the buttons do not fit beside them
- * they wrap onto a second line, right-aligned.
+ * One line of the position list: scan checkbox, #, name, X, Y, Z, then the
+ * row's buttons. The header uses it too (without buttons), so the columns line
+ * up. The fields never shrink below what X/Y/Z need; when the buttons do not
+ * fit beside them they wrap onto a second line, right-aligned.
  */
-const FIELD_COLUMNS = "24px minmax(64px, 1.4fr) minmax(64px, 1fr) minmax(64px, 1fr) minmax(56px, 1fr)";
-const FIELDS_MIN_WIDTH = 304; // the minimum widths above plus the column gaps
+const FIELD_COLUMNS =
+  "20px 24px minmax(64px, 1.4fr) minmax(64px, 1fr) minmax(64px, 1fr) minmax(56px, 1fr)";
+const FIELDS_MIN_WIDTH = 332; // the minimum widths above plus the column gaps
 const ACTIONS_WIDTH = 100; // three small icon buttons and the gap before Remove
 
 const PositionRow = ({ fields, actions = null, sx }) => (
@@ -88,6 +90,8 @@ const PositionsDimension = () => {
   const [dontAskAgain, setDontAskAgain] = useState(false);
 
   const pointList = useMemo(() => experimentState.pointList || [], [experimentState.pointList]);
+  // Rows checked for the scan; unchecked ones stay listed and on the plate map.
+  const checkedCount = pointList.filter(isScanned).length;
 
   // Keep the dimension summary / configured flag in sync with the point count.
   React.useEffect(() => {
@@ -95,18 +99,32 @@ const PositionsDimension = () => {
     const summary =
       pointCount === 0
         ? "No positions defined"
-        : pointCount === 1
-          ? "1 position"
-          : `${pointCount} positions`;
+        : checkedCount < pointCount
+          ? `${checkedCount} of ${pointCount} positions`
+          : pointCount === 1
+            ? "1 position"
+            : `${pointCount} positions`;
 
     dispatch(experimentUISlice.setDimensionSummary({ dimension: DIMENSIONS.POSITIONS, summary }));
     dispatch(
       experimentUISlice.setDimensionConfigured({
         dimension: DIMENSIONS.POSITIONS,
-        configured: pointCount > 0,
+        configured: checkedCount > 0,
       }),
     );
-  }, [pointList, dispatch]);
+  }, [pointList, checkedCount, dispatch]);
+
+  // One row, or every row when index is null, in or out of the scan.
+  const handleScanChecked = useCallback(
+    (index, checked) =>
+      dispatch(
+        experimentSlice.setPointsExcluded({
+          indices: index == null ? undefined : [index],
+          excluded: !checked,
+        }),
+      ),
+    [dispatch],
+  );
 
   // Add the current stage XY as a new point.
   const handleAddCurrentPosition = useCallback(() => {
@@ -283,7 +301,8 @@ const PositionsDimension = () => {
       >
         <Typography variant="body2" color="textSecondary">
           📍 Select positions on the <strong>Plate Map</strong> viewport. They appear here
-          instantly — edit the name and X/Y/Z below, or drive the stage to a row.
+          instantly — edit the name and X/Y/Z below, or drive the stage to a row. Only
+          checked rows are scanned.
         </Typography>
       </Box>
 
@@ -343,7 +362,11 @@ const PositionsDimension = () => {
         <Box sx={{ mb: 2 }}>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
             <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-              Positions ({pointList.length})
+              Positions (
+              {checkedCount < pointList.length
+                ? `${checkedCount} of ${pointList.length} to scan`
+                : pointList.length}
+              )
             </Typography>
             <Button size="small" color="error" variant="text" onClick={handleClearAllClick}>
               Clear All
@@ -417,6 +440,16 @@ const PositionsDimension = () => {
                 "& > div > span": { typography: "caption", fontWeight: 600 },
               }}
               fields={[
+                <Tooltip key="scan" title="Scan all / none">
+                  <Checkbox
+                    size="small"
+                    sx={{ p: 0 }}
+                    checked={checkedCount === pointList.length}
+                    indeterminate={checkedCount > 0 && checkedCount < pointList.length}
+                    onChange={() => handleScanChecked(null, checkedCount < pointList.length)}
+                    inputProps={{ "aria-label": "Scan all or none" }}
+                  />
+                </Tooltip>,
                 <span key="n">#</span>,
                 <span key="name">Name</span>,
                 ...["X", "Y", "Z"].map((axis) => (
@@ -433,8 +466,20 @@ const PositionsDimension = () => {
                   borderBottom: `1px solid ${theme.palette.divider}`,
                   "&:last-of-type": { borderBottom: 0 },
                   "&:hover": { bgcolor: "action.hover" },
+                  // left out of the scan: greyed, like its outline on the plate map
+                  ...(isScanned(point)
+                    ? {}
+                    : { "& .MuiTypography-root, & .MuiInputBase-input": { color: "text.disabled" } }),
                 }}
                 fields={[
+                  <Checkbox
+                    key="scan"
+                    size="small"
+                    sx={{ p: 0 }}
+                    checked={isScanned(point)}
+                    onChange={(e) => handleScanChecked(idx, e.target.checked)}
+                    inputProps={{ "aria-label": `Scan ${point.name || `row ${idx + 1}`}` }}
+                  />,
                   <Typography key="n" variant="body2">
                     {idx + 1}
                   </Typography>,

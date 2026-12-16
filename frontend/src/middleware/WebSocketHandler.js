@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from "react";
 import { STAGE_LIMIT_EVENT } from "../utils/useTravelLimits";
+import { isSelectedDetectorFrame } from "../utils/liveDetector";
 import { useDispatch, useSelector } from "react-redux";
 import store from "../state/store.js";
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice.js";
@@ -502,6 +503,14 @@ const WebSocketHandler = () => {
     socket.on("frame", (payload, ack) => {
       let metadata = null;
       let frameData = null;
+      // Every frame is acknowledged (flow control), shown or not.
+      const ackFrame = () => {
+        if (ack && typeof ack === "function") {
+          ack();
+        } else {
+          socket.emit("frame_ack", { frame_id: metadata?.frame_id });
+        }
+      };
 
       try {
         // Decode complete MessagePack payload
@@ -556,6 +565,14 @@ const WebSocketHandler = () => {
         } else {
           // Very old legacy format: just binary data
           frameData = payload;
+        }
+
+        // Two cameras can stream at once (e.g. widefield and observation
+        // camera). Their frames used to take turns in the one live view; only
+        // the selected camera's frames go on from here.
+        if (!isSelectedDetectorFrame(store.getState(), metadata)) {
+          ackFrame();
+          return;
         }
 
         // Per-frame Redux updates are throttled (see above); the live canvas is
@@ -624,11 +641,7 @@ const WebSocketHandler = () => {
       }
 
       // Send acknowledgement to enable flow control (after processing).
-      if (ack && typeof ack === "function") {
-        ack();
-      } else {
-        socket.emit("frame_ack", { frame_id: metadata?.frame_id });
-      }
+      ackFrame();
     });
 
     // Listen to signals (JSON format - legacy/fallback)

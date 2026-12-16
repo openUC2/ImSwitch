@@ -283,7 +283,7 @@ These are the functions an Aufgaben engine should wrap unchanged. All are method
 | `apply_focus_map_z` | `EC/focus_map_api.py:736` | `(x, y, group_id, channel)` | |
 | `_compute_focus_map_for_group` | `focus_map_api.py:341` | move → autofocus → fit loop | |
 | `save_frame_ome` | `EC/frame_saving.py:96` | post-function; reads `metadata["result"]`, writes via `FrameSaveWorker` to `OMEWriter.write_frame(frame, {x, y, z, time_index, z_index, channel_index, …})` | well/region info is per writer, not per frame |
-| `finalize_tile_ome_writer` / `finalize_current_ome_writer` | `frame_saving.py:458/473` | | |
+| `schedule_tile_ome_writer` / `finalize_current_ome_writer` | `frame_saving.py` | hands an area to `BackgroundFinalizer` / waits for it at the end | |
 | `wait_time`, `wait_for_next_timepoint`, `dummy_main_func` | `ExperimentController.py:422/425/418` | | `wait_for_next_timepoint` is a blocking `time.sleep` that ignores stop |
 | `set_led_status` | `hardware_api.py:186` | | status LED |
 | `_read_i2c_snapshot` / `_start_i2c_logging` | `hardware_api.py:607/671` | | sensor sidecar |

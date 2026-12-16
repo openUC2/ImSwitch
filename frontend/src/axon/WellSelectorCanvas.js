@@ -13,6 +13,7 @@ import * as experimentStateSlice from "../state/slices/ExperimentStateSlice.js";
 
 import * as wsUtils from "./WellSelectorUtils.js";
 import * as areaBrush from "./areaBrush.js";
+import { isScanned, scannedPoints } from "./CoordinateCalculator.js";
 import { fieldGridPositions, plateLayoutToWellLayout, turnCanvasPoint, wellPoint } from "./plateLayout.js";
 import apiExperimentControllerSetPlatePlacement from "../backendapi/apiExperimentControllerSetPlatePlacement.js";
 import apiExperimentControllerGetPlateLayout from "../backendapi/apiExperimentControllerGetPlateLayout.js";
@@ -666,16 +667,15 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
 
     //------------  draw global point list path (scan order, faint)
 
-    if (experimentState.pointList.length > 1) {
+    // through the rows checked for the scan only
+    const scanPath = scannedPoints(experimentState.pointList);
+    if (scanPath.length > 1) {
       ctx.strokeStyle = MAP_COLORS.tile;
       ctx.lineWidth = 1 / scale;
       ctx.setLineDash([4 / scale, 4 / scale]);
       ctx.beginPath();
-      ctx.moveTo(
-        calcPhy2Px(experimentState.pointList[0].x),
-        calcPhy2Px(experimentState.pointList[0].y)
-      ); // Move to the first point
-      experimentState.pointList.forEach((itPoint) => {
+      ctx.moveTo(calcPhy2Px(scanPath[0].x), calcPhy2Px(scanPath[0].y)); // Move to the first point
+      scanPath.forEach((itPoint) => {
         ctx.lineTo(calcPhy2Px(itPoint.x), calcPhy2Px(itPoint.y)); // Draw lines to each point
       });
       ctx.stroke(); // Apply the stroke to actually draw the path
@@ -687,6 +687,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     experimentState.pointList.forEach((itPoint, index) => {
       // The area under the brush is drawn as its mask (drawBrushMask) instead.
       if (brushRef.current && brushRef.current.pointId && itPoint.id === brushRef.current.pointId) return;
+
+      // Unchecked in the position list: kept on the map, dimmed, not scanned.
+      // Set for every point because the branches below return early.
+      ctx.globalAlpha = isScanned(itPoint) ? 1 : 0.3;
 
       // Define the square's position and size
       const rasterWidthOverlapedPx =
@@ -935,6 +939,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       const textY = pointCenterYpx - centerHeight / 2 - 2; // "-2" Adjust for vertical alignment
       fillTextUpright(ctx, index, textX, textY);
     });
+    ctx.globalAlpha = 1;
 
     //------------ tiles already taken in the run (filled = done)
     if (wellSelectorState.showScanned !== false) drawScannedTiles(ctx);

@@ -4,33 +4,42 @@ import ChevronRightIcon from "@mui/icons-material/ChevronRight";
 import FolderOpenOutlined from "@mui/icons-material/FolderOpenOutlined";
 import FolderOutlined from "@mui/icons-material/FolderOutlined";
 import { useFileNavigation } from "../../contexts/FileNavigationContext";
+import { useFiles } from "../../contexts/FilesContext";
 import { useLayout } from "../../contexts/LayoutContext";
 import { useUiScale } from "../../hooks/useUiScale";
 
 // One folder of the tree and, expanded, its subfolders. A click opens the folder;
-// the arrow (or the right / left arrow key) expands and collapses it.
+// the arrow (or the right / left arrow key) expands and collapses it. A folder not
+// listed yet gets an arrow too: expanding it lists it (a zarr store is not unfolded).
 const FolderTree = ({ folder, depth = 0, onFolderSelect }) => {
   const [isOpen, setIsOpen] = useState(false);
   const { currentPath, setCurrentPath } = useFileNavigation();
+  const { folders, loadFolder } = useFiles();
   const { isNarrow } = useLayout();
   const uiScale = useUiScale();
   const isActive = currentPath === folder.path;
-  const hasChildren = folder.subDirectories.length > 0;
+  const unlisted = !folders[folder.path] && !folder.name.endsWith(".zarr");
+  const hasChildren = folder.subDirectories.length > 0 || unlisted;
 
   const handleFolderSwitch = () => {
     setCurrentPath(folder.path);
     onFolderSelect?.(folder);
   };
 
+  const expand = (open) => {
+    if (open && unlisted) loadFolder(folder.path);
+    setIsOpen(open);
+  };
+
   const handleCollapseChange = (e) => {
     e.stopPropagation();
-    setIsOpen((prev) => !prev);
+    expand(!isOpen);
   };
 
   const handleKeyDown = (e) => {
     if (!hasChildren) return;
-    if (e.key === "ArrowRight" && !isOpen) setIsOpen(true);
-    else if (e.key === "ArrowLeft" && isOpen) setIsOpen(false);
+    if (e.key === "ArrowRight" && !isOpen) expand(true);
+    else if (e.key === "ArrowLeft" && isOpen) expand(false);
   };
 
   // Expand the folders above the open one, also when it was opened from the

@@ -1,0 +1,2522 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.data"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>RunDataController</Identifier>
+  <DisplayName>Run Data Controller</DisplayName>
+  <Description>Runs and their data on the instrument, by RunId: last ended run, run list, image records, full images (OME-TIFF), position stacks, previews (JPEG), stitched canvases and whole-run export (ZIP parts). Runs are stored as OME-Zarr below the data folder; no command returns a file path. Every command that returns a large binary is unobservable, so the binary is created while the client waits and is downloaded at once; slow work runs first in an observable Prepare command with a small result. Not protected by the workcell lock except DeleteRun, so a client can read data while another client holds the lock.</Description>
+  <Command>
+    <Identifier>ListRuns</Identifier>
+    <DisplayName>List Runs</DisplayName>
+    <Description>Return a page of runs, highest RunSequence first. A run that starts between 2 pages moves the others by one; use RunId to remove duplicates.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Offset</Identifier>
+      <DisplayName>Offset</DisplayName>
+      <Description>Number of runs to skip.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>500</MaximalInclusive>
+            <!-- startup value: sila2.runRetention -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Count</Identifier>
+      <DisplayName>Count</DisplayName>
+      <Description>Number of runs.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+            <MaximalInclusive>100</MaximalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Runs</Identifier>
+      <DisplayName>Runs</DisplayName>
+      <Description>Page of runs.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Total</Identifier>
+      <DisplayName>Total</DisplayName>
+      <Description>Number of runs in the index.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+  </Command>
+  <Command>
+    <Identifier>GetRun</Identifier>
+    <DisplayName>Get Run</DisplayName>
+    <Description>Return the summary of one run. Works also after the command execution that made the run is gone, and after a restart.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>Run identifier.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Run</Identifier>
+      <DisplayName>Run</DisplayName>
+      <Description>Run summary.</Description>
+      <DataType>
+        <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>GetRunByClientRequestId</Identifier>
+    <DisplayName>Get Run By Client Request ID</DisplayName>
+    <Description>Return the run that a request with this ClientRequestId made, for a scheduler that lost the command execution. The index survives a restart and keeps an entry as long as its run.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>ClientRequestId</Identifier>
+      <DisplayName>Client Request ID</DisplayName>
+      <Description>Non-empty scheduler step ID.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[A-Za-z0-9._:\-]{1,64}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Run</Identifier>
+      <DisplayName>Run</DisplayName>
+      <Description>Run summary.</Description>
+      <DataType>
+        <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>ListImages</Identifier>
+    <DisplayName>List Images</DisplayName>
+    <Description>Return a page of image records of a run, also while it runs.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>Run identifier.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Offset</Identifier>
+      <DisplayName>Offset</DisplayName>
+      <Description>First image index.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>19999</MaximalInclusive>
+            <!-- startup value: sila2.maxImagesPerRun - 1 -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Count</Identifier>
+      <DisplayName>Count</DisplayName>
+      <Description>Number of records.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+            <MaximalInclusive>1000</MaximalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Images</Identifier>
+      <DisplayName>Images</DisplayName>
+      <Description>Page of records.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <DataTypeIdentifier>ImageRecord</DataTypeIdentifier>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>ImagesStored</Identifier>
+      <DisplayName>Images Stored</DisplayName>
+      <Description>Images stored in the run so far.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>NextOffset</Identifier>
+      <DisplayName>Next Offset</DisplayName>
+      <Description>Offset for the next page.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+      <Identifier>ImageNotAvailable</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>FetchImage</Identifier>
+    <DisplayName>Fetch Image</DisplayName>
+    <Description>Return one stored image as single-plane OME-TIFF, also while the run continues. The server writes the TIFF from the OME-Zarr store on request and checks the size before it reads pixels. Unobservable, so the server creates the binary inside the call the client waits on: a value above 2 MiB goes through SiLA Binary Transfer and the client downloads it at once, within the 60 s lifetime of CDK 0.18.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>Run identifier.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ImageIndex</Identifier>
+      <DisplayName>Image Index</DisplayName>
+      <Description>Index of the image in the run.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>19999</MaximalInclusive>
+            <!-- startup value: sila2.maxImagesPerRun - 1 -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>OutputBitDepth</Identifier>
+      <DisplayName>Output Bit Depth</DisplayName>
+      <Description>Bits per sample of the returned image. 16: the raw camera values, unchanged. 8: the raw values scaled linearly from the camera range (0 to 2^BitDepth - 1) to 0 to 255, for display or small transfers. OME-XML records the type and the scaling.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>8</Value>
+              <Value>16</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximalEdgeLength</Identifier>
+      <DisplayName>Maximal Edge Length</DisplayName>
+      <Description>Longest side of the returned image in pixels. A larger image is reduced by the mean of n x n pixel blocks, with n the smallest integer that fits the image in this length. The OME-XML pixel size is multiplied by n. The upper bound returns every camera frame at full size.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>64</MinimalInclusive>
+            <MaximalInclusive>4096</MaximalInclusive>
+            <!-- startup value: longest edge of the largest acquisition camera frame (detector shape) -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Image</Identifier>
+      <DisplayName>Image</DisplayName>
+      <Description>Record and OME-TIFF.</Description>
+      <DataType>
+        <DataTypeIdentifier>ImageData</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+      <Identifier>ImageNotAvailable</Identifier>
+      <Identifier>TransferBacklogFull</Identifier>
+      <Identifier>ResultTooLarge</Identifier>
+      <Identifier>RunEvicted</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>FetchImages</Identifier>
+    <DisplayName>Fetch Images</DisplayName>
+    <Description>Return a page of up to Count images of a run as single-plane OME-TIFF, also of an active run (images written so far). The client paces the transfer: the server builds the next page only when the client asks for it, so the memory of the instrument holds at most one page per client. Continue with NextOffset. Unobservable, so the server creates the binary inside the call the client waits on: a value above 2 MiB goes through SiLA Binary Transfer and the client downloads it at once, within the 60 s lifetime of CDK 0.18.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>Run identifier.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Offset</Identifier>
+      <DisplayName>Offset</DisplayName>
+      <Description>First image index, or, with FromEnd, the number of newest images to skip.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>19999</MaximalInclusive>
+            <!-- startup value: sila2.maxImagesPerRun - 1 -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Count</Identifier>
+      <DisplayName>Count</DisplayName>
+      <Description>Largest number of images in this page.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+            <MaximalInclusive>10</MaximalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>FromEnd</Identifier>
+      <DisplayName>From End</DisplayName>
+      <Description>True counts Offset from the newest image backwards.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>OutputBitDepth</Identifier>
+      <DisplayName>Output Bit Depth</DisplayName>
+      <Description>Bits per sample of the returned image. 16: the raw camera values, unchanged. 8: the raw values scaled linearly from the camera range (0 to 2^BitDepth - 1) to 0 to 255, for display or small transfers. OME-XML records the type and the scaling.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>8</Value>
+              <Value>16</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximalEdgeLength</Identifier>
+      <DisplayName>Maximal Edge Length</DisplayName>
+      <Description>Longest side of the returned image in pixels. A larger image is reduced by the mean of n x n pixel blocks, with n the smallest integer that fits the image in this length. The OME-XML pixel size is multiplied by n. The upper bound returns every camera frame at full size.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>64</MinimalInclusive>
+            <MaximalInclusive>4096</MaximalInclusive>
+            <!-- startup value: longest edge of the largest acquisition camera frame (detector shape) -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>The run that the images came from.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Images</Identifier>
+      <DisplayName>Images</DisplayName>
+      <Description>The images of this page, in the requested direction. The page holds fewer than Count images when the byte budget is reached: inline images (2 MiB or less each) up to 3 MiB in total, transferred images up to sila2.maxBinaryBytes in total.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <DataTypeIdentifier>ImageData</DataTypeIdentifier>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>NextOffset</Identifier>
+      <DisplayName>Next Offset</DisplayName>
+      <Description>Offset for the next page in the same direction. Equals the number of images of the run already covered.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>ImagesStored</Identifier>
+      <DisplayName>Images Stored</DisplayName>
+      <Description>Images stored in the run when the page was built.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>RunState</Identifier>
+      <DisplayName>Run State</DisplayName>
+      <Description>State of the run when the page was built.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>running</Value>
+              <Value>paused</Value>
+              <Value>stopping</Value>
+              <Value>completed</Value>
+              <Value>failed</Value>
+              <Value>stopped</Value>
+              <Value>interrupted</Value>
+              <Value>unknown</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+      <Identifier>ImageNotAvailable</Identifier>
+      <Identifier>TransferBacklogFull</Identifier>
+      <Identifier>ResultTooLarge</Identifier>
+      <Identifier>RunEvicted</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>FetchLastRunImages</Identifier>
+    <DisplayName>Fetch Last Run Images</DisplayName>
+    <Description>Same as FetchImages for LastEndedRun, resolved once when the call starts. The response names the run; continue with FetchImages(RunId, NextOffset), so a run that ends later does not change the data under the client. Example: Offset 0, Count 10, FromEnd true returns the 10 newest images of the last scan. Unobservable, so the server creates the binary inside the call the client waits on: a value above 2 MiB goes through SiLA Binary Transfer and the client downloads it at once, within the 60 s lifetime of CDK 0.18.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Offset</Identifier>
+      <DisplayName>Offset</DisplayName>
+      <Description>First image index, or, with FromEnd, the number of newest images to skip.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>19999</MaximalInclusive>
+            <!-- startup value: sila2.maxImagesPerRun - 1 -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Count</Identifier>
+      <DisplayName>Count</DisplayName>
+      <Description>Largest number of images in this page.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+            <MaximalInclusive>10</MaximalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>FromEnd</Identifier>
+      <DisplayName>From End</DisplayName>
+      <Description>True counts Offset from the newest image backwards.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>OutputBitDepth</Identifier>
+      <DisplayName>Output Bit Depth</DisplayName>
+      <Description>Bits per sample of the returned image. 16: the raw camera values, unchanged. 8: the raw values scaled linearly from the camera range (0 to 2^BitDepth - 1) to 0 to 255, for display or small transfers. OME-XML records the type and the scaling.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>8</Value>
+              <Value>16</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximalEdgeLength</Identifier>
+      <DisplayName>Maximal Edge Length</DisplayName>
+      <Description>Longest side of the returned image in pixels. A larger image is reduced by the mean of n x n pixel blocks, with n the smallest integer that fits the image in this length. The OME-XML pixel size is multiplied by n. The upper bound returns every camera frame at full size.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>64</MinimalInclusive>
+            <MaximalInclusive>4096</MaximalInclusive>
+            <!-- startup value: longest edge of the largest acquisition camera frame (detector shape) -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>The run that the images came from.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Images</Identifier>
+      <DisplayName>Images</DisplayName>
+      <Description>The images of this page, in the requested direction. The page holds fewer than Count images when the byte budget is reached: inline images (2 MiB or less each) up to 3 MiB in total, transferred images up to sila2.maxBinaryBytes in total.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <DataTypeIdentifier>ImageData</DataTypeIdentifier>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>NextOffset</Identifier>
+      <DisplayName>Next Offset</DisplayName>
+      <Description>Offset for the next page in the same direction. Equals the number of images of the run already covered.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>ImagesStored</Identifier>
+      <DisplayName>Images Stored</DisplayName>
+      <Description>Images stored in the run when the page was built.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>RunState</Identifier>
+      <DisplayName>Run State</DisplayName>
+      <Description>State of the run when the page was built.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>running</Value>
+              <Value>paused</Value>
+              <Value>stopping</Value>
+              <Value>completed</Value>
+              <Value>failed</Value>
+              <Value>stopped</Value>
+              <Value>interrupted</Value>
+              <Value>unknown</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>NoEndedRun</Identifier>
+      <Identifier>ImageNotAvailable</Identifier>
+      <Identifier>TransferBacklogFull</Identifier>
+      <Identifier>ResultTooLarge</Identifier>
+      <Identifier>RunEvicted</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>FetchPositionStack</Identifier>
+    <DisplayName>Fetch Position Stack</DisplayName>
+    <Description>Return all channels and planes of one position (or one field of a well) as one multi-plane OME-TIFF (CZYX, PhysicalSizeZ and per-plane PositionZ set), for deconvolution and viewers that need the stack. Refused with ResultTooLarge above sila2.maxBinaryBytes; then use PrepareExport. Unobservable, so the server creates the binary inside the call the client waits on: a value above 2 MiB goes through SiLA Binary Transfer and the client downloads it at once, within the 60 s lifetime of CDK 0.18.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>Run identifier.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>PositionIndex</Identifier>
+      <DisplayName>Position Index</DisplayName>
+      <Description>Index of the position (or well field) in the run, from 0, as in ImageRecord.PositionIndex.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>9999</MaximalInclusive>
+            <!-- startup value: sila2.maxPositions - 1 -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>OutputBitDepth</Identifier>
+      <DisplayName>Output Bit Depth</DisplayName>
+      <Description>Bits per sample of the returned image. 16: the raw camera values, unchanged. 8: the raw values scaled linearly from the camera range (0 to 2^BitDepth - 1) to 0 to 255, for display or small transfers. OME-XML records the type and the scaling.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>8</Value>
+              <Value>16</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximalEdgeLength</Identifier>
+      <DisplayName>Maximal Edge Length</DisplayName>
+      <Description>Longest side of the returned image in pixels. A larger image is reduced by the mean of n x n pixel blocks, with n the smallest integer that fits the image in this length. The OME-XML pixel size is multiplied by n. The upper bound returns every camera frame at full size.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>64</MinimalInclusive>
+            <MaximalInclusive>4096</MaximalInclusive>
+            <!-- startup value: longest edge of the largest acquisition camera frame (detector shape) -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Stack</Identifier>
+      <DisplayName>Stack</DisplayName>
+      <Description>Multi-plane OME-TIFF at OutputBitDepth and MaximalEdgeLength.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Binary</Basic>
+          </DataType>
+          <Constraints>
+            <ContentType>
+              <Type>image</Type>
+              <Subtype>tiff</Subtype>
+            </ContentType>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Records</Identifier>
+      <DisplayName>Records</DisplayName>
+      <Description>Records of the planes in the file, in file order.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <DataTypeIdentifier>ImageRecord</DataTypeIdentifier>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+      <Identifier>ImageNotAvailable</Identifier>
+      <Identifier>TransferBacklogFull</Identifier>
+      <Identifier>ResultTooLarge</Identifier>
+      <Identifier>RunEvicted</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>FetchPreview</Identifier>
+    <DisplayName>Fetch Preview</DisplayName>
+    <Description>Return one image as 8-bit JPEG for display, stretched to its display window.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>Run identifier.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ImageIndex</Identifier>
+      <DisplayName>Image Index</DisplayName>
+      <Description>Index of the image in the run.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>19999</MaximalInclusive>
+            <!-- startup value: sila2.maxImagesPerRun - 1 -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximalEdgeLength</Identifier>
+      <DisplayName>Maximal Edge Length</DisplayName>
+      <Description>Longest side in pixels.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>64</MinimalInclusive>
+            <MaximalInclusive>4096</MaximalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Preview</Identifier>
+      <DisplayName>Preview</DisplayName>
+      <Description>JPEG, at most 2 MiB, always inline.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Binary</Basic>
+          </DataType>
+          <Constraints>
+            <ContentType>
+              <Type>image</Type>
+              <Subtype>jpeg</Subtype>
+            </ContentType>
+            <MaximalLength>2097152</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+      <Identifier>ImageNotAvailable</Identifier>
+      <Identifier>RunEvicted</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>PrepareStitchedImage</Identifier>
+    <DisplayName>Prepare Stitched Image</DisplayName>
+    <Description>Build the stitched canvas of one position or well and one channel at a pyramid level, full bit depth, as OME-TIFF on the instrument. Level 0 is full resolution; each level halves the size. Observable, because building the canvas can take long. The result is small; FetchStitchedImage returns the file. Not protected by the workcell lock. Execution mode SINGLE; a second call while one runs gets InstrumentBusy at initiation.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>Run identifier.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>PositionIndex</Identifier>
+      <DisplayName>Position Index</DisplayName>
+      <Description>Position or well index.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ChannelIndex</Identifier>
+      <DisplayName>Channel Index</DisplayName>
+      <Description>Channel index.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>7</MaximalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Level</Identifier>
+      <DisplayName>Level</DisplayName>
+      <Description>Pyramid level.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>6</MaximalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>PreparedId</Identifier>
+      <DisplayName>Prepared ID</DisplayName>
+      <Description>Identifier of a prepared export or stitched image.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Bytes</Identifier>
+      <DisplayName>Bytes</DisplayName>
+      <Description>Size of the prepared file in bytes.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>ExpiresAt</Identifier>
+      <DisplayName>Expires At</DisplayName>
+      <Description>Time after which the server deletes the prepared file.</Description>
+      <DataType>
+        <Basic>Timestamp</Basic>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+      <Identifier>ImageNotAvailable</Identifier>
+      <Identifier>ResultTooLarge</Identifier>
+      <Identifier>StorageFull</Identifier>
+      <Identifier>RunEvicted</Identifier>
+      <Identifier>InstrumentBusy</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>FetchStitchedImage</Identifier>
+    <DisplayName>Fetch Stitched Image</DisplayName>
+    <Description>Return a stitched canvas that PrepareStitchedImage built. Unobservable, so the server creates the binary inside the call the client waits on: a value above 2 MiB goes through SiLA Binary Transfer and the client downloads it at once, within the 60 s lifetime of CDK 0.18.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>PreparedId</Identifier>
+      <DisplayName>Prepared ID</DisplayName>
+      <Description>Identifier of a prepared export or stitched image.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Image</Identifier>
+      <DisplayName>Image</DisplayName>
+      <Description>Stitched OME-TIFF at camera bit depth.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Binary</Basic>
+          </DataType>
+          <Constraints>
+            <ContentType>
+              <Type>image</Type>
+              <Subtype>tiff</Subtype>
+            </ContentType>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>PreparedExpired</Identifier>
+      <Identifier>TransferBacklogFull</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>PrepareExport</Identifier>
+    <DisplayName>Prepare Export</DisplayName>
+    <Description>Split an ended run (OME-Zarr store and run.json) into ZIP parts of whole files on the instrument, with paths relative to the run folder. Unpacking all parts into one folder gives the complete run. Works for every ended run, also for jobs and runs of the ImSwitch user interface. Observable, because the split reads the whole run. Not protected by the workcell lock. Execution mode SINGLE; a second call while one runs gets InstrumentBusy at initiation.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>Run identifier.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>PartSize</Identifier>
+      <DisplayName>Part Size</DisplayName>
+      <Description>Largest size of one ZIP part in bytes. A single file larger than PartSize gets a part of its own.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1048576</MinimalInclusive>
+            <MaximalInclusive>33554432</MaximalInclusive>
+            <!-- startup value: sila2.maxExportPartBytes (default 32 MiB until a cloud transfer test passes) -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>PreparedId</Identifier>
+      <DisplayName>Prepared ID</DisplayName>
+      <Description>Identifier of a prepared export or stitched image.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>PartCount</Identifier>
+      <DisplayName>Part Count</DisplayName>
+      <Description>Number of parts.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>TotalBytes</Identifier>
+      <DisplayName>Total Bytes</DisplayName>
+      <Description>Sum of the part sizes in bytes.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>ExpiresAt</Identifier>
+      <DisplayName>Expires At</DisplayName>
+      <Description>Time after which the server deletes the parts.</Description>
+      <DataType>
+        <Basic>Timestamp</Basic>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+      <Identifier>RunStillRunning</Identifier>
+      <Identifier>StorageFull</Identifier>
+      <Identifier>RunEvicted</Identifier>
+      <Identifier>InstrumentBusy</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>FetchExportPart</Identifier>
+    <DisplayName>Fetch Export Part</DisplayName>
+    <Description>Return one ZIP part that PrepareExport built. Parts can be fetched in any order and again until they expire. Unobservable, so the server creates the binary inside the call the client waits on: a value above 2 MiB goes through SiLA Binary Transfer and the client downloads it at once, within the 60 s lifetime of CDK 0.18.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>PreparedId</Identifier>
+      <DisplayName>Prepared ID</DisplayName>
+      <Description>Identifier of a prepared export or stitched image.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Part</Identifier>
+      <DisplayName>Part</DisplayName>
+      <Description>Part index, from 0. A validator checks it against PartCount.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Archive</Identifier>
+      <DisplayName>Archive</DisplayName>
+      <Description>One ZIP part.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Binary</Basic>
+          </DataType>
+          <Constraints>
+            <ContentType>
+              <Type>application</Type>
+              <Subtype>zip</Subtype>
+            </ContentType>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>PreparedExpired</Identifier>
+      <Identifier>TransferBacklogFull</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>DeleteRun</Identifier>
+    <DisplayName>Delete Run</DisplayName>
+    <Description>Delete an ended run that a SiLA client started, with its files. Idempotent: a second call for the same run returns FreedBytes 0. Observable, because removing an OME-Zarr store with many chunk files can take seconds. Execution mode SINGLE; a second call while one runs gets InstrumentBusy at initiation. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>RunId</Identifier>
+      <DisplayName>Run ID</DisplayName>
+      <Description>Run identifier.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>FreedBytes</Identifier>
+      <DisplayName>Freed Bytes</DisplayName>
+      <Description>Bytes freed.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownRun</Identifier>
+      <Identifier>RunStillRunning</Identifier>
+      <Identifier>RunNotDeletable</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Property>
+    <Identifier>ActiveRun</Identifier>
+    <DisplayName>Active Run</DisplayName>
+    <Description>The run that is active now, from any origin. Empty list when none. Gives the RunId from the start of a run.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>LastEndedRun</Identifier>
+    <DisplayName>Last Ended Run</DisplayName>
+    <Description>The run with the highest RunSequence that has ended, in any terminal state: Completed, Failed, Stopped or Interrupted. Read its State before using its images. Empty list before the first run ends.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>StorageStatus</Identifier>
+    <DisplayName>Storage Status</DisplayName>
+    <Description>Storage of the data folder and of the binary transfer store.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>FreeBytes</Identifier>
+          <DisplayName>Free Bytes</DisplayName>
+          <Description>Free space in the data folder, in bytes.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>RunsStored</Identifier>
+          <DisplayName>Runs Stored</DisplayName>
+          <Description>Number of runs in the run index.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>EvictableBytes</Identifier>
+          <DisplayName>Evictable Bytes</DisplayName>
+          <Description>Bytes of Evictable runs that the server may delete.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PendingBinaryBytes</Identifier>
+          <DisplayName>Pending Binary Bytes</DisplayName>
+          <Description>Bytes of large binaries that clients did not download yet and that did not expire.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </Property>
+  <DataTypeDefinition>
+    <Identifier>ChannelRecord</Identifier>
+    <DisplayName>Channel Record</DisplayName>
+    <Description>The channel settings that the server used for one image. Output type: it has no setup-dependent constraint, so a run from an earlier setup always serializes.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Illumination</Identifier>
+          <DisplayName>Illumination</DisplayName>
+          <Description>Name of the light source.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Intensity</Identifier>
+          <DisplayName>Intensity</DisplayName>
+          <Description>Intensity in percent of the native range of the source.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>100</MaximalInclusive>
+                <Unit>
+                  <Label>%</Label>
+                  <Factor>0.01</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Dimensionless</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>NativeIntensity</Identifier>
+          <DisplayName>Native Intensity</DisplayName>
+          <Description>The value that ImSwitch sent to the source (a DAC or PWM count, or a driver value). It has no unit; IlluminationSource.NativeScale says what it means.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ExposureTime</Identifier>
+          <DisplayName>Exposure Time</DisplayName>
+          <Description>Exposure time.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <Unit>
+                  <Label>ms</Label>
+                  <Factor>0.001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Second</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Gain</Identifier>
+          <DisplayName>Gain</DisplayName>
+          <Description>Camera gain in the native scale of the camera.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ExcitationWavelength</Identifier>
+          <DisplayName>Excitation Wavelength</DisplayName>
+          <Description>Center wavelength of the source. Empty for white light or when the setup does not declare it.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>nm</Label>
+                          <Factor>0.000000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>StagePosition</Identifier>
+    <DisplayName>Stage Position</DisplayName>
+    <Description>A read-back stage position in the device frame of ImSwitch: motor position times step size, with the zero defined by homing. It does not change when an operator changes the stage offset. StageController.ZTowardSample gives the Z direction toward the sample (positive on a FRAME stand). The objective turret is not part of this type: ObjectiveController.TurretPosition reports it.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>X</Identifier>
+          <DisplayName>X</DisplayName>
+          <Description>Position along X.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Y</Identifier>
+          <DisplayName>Y</DisplayName>
+          <Description>Position along Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Z</Identifier>
+          <DisplayName>Z</DisplayName>
+          <Description>Focus position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>ImageRecord</Identifier>
+    <DisplayName>Image Record</DisplayName>
+    <Description>Metadata of one stored image (one plane of one channel at one position). The image itself is in the run on the instrument; RunDataController.FetchImage returns it as OME-TIFF.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>RunId</Identifier>
+          <DisplayName>Run ID</DisplayName>
+          <Description>The run that holds the image.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ImageIndex</Identifier>
+          <DisplayName>Image Index</DisplayName>
+          <Description>Index of the image in the run, from 0, without gaps, in the order of acquisition.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PositionIndex</Identifier>
+          <DisplayName>Position Index</DisplayName>
+          <Description>Index of the position in the request, from 0.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Label</Identifier>
+          <DisplayName>Label</DisplayName>
+          <Description>The label of the position from the request. Empty when the client gave none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>64</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Well</Identifier>
+          <DisplayName>Well</DisplayName>
+          <Description>Well name for a plate run. Empty list for a stage-frame run.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <Pattern>[A-Z]{1,2}([1-9]|[1-4][0-9])</Pattern>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Field</Identifier>
+          <DisplayName>Field</DisplayName>
+          <Description>Field of the well grid as column and row index from 0. Empty list when the run has no field grid.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Structure>
+                      <Element>
+                        <Identifier>Column</Identifier>
+                        <DisplayName>Column</DisplayName>
+                        <Description>Field column index.</Description>
+                        <DataType>
+                          <Constrained>
+                            <DataType>
+                              <Basic>Integer</Basic>
+                            </DataType>
+                            <Constraints>
+                              <MinimalInclusive>0</MinimalInclusive>
+                            </Constraints>
+                          </Constrained>
+                        </DataType>
+                      </Element>
+                      <Element>
+                        <Identifier>Row</Identifier>
+                        <DisplayName>Row</DisplayName>
+                        <Description>Field row index.</Description>
+                        <DataType>
+                          <Constrained>
+                            <DataType>
+                              <Basic>Integer</Basic>
+                            </DataType>
+                            <Constraints>
+                              <MinimalInclusive>0</MinimalInclusive>
+                            </Constraints>
+                          </Constrained>
+                        </DataType>
+                      </Element>
+                    </Structure>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ChannelIndex</Identifier>
+          <DisplayName>Channel Index</DisplayName>
+          <Description>Index of the channel in the request, from 0.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>7</MaximalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ZIndex</Identifier>
+          <DisplayName>Z Index</DisplayName>
+          <Description>Index of the plane in the Z stack, from 0. 0 without a Z stack.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Channel</Identifier>
+          <DisplayName>Channel</DisplayName>
+          <Description>Channel settings of the exposure.</Description>
+          <DataType>
+            <DataTypeIdentifier>ChannelRecord</DataTypeIdentifier>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Position</Identifier>
+          <DisplayName>Position</DisplayName>
+          <Description>Stage position at the exposure, read back, device frame.</Description>
+          <DataType>
+            <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>FocusOutcome</Identifier>
+          <DisplayName>Focus Outcome</DisplayName>
+          <Description>Result of the autofocus at this position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>not run</Value>
+                  <Value>succeeded</Value>
+                  <Value>failed</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Width</Identifier>
+          <DisplayName>Width</DisplayName>
+          <Description>Image width in pixels.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Height</Identifier>
+          <DisplayName>Height</DisplayName>
+          <Description>Image height in pixels.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>BitDepth</Identifier>
+          <DisplayName>Bit Depth</DisplayName>
+          <Description>Significant bits per pixel of the raw frame.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+                <MaximalInclusive>32</MaximalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>SamplesPerPixel</Identifier>
+          <DisplayName>Samples Per Pixel</DisplayName>
+          <Description>1 for a monochrome image, 3 for an RGB image of a color camera. An RGB image is one channel with interleaved samples.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>1</Value>
+                  <Value>3</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Binning</Identifier>
+          <DisplayName>Binning</DisplayName>
+          <Description>Camera binning at the exposure, the same in X and Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PixelSize</Identifier>
+          <DisplayName>Pixel Size</DisplayName>
+          <Description>Pixel size in the sample plane: calibrated pixel size of the objective in the beam at the exposure, times Binning. Empty when the objective has no calibrated pixel size.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>µm</Label>
+                          <Factor>0.000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>DisplayMinimum</Identifier>
+          <DisplayName>Display Minimum</DisplayName>
+          <Description>Lower end of the display window of the JPEG preview: the 0.1 percentile of the raw pixel values. The OME-Zarr store has the same window. No unit.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>DisplayMaximum</Identifier>
+          <DisplayName>Display Maximum</DisplayName>
+          <Description>Upper end of the display window: the 99.9 percentile of the raw pixel values. No unit.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Objective</Identifier>
+          <DisplayName>Objective</DisplayName>
+          <Description>Turret slot of the objective in the beam. Empty when unknown.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Integer</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalInclusive>1</MinimalInclusive>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>AcquiredAt</Identifier>
+          <DisplayName>Acquired At</DisplayName>
+          <Description>Time of the exposure.</Description>
+          <DataType>
+            <Basic>Timestamp</Basic>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>LabwareReference</Identifier>
+    <DisplayName>Labware Reference</DisplayName>
+    <Description>The labware that a run used.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>LoadName</Identifier>
+          <DisplayName>Load Name</DisplayName>
+          <Description>Labware definition (load name) of ImSwitch that the run used. Empty for a stage-frame run without a plate.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>LabwareType</Identifier>
+          <DisplayName>Labware Type</DisplayName>
+          <Description>Labware type that the scheduler gave in PrepareForInput. Empty when the labware did not come through a SiLA hand-over.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>256</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>LabwareUniqueId</Identifier>
+          <DisplayName>Labware Unique ID</DisplayName>
+          <Description>Labware identifier that the scheduler gave in PrepareForInput, for example a barcode. Empty when not known.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>256</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>RunSummary</Identifier>
+    <DisplayName>Run Summary</DisplayName>
+    <Description>State and counts of one run. Every acquisition and every job that takes images makes a run. The run is stored on the instrument as OME-Zarr below the data folder and is identified by its RunId only. No element is a file system path.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>RunId</Identifier>
+          <DisplayName>Run ID</DisplayName>
+          <Description>Server-generated identifier of the run (UUID version 4).</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>RunSequence</Identifier>
+          <DisplayName>Run Sequence</DisplayName>
+          <Description>Server counter of runs, persisted in the run index. A larger value is a newer run. Run lists and LastEndedRun use it for ordering, because the Raspberry Pi clock can jump at the first time synchronization after boot.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ClientRequestId</Identifier>
+          <DisplayName>Client Request ID</DisplayName>
+          <Description>The ClientRequestId of the request. Empty when the client gave none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Pattern>[A-Za-z0-9._:\-]{0,64}</Pattern>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Label</Identifier>
+          <DisplayName>Label</DisplayName>
+          <Description>The RunLabel of the request. Empty when the client gave none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>64</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Kind</Identifier>
+          <DisplayName>Kind</DisplayName>
+          <Description>The command or source that made the run.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>snapshot</Value>
+                  <Value>positions</Value>
+                  <Value>plate positions</Value>
+                  <Value>wells</Value>
+                  <Value>job</Value>
+                  <Value>experiment</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Origin</Identifier>
+          <DisplayName>Origin</DisplayName>
+          <Description>The interface that started the run.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>sila</Value>
+                  <Value>http</Value>
+                  <Value>ui</Value>
+                  <Value>job</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>State</Identifier>
+          <DisplayName>State</DisplayName>
+          <Description>Run state. Completed means that all images are written and all files are closed. Interrupted means that ImSwitch stopped while the run was active.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>running</Value>
+                  <Value>paused</Value>
+                  <Value>stopping</Value>
+                  <Value>completed</Value>
+                  <Value>failed</Value>
+                  <Value>stopped</Value>
+                  <Value>interrupted</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>StartedAt</Identifier>
+          <DisplayName>Started At</DisplayName>
+          <Description>Start time.</Description>
+          <DataType>
+            <Basic>Timestamp</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>EndedAt</Identifier>
+          <DisplayName>Ended At</DisplayName>
+          <Description>End time. Empty while the run is active.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PositionsTotal</Identifier>
+          <DisplayName>Positions Total</DisplayName>
+          <Description>Number of positions in the request.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PositionsDone</Identifier>
+          <DisplayName>Positions Done</DisplayName>
+          <Description>Number of positions with all images written.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ImagesExpected</Identifier>
+          <DisplayName>Images Expected</DisplayName>
+          <Description>Number of images that the request asks for.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ImagesStored</Identifier>
+          <DisplayName>Images Stored</DisplayName>
+          <Description>Number of images written so far. Image indices 0 to ImagesStored - 1 can be fetched.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Labware</Identifier>
+          <DisplayName>Labware</DisplayName>
+          <Description>Labware of the run. Empty for a run without labware.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <DataTypeIdentifier>LabwareReference</DataTypeIdentifier>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Objective</Identifier>
+          <DisplayName>Objective</DisplayName>
+          <Description>Turret slot of the objective. Empty when unknown.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Integer</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalInclusive>1</MinimalInclusive>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PixelSize</Identifier>
+          <DisplayName>Pixel Size</DisplayName>
+          <Description>Calibrated pixel size. Empty when not calibrated.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>µm</Label>
+                          <Factor>0.000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PerImageAccess</Identifier>
+          <DisplayName>Per Image Access</DisplayName>
+          <Description>True when the run has an image index, so that ListImages, FetchImage and FetchImages work. Runs of jobs and of the ImSwitch user interface can have false; then PrepareExport and FetchExportPart are the only access.</Description>
+          <DataType>
+            <Basic>Boolean</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Retention</Identifier>
+          <DisplayName>Retention</DisplayName>
+          <Description>Keep: the run stays until a client deletes it. Evictable: the server may delete the images after RetainedUntil.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>keep</Value>
+                  <Value>evictable</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>RetainedUntil</Identifier>
+          <DisplayName>Retained Until</DisplayName>
+          <Description>Earliest time at which the server may delete the images of an Evictable run. Empty for Keep.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Orientation</Identifier>
+          <DisplayName>Orientation</DisplayName>
+          <Description>Image orientation relative to the stage axes, from the sign of the calibrated pixel scale of the objective. A client that stitches or overlays tiles needs it. Empty when the objective has no affine calibration.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Structure>
+                      <Element>
+                        <Identifier>FlipX</Identifier>
+                        <DisplayName>Flip X</DisplayName>
+                        <Description>True when image columns run against stage X.</Description>
+                        <DataType>
+                          <Basic>Boolean</Basic>
+                        </DataType>
+                      </Element>
+                      <Element>
+                        <Identifier>FlipY</Identifier>
+                        <DisplayName>Flip Y</DisplayName>
+                        <Description>True when image rows run against stage Y.</Description>
+                        <DataType>
+                          <Basic>Boolean</Basic>
+                        </DataType>
+                      </Element>
+                    </Structure>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>DataUrl</Identifier>
+          <DisplayName>Data URL</DisplayName>
+          <Description>HTTP URL of the run folder on the ImSwitch server, for clients in the instrument network. Empty list unless the setup sets sila2.publishHttpUrl. The ImSwitch HTTP server has no authentication; the SiLA fetch commands are the supported path.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <Pattern>https?://\S+/imswitch/data/\S+</Pattern>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Errors</Identifier>
+          <DisplayName>Errors</DisplayName>
+          <Description>Errors and warnings of the run, in order.</Description>
+          <DataType>
+            <List>
+              <DataType>
+                <Structure>
+                  <Element>
+                    <Identifier>Code</Identifier>
+                    <DisplayName>Code</DisplayName>
+                    <Description>Error code.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <Set>
+                            <Value>acquisition failed</Value>
+                            <Value>autofocus failed</Value>
+                            <Value>position skipped</Value>
+                            <Value>camera not ready</Value>
+                            <Value>storage full</Value>
+                            <Value>stopped</Value>
+                            <Value>cancelled</Value>
+                            <Value>deadline exceeded</Value>
+                            <Value>interrupted</Value>
+                            <Value>other</Value>
+                          </Set>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                  <Element>
+                    <Identifier>Message</Identifier>
+                    <DisplayName>Message</DisplayName>
+                    <Description>Text for operators.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <MaximalLength>2048</MaximalLength>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                </Structure>
+              </DataType>
+            </List>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>ImageData</Identifier>
+    <DisplayName>Image Data</DisplayName>
+    <Description>One stored image at the requested bit depth and size.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Record</Identifier>
+          <DisplayName>Record</DisplayName>
+          <Description>Image metadata.</Description>
+          <DataType>
+            <DataTypeIdentifier>ImageRecord</DataTypeIdentifier>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Data</Identifier>
+          <DisplayName>Data</DisplayName>
+          <Description>Single-plane OME-TIFF with OME-XML (position in the device frame, stage offset at acquisition, channel, exposure, objective, pixel size), at OutputBitDepth and MaximalEdgeLength. Record keeps the values of the stored image. The size limit sila2.maxBinaryBytes is checked before the read; the response type has no setup-dependent constraint.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Binary</Basic>
+              </DataType>
+              <Constraints>
+                <ContentType>
+                  <Type>image</Type>
+                  <Subtype>tiff</Subtype>
+                </ContentType>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>UnknownRun</Identifier>
+    <DisplayName>Unknown Run</DisplayName>
+    <Description>No run with this RunId exists on the instrument.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>ImageNotAvailable</Identifier>
+    <DisplayName>Image Not Available</DisplayName>
+    <Description>The run has no image with this index, or the image is not written yet. Read ImagesStored of the run.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>TransferBacklogFull</Identifier>
+    <DisplayName>Transfer Backlog Full</DisplayName>
+    <Description>The binaries that clients did not download yet exceed sila2.maxPendingBinaryBytes. Retryable: download or delete pending binaries, or wait until they expire (60 s), then call again.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>ResultTooLarge</Identifier>
+    <DisplayName>Result Too Large</DisplayName>
+    <Description>The result would be larger than sila2.maxBinaryBytes. The server checks the size before it reads pixels. Fetch single images, a higher pyramid level or export parts.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>RunEvicted</Identifier>
+    <DisplayName>Run Evicted</DisplayName>
+    <Description>The run had Retention Evictable and the server deleted its images after RetainedUntil. The run summary stays readable with GetRun; its images do not.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NoEndedRun</Identifier>
+    <DisplayName>No Ended Run</DisplayName>
+    <Description>No run has ended on the instrument yet. RunDataController.LastEndedRun is empty.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StorageFull</Identifier>
+    <DisplayName>Storage Full</DisplayName>
+    <Description>The data folder has not enough free space for the run. Delete runs or change the data folder.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>PreparedExpired</Identifier>
+    <DisplayName>Prepared Expired</DisplayName>
+    <Description>The prepared export or stitched image is unknown or expired (sila2.preparedLifetime, default 600 s after preparation). Call the Prepare command again.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>RunStillRunning</Identifier>
+    <DisplayName>Run Still Running</DisplayName>
+    <Description>The command needs a run that has ended. Wait until the run state is not Running.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>RunNotDeletable</Identifier>
+    <DisplayName>Run Not Deletable</DisplayName>
+    <Description>Only runs that a SiLA client started can be deleted over SiLA.</Description>
+  </DefinedExecutionError>
+</Feature>

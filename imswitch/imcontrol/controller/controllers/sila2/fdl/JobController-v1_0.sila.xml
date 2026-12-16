@@ -1,0 +1,1268 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.jobs"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>JobController</Identifier>
+  <DisplayName>Job Controller</DisplayName>
+  <Description>Run saved ImSwitch jobs (Aufgaben), answer their questions, pause, resume and abort them.</Description>
+  <Command>
+    <Identifier>ValidateJob</Identifier>
+    <DisplayName>Validate Job</DisplayName>
+    <Description>Check a job and its parameters with the ImSwitch job validation. Nothing moves.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Name</Identifier>
+      <DisplayName>Name</DisplayName>
+      <Description>Name of a saved job. A validator checks that the job exists; users save and delete jobs at run time, so the name has no Set constraint.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[A-Za-z0-9_.\-]{1,128}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Parameters</Identifier>
+      <DisplayName>Parameters</DisplayName>
+      <Description>Values for the job parameters. A validator checks names, types and ranges against JobInfo.Parameters.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>JobParameter</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>64</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Valid</Identifier>
+      <DisplayName>Valid</DisplayName>
+      <Description>True when the job can start.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Findings</Identifier>
+      <DisplayName>Findings</DisplayName>
+      <Description>Errors and warnings.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>1024</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>AskFirstSteps</Identifier>
+      <DisplayName>Ask First Steps</DisplayName>
+      <Description>Steps that need acknowledgment.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownJob</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>RunJob</Identifier>
+    <DisplayName>Run Job</DisplayName>
+    <Description>Run a saved ImSwitch job (Aufgaben). The job may move the stage, switch light, take images, and drive pumps and valves. Images go into a run with a RunId. The server logs AcknowledgedSteps with the client identity in the run. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Name</Identifier>
+      <DisplayName>Name</DisplayName>
+      <Description>Name of a saved job. A validator checks that the job exists; users save and delete jobs at run time, so the name has no Set constraint.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[A-Za-z0-9_.\-]{1,128}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Parameters</Identifier>
+      <DisplayName>Parameters</DisplayName>
+      <Description>Values for the job parameters. A validator checks names, types and ranges against JobInfo.Parameters.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>JobParameter</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>64</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>AcknowledgedSteps</Identifier>
+      <DisplayName>Acknowledged Steps</DisplayName>
+      <Description>The ask-first steps that the workflow author allows. Must list every step in JobInfo.AskFirstSteps.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MaximalLength>128</MaximalLength>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>64</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximumDuration</Identifier>
+      <DisplayName>Maximum Duration</DisplayName>
+      <Description>Deadline of the job.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalExclusive>0</MinimalExclusive>
+            <MaximalInclusive>172800</MaximalInclusive>
+            <Unit>
+              <Label>s</Label>
+              <Factor>1</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ClientRequestId</Identifier>
+      <DisplayName>Client Request ID</DisplayName>
+      <Description>Optional scheduler step ID for retries.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[A-Za-z0-9._:\-]{0,64}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Run</Identifier>
+      <DisplayName>Run</DisplayName>
+      <Description>Run summary of the job.</Description>
+      <DataType>
+        <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <IntermediateResponse>
+      <Identifier>Progress</Identifier>
+      <DisplayName>Progress</DisplayName>
+      <Description>Job progress after each step.</Description>
+      <DataType>
+        <DataTypeIdentifier>JobProgress</DataTypeIdentifier>
+      </DataType>
+    </IntermediateResponse>
+    <DefinedExecutionErrors>
+      <Identifier>UnknownJob</Identifier>
+      <Identifier>JobInvalid</Identifier>
+      <Identifier>StepsNotAcknowledged</Identifier>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>JobFailed</Identifier>
+      <Identifier>JobAborted</Identifier>
+      <Identifier>DeadlineExceeded</Identifier>
+      <Identifier>DuplicateRequest</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>AnswerJobQuestion</Identifier>
+    <DisplayName>Answer Job Question</DisplayName>
+    <Description>Answer the open question of the running job. A validator checks the answer against JobQuestion.Choices. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Answer</Identifier>
+      <DisplayName>Answer</DisplayName>
+      <Description>One of the choices.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <MaximalLength>256</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <DefinedExecutionErrors>
+      <Identifier>NoQuestionPending</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>PauseJob</Identifier>
+    <DisplayName>Pause Job</DisplayName>
+    <Description>Pause the running job after the current step. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <DefinedExecutionErrors>
+      <Identifier>NoJobRunning</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>ResumeJob</Identifier>
+    <DisplayName>Resume Job</DisplayName>
+    <Description>Resume a paused job. Refused during a hand-over. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <DefinedExecutionErrors>
+      <Identifier>NoJobRunning</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>AbortJob</Identifier>
+    <DisplayName>Abort Job</DisplayName>
+    <Description>Abort the job at once (forced). The light goes off. Idempotent: returns WasRunning false when no job runs. Not protected by the workcell lock: any client can call it.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>WasRunning</Identifier>
+      <DisplayName>Was Running</DisplayName>
+      <Description>True when a job ran or was paused.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>StopIncomplete</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Property>
+    <Identifier>Jobs</Identifier>
+    <DisplayName>Jobs</DisplayName>
+    <Description>The saved jobs, with their parameters and ask-first steps.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <DataTypeIdentifier>JobInfo</DataTypeIdentifier>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>JobState</Identifier>
+    <DisplayName>Job State</DisplayName>
+    <Description>State of the current or last job.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <DataTypeIdentifier>JobProgress</DataTypeIdentifier>
+    </DataType>
+  </Property>
+  <DataTypeDefinition>
+    <Identifier>LabwareReference</Identifier>
+    <DisplayName>Labware Reference</DisplayName>
+    <Description>The labware that a run used.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>LoadName</Identifier>
+          <DisplayName>Load Name</DisplayName>
+          <Description>Labware definition (load name) of ImSwitch that the run used. Empty for a stage-frame run without a plate.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>LabwareType</Identifier>
+          <DisplayName>Labware Type</DisplayName>
+          <Description>Labware type that the scheduler gave in PrepareForInput. Empty when the labware did not come through a SiLA hand-over.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>256</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>LabwareUniqueId</Identifier>
+          <DisplayName>Labware Unique ID</DisplayName>
+          <Description>Labware identifier that the scheduler gave in PrepareForInput, for example a barcode. Empty when not known.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>256</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>RunSummary</Identifier>
+    <DisplayName>Run Summary</DisplayName>
+    <Description>State and counts of one run. Every acquisition and every job that takes images makes a run. The run is stored on the instrument as OME-Zarr below the data folder and is identified by its RunId only. No element is a file system path.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>RunId</Identifier>
+          <DisplayName>Run ID</DisplayName>
+          <Description>Server-generated identifier of the run (UUID version 4).</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>RunSequence</Identifier>
+          <DisplayName>Run Sequence</DisplayName>
+          <Description>Server counter of runs, persisted in the run index. A larger value is a newer run. Run lists and LastEndedRun use it for ordering, because the Raspberry Pi clock can jump at the first time synchronization after boot.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ClientRequestId</Identifier>
+          <DisplayName>Client Request ID</DisplayName>
+          <Description>The ClientRequestId of the request. Empty when the client gave none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Pattern>[A-Za-z0-9._:\-]{0,64}</Pattern>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Label</Identifier>
+          <DisplayName>Label</DisplayName>
+          <Description>The RunLabel of the request. Empty when the client gave none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>64</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Kind</Identifier>
+          <DisplayName>Kind</DisplayName>
+          <Description>The command or source that made the run.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>snapshot</Value>
+                  <Value>positions</Value>
+                  <Value>plate positions</Value>
+                  <Value>wells</Value>
+                  <Value>job</Value>
+                  <Value>experiment</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Origin</Identifier>
+          <DisplayName>Origin</DisplayName>
+          <Description>The interface that started the run.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>sila</Value>
+                  <Value>http</Value>
+                  <Value>ui</Value>
+                  <Value>job</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>State</Identifier>
+          <DisplayName>State</DisplayName>
+          <Description>Run state. Completed means that all images are written and all files are closed. Interrupted means that ImSwitch stopped while the run was active.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>running</Value>
+                  <Value>paused</Value>
+                  <Value>stopping</Value>
+                  <Value>completed</Value>
+                  <Value>failed</Value>
+                  <Value>stopped</Value>
+                  <Value>interrupted</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>StartedAt</Identifier>
+          <DisplayName>Started At</DisplayName>
+          <Description>Start time.</Description>
+          <DataType>
+            <Basic>Timestamp</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>EndedAt</Identifier>
+          <DisplayName>Ended At</DisplayName>
+          <Description>End time. Empty while the run is active.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PositionsTotal</Identifier>
+          <DisplayName>Positions Total</DisplayName>
+          <Description>Number of positions in the request.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PositionsDone</Identifier>
+          <DisplayName>Positions Done</DisplayName>
+          <Description>Number of positions with all images written.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ImagesExpected</Identifier>
+          <DisplayName>Images Expected</DisplayName>
+          <Description>Number of images that the request asks for.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ImagesStored</Identifier>
+          <DisplayName>Images Stored</DisplayName>
+          <Description>Number of images written so far. Image indices 0 to ImagesStored - 1 can be fetched.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Labware</Identifier>
+          <DisplayName>Labware</DisplayName>
+          <Description>Labware of the run. Empty for a run without labware.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <DataTypeIdentifier>LabwareReference</DataTypeIdentifier>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Objective</Identifier>
+          <DisplayName>Objective</DisplayName>
+          <Description>Turret slot of the objective. Empty when unknown.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Integer</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalInclusive>1</MinimalInclusive>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PixelSize</Identifier>
+          <DisplayName>Pixel Size</DisplayName>
+          <Description>Calibrated pixel size. Empty when not calibrated.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>µm</Label>
+                          <Factor>0.000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PerImageAccess</Identifier>
+          <DisplayName>Per Image Access</DisplayName>
+          <Description>True when the run has an image index, so that ListImages, FetchImage and FetchImages work. Runs of jobs and of the ImSwitch user interface can have false; then PrepareExport and FetchExportPart are the only access.</Description>
+          <DataType>
+            <Basic>Boolean</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Retention</Identifier>
+          <DisplayName>Retention</DisplayName>
+          <Description>Keep: the run stays until a client deletes it. Evictable: the server may delete the images after RetainedUntil.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>keep</Value>
+                  <Value>evictable</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>RetainedUntil</Identifier>
+          <DisplayName>Retained Until</DisplayName>
+          <Description>Earliest time at which the server may delete the images of an Evictable run. Empty for Keep.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Orientation</Identifier>
+          <DisplayName>Orientation</DisplayName>
+          <Description>Image orientation relative to the stage axes, from the sign of the calibrated pixel scale of the objective. A client that stitches or overlays tiles needs it. Empty when the objective has no affine calibration.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Structure>
+                      <Element>
+                        <Identifier>FlipX</Identifier>
+                        <DisplayName>Flip X</DisplayName>
+                        <Description>True when image columns run against stage X.</Description>
+                        <DataType>
+                          <Basic>Boolean</Basic>
+                        </DataType>
+                      </Element>
+                      <Element>
+                        <Identifier>FlipY</Identifier>
+                        <DisplayName>Flip Y</DisplayName>
+                        <Description>True when image rows run against stage Y.</Description>
+                        <DataType>
+                          <Basic>Boolean</Basic>
+                        </DataType>
+                      </Element>
+                    </Structure>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>DataUrl</Identifier>
+          <DisplayName>Data URL</DisplayName>
+          <Description>HTTP URL of the run folder on the ImSwitch server, for clients in the instrument network. Empty list unless the setup sets sila2.publishHttpUrl. The ImSwitch HTTP server has no authentication; the SiLA fetch commands are the supported path.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <Pattern>https?://\S+/imswitch/data/\S+</Pattern>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Errors</Identifier>
+          <DisplayName>Errors</DisplayName>
+          <Description>Errors and warnings of the run, in order.</Description>
+          <DataType>
+            <List>
+              <DataType>
+                <Structure>
+                  <Element>
+                    <Identifier>Code</Identifier>
+                    <DisplayName>Code</DisplayName>
+                    <Description>Error code.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <Set>
+                            <Value>acquisition failed</Value>
+                            <Value>autofocus failed</Value>
+                            <Value>position skipped</Value>
+                            <Value>camera not ready</Value>
+                            <Value>storage full</Value>
+                            <Value>stopped</Value>
+                            <Value>cancelled</Value>
+                            <Value>deadline exceeded</Value>
+                            <Value>interrupted</Value>
+                            <Value>other</Value>
+                          </Set>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                  <Element>
+                    <Identifier>Message</Identifier>
+                    <DisplayName>Message</DisplayName>
+                    <Description>Text for operators.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <MaximalLength>2048</MaximalLength>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                </Structure>
+              </DataType>
+            </List>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>JobParameter</Identifier>
+    <DisplayName>Job Parameter</DisplayName>
+    <Description>A value for one job parameter.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Name</Identifier>
+          <DisplayName>Name</DisplayName>
+          <Description>Parameter name.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Value</Identifier>
+          <DisplayName>Value</DisplayName>
+          <Description>Value as SiLA Real, Integer, String or Boolean.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Any</Basic>
+              </DataType>
+              <Constraints>
+                <AllowedTypes>
+                  <DataType>
+                    <Basic>Real</Basic>
+                  </DataType>
+                  <DataType>
+                    <Basic>Integer</Basic>
+                  </DataType>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <DataType>
+                    <Basic>Boolean</Basic>
+                  </DataType>
+                </AllowedTypes>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>JobInfo</Identifier>
+    <DisplayName>Job Info</DisplayName>
+    <Description>One saved job.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Name</Identifier>
+          <DisplayName>Name</DisplayName>
+          <Description>Job name.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Title</Identifier>
+          <DisplayName>Title</DisplayName>
+          <Description>Title for operators.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>256</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Parameters</Identifier>
+          <DisplayName>Parameters</DisplayName>
+          <Description>Parameters of the job.</Description>
+          <DataType>
+            <List>
+              <DataType>
+                <Structure>
+                  <Element>
+                    <Identifier>Name</Identifier>
+                    <DisplayName>Name</DisplayName>
+                    <Description>Parameter name.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <MaximalLength>128</MaximalLength>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                  <Element>
+                    <Identifier>Type</Identifier>
+                    <DisplayName>Type</DisplayName>
+                    <Description>SiLA type of the value.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <Set>
+                            <Value>Real</Value>
+                            <Value>Integer</Value>
+                            <Value>String</Value>
+                            <Value>Boolean</Value>
+                          </Set>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                  <Element>
+                    <Identifier>Unit</Identifier>
+                    <DisplayName>Unit</DisplayName>
+                    <Description>Unit label of unitelabs.cdk.units, or None.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <Set>
+                            <Value>None</Value>
+                            <Value>µm</Value>
+                            <Value>nm</Value>
+                            <Value>ms</Value>
+                            <Value>s</Value>
+                            <Value>%</Value>
+                            <Value>°</Value>
+                            <Value>Unknown</Value>
+                          </Set>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                </Structure>
+              </DataType>
+            </List>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>AskFirstSteps</Identifier>
+          <DisplayName>Ask First Steps</DisplayName>
+          <Description>Steps that need acknowledgment in RunJob.</Description>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MaximalLength>128</MaximalLength>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>JobProgress</Identifier>
+    <DisplayName>Job Progress</DisplayName>
+    <Description>State and progress of a job.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>State</Identifier>
+          <DisplayName>State</DisplayName>
+          <Description>Job state.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>idle</Value>
+                  <Value>running</Value>
+                  <Value>paused</Value>
+                  <Value>waiting for answer</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Job</Identifier>
+          <DisplayName>Job</DisplayName>
+          <Description>Job name. Empty list when no job ran.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MaximalLength>128</MaximalLength>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>RunId</Identifier>
+          <DisplayName>Run ID</DisplayName>
+          <Description>Run of the job. Empty list when the job has no run.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>StepsDone</Identifier>
+          <DisplayName>Steps Done</DisplayName>
+          <Description>Completed steps.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>StepsTotal</Identifier>
+          <DisplayName>Steps Total</DisplayName>
+          <Description>Planned steps.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>CurrentStep</Identifier>
+          <DisplayName>Current Step</DisplayName>
+          <Description>Name of the current step. Empty when none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>256</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Question</Identifier>
+          <DisplayName>Question</DisplayName>
+          <Description>Open question. Empty list when none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Structure>
+                      <Element>
+                        <Identifier>Text</Identifier>
+                        <DisplayName>Text</DisplayName>
+                        <Description>Question text.</Description>
+                        <DataType>
+                          <Constrained>
+                            <DataType>
+                              <Basic>String</Basic>
+                            </DataType>
+                            <Constraints>
+                              <MaximalLength>2048</MaximalLength>
+                            </Constraints>
+                          </Constrained>
+                        </DataType>
+                      </Element>
+                      <Element>
+                        <Identifier>Choices</Identifier>
+                        <DisplayName>Choices</DisplayName>
+                        <Description>Allowed answers.</Description>
+                        <DataType>
+                          <List>
+                            <DataType>
+                              <Constrained>
+                                <DataType>
+                                  <Basic>String</Basic>
+                                </DataType>
+                                <Constraints>
+                                  <MaximalLength>256</MaximalLength>
+                                </Constraints>
+                              </Constrained>
+                            </DataType>
+                          </List>
+                        </DataType>
+                      </Element>
+                    </Structure>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>UnknownJob</Identifier>
+    <DisplayName>Unknown Job</DisplayName>
+    <Description>No saved job with this name exists. Read JobController.Jobs.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>JobInvalid</Identifier>
+    <DisplayName>Job Invalid</DisplayName>
+    <Description>The job or its parameters failed the ImSwitch job validation. The message lists the findings.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StepsNotAcknowledged</Identifier>
+    <DisplayName>Steps Not Acknowledged</DisplayName>
+    <Description>The job has ask-first steps (homing, objective change, pumps, valves, serial commands, scripts) that AcknowledgedSteps does not list. The message names them.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>HandoverInProgress</Identifier>
+    <DisplayName>Handover In Progress</DisplayName>
+    <Description>A labware hand-over is open, or the hand-over needs recovery. Between PrepareForInput or PrepareForOutput and LabwareDelivered or LabwareRemoved, no command can move the stage or switch light on. Complete the hand-over. After ResetHandover, call Home first.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CameraNotReady</Identifier>
+    <DisplayName>Camera Not Ready</DisplayName>
+    <Description>The camera is a placeholder (the real camera did not open) or its stream stalled. Images would be fake or missing. Restart ImSwitch or check the camera.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>FocusGuardNotSet</Identifier>
+    <DisplayName>Focus Guard Not Set</DisplayName>
+    <Description>The setup of this real stage has no sila2.focusCeilingZ. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must set the focus ceiling.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>JobFailed</Identifier>
+    <DisplayName>Job Failed</DisplayName>
+    <Description>The job ended with an error. The message starts with the RunId and gives the step.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>JobAborted</Identifier>
+    <DisplayName>Job Aborted</DisplayName>
+    <Description>AbortJob or StopAll ended the job. The message starts with the RunId.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>DeadlineExceeded</Identifier>
+    <DisplayName>Deadline Exceeded</DisplayName>
+    <Description>The run or job took longer than MaximumDuration. The server stopped the hardware, switched the light off and closed the files. The message starts with the RunId.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>DuplicateRequest</Identifier>
+    <DisplayName>Duplicate Request</DisplayName>
+    <Description>A run with the same ClientRequestId is running. The message gives its RunId. Follow it with RunDataController.ActiveRun. A run with the same ClientRequestId that has ended is not an error: the command returns that run in its terminal state.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NoQuestionPending</Identifier>
+    <DisplayName>No Question Pending</DisplayName>
+    <Description>No job waits for an answer.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NoJobRunning</Identifier>
+    <DisplayName>No Job Running</DisplayName>
+    <Description>No job runs or is paused.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StopIncomplete</Identifier>
+    <DisplayName>Stop Incomplete</DisplayName>
+    <Description>The hardware did not confirm the stop within the wait time. The message names the parts that did not confirm. Treat the instrument as not safe and notify an operator.</Description>
+  </DefinedExecutionError>
+</Feature>

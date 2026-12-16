@@ -8,7 +8,7 @@ All samples: injured leaves in 2 % H2O2. All acquisitions go through ImSwitch wi
 |---|---|---|---|---|
 | 1 | `E3_andor_long_exposure.ipynb` | 30 min frames back to back, ~12 h. Does the sample glow at all? | Andor iXon DU888, 4x4, EM 300, 1 MHz | signal over time, mean image |
 | 2 | `E1_andor_photon_counting.ipynb` | 90 s frames, threshold → photon events, ~12 h. The reference photon budget | Andor, as above | events/px/s over time, event map |
-| 3 | `E2_touptek_ptc_calibration.ipynb` | Photon transfer with the beta light (20 bright + 20 dark) and a dark ladder | ToupTek MTR3CMOS09000KMA, gain 23, HCG, -30 °C | e-/ADU, read noise, offset, dark current vs datasheet |
+| 3 | `E2_touptek_ptc_calibration.ipynb` | Photon transfer with the beta light (20 bright + 20 dark) and a dark ladder with the low power mode off and on | ToupTek MTR3CMOS09000KMA, gain 23, HCG, -30 °C (dark ladder -20 °C) | e-/ADU, read noise, offset, dark current per mode vs datasheet |
 | 4 | `E4_touptek_long_exposure.ipynb` | Same protocol as E3, fixed black level 1000, no dark frames | ToupTek, as above | signal over time in e-/px/s (with E2) |
 | any | `E0_environment_log.ipynb` | Camera + enclosure temperature, humidity, light, from one or both servers | - | environment.csv + plots |
 
@@ -28,6 +28,10 @@ short frames through the whole chain. Set it to `False` for the real run.
 
 ToupTek gain: ImSwitch maps its 0..23 scale linearly onto the camera's native analog gain range
 (percent, 100 = 1x), so `23` is always this model's maximum and `0` its minimum.
+
+ToupTek low power mode: E2 compares the dark current with `low_power` off and on. The parameter
+exists only if the ImSwitch server knows it and the camera supports it; otherwise E2 says which of
+the two is missing and runs one plain ladder. Leave it out of E4 until E2 has shown that it helps.
 
 ## Data
 
@@ -50,5 +54,6 @@ files, so clearing a notebook or restarting the kernel loses nothing. `data/` is
 ## Checks
 
 `python test_biophoton.py` checks the analysis on synthetic data: read-noise estimate and photon
-counting on an EMCCD frame with amplifier glow, the temporal PTC, the dark-current fit, and a
-full redraw of synthetic runs.
+counting on an EMCCD frame with amplifier glow, the temporal PTC, the dark current per camera mode,
+and a full redraw of synthetic runs. A fake server checks that the mode is switched between the
+steps, set back at the end, and that a mode the camera refuses stops the ladder.

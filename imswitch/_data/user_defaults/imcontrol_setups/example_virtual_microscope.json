@@ -194,7 +194,7 @@
         }
     },
     "mmcoreSettings": null,
-    "slm": {
+    "slm_2": {
         "display": "framebuffer",
         "displayIndex": 0,
         "width": 1920,
@@ -202,6 +202,7 @@
         "settleTimeMs": 50.0,
         "calibrationDetector": null
     },
+    "slm": {"display": "network", "host": "192.168.9.2", "port": 8000, "settleTimeMs": 50},
     "sim": null,
     "dpc": null,
     "objective": {
@@ -445,7 +446,7 @@
         "tls": false,
         "certificateChain": null,
         "privateKey": null,
-        "cloudEndpoint": "e3f8769a-5fbc-4064-a262-cc61aa974a11.academic.unitelabs.io",
+        "cloudEndpoint": null,
         "cloudPort": 443,
         "handoverPositionName": "Stage",
         "plateOrigins": {}
@@ -512,7 +513,9 @@
         "Aufgaben",
         "StageMap",
         "OPM",
-        "SiLa2"
+        "SiLa2",
+        "SLM", 
+        "DMDPrint"
     ],
     "mct": null,
     "Flatfield": null,

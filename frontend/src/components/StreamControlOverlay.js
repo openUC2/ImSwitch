@@ -322,9 +322,11 @@ const StreamControlOverlay = ({
       //    Stop+start synchronously here so by the time Redux says
       //    "we're on MJPEG" the backend really is.
       if (formatChanged) {
-        await apiLiveViewControllerStopLiveView(null, false);
+        // The shown camera by name: null meant "first stream" / "first camera",
+        // which restarted another camera than the live view shows.
+        await apiLiveViewControllerStopLiveView(activeDetectorName);
         await new Promise((r) => setTimeout(r, 100));
-        await apiLiveViewControllerStartLiveView(null, format);
+        await apiLiveViewControllerStartLiveView(activeDetectorName, format);
       }
 
       // 3) Mirror the new truth in Redux now that the backend agrees.

@@ -1,0 +1,866 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.stage"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>StageController</Identifier>
+  <DisplayName>Stage Controller</DisplayName>
+  <Description>XY stage and focus drive of the microscope: position, travel limits, Z safety, moves, homing and stop. All coordinates are in the device frame of ImSwitch. Move parameters carry the travel limits as MinimalInclusive and MaximalInclusive constraints that the server sets at start from the setup and replaces in place after a travel calibration. Every command that moves runs as an observable command with a server-wide motion reservation, so a second motion command from any feature gets InstrumentBusy at initiation. Z has its own commands; MoveTo and MoveBy never move Z toward the sample.</Description>
+  <Command>
+    <Identifier>MoveTo</Identifier>
+    <DisplayName>Move To</DisplayName>
+    <Description>Move the stage to an absolute X and Y position, device frame. Z does not move, unless RetractFocus is true. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>X</Identifier>
+      <DisplayName>X</DisplayName>
+      <Description>Target along X.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>118000</MaximalInclusive>
+            <!-- startup value: setup minX/maxX, device frame, when limitXenabled; else sila2.fallbackTravel -->
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Y</Identifier>
+      <DisplayName>Y</DisplayName>
+      <Description>Target along Y.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>82000</MaximalInclusive>
+            <!-- startup value: setup minY/maxY, device frame, when limitYenabled; else sila2.fallbackTravel -->
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>RetractFocus</Identifier>
+      <DisplayName>Retract Focus</DisplayName>
+      <Description>True moves Z to SafeFocusPosition before the XY move and leaves it there. Use it for long moves over the rim of a plate.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Stage position after the move.</Description>
+      <DataType>
+        <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>TravelLimitsNotSet</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>CommandStopped</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>MoveBy</Identifier>
+    <DisplayName>Move By</DisplayName>
+    <Description>Move the stage by a distance in X and Y. A validator adds the distance to the current position (read under the motion lock) and refuses a target outside the travel limits. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>X</Identifier>
+      <DisplayName>X</DisplayName>
+      <Description>Distance along X.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>-118000</MinimalInclusive>
+            <MaximalInclusive>118000</MaximalInclusive>
+            <!-- startup value: +/- travel span of X (max - min) -->
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Y</Identifier>
+      <DisplayName>Y</DisplayName>
+      <Description>Distance along Y.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>-82000</MinimalInclusive>
+            <MaximalInclusive>82000</MaximalInclusive>
+            <!-- startup value: +/- travel span of Y (max - min) -->
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Stage position after the move.</Description>
+      <DataType>
+        <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>TravelLimitsNotSet</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>CommandStopped</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>MoveFocusTo</Identifier>
+    <DisplayName>Move Focus To</DisplayName>
+    <Description>Move Z to an absolute position, device frame. The constraint is the Z travel range with the sample-side end at the focus ceiling. A validator refuses a target beyond the reference focus plus sila2.focusMargin toward the sample, and a target toward the sample from the current Z when the objective has no stored focus. Moves away from the sample need only the travel limits. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Z</Identifier>
+      <DisplayName>Z</DisplayName>
+      <Description>Target focus position.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>-5000</MinimalInclusive>
+            <MaximalInclusive>4000</MaximalInclusive>
+            <!-- startup value: setup minZ/maxZ, the sample-side bound replaced by sila2.focusCeilingZ when that is tighter -->
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Stage position after the move.</Description>
+      <DataType>
+        <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>TravelLimitsNotSet</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>CommandStopped</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>MoveFocusBy</Identifier>
+    <DisplayName>Move Focus By</DisplayName>
+    <Description>Move Z by a distance. A validator checks current Z + distance against the travel limits, the focus ceiling and the reference focus. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Z</Identifier>
+      <DisplayName>Z</DisplayName>
+      <Description>Distance along Z. Positive moves toward the sample on a stand with ZTowardSample positive.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>-100</MinimalInclusive>
+            <MaximalInclusive>100</MaximalInclusive>
+            <!-- startup value: +/- sila2.maxRelativeZ (default 100 µm) -->
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Stage position after the move.</Description>
+      <DataType>
+        <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>TravelLimitsNotSet</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>CommandStopped</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>RetractFocus</Identifier>
+    <DisplayName>Retract Focus</DisplayName>
+    <Description>Move Z away from the sample to SafeFocusPosition. Allowed also when the focus guard is not set and during hand-over recovery. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Response>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Stage position after the move.</Description>
+      <DataType>
+        <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>CommandStopped</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>Home</Identifier>
+    <DisplayName>Home</DisplayName>
+    <Description>Home the given axes at their endstops. When X or Y homes, Z first moves away from the sample: to SafeFocusPosition when Z is homed, else by homing Z. Home ends the RecoveryRequired state of a hand-over. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Axes</Identifier>
+      <DisplayName>Axes</DisplayName>
+      <Description>Axes to home.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>X</Value>
+                      <Value>Y</Value>
+                      <Value>Z</Value>
+                    </Set>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>3</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Stage position after the move.</Description>
+      <DataType>
+        <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HomingFailed</Identifier>
+      <Identifier>CommandStopped</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>Stop</Identifier>
+    <DisplayName>Stop</DisplayName>
+    <Description>Stop all axes at once. Running motion commands end with CommandStopped. Returns after the axes stand still. Idempotent: safe to call at any time, also when nothing moves and during a hand-over. Not protected by the workcell lock: any client can call it.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>WasMoving</Identifier>
+      <DisplayName>Was Moving</DisplayName>
+      <Description>True when an axis was moving.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>StopIncomplete</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Property>
+    <Identifier>Position</Identifier>
+    <DisplayName>Position</DisplayName>
+    <Description>Current stage position, device frame. The server sends a value when an axis moved by 0.1 µm or more, at most 10 times per second, from one shared publisher for all subscribers.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>StageOffset</Identifier>
+    <DisplayName>Stage Offset</DisplayName>
+    <Description>Stage offset of the ImSwitch user frame, for information: user frame = device frame - offset. The ImSwitch user interface shows the user frame. SiLA uses the device frame, so an offset change moves no SiLA coordinate and changes no constraint.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>X</Identifier>
+          <DisplayName>X</DisplayName>
+          <Description>Offset along X.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Y</Identifier>
+          <DisplayName>Y</DisplayName>
+          <Description>Offset along Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Z</Identifier>
+          <DisplayName>Z</DisplayName>
+          <Description>Offset along Z.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>TravelLimits</Identifier>
+    <DisplayName>Travel Limits</DisplayName>
+    <Description>Current travel limits per axis, device frame. Only axes with enabled limits are listed. The same values are the MinimalInclusive and MaximalInclusive constraints of the move parameters. After a travel calibration the server replaces these constraints in place, when no motion command holds the motion reservation, and increments InstrumentController.ConstraintRevision. Until then the live validators already use the new values.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <DataTypeIdentifier>TravelLimit</DataTypeIdentifier>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>ZTowardSample</Identifier>
+    <DisplayName>Z Toward Sample</DisplayName>
+    <Description>Z direction that moves the objective toward the sample (sila2.zTowardSample; positive on a FRAME stand). Changes only with the setup.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>String</Basic>
+        </DataType>
+        <Constraints>
+          <Set>
+            <Value>positive</Value>
+            <Value>negative</Value>
+            <Value>unknown</Value>
+          </Set>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>FocusCeiling</Identifier>
+    <DisplayName>Focus Ceiling</DisplayName>
+    <Description>Z that no command passes toward the sample (sila2.focusCeilingZ, device frame). ImSwitch enforces it in the positioner layer for every interface. Empty list when not set; then Z motion toward the sample on a real stage raises FocusGuardNotSet.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <Constrained>
+                <DataType>
+                  <Basic>Real</Basic>
+                </DataType>
+                <Constraints>
+                  <Unit>
+                    <Label>µm</Label>
+                    <Factor>0.000001</Factor>
+                    <Offset>0</Offset>
+                    <UnitComponent>
+                      <SIUnit>Meter</SIUnit>
+                      <Exponent>1</Exponent>
+                    </UnitComponent>
+                  </Unit>
+                </Constraints>
+              </Constrained>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>FocusMargin</Identifier>
+    <DisplayName>Focus Margin</DisplayName>
+    <Description>Largest distance beyond the reference focus toward the sample (sila2.focusMargin).</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>Real</Basic>
+        </DataType>
+        <Constraints>
+          <MinimalInclusive>0</MinimalInclusive>
+          <Unit>
+            <Label>µm</Label>
+            <Factor>0.000001</Factor>
+            <Offset>0</Offset>
+            <UnitComponent>
+              <SIUnit>Meter</SIUnit>
+              <Exponent>1</Exponent>
+            </UnitComponent>
+          </Unit>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>ReferenceFocus</Identifier>
+    <DisplayName>Reference Focus</DisplayName>
+    <Description>The focus that the Z validators use now: the taught plate focus of the labware on the stage for the objective in the beam, else the stored focus of that objective. Empty list when neither is taught. Changes with an objective change or a teaching command.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <Constrained>
+                <DataType>
+                  <Basic>Real</Basic>
+                </DataType>
+                <Constraints>
+                  <Unit>
+                    <Label>µm</Label>
+                    <Factor>0.000001</Factor>
+                    <Offset>0</Offset>
+                    <UnitComponent>
+                      <SIUnit>Meter</SIUnit>
+                      <Exponent>1</Exponent>
+                    </UnitComponent>
+                  </Unit>
+                </Constraints>
+              </Constrained>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>SafeFocusPosition</Identifier>
+    <DisplayName>Safe Focus Position</DisplayName>
+    <Description>Z position away from the sample for retracts, objective changes and hand-overs (sila2.safeZ, else safePositionZHoming), device frame.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>Real</Basic>
+        </DataType>
+        <Constraints>
+          <Unit>
+            <Label>µm</Label>
+            <Factor>0.000001</Factor>
+            <Offset>0</Offset>
+            <UnitComponent>
+              <SIUnit>Meter</SIUnit>
+              <Exponent>1</Exponent>
+            </UnitComponent>
+          </Unit>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>MaximumRelativeZ</Identifier>
+    <DisplayName>Maximum Relative Z</DisplayName>
+    <Description>Largest MoveFocusBy distance (sila2.maxRelativeZ).</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>Real</Basic>
+        </DataType>
+        <Constraints>
+          <MinimalExclusive>0</MinimalExclusive>
+          <Unit>
+            <Label>µm</Label>
+            <Factor>0.000001</Factor>
+            <Offset>0</Offset>
+            <UnitComponent>
+              <SIUnit>Meter</SIUnit>
+              <Exponent>1</Exponent>
+            </UnitComponent>
+          </Unit>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>HomingState</Identifier>
+    <DisplayName>Homing State</DisplayName>
+    <Description>Homing state since ImSwitch started. The server tracks it from the result of Home, not from the ImSwitch flag that is set when a homing starts.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>String</Basic>
+        </DataType>
+        <Constraints>
+          <Set>
+            <Value>not homed</Value>
+            <Value>homing</Value>
+            <Value>homed</Value>
+            <Value>failed</Value>
+            <Value>unknown</Value>
+          </Set>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <DataTypeDefinition>
+    <Identifier>StagePosition</Identifier>
+    <DisplayName>Stage Position</DisplayName>
+    <Description>A read-back stage position in the device frame of ImSwitch: motor position times step size, with the zero defined by homing. It does not change when an operator changes the stage offset. StageController.ZTowardSample gives the Z direction toward the sample (positive on a FRAME stand). The objective turret is not part of this type: ObjectiveController.TurretPosition reports it.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>X</Identifier>
+          <DisplayName>X</DisplayName>
+          <Description>Position along X.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Y</Identifier>
+          <DisplayName>Y</DisplayName>
+          <Description>Position along Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Z</Identifier>
+          <DisplayName>Z</DisplayName>
+          <Description>Focus position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>TravelLimit</Identifier>
+    <DisplayName>Travel Limit</DisplayName>
+    <Description>Travel range of one axis, device frame.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Axis</Identifier>
+          <DisplayName>Axis</DisplayName>
+          <Description>Axis.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>X</Value>
+                  <Value>Y</Value>
+                  <Value>Z</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Minimum</Identifier>
+          <DisplayName>Minimum</DisplayName>
+          <Description>Smallest allowed position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Maximum</Identifier>
+          <DisplayName>Maximum</DisplayName>
+          <Description>Largest allowed position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>HandoverInProgress</Identifier>
+    <DisplayName>Handover In Progress</DisplayName>
+    <Description>A labware hand-over is open, or the hand-over needs recovery. Between PrepareForInput or PrepareForOutput and LabwareDelivered or LabwareRemoved, no command can move the stage or switch light on. Complete the hand-over. After ResetHandover, call Home first.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NotHomed</Identifier>
+    <DisplayName>Not Homed</DisplayName>
+    <Description>The stage was not homed since ImSwitch started, and the setup requires homing (sila2.requireHoming, default true on a real stage). Device-frame coordinates have a defined zero only after homing. Call StageController.Home.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>TravelLimitsNotSet</Identifier>
+    <DisplayName>Travel Limits Not Set</DisplayName>
+    <Description>The setup has no enabled travel limit for an axis of this move, and sila2.requireTravelLimits is true (default on a real stage). Run the FRAME travel calibration or set the limits in the setup. An operator must fix this.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StageLimitReached</Identifier>
+    <DisplayName>Stage Limit Reached</DisplayName>
+    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or the focus ceiling. This can happen when the limits changed after the command started. The message gives the axis, the target and the limits in the device frame. Read TravelLimits and InstrumentController.ConstraintRevision.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>MotionFailed</Identifier>
+    <DisplayName>Motion Failed</DisplayName>
+    <Description>ImSwitch or the firmware refused or did not complete the move. The message gives the ImSwitch reason.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CommandStopped</Identifier>
+    <DisplayName>Command Stopped</DisplayName>
+    <Description>Stop or StopAll stopped the command before it completed. The axes stand still. Read Position before a relative move.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CollisionDetected</Identifier>
+    <DisplayName>Collision Detected</DisplayName>
+    <Description>The collision sensor tripped during the command. The axes stopped. Stop the workflow, keep the labware in place and notify an operator.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>FocusSafetyLimit</Identifier>
+    <DisplayName>Focus Safety Limit</DisplayName>
+    <Description>The Z target is beyond the reference focus plus sila2.focusMargin toward the sample. The reference is the taught plate focus for the objective in the beam, else the stored focus of the objective. Teach the focus again or use a smaller Z offset.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>FocusGuardNotSet</Identifier>
+    <DisplayName>Focus Guard Not Set</DisplayName>
+    <Description>The setup of this real stage has no sila2.focusCeilingZ. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must set the focus ceiling.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CollisionProtectionNotArmed</Identifier>
+    <DisplayName>Collision Protection Not Armed</DisplayName>
+    <Description>The setup requires an armed collision sensor (sila2.requireCollisionProtection) for Z motion toward the sample, and the sensor is not armed.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>HomingFailed</Identifier>
+    <DisplayName>Homing Failed</DisplayName>
+    <Description>An axis did not reach its endstop, or frame homing reported an error. The message gives the axis and the ImSwitch reason.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StopIncomplete</Identifier>
+    <DisplayName>Stop Incomplete</DisplayName>
+    <Description>The hardware did not confirm the stop within the wait time. The message names the parts that did not confirm. Treat the instrument as not safe and notify an operator.</Description>
+  </DefinedExecutionError>
+</Feature>

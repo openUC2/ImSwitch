@@ -7,6 +7,8 @@ exposing scan parameters and control functions via REST API.
 
 from typing import Dict, List, Optional, Any
 from imswitch.imcommon.model import APIExport, initLogger
+from imswitch.imcontrol.model import configfiletools
+from imswitch.imcontrol.model import tirf as tirfmodel
 from ..basecontrollers import ImConWidgetController
 import base64
 import io
@@ -70,6 +72,24 @@ class GalvoScannerController(ImConWidgetController):
                     f"Auto-started galvo scan on '{name}' with default config")
             except Exception as e:
                 self.__logger.warning(f"Auto-start of '{name}' failed: {e}")
+
+    def _saveSettings(self, scanner, **settings):
+        """Keep the scanner's settings in its managerProperties in the setup file, so they
+        survive a restart and an update."""
+        try:
+            props = self._setupInfo.galvoScanners[scanner.name].managerProperties
+            if {**props, **settings} == props:
+                return
+            props.update(settings)
+            options, _ = configfiletools.loadOptions()
+            configfiletools.saveSetupInfo(options, self._setupInfo)
+        except Exception as e:
+            self.__logger.warning(f"Could not save the galvo settings to the setup file: {e}")
+
+    def _saveNewPixelClock(self, scanner, hw_pixel_clock):
+        """Save the pixel clock when the request changes it (the UI sends it with every start)."""
+        if hw_pixel_clock not in (None, scanner.get_config_dict().get('hw_pixel_clock')):
+            self._saveSettings(scanner, hw_pixel_clock=hw_pixel_clock)
 
     def _bindGalvoToFlimDetectors(self):
         """Late-bind galvo scanners into FLIM detectors.
@@ -291,6 +311,7 @@ class GalvoScannerController(ImConWidgetController):
         try:
             scanner = self._master.galvoScannersManager[scannerName]
             
+            self._saveNewPixelClock(scanner, hw_pixel_clock)
             # Update configuration with provided values
             scanner.update_config(
                 nx=nx, ny=ny,
@@ -385,6 +406,7 @@ class GalvoScannerController(ImConWidgetController):
         
         try:
             scanner = self._master.galvoScannersManager[scannerName]
+            self._saveNewPixelClock(scanner, hw_pixel_clock)
             scanner.start_scan(
                 nx=nx, ny=ny,
                 x_min=x_min, x_max=x_max,
@@ -498,6 +520,7 @@ class GalvoScannerController(ImConWidgetController):
             scanner = self._master.galvoScannersManager[scannerName]
             cfg = scanner.set_park_config(park_x=park_x, park_y=park_y,
                                           park_on_stop=park_on_stop)
+            self._saveSettings(scanner, **cfg)
             cfg["scannerName"] = scannerName
             return cfg
         except Exception as e:
@@ -527,7 +550,7 @@ class GalvoScannerController(ImConWidgetController):
         Compensates different gains of the X and Y drivers so that a square window in DAC
         counts scans a square field: every DAC value sent to the board (raster window,
         arbitrary points, park position) becomes 2048 + scale * (value - 2048). The values
-        in the UI stay nominal. Saved with the park settings, so it survives a restart. Takes
+        in the UI stay nominal. Saved in the setup file, so it survives a restart. Takes
         effect at the next scan, point list or park. Re-run the scanner-camera calibration
         afterwards. Does not move the beam.
 
@@ -538,8 +561,9 @@ class GalvoScannerController(ImConWidgetController):
         if scanner is None:
             return {"error": "No galvo scanner available"}
         try:
-            return {**scanner.set_axis_scale(scale_x=scale_x, scale_y=scale_y),
-                    "scannerName": scanner.name}
+            scale = scanner.set_axis_scale(scale_x=scale_x, scale_y=scale_y)
+            self._saveSettings(scanner, **scale)
+            return {**scale, "scannerName": scanner.name}
         except ValueError as e:
             return {"error": str(e)}
 
@@ -873,6 +897,403 @@ class GalvoScannerController(ImConWidgetController):
             return {"error": str(e)}
 
     # ========================
+    # Circle (ring TIRF) API
+    # ========================
+
+    @APIExport(runOnUIThread=True)
+    def startGalvoCircle(self, scannerName: Optional[str] = None,
+                         r: Optional[float] = None, rx: Optional[float] = None,
+                         ry: Optional[float] = None, cx: Optional[float] = None,
+                         cy: Optional[float] = None, points: int = 100,
+                         period_us: Optional[int] = None, freq_hz: Optional[float] = None,
+                         turns: int = 0, trigger_every: int = 0, phase_deg: float = 0.0,
+                         r2: Optional[float] = None, rx2: Optional[float] = None,
+                         ry2: Optional[float] = None, line_trigger: bool = False,
+                         laser_gate: bool = False, trig_width_us: int = 10,
+                         timeout: int = 1) -> Dict[str, Any]:
+        """
+        Turn the beam on a circle (ring TIRF, spinning spot) until stopped or for `turns` turns.
+
+        Centre (cx, cy, default 2048) and radius (r, or rx/ry for an ellipse) in nominal
+        DAC counts 0-4095; the axis scale is applied like for every other galvo output.
+        One turn takes period_us (or 1e6 / freq_hz, default 5000 us = 200 Hz) at `points`
+        samples (8-1024); the firmware keeps 200 us per turn for itself, so
+        (period_us - 200) / points must be >= 10 us. trigger_every = a pulse on the
+        frame pin every n turns (camera trigger); r2 (rx2/ry2) = radius on every other
+        frame, e.g. the second laser line in alternate frames.
+
+        Example:
+            POST /api/GalvoScannerController/startGalvoCircle?r=300&freq_hz=200&trigger_every=10
+        """
+        if not hasattr(self._master, 'galvoScannersManager'):
+            return {"error": "No galvo scanners manager available"}
+        scannerName = self._resolveScanner(scannerName)
+        if scannerName is None:
+            return {"error": "No galvo scanner available"}
+        try:
+            scanner = self._master.galvoScannersManager[scannerName]
+            result = scanner.start_circle(
+                r=r, rx=rx, ry=ry, cx=cx, cy=cy, points=points, period_us=period_us,
+                freq_hz=freq_hz, turns=turns, trigger_every=trigger_every,
+                phase_deg=phase_deg, r2=r2, rx2=rx2, ry2=ry2, line_trigger=line_trigger,
+                laser_gate=laser_gate, trig_width_us=trig_width_us, timeout=timeout)
+            if "error" in result:
+                return {"error": result["error"], "scannerName": scannerName}
+            self.__logger.info(f"Started galvo circle on {scannerName}: {result['circle']}")
+            return {"status": "started", "scannerName": scannerName,
+                    "circle": result["circle"], "result": result.get("hardware_response")}
+        except Exception as e:
+            self.__logger.error(f"Error starting galvo circle: {e}")
+            return {"error": str(e)}
+
+    @APIExport(runOnUIThread=True)
+    def stopGalvoCircle(self, scannerName: Optional[str] = None,
+                        timeout: int = 1) -> Dict[str, Any]:
+        """
+        Stop the circle, then park the beam if park_on_stop is set.
+
+        Example:
+            POST /api/GalvoScannerController/stopGalvoCircle
+        """
+        if not hasattr(self._master, 'galvoScannersManager'):
+            return {"error": "No galvo scanners manager available"}
+        scannerName = self._resolveScanner(scannerName)
+        if scannerName is None:
+            return {"error": "No galvo scanner available"}
+        try:
+            result = self._master.galvoScannersManager[scannerName].stop_circle(timeout=timeout)
+            if "error" in result:
+                return {"error": result["error"], "scannerName": scannerName}
+            return {"status": "stopped", "scannerName": scannerName,
+                    "result": result.get("hardware_response")}
+        except Exception as e:
+            self.__logger.error(f"Error stopping galvo circle: {e}")
+            return {"error": str(e)}
+
+    @APIExport()
+    def getGalvoCircleState(self, scannerName: Optional[str] = None) -> Dict[str, Any]:
+        """
+        The circle last started (nominal counts) and whether the scanner is circling.
+
+        Example:
+            GET /api/GalvoScannerController/getGalvoCircleState
+        """
+        if not hasattr(self._master, 'galvoScannersManager'):
+            return {"error": "No galvo scanners manager available"}
+        scannerName = self._resolveScanner(scannerName)
+        if scannerName is None:
+            return {"error": "No galvo scanner available"}
+        state = self._master.galvoScannersManager[scannerName].get_circle_state()
+        state["scannerName"] = scannerName
+        return state
+
+    # ========================
+    # TIRF: ring illumination through the objective's back focal plane (BFP)
+    # ========================
+    # Settings live in the scanner's managerProperties["tirf"] in the setup file; the math
+    # (NA <-> ring radius, fits, spot finding, sweep analysis) is in model/tirf.py.
+
+    def _tirfConfig(self, scanner) -> Dict[str, Any]:
+        props = self._setupInfo.galvoScanners[scanner.name].managerProperties
+        stored = props.get('tirf') if isinstance(props.get('tirf'), dict) else None
+        try:
+            return tirfmodel.merge_config(stored)
+        except ValueError as e:
+            self.__logger.warning(f"TIRF settings in the setup file ignored ({e})")
+            return tirfmodel.merge_config(None)
+
+    def _tirfSave(self, scanner, cfg: Dict[str, Any]) -> None:
+        self._saveSettings(scanner, tirf=json.loads(json.dumps(cfg)))
+
+    def _tirfStateFor(self, name: str) -> Dict[str, Any]:
+        states = self.__dict__.setdefault('_tirfStates', {})
+        return states.setdefault(name, {"mode": "off"})
+
+    def _tirfReply(self, scanner, cfg: Dict[str, Any], **extra) -> Dict[str, Any]:
+        return {"scannerName": scanner.name, "config": cfg, "derived": tirfmodel.derived(cfg),
+                "cameras": self._cameraDetectorNames(), "state": self._tirfStateFor(scanner.name),
+                **extra}
+
+    @staticmethod
+    def _jsonArg(text: Any, what: str):
+        if isinstance(text, (list, dict)):
+            return text
+        try:
+            return json.loads(text)
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"{what} is not valid JSON: {e}")
+
+    @APIExport()
+    def getTirfConfig(self, scannerName: Optional[str] = None) -> Dict[str, Any]:
+        """
+        TIRF settings of a galvo scanner (objective, sample index, wavelength, nominal
+        um per count in the BFP, ring centre and timing, BFP-camera calibration), the numbers
+        that follow (counts per NA and where they come from, critical and rim radii in
+        counts, pupil centre in counts), the cameras that can serve as the BFP reference,
+        and what the TIRF illumination is doing now ("off", "ring", "spot").
+
+        Example:
+            GET /api/GalvoScannerController/getTirfConfig
+        """
+        scanner = self._galvoOrNone(scannerName)
+        if scanner is None:
+            return {"error": "No galvo scanner available"}
+        return self._tirfReply(scanner, self._tirfConfig(scanner))
+
+    @APIExport(runOnUIThread=True)
+    def setTirfConfig(self, scannerName: Optional[str] = None,
+                      config: str = "{}") -> Dict[str, Any]:
+        """
+        Change TIRF settings and save them in the setup file. `config` is a JSON object with
+        any of: objective_magnification, objective_na, tube_lens_mm, n_immersion, n_sample,
+        wavelength_nm, um_per_count, centre_x, centre_y, bfp_detector, pupil, bfp_affine,
+        critical_counts, freq_hz, points, trigger_every. null clears pupil, bfp_affine,
+        critical_counts and bfp_detector. Unknown keys and out-of-range values are refused.
+
+        Example:
+            POST /api/GalvoScannerController/setTirfConfig?config={"objective_na":1.45,"n_sample":1.38}
+        """
+        scanner = self._galvoOrNone(scannerName)
+        if scanner is None:
+            return {"error": "No galvo scanner available"}
+        try:
+            update = self._jsonArg(config, "config")
+            if not isinstance(update, dict):
+                raise ValueError("config must be a JSON object")
+            cfg = tirfmodel.merge_config(self._tirfConfig(scanner), update)
+            err = tirfmodel.ring_timing_error(cfg["freq_hz"], cfg["points"])
+            if err:
+                raise ValueError(err)
+        except ValueError as e:
+            return {"error": str(e), "scannerName": scanner.name}
+        self._tirfSave(scanner, cfg)
+        return self._tirfReply(scanner, cfg)
+
+    @APIExport(runOnUIThread=True)
+    def startTirfRing(self, scannerName: Optional[str] = None, na: Optional[float] = None,
+                      r: Optional[float] = None, depth_nm: Optional[float] = None,
+                      cx: Optional[float] = None, cy: Optional[float] = None,
+                      freq_hz: Optional[float] = None, points: Optional[int] = None,
+                      trigger_every: Optional[int] = None) -> Dict[str, Any]:
+        """
+        Turn the beam on a ring in the BFP: illumination NA `na`, or x radius `r` in counts
+        (y follows the calibrated x:y ratio), or the NA whose evanescent field decays over
+        `depth_nm`. Centre cx/cy (counts) defaults to the saved centre, timing to the saved
+        freq_hz / points / trigger_every. Sending it again while the ring runs changes the
+        ring at once. NA 0 holds a still spot on the axis instead (a ring needs a radius).
+        The reply describes the illumination: regime (epi / oblique / tirf / outside),
+        angle in the sample, penetration depth, radius in the BFP.
+
+        Example:
+            POST /api/GalvoScannerController/startTirfRing?na=1.40
+        """
+        scanner = self._galvoOrNone(scannerName)
+        if scanner is None:
+            return {"error": "No galvo scanner available"}
+        cfg = self._tirfConfig(scanner)
+        try:
+            given = [v is not None for v in (na, r, depth_nm)]
+            if sum(given) != 1:
+                raise ValueError("give exactly one of na, r, depth_nm")
+            if depth_nm is not None:
+                na = tirfmodel.na_for_depth(cfg, depth_nm)
+            if r is not None:
+                ring = tirfmodel.ring_for_radius(cfg, r, cx, cy)
+                na = r / tirfmodel.counts_per_na(cfg)[0]
+            else:
+                ring = tirfmodel.ring_for_na(cfg, na, cx, cy)
+            freq = float(freq_hz) if freq_hz is not None else cfg["freq_hz"]
+            npts = int(points) if points is not None else cfg["points"]
+            trig = int(trigger_every) if trigger_every is not None else cfg["trigger_every"]
+            err = tirfmodel.ring_timing_error(freq, npts)
+            if err:
+                raise ValueError(err)
+        except ValueError as e:
+            return {"error": str(e), "scannerName": scanner.name}
+        info = tirfmodel.describe(cfg, na)
+        if ring["rx"] < 0.05 and ring["ry"] < 0.05:
+            return self.setTirfSpot(scannerName=scanner.name, x=ring["cx"], y=ring["cy"])
+        result = scanner.start_circle(cx=ring["cx"], cy=ring["cy"], rx=ring["rx"],
+                                      ry=ring["ry"], points=npts, freq_hz=freq,
+                                      trigger_every=trig)
+        if "error" in result:
+            return {"error": result["error"], "scannerName": scanner.name}
+        state = self._tirfStateFor(scanner.name)
+        state.clear()
+        state.update(mode="ring", na=info["na"], ring=ring, freq_hz=freq, points=npts,
+                     trigger_every=trig)
+        return {"status": "ring", "scannerName": scanner.name, "circle": result["circle"],
+                "describe": info, "state": state}
+
+    @APIExport(runOnUIThread=True)
+    def setTirfSpot(self, scannerName: Optional[str] = None, x: Optional[float] = None,
+                    y: Optional[float] = None, na: float = 0.0,
+                    azimuth_deg: float = 0.0) -> Dict[str, Any]:
+        """
+        Hold the beam still: at (x, y) counts, or `na` away from the saved centre along
+        `azimuth_deg` (0 = +x). NA 0 on the axis is plain epi illumination; a spot is also
+        what the BFP calibration and the pupil check look at.
+
+        Example:
+            POST /api/GalvoScannerController/setTirfSpot?na=0
+        """
+        scanner = self._galvoOrNone(scannerName)
+        if scanner is None:
+            return {"error": "No galvo scanner available"}
+        cfg = self._tirfConfig(scanner)
+        try:
+            if x is None or y is None:
+                kx, ky, _ = tirfmodel.counts_per_na(cfg)
+                a = math.radians(float(azimuth_deg))
+                x = cfg["centre_x"] + float(na) * kx * math.cos(a) if x is None else float(x)
+                y = cfg["centre_y"] + float(na) * ky * math.sin(a) if y is None else float(y)
+            if not (0 <= x <= tirfmodel.DAC_MAX and 0 <= y <= tirfmodel.DAC_MAX):
+                raise ValueError(f"spot ({x:.0f}, {y:.0f}) is outside the galvo range")
+        except ValueError as e:
+            return {"error": str(e), "scannerName": scanner.name}
+        result = scanner.goto(x, y)
+        if "error" in result:
+            return {"error": result["error"], "scannerName": scanner.name}
+        dx, dy = x - cfg["centre_x"], y - cfg["centre_y"]
+        kx, ky, _ = tirfmodel.counts_per_na(cfg)
+        spot_na = math.hypot(dx / kx, dy / ky)
+        state = self._tirfStateFor(scanner.name)
+        state.clear()
+        state.update(mode="spot", x=x, y=y, na=spot_na)
+        return {"status": "spot", "scannerName": scanner.name, "x": x, "y": y,
+                "describe": tirfmodel.describe(cfg, spot_na), "state": state}
+
+    @APIExport(runOnUIThread=True)
+    def stopTirf(self, scannerName: Optional[str] = None) -> Dict[str, Any]:
+        """
+        End the TIRF ring or spot (the firmware stop ends every scan mode); the beam then
+        goes to the park position if park_on_stop is set.
+
+        Example:
+            POST /api/GalvoScannerController/stopTirf
+        """
+        scanner = self._galvoOrNone(scannerName)
+        if scanner is None:
+            return {"error": "No galvo scanner available"}
+        result = scanner.stop_circle()
+        if "error" in result:
+            return {"error": result["error"], "scannerName": scanner.name}
+        state = self._tirfStateFor(scanner.name)
+        state.clear()
+        state.update(mode="off")
+        return {"status": "stopped", "scannerName": scanner.name, "state": state}
+
+    @APIExport(runOnUIThread=False, runInThreadpool=True)
+    def getTirfFrameStats(self, detectorName: Optional[str] = None, findSpot: bool = False,
+                          roi: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Intensity numbers of the latest frame of a camera: mean, median, 1st/99th
+        percentile, min, max, saturated fraction (optionally of roi = [x0, y0, x1, y1]
+        in sensor pixels). With findSpot, also the laser spot (sensor pixels, sub-pixel
+        centroid) - None when there is no clear spot. Used to watch the fluorescence
+        background while the ring radius changes, and to find the spot on the BFP camera.
+
+        Example:
+            GET /api/GalvoScannerController/getTirfFrameStats?detectorName=WidefieldCamera
+        """
+        camName = self._resolveCamera(detectorName)
+        if camName is None:
+            return {"error": "No 2D camera configured"}
+        frame, err = self._grabCameraFrame(camName)
+        if err:
+            return {"error": err, "detectorName": camName}
+        try:
+            box = None if roi in (None, "") else self._jsonArg(roi, "roi")
+            stats = tirfmodel.frame_stats(frame, box)
+            spot = tirfmodel.find_spot(frame) if findSpot else None
+        except ValueError as e:
+            return {"error": str(e), "detectorName": camName}
+        return {"detectorName": camName, "stats": stats, "spot": spot,
+                "timestamp": time.time()}
+
+    @APIExport(runOnUIThread=True)
+    def setTirfPupil(self, scannerName: Optional[str] = None, points: str = "[]",
+                     detectorName: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Fit the pupil rim from >= 3 points clicked on the BFP camera (sensor pixels,
+        [{"x":..,"y":..}, ...]) and save it as the objective-NA circle; detectorName also
+        makes that camera the BFP reference. With the galvo -> BFP calibration this sets the
+        NA scale of the ring.
+
+        Example:
+            POST /api/GalvoScannerController/setTirfPupil?points=[{"x":610,"y":300},...]
+        """
+        scanner = self._galvoOrNone(scannerName)
+        if scanner is None:
+            return {"error": "No galvo scanner available"}
+        try:
+            fit = tirfmodel.fit_circle(self._jsonArg(points, "points"))
+            update = {"pupil": fit}
+            if detectorName:
+                update["bfp_detector"] = detectorName
+            cfg = tirfmodel.merge_config(self._tirfConfig(scanner), update)
+        except ValueError as e:
+            return {"error": str(e), "scannerName": scanner.name}
+        self._tirfSave(scanner, cfg)
+        return self._tirfReply(scanner, cfg, fit=fit)
+
+    @APIExport(runOnUIThread=True)
+    def setTirfBfpCalibration(self, scannerName: Optional[str] = None, pairs: str = "[]",
+                              detectorName: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Fit and save the galvo -> BFP-camera mapping from >= 3 spot positions,
+        [{"gx":..,"gy":.., "px":..,"py":..}, ...] (galvo counts, camera sensor pixels; the
+        camera points must not lie on a line). The reply gives the fit residual (rms_px)
+        and the angle between the galvo axes as seen in the BFP (90 = square).
+
+        Example:
+            POST /api/GalvoScannerController/setTirfBfpCalibration?pairs=[...]
+        """
+        scanner = self._galvoOrNone(scannerName)
+        if scanner is None:
+            return {"error": "No galvo scanner available"}
+        try:
+            data = self._jsonArg(pairs, "pairs")
+            if not isinstance(data, list):
+                raise ValueError("pairs must be a JSON list")
+            aff = tirfmodel.fit_affine(data)
+            update = {"bfp_affine": aff}
+            if detectorName:
+                update["bfp_detector"] = detectorName
+            cfg = tirfmodel.merge_config(self._tirfConfig(scanner), update)
+        except ValueError as e:
+            return {"error": str(e), "scannerName": scanner.name}
+        self._tirfSave(scanner, cfg)
+        return self._tirfReply(scanner, cfg, fit=aff)
+
+    @APIExport(runOnUIThread=True)
+    def analyzeTirfSweep(self, scannerName: Optional[str] = None, radii: str = "[]",
+                         signal: str = "[]", save: bool = False) -> Dict[str, Any]:
+        """
+        Critical radius of a ring-radius sweep (x radius in counts vs the camera signal,
+        e.g. the mean intensity): where the signal first falls halfway from its plateau to
+        its floor. With save, it becomes the "sweep" calibration (critical radius = the
+        sample index in NA), used when there is no BFP-camera calibration.
+
+        Example:
+            POST /api/GalvoScannerController/analyzeTirfSweep?radii=[200,210,...]&signal=[...]
+        """
+        scanner = self._galvoOrNone(scannerName)
+        if scanner is None:
+            return {"error": "No galvo scanner available"}
+        cfg = self._tirfConfig(scanner)
+        try:
+            result = tirfmodel.analyse_sweep(self._jsonArg(radii, "radii"),
+                                             self._jsonArg(signal, "signal"), cfg)
+            if save and result["critical_counts"] is not None:
+                cfg = tirfmodel.merge_config(cfg, {"critical_counts": result["critical_counts"]})
+                self._tirfSave(scanner, cfg)
+        except ValueError as e:
+            return {"error": str(e), "scannerName": scanner.name}
+        return self._tirfReply(scanner, cfg, sweep=result, saved=bool(
+            save and result["critical_counts"] is not None))
+
+    # ========================
     # Affine Transform API
     # ========================
 
@@ -938,8 +1359,7 @@ class GalvoScannerController(ImConWidgetController):
             )
             
             if save:
-                config_path = scanner.save_affine_config()
-                self.__logger.info(f"Saved affine config to {config_path}")
+                self._saveSettings(scanner, affine_transform=transform)
             
             return {
                 "status": "transform_updated",
@@ -977,7 +1397,7 @@ class GalvoScannerController(ImConWidgetController):
             scanner.reset_affine_transform()
             
             if save:
-                scanner.save_affine_config()
+                self._saveSettings(scanner, affine_transform=scanner.get_affine_transform_dict())
             
             return {
                 "status": "transform_reset",
@@ -1040,8 +1460,7 @@ class GalvoScannerController(ImConWidgetController):
             transform = scanner.compute_affine_from_calibration(cam_points, galvo_points)
             
             if save:
-                config_path = scanner.save_affine_config()
-                self.__logger.info(f"Saved calibration to {config_path}")
+                self._saveSettings(scanner, affine_transform=transform)
             
             return {
                 "status": "calibration_complete",
@@ -1120,6 +1539,34 @@ class GalvoScannerController(ImConWidgetController):
         except Exception:
             pass
         return names[0]
+
+    def _grabCameraFrame(self, camName: str, waitS: float = 3.0):
+        """(latest frame, None) of a camera, starting it and waiting up to waitS seconds if
+        the live view is not running; (None, error text) when there is no frame."""
+        cam = self._master.detectorsManager[camName]
+        frame = None
+        try:
+            frame = cam.getLatestFrame()
+        except Exception:
+            frame = None
+        if frame is None or getattr(frame, 'size', 0) == 0:
+            # Live view isn't running - start the camera and wait for a frame
+            try:
+                cam.startAcquisition()
+            except Exception as e:
+                return None, f"Camera '{camName}' could not start: {e}"
+            deadline = time.time() + waitS
+            while time.time() < deadline:
+                time.sleep(0.1)
+                try:
+                    frame = cam.getLatestFrame()
+                except Exception:
+                    frame = None
+                if frame is not None and getattr(frame, 'size', 0) > 0:
+                    break
+        if frame is None or getattr(frame, 'size', 0) == 0:
+            return None, f"No frame available from '{camName}'"
+        return frame, None
 
     @staticmethod
     def _cameraPixelSizeUm(detector) -> tuple:
@@ -1312,28 +1759,9 @@ class GalvoScannerController(ImConWidgetController):
             return {"error": "No 2D camera configured"}
         cam = self._master.detectorsManager[camName]
 
-        frame = None
-        try:
-            frame = cam.getLatestFrame()
-        except Exception:
-            frame = None
-        if frame is None or getattr(frame, 'size', 0) == 0:
-            # Live view isn't running - start the camera and wait for a frame
-            try:
-                cam.startAcquisition()
-            except Exception as e:
-                return {"error": f"Camera '{camName}' could not start: {e}"}
-            deadline = time.time() + 3.0
-            while time.time() < deadline:
-                time.sleep(0.1)
-                try:
-                    frame = cam.getLatestFrame()
-                except Exception:
-                    frame = None
-                if frame is not None and getattr(frame, 'size', 0) > 0:
-                    break
-        if frame is None or getattr(frame, 'size', 0) == 0:
-            return {"error": f"No frame available from '{camName}'"}
+        frame, err = self._grabCameraFrame(camName)
+        if err:
+            return {"error": err}
 
         try:
             img = np.asarray(frame)

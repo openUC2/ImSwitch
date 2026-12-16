@@ -7,6 +7,10 @@ IMSWITCH_PROCESSING_WORKER_URL (os-rpi runs one beside ImSwitch); the Pi then on
 and writes the result. The result is an
 OME-Zarr next to the source, written through storage.py, with the request in recipe.json inside
 it. Nothing computes on the Pi while the microscope is busy (controller/busy.py).
+
+``parameters.method = "deepblur"`` runs uc2deconvolution.deepblur instead: blind 2D deconvolution
+with trained networks (arXiv:2611.34607), plane by plane, without optics. It needs PyTorch, which
+the Pi image does not have, so it runs on a worker with uc2-deconvolution[deepblur] installed.
 """
 
 import base64
@@ -28,7 +32,7 @@ import tifffile
 import zarr
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
-from uc2deconvolution import recipe, worker
+from uc2deconvolution import deepblur, recipe, worker
 
 from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcontrol.model.aufgaben import storage, tiffzarr
@@ -44,6 +48,10 @@ PI_MEMORY_SHARE = 0.75  # of the memory free when a run starts on the Pi; the re
 INDEX = {"air": 1.0, "water": 1.333, "waterdipping": 1.333, "glycerol": 1.47, "oil": 1.515}
 RUNNERS = ("auto", "pi", "worker")
 WORKER_ENV = "IMSWITCH_PROCESSING_WORKER_URL"  # the worker when the setup names none (os-rpi)
+NO_TORCH = (
+    "DeepBlur needs PyTorch, which this ImSwitch does not have. Register a processing worker "
+    "with uc2-deconvolution[deepblur] installed."
+)
 _SUFFIXES = (".ome.zarr", ".zarr", ".ome.tiff", ".ome.tif", ".tiff", ".tif")
 
 
@@ -185,6 +193,11 @@ def _parse(cls, data):
         raise HTTPException(status_code=422, detail=str(e)) from e
 
 
+def _blind(parameters: dict) -> bool:
+    """The request asks for DeepBlur (uc2deconvolution.deepblur), not the deconvolution recipe."""
+    return (parameters or {}).get("method") == deepblur.NAME
+
+
 class ProcessingController(ImConWidgetController):
     """Deconvolution of stored stacks: preview on the Pi, whole stacks on the Pi or a worker."""
 
@@ -281,13 +294,15 @@ class ProcessingController(ImConWidgetController):
                 ),
             )
 
-    def _runner(self, requested: str, voxels: int, need: int = 0) -> str:
+    def _runner(self, requested: str, voxels: int, need: int = 0, blind: bool = False) -> str:
         if requested not in RUNNERS:
             raise HTTPException(status_code=422, detail=f"runner must be one of {RUNNERS}")
         if requested == "worker" or (requested == "auto" and self._worker_url()):
             if not self._worker_url():
                 raise HTTPException(status_code=409, detail="No processing worker is registered")
             return "worker"
+        if blind and not deepblur.AVAILABLE:
+            raise HTTPException(status_code=409, detail=NO_TORCH)
         if voxels > PI_MAX_VOXELS:
             raise HTTPException(
                 status_code=409,
@@ -299,6 +314,17 @@ class ProcessingController(ImConWidgetController):
             )
         self._refuse_on_pi(need)
         return "pi"
+
+    def _deepblur_preview(self, parameters: dict, shape) -> tuple:
+        """DeepBlur's spec and where a preview runs: "" here when PyTorch is installed, else the
+        worker's URL; 409 with neither."""
+        spec = {"parameters": asdict(_parse(deepblur.Parameters, parameters))}
+        if deepblur.AVAILABLE:
+            self._refuse_on_pi(deepblur.memory(shape, 4, spec))
+            return spec, ""
+        if not self._worker_url():
+            raise HTTPException(status_code=409, detail=NO_TORCH)
+        return spec, self._worker_url()
 
     @staticmethod
     def _output(source: _Source, what: str = "deconvolved") -> Path:
@@ -369,8 +395,12 @@ class ProcessingController(ImConWidgetController):
             "optics": [asdict(o) for o in optics],
             "opticsFrom": origin,
             "psfModels": recipe.PSF_MODELS,
-            "methods": {m: {"losses": losses, "penalties": penalties}
-                        for m, (losses, penalties) in recipe.SUPPORTED.items()},
+            "methods": {
+                **{m: {"losses": losses, "penalties": penalties}
+                   for m, (losses, penalties) in recipe.SUPPORTED.items()},
+                deepblur.NAME: {"losses": [], "penalties": [], "operators": deepblur.OPERATORS,
+                                "here": deepblur.AVAILABLE},
+            },
             "channels": source.channels,
             "shape": dict(zip("tczyx", source.shape)),
             "dtype": str(source.dtype),
@@ -409,32 +439,40 @@ class ProcessingController(ImConWidgetController):
             )
         z0 = min(max(request.z - nz // 2, 0), Z - nz)
         y0, x0 = min(max(request.y - sy // 2, 0), Y - sy), min(max(request.x - sx // 2, 0), X - sx)
-        optics = _parse(recipe.Optics, request.optics)
-        parameters = _parse(recipe.Parameters, request.parameters)
-        measured = self._measured(optics)
-        self._refuse_on_pi(recipe.memory_bytes((nz, sy, sx), optics, parameters, 4, measured))
+        blind, url = _blind(request.parameters), ""
+        if blind:
+            spec, url = self._deepblur_preview(request.parameters, (nz, sy, sx))
+        else:
+            optics = _parse(recipe.Optics, request.optics)
+            parameters = _parse(recipe.Parameters, request.parameters)
+            measured = self._measured(optics)
+            self._refuse_on_pi(recipe.memory_bytes((nz, sy, sx), optics, parameters, 4, measured))
         crop = source.read(
             request.t, request.c, slice(z0, z0 + nz), slice(y0, y0 + sy), slice(x0, x0 + sx)
         ).astype(np.float32)
-        if parameters.background is None:
+        if not blind and parameters.background is None:
             parameters.background = recipe.estimate_background(crop)
         with self._lock:
             self._preview += 1
             number = self._preview
             self._previewing += 1
         started = time.monotonic()
+        stale = lambda _: self._preview != number  # noqa: E731
         try:
-            after = recipe.deconvolve(
-                crop,
-                optics,
-                parameters,
-                progress=lambda _: self._preview != number,
-                measured=measured,
-            )
+            if url:
+                after = np.stack(list(worker.run_remote(
+                    url, iter(crop), crop.shape, np.float32, spec, recipe=deepblur.NAME,
+                    progress=stale, poll_s=0.3)))
+            elif blind:
+                after = deepblur.run(crop, spec, stale)
+            else:
+                after = recipe.deconvolve(crop, optics, parameters, stale, measured)
         except recipe.Cancelled:
             return {"cancelled": True}
         except ValueError as e:
             raise HTTPException(status_code=422, detail=str(e)) from e
+        except RuntimeError as e:  # the worker failed or did not answer
+            raise HTTPException(status_code=502, detail=str(e)) from e
         finally:
             with self._lock:
                 self._previewing -= 1
@@ -443,7 +481,7 @@ class ProcessingController(ImConWidgetController):
             "crop": {"z0": z0, "y0": y0, "x0": x0, "planes": nz, "height": sy, "width": sx},
             "z": zi,
             "row": row,
-            "background": parameters.background,
+            "background": None if blind else parameters.background,
             "seconds": round(time.monotonic() - started, 2),
             "before": {"xy": _b64(crop[zi]), "xz": _b64(crop[:, row])},
             "after": {"xy": _b64(after[zi]), "xz": _b64(after[:, row])},
@@ -466,30 +504,37 @@ class ProcessingController(ImConWidgetController):
             raise HTTPException(status_code=422, detail=f"channels must be distinct, 0 to {C - 1}")
         if len(request.optics) != C:
             raise HTTPException(status_code=422, detail=f"optics needs one entry per channel ({C})")
-        optics = [_parse(recipe.Optics, o) for o in request.optics]
-        parameters = _parse(recipe.Parameters, request.parameters)
-        specs, need = {}, 0
-        for c in channels:
-            spec = {"optics": asdict(optics[c]), "parameters": asdict(parameters)}
-            measured = self._measured(optics[c])
-            if measured is not None:
-                spec["psf"] = recipe.encode_psf(*measured)
-            specs[c] = spec
-            need = max(
-                need,
-                recipe.memory_bytes(
-                    (Z, Y, X), optics[c], parameters, source.dtype.itemsize, measured
-                ),
-            )
-        runner = self._runner(request.runner, Z * Y * X, need)
+        blind = _blind(request.parameters)
+        if blind:  # no optics: the networks estimate the PSF
+            spec = {"parameters": asdict(_parse(deepblur.Parameters, request.parameters))}
+            specs = dict.fromkeys(channels, spec)
+            need = deepblur.memory((Z, Y, X), source.dtype.itemsize, spec)
+        else:
+            optics = [_parse(recipe.Optics, o) for o in request.optics]
+            parameters = _parse(recipe.Parameters, request.parameters)
+            specs, need = {}, 0
+            for c in channels:
+                spec = {"optics": asdict(optics[c]), "parameters": asdict(parameters)}
+                measured = self._measured(optics[c])
+                if measured is not None:
+                    spec["psf"] = recipe.encode_psf(*measured)
+                specs[c] = spec
+                need = max(
+                    need,
+                    recipe.memory_bytes(
+                        (Z, Y, X), optics[c], parameters, source.dtype.itemsize, measured
+                    ),
+                )
+        runner = self._runner(request.runner, Z * Y * X, need, blind)
         with self._lock:
             if self._job.get("state") == "running":
                 raise HTTPException(status_code=409, detail="A processing job is running")
-            output = self._output(source)
+            output = self._output(source, "deepblur" if blind else "deconvolved")
             base = Path(dirtools.UserFileDirs.getValidatedDataPath()).resolve()
             self._stop.clear()
             self._job = {
                 "state": "running",
+                "recipe": deepblur.NAME if blind else recipe.NAME,
                 "runner": runner,
                 "worker": self._worker_url() if runner == "worker" else None,
                 "source": request.path,
@@ -513,6 +558,7 @@ class ProcessingController(ImConWidgetController):
     def _run(self, source, channels, specs, output, request):
         T, _, Z, Y, X = source.shape
         job, started = self._job, time.monotonic()
+        module = deepblur if job["recipe"] == deepblur.NAME else recipe
         try:
             image = NgffImage.create(
                 output,
@@ -529,8 +575,8 @@ class ProcessingController(ImConWidgetController):
                     objective=dict(source.objective),
                     annotations={
                         "processing": {
-                            "recipe": recipe.NAME,
-                            "version": recipe.VERSION,
+                            "recipe": module.NAME,
+                            "version": module.VERSION,
                             "source": request.path,
                             "image": request.image,
                         }
@@ -553,10 +599,11 @@ class ProcessingController(ImConWidgetController):
                         (Z, Y, X),
                         source.dtype,
                         spec,
+                        recipe=module.NAME,
                         progress=progress,
                     )
                 else:
-                    planes = recipe.run(source.read(t, c), spec, progress)
+                    planes = module.run(source.read(t, c), spec, progress)
                 for z, plane in enumerate(planes):
                     image.write(plane, t, i, z)
                     if z == Z // 2:  # display window: the middle plane's 99.9th percentile
@@ -568,8 +615,8 @@ class ProcessingController(ImConWidgetController):
             (output / "recipe.json").write_text(
                 json.dumps(
                     {
-                        "recipe": recipe.NAME,
-                        "version": recipe.VERSION,
+                        "recipe": module.NAME,
+                        "version": module.VERSION,
                         "request": request.model_dump(),
                         "runner": job["runner"],
                         "worker": job["worker"],

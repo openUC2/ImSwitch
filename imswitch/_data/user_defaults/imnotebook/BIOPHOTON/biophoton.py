@@ -86,6 +86,18 @@ def apply_settings(client, detector, settings):
     return readback
 
 
+def available_modes(client, detector, modes, log=print):
+    """`modes` {name: {parameter: value}}, or None if the detector lacks one of the parameters."""
+    known, tree = parameters(client, detector)
+    missing = sorted({p for settings in (modes or {}).values() for p in settings} - set(known))
+    for name in missing:
+        refused = (tree.get("hardwareParameters") or {}).get(f"supports_{name}") is False
+        log(f"WARNING no '{name}' on {detector}: " + (
+            "the camera does not support it" if refused
+            else "this ImSwitch does not offer it, or the camera is not a ToupTek"))
+    return None if missing else modes
+
+
 def camera_temperature(client, detector):
     """(sensor °C, set point °C). ToupTek reports both under hardwareParameters, MMCore at top level."""
     status = client.settingsManager.getCameraStatus(detector)
@@ -331,6 +343,27 @@ class EnvLogger:
 # --------------------------------------------------------------------------------------------
 # Acquisition
 # --------------------------------------------------------------------------------------------
+def dark_ladder_steps(exposures_s, n_frames, modes=None):
+    """Acquisition steps of a dark ladder: `n_frames` per exposure and camera mode.
+
+    modes: {name: {parameter: value}}, e.g. {"low_power_off": {"low_power": False}, ...}; None
+    runs one ladder with the camera as it is. The order of the modes turns around with every
+    exposure (off on, on off, off on, ...): a slow drift hits both alike, and the camera is
+    switched only once per exposure.
+    """
+    order = list((modes or {None: None}).items())
+    steps = []
+    for t in exposures_s:
+        for name, settings in order:
+            step = {"label": f"dark_{name}_{t:g}s" if name else f"dark_{t:g}s",
+                    "exposure_ms": t * 1000, "n_frames": n_frames}
+            if settings:
+                step["settings"] = settings
+            steps.append(step)
+        order.reverse()
+    return steps
+
+
 class Acquisition:
     """Snaps frames in a background thread and stores each one in the run folder.
 
@@ -338,14 +371,20 @@ class Acquisition:
     A step ends after `n_frames` frames or, at the start of the next frame, once `duration_s`
     has passed. backend "recording" for ToupTek (and the virtual camera), "mmcore" for the Andor.
     Interrupting the dashboard cell does not stop it; stop() does.
+
+    A step can change camera "settings" {name: value} first. The frames then wait at least
+    `settle_s` and until the sensor is as cold as before (some settings restart the stream, which
+    cuts the cooler for a moment), at most `settle_timeout_s`. The old values come back at the end.
     """
 
     def __init__(self, run, client, detector, steps, backend="recording", env=None,
-                 env_label=None, poll_s=5, max_errors=3):
+                 env_label=None, poll_s=5, max_errors=3, settle_s=60, settle_timeout_s=900):
         self.run_folder, self.client, self.detector = run, client, detector
         self.steps, self.backend = steps, backend
         self.env, self.env_label = env, env_label
         self.poll_s, self.max_errors = poll_s, max_errors
+        self.settle_s, self.settle_timeout_s = settle_s, settle_timeout_s
+        self._changed = {}                 # {name: value before the first change}
         self.stop_event = threading.Event()
         self.state = {"phase": "idle", "detail": "", "step": None, "frame": None, "error": None,
                       "started": None, "finished": None}
@@ -355,6 +394,46 @@ class Acquisition:
         elapsed = status.get("elapsedMs", 0) / 60000
         total = status.get("expectedDurationMs", 0) / 60000
         self.state["detail"] = f"{status.get('state', status.get('status'))} {elapsed:.1f} / {total:.1f} min"
+
+    def _change_settings(self, settings):
+        known, _ = parameters(self.client, self.detector)
+        before = {n: known[n]["value"] for n in settings if n in known}
+        if before == settings:
+            return
+        temp_before, _ = camera_temperature(self.client, self.detector)
+        self._changed = {**before, **self._changed}
+        readback = apply_settings(self.client, self.detector, settings)
+        self.run_folder.log(f"camera set to {settings}, reads back {readback}")
+        # a mode the camera refuses would be measured as "makes no difference"; numbers may be
+        # clamped, their read-back is in the log
+        if any(isinstance(v, (bool, str)) and readback[n] != v for n, v in settings.items()):
+            raise RuntimeError(f"the camera did not take {settings}, it reads back {readback}")
+        self._settle(temp_before)
+
+    def _settle(self, temp_before):
+        if temp_before is None:            # no sensor temperature, nothing to wait for
+            return
+        self.state["detail"] = f"waiting until the sensor is back at {temp_before} °C"
+        t0, temp = time.time(), None
+        while time.time() - t0 < self.settle_timeout_s:
+            if self.stop_event.wait(self.poll_s):
+                raise InterruptedError("stopped")
+            temp, _ = camera_temperature(self.client, self.detector)
+            if time.time() - t0 >= self.settle_s and temp is not None and temp <= temp_before + 0.5:
+                self.run_folder.log(f"sensor at {temp} °C ({temp_before} °C before the change)")
+                return
+        self.run_folder.log(f"WARNING sensor at {temp} °C {self.settle_timeout_s:g} s after the "
+                            f"change ({temp_before} °C before), continuing")
+
+    def _restore_settings(self):
+        if not self._changed:
+            return
+        try:
+            readback = apply_settings(self.client, self.detector, self._changed)
+            self.run_folder.log(f"camera set back, reads back {readback}")
+        except Exception as e:
+            self.run_folder.log(f"WARNING could not set the camera back to {self._changed}: {e}")
+        self._changed = {}
 
     def _set_exposure(self, step):
         if self.backend == "mmcore":       # exposure goes with every MMCore snap request
@@ -394,6 +473,8 @@ class Acquisition:
 
     def _run_step(self, step_index, step, index):
         self.state.update(step=step_index, phase=step["label"])
+        if step.get("settings"):
+            self._change_settings(step["settings"])
         self._set_exposure(step)
         n, duration = step.get("n_frames"), step.get("duration_s")
         self.run_folder.log(f"step {step_index} '{step['label']}': {step['exposure_ms'] / 1000:g} s "
@@ -430,6 +511,7 @@ class Acquisition:
             self.state.update(phase="error", error=str(e))
             self.run_folder.log(traceback.format_exc())
         finally:
+            self._restore_settings()
             self.state["finished"] = datetime.datetime.now().isoformat(timespec="seconds")
             self.run_folder.log(f"acquisition {self.state['phase']}: {self.state['detail']}")
 
@@ -807,61 +889,124 @@ def analyse_ptc(run_dir, cfg):
         if len(dark):
             f, s = _dark_ladder(run_dir, cfg, frames, dark, table)
             figs.update(f)
+            summary["warnings"] += s.pop("warnings")
             summary.update(s)
     return figs, summary
 
 
+def _line_fit(t, y):
+    """(slope, intercept, standard error of the slope) of a straight line."""
+    t, y = np.asarray(t, np.float64), np.asarray(y, np.float64)
+    if len(np.unique(t)) < 2:
+        return np.nan, np.nan, np.nan
+    slope, icpt = np.polyfit(t, y, 1)
+    if len(t) < 3:
+        return slope, icpt, np.nan
+    rms = math.sqrt(np.sum((y - slope * t - icpt) ** 2) / (len(t) - 2))
+    return slope, icpt, rms / math.sqrt(np.sum((t - t.mean()) ** 2))
+
+
+# colour and marker of the first, second, ... ladder; told apart with colour-blind vision too
+LADDER_STYLES = [("#257de0", "o"), ("#f47230", "s"), ("#00b894", "^"), ("#f2a600", "D")]
+
+
 def _dark_ladder(run_dir, cfg, frames, dark, table):
-    """Dark current from the median and from the variance of frame pairs vs exposure."""
-    groups = {}
+    """Dark current of every ladder (camera mode) in a run, from the slope of the median level and
+    of the temporal variance of frame pairs against the exposure time.
+
+    Several ladders are compared with the first one. Offset and slope are fitted per ladder, so a
+    mode that shifts the black level does no harm.
+    """
+    ladders = {}                               # {mode: {exposure_s: [frame, ...]}}
     for i in dark:
-        groups.setdefault(float(frames["exposure_ms"][i]) / 1000, []).append(
-            load_image(run_dir / frames["file"][i]))
-    t, med, var = [], [], []
-    for exp_s, imgs in sorted(groups.items()):
-        t.append(exp_s)
-        med.append(np.mean([np.median(im) for im in imgs]))
-        # (a - b) / sqrt(2): offset and fixed pattern cancel, temporal noise stays
-        pairs = [(imgs[k] - imgs[k + 1]) for k in range(len(imgs) - 1)]
-        var.append(np.mean([(1.4826 * np.median(np.abs(p - np.median(p)))) ** 2 / 2
-                            for p in pairs]) if pairs else np.nan)
-    t, med, var = np.array(t), np.array(med), np.array(var)
+        mode = str(frames["label"][i]).rsplit("_", 1)[0][len("dark_"):]     # see dark_ladder_steps
+        ladders.setdefault(mode, {}).setdefault(float(frames["exposure_ms"][i]) / 1000, []).append(i)
     gain = cfg.get("dark_ladder_gain")
     row = next((r for r in table if r["gain_ui"] == gain), table[0] if table else {})
-    usable = [v for v in (row.get("e_per_adu_temporal"), row.get("e_per_adu"))
+    usable = [v for v in (row.get("e_per_adu_temporal"), row.get("e_per_adu"), cfg.get("e_per_adu"))
               if v is not None and math.isfinite(v) and v > 0]
     e_per_adu = usable[0] if usable else None
-    summary = {"dark_ladder_exposures_s": t.tolist()}
-    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))
-    axes[0].plot(t, med, "o")
-    axes[1].plot(t, var, "o")
-    if len(t) >= 2:
-        slope_med, icpt_med = np.polyfit(t, med, 1)
-        ok = np.isfinite(var)
-        slope_var, icpt_var = np.polyfit(t[ok], var[ok], 1) if ok.sum() >= 2 else (np.nan, np.nan)
-        tt = np.linspace(0, t.max(), 50)
-        axes[0].plot(tt, slope_med * tt + icpt_med, "-")
-        axes[1].plot(tt, slope_var * tt + icpt_var, "-")
-        summary.update(dark_slope_adu_per_s=float(slope_med),
-                       dark_variance_slope_adu2_per_s=float(slope_var))
+    sheet = cfg.get("datasheet_dark_e_px_s")
+
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8), sharey=bool(e_per_adu))
+    results, t_max = [], 0
+    for k, (mode, exposures) in enumerate(ladders.items()):
+        t_level, level, t_var, var = [], [], [], []
+        for exp_s, index in sorted(exposures.items()):
+            imgs = [load_image(run_dir / frames["file"][i]) for i in index]
+            t_level += [exp_s] * len(imgs)
+            level += [np.median(im) for im in imgs]
+            # (a - b) / sqrt(2): offset and fixed pattern cancel, temporal noise stays
+            for a, b in zip(imgs, imgs[1:]):
+                d = a - b
+                t_var.append(exp_s)
+                var.append((1.4826 * np.median(np.abs(d - np.median(d)))) ** 2 / 2)
+        t_max = max(t_max, *t_level)
+        fit_level, fit_var = _line_fit(t_level, level), _line_fit(t_var, var)
+        index = np.concatenate(list(exposures.values()))
+        temp, weight = frames["camera_temperature_c"][index], frames["exposure_ms"][index]
+        ok = np.isfinite(temp)
+        res = {"mode": mode,
+               "sensor_temperature_c": float(np.average(temp[ok], weights=weight[ok])) if ok.any()
+               else None,
+               "dark_offset_adu": float(fit_level[1]),
+               "dark_slope_adu_per_s": float(fit_level[0]),
+               "dark_variance_slope_adu2_per_s": float(fit_var[0])}
         if e_per_adu:
-            d_mean = slope_med * e_per_adu
-            d_var = slope_var * e_per_adu ** 2
-            summary.update(e_per_adu_used=e_per_adu,
-                           dark_current_e_px_s_from_mean=float(d_mean),
-                           dark_current_e_px_s_from_variance=float(d_var))
-            sheet = cfg.get("datasheet_dark_e_px_s")
+            d_mean, d_var = fit_level[0] * e_per_adu, fit_var[0] * e_per_adu ** 2
+            res.update(dark_current_e_px_s_from_mean=float(d_mean),
+                       error_from_mean=float(fit_level[2] * e_per_adu),
+                       dark_current_e_px_s_from_variance=float(d_var),
+                       error_from_variance=float(fit_var[2] * e_per_adu ** 2))
             if sheet:
-                summary["ratio_to_datasheet_mean"] = round(float(d_mean / sheet), 2)
-                summary["ratio_to_datasheet_variance"] = round(float(d_var / sheet), 2)
-            axes[0].set_title(f"dark current {d_mean:.2g} e-/px/s (from the median)")
-            axes[1].set_title(f"dark current {d_var:.2g} e-/px/s (from the variance)")
-    axes[0].set_ylabel("median dark level [ADU]")
-    axes[1].set_ylabel("temporal variance [ADU²]")
-    for ax in axes:
+                res.update(ratio_to_datasheet_mean=round(float(d_mean / sheet), 2),
+                           ratio_to_datasheet_variance=round(float(d_var / sheet), 2))
+        if results:
+            for name, key in (("mean", "dark_slope_adu_per_s"),
+                              ("variance", "dark_variance_slope_adu2_per_s")):
+                first = results[0][key]
+                res[f"times_first_from_{name}"] = round(res[key] / first, 3) if first else None
+        results.append(res)
+
+        colour, marker = LADDER_STYLES[k % len(LADDER_STYLES)]
+        tt = np.array([0, max(t_level)])
+        for ax, t, y, fit, scale, ratio in (
+                (axes[0], t_level, level, fit_level, e_per_adu or 1, "times_first_from_mean"),
+                (axes[1], t_var, var, fit_var, (e_per_adu or 1) ** 2, "times_first_from_variance")):
+            name = f"{mode.replace('_', ' ') or 'dark ladder'}: {fit[0] * scale:.2g}"
+            if math.isfinite(fit[2]):
+                name += f" ± {fit[2] * scale:.1g}"
+            name += " e-/px/s" if e_per_adu else (" ADU/s" if ax is axes[0] else " ADU²/s")
+            if res.get(ratio) is not None:
+                name += f" ({res[ratio]:.2g} x {results[0]['mode'].replace('_', ' ')})"
+            ax.plot(t, (np.array(y) - fit[1]) * scale, marker, color=colour, ms=7, mec="white",
+                    label=name)
+            ax.plot(tt, fit[0] * scale * tt, "-", color=colour, lw=1.5)
+    for ax, title, unit in ((axes[0], "from the median level", "ADU"),
+                            (axes[1], "from the temporal noise", "ADU²")):
+        if e_per_adu and sheet:
+            ax.plot([0, t_max], [0, sheet * t_max], "--", color="0.45", lw=1.2,
+                    label=f"data sheet: {sheet:.2g} e-/px/s")
+        ax.set_title(f"Dark signal {title}")
+        ax.set_ylabel("dark signal [e-/px]" if e_per_adu else f"above the fitted offset [{unit}]")
         ax.set_xlabel("exposure [s]")
         ax.grid(alpha=0.3)
+        ax.legend(fontsize=9)
     fig.tight_layout()
+
+    summary = {"dark_ladder_exposures_s": sorted({t for e in ladders.values() for t in e}),
+               "warnings": []}
+    if e_per_adu:
+        summary["e_per_adu_used"] = e_per_adu
+    if len(results) == 1:
+        summary.update({k: v for k, v in results[0].items() if k != "mode"})
+    else:
+        summary["dark_ladders"] = results
+        temps = [r["sensor_temperature_c"] for r in results if r["sensor_temperature_c"] is not None]
+        if temps and max(temps) - min(temps) > 1:
+            summary["warnings"].append(
+                f"the sensor was {max(temps) - min(temps):.1f} °C apart between the modes: dark "
+                "current roughly doubles every 6 to 7 °C, so part of the difference is temperature")
     return {"dark_ladder": fig}, summary
 
 
@@ -903,9 +1048,9 @@ def fig_environment(env, t0, t_label="since run start"):
 def _summary_lines(summary):
     lines = []
     for key, value in summary.items():
-        if key == "ptc" and value:
+        if key in ("ptc", "dark_ladders") and value:
             cols = list(dict.fromkeys(k for row in value for k in row))
-            lines += ["", "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+            lines += ["", f"**{key}**", "", "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
             lines += ["| " + " | ".join(_fmt(row.get(c)) for c in cols) + " |" for row in value]
             lines.append("")
         elif key == "warnings":
@@ -952,7 +1097,7 @@ def write_readme(run_dir, cfg, summary):
               "- `environment.csv` camera and enclosure log, `analysis.csv` per-frame results",
               f"- `raw/` {len(list((run_dir / 'raw').glob('*.tif')))} full bit-depth TIFFs",
               "- `report.ipynb` redraws every figure from this folder (run all cells)", ""]
-    (run_dir / "README.md").write_text("\n".join(lines))
+    (run_dir / "README.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 def redraw(run_dir, show=False):

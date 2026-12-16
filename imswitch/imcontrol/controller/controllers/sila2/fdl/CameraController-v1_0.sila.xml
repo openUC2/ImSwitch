@@ -1,0 +1,559 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.camera"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>CameraController</Identifier>
+  <DisplayName>Camera Controller</DisplayName>
+  <Description>Acquisition cameras: description, exposure time, gain, health and a display preview.</Description>
+  <Command>
+    <Identifier>SetExposureTime</Identifier>
+    <DisplayName>Set Exposure Time</DisplayName>
+    <Description>Set the exposure time of a camera. The constraint is the union over all cameras; a validator checks the range of the selected camera. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera. The focus-lock camera is not in the set.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ExposureTime</Identifier>
+      <DisplayName>Exposure Time</DisplayName>
+      <Description>Exposure time.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0.03</MinimalInclusive>
+            <MaximalInclusive>2000</MaximalInclusive>
+            <!-- startup value: union of exposure valueMin/valueMax -->
+            <Unit>
+              <Label>ms</Label>
+              <Factor>0.001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>SetGain</Identifier>
+    <DisplayName>Set Gain</DisplayName>
+    <Description>Set the gain of a camera, in the native scale of the camera. A validator checks the range of the selected camera. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera. The focus-lock camera is not in the set.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Gain</Identifier>
+      <DisplayName>Gain</DisplayName>
+      <Description>Gain.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>23.9</MaximalInclusive>
+            <!-- startup value: union of gain valueMin/valueMax -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>SetBinning</Identifier>
+    <DisplayName>Set Binning</DisplayName>
+    <Description>Set the binning of a camera. The constraint is the union of the binnings of all cameras; a validator checks the binnings of the selected camera. Image records report the pixel size times the binning. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera. The focus-lock camera is not in the set.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Binning</Identifier>
+      <DisplayName>Binning</DisplayName>
+      <Description>Binning, the same in X and Y.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>1</Value>
+              <Value>2</Value>
+              <Value>4</Value>
+            </Set>
+            <!-- startup value: union of getDetectorSupportedBinnings over acquisition cameras -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>SnapPreview</Identifier>
+    <DisplayName>Snap Preview</DisplayName>
+    <Description>Take one frame with the current light and camera settings and return an 8-bit JPEG for display. Nothing moves, nothing is stored, and the image has no run ID; use ImagingController.AcquireImage for data. Observable, because the exposure can be long (up to 60 s); the JPEG is at most 2 MiB, so it always travels inline and has no transfer lifetime. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera. The focus-lock camera is not in the set.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximalEdgeLength</Identifier>
+      <DisplayName>Maximal Edge Length</DisplayName>
+      <Description>Longest side of the preview in pixels.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>256</Value>
+              <Value>512</Value>
+              <Value>1024</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Preview</Identifier>
+      <DisplayName>Preview</DisplayName>
+      <Description>8-bit JPEG, contrast stretched (0.1 to 99.9 percentile).</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Binary</Basic>
+          </DataType>
+          <Constraints>
+            <ContentType>
+              <Type>image</Type>
+              <Subtype>jpeg</Subtype>
+            </ContentType>
+            <MaximalLength>2097152</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Property>
+    <Identifier>Detectors</Identifier>
+    <DisplayName>Detectors</DisplayName>
+    <Description>The acquisition cameras of the setup with their ranges.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <DataTypeIdentifier>DetectorInfo</DataTypeIdentifier>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>DetectorSettings</Identifier>
+    <DisplayName>Detector Settings</DisplayName>
+    <Description>Current exposure time, gain and binning per camera. An objective change can change them.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <Structure>
+            <Element>
+              <Identifier>Detector</Identifier>
+              <DisplayName>Detector</DisplayName>
+              <Description>Camera name.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MaximalLength>128</MaximalLength>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+            <Element>
+              <Identifier>ExposureTime</Identifier>
+              <DisplayName>Exposure Time</DisplayName>
+              <Description>Exposure time.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Real</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MinimalInclusive>0</MinimalInclusive>
+                    <Unit>
+                      <Label>ms</Label>
+                      <Factor>0.001</Factor>
+                      <Offset>0</Offset>
+                      <UnitComponent>
+                        <SIUnit>Second</SIUnit>
+                        <Exponent>1</Exponent>
+                      </UnitComponent>
+                    </Unit>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+            <Element>
+              <Identifier>Gain</Identifier>
+              <DisplayName>Gain</DisplayName>
+              <Description>Gain in the native scale of the camera.</Description>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+            </Element>
+            <Element>
+              <Identifier>Binning</Identifier>
+              <DisplayName>Binning</DisplayName>
+              <Description>Binning, the same in X and Y.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Integer</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MinimalInclusive>1</MinimalInclusive>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+          </Structure>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>CameraHealth</Identifier>
+    <DisplayName>Camera Health</DisplayName>
+    <Description>Health per camera. Placeholder: the real camera did not open and a simulated camera stands in. Stalled: the stream delivers no new frames.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <Structure>
+            <Element>
+              <Identifier>Detector</Identifier>
+              <DisplayName>Detector</DisplayName>
+              <Description>Camera name.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MaximalLength>128</MaximalLength>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+            <Element>
+              <Identifier>State</Identifier>
+              <DisplayName>State</DisplayName>
+              <Description>Camera state.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>ready</Value>
+                      <Value>placeholder</Value>
+                      <Value>stalled</Value>
+                      <Value>unknown</Value>
+                    </Set>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+          </Structure>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <DataTypeDefinition>
+    <Identifier>DetectorInfo</Identifier>
+    <DisplayName>Detector Info</DisplayName>
+    <Description>Description of one acquisition camera.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Name</Identifier>
+          <DisplayName>Name</DisplayName>
+          <Description>Camera name.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>SensorWidth</Identifier>
+          <DisplayName>Sensor Width</DisplayName>
+          <Description>Sensor width in pixels.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>SensorHeight</Identifier>
+          <DisplayName>Sensor Height</DisplayName>
+          <Description>Sensor height in pixels.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>BitDepth</Identifier>
+          <DisplayName>Bit Depth</DisplayName>
+          <Description>Bits of the raw frames.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+                <MaximalInclusive>32</MaximalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>IsColor</Identifier>
+          <DisplayName>Is Color</DisplayName>
+          <Description>True for a color camera.</Description>
+          <DataType>
+            <Basic>Boolean</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ExposureMinimum</Identifier>
+          <DisplayName>Exposure Minimum</DisplayName>
+          <Description>Shortest exposure of this camera.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <Unit>
+                  <Label>ms</Label>
+                  <Factor>0.001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Second</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ExposureMaximum</Identifier>
+          <DisplayName>Exposure Maximum</DisplayName>
+          <Description>Longest exposure of this camera.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <Unit>
+                  <Label>ms</Label>
+                  <Factor>0.001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Second</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>GainMinimum</Identifier>
+          <DisplayName>Gain Minimum</DisplayName>
+          <Description>Smallest gain of this camera.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>GainMaximum</Identifier>
+          <DisplayName>Gain Maximum</DisplayName>
+          <Description>Largest gain of this camera.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>SupportedBinnings</Identifier>
+          <DisplayName>Supported Binnings</DisplayName>
+          <Description>Binnings that this camera supports.</Description>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Integer</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MinimalInclusive>1</MinimalInclusive>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>GainScale</Identifier>
+          <DisplayName>Gain Scale</DisplayName>
+          <Description>What the gain value means for this camera. Gain has no SiLA unit, because the drivers use different scales.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>decibel</Value>
+                  <Value>linear</Value>
+                  <Value>native</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>HandoverInProgress</Identifier>
+    <DisplayName>Handover In Progress</DisplayName>
+    <Description>A labware hand-over is open, or the hand-over needs recovery. Between PrepareForInput or PrepareForOutput and LabwareDelivered or LabwareRemoved, no command can move the stage or switch light on. Complete the hand-over. After ResetHandover, call Home first.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CameraNotReady</Identifier>
+    <DisplayName>Camera Not Ready</DisplayName>
+    <Description>The camera is a placeholder (the real camera did not open) or its stream stalled. Images would be fake or missing. Restart ImSwitch or check the camera.</Description>
+  </DefinedExecutionError>
+</Feature>

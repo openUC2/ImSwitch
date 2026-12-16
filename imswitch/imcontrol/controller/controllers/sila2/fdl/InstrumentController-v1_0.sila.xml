@@ -1,0 +1,381 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>InstrumentController</Identifier>
+  <DisplayName>Instrument Controller</DisplayName>
+  <Description>Overall state of the microscope for a scheduler: state, busy reasons, readiness issues, constraint revision, session and last error, and StopAll.</Description>
+  <Command>
+    <Identifier>StopAll</Identifier>
+    <DisplayName>Stop All</DisplayName>
+    <Description>Stop every activity, also activities that the ImSwitch user interface or the HTTP API started: SiLA commands, experiments, jobs, recording, autofocus, focus lock and monitoring, frame homing, stage map and prescan, fast stage scans, all axes, pumps and valves, then switch all light off. Starts no motion. Never refused, also during a hand-over or while another client holds the lock. Idempotent. Returns after the axes stand still, after at most a few seconds. Not protected by the workcell lock: any client can call it.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>Report</Identifier>
+      <DisplayName>Report</DisplayName>
+      <Description>One entry per subsystem.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <Structure>
+              <Element>
+                <Identifier>Subsystem</Identifier>
+                <DisplayName>Subsystem</DisplayName>
+                <Description>Subsystem.</Description>
+                <DataType>
+                  <Constrained>
+                    <DataType>
+                      <Basic>String</Basic>
+                    </DataType>
+                    <Constraints>
+                      <Set>
+                        <Value>sila commands</Value>
+                        <Value>experiment</Value>
+                        <Value>job</Value>
+                        <Value>recording</Value>
+                        <Value>autofocus</Value>
+                        <Value>live focus monitoring</Value>
+                        <Value>focus lock</Value>
+                        <Value>focus lock calibration</Value>
+                        <Value>frame homing</Value>
+                        <Value>stage map</Value>
+                        <Value>prescan</Value>
+                        <Value>fast stage scan</Value>
+                        <Value>stage axes</Value>
+                        <Value>pumps</Value>
+                        <Value>valves</Value>
+                        <Value>illumination</Value>
+                      </Set>
+                    </Constraints>
+                  </Constrained>
+                </DataType>
+              </Element>
+              <Element>
+                <Identifier>Outcome</Identifier>
+                <DisplayName>Outcome</DisplayName>
+                <Description>Result for this subsystem. Failed means it may still run or light may still be on.</Description>
+                <DataType>
+                  <Constrained>
+                    <DataType>
+                      <Basic>String</Basic>
+                    </DataType>
+                    <Constraints>
+                      <Set>
+                        <Value>not running</Value>
+                        <Value>stopped</Value>
+                        <Value>failed</Value>
+                        <Value>unknown</Value>
+                      </Set>
+                    </Constraints>
+                  </Constrained>
+                </DataType>
+              </Element>
+              <Element>
+                <Identifier>Message</Identifier>
+                <DisplayName>Message</DisplayName>
+                <Description>Reason when Failed, else empty.</Description>
+                <DataType>
+                  <Constrained>
+                    <DataType>
+                      <Basic>String</Basic>
+                    </DataType>
+                    <Constraints>
+                      <MaximalLength>1024</MaximalLength>
+                    </Constraints>
+                  </Constrained>
+                </DataType>
+              </Element>
+            </Structure>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+  </Command>
+  <Property>
+    <Identifier>State</Identifier>
+    <DisplayName>State</DisplayName>
+    <Description>Overall state. NotReady: a readiness issue blocks motion or imaging. RecoveryRequired: a hand-over was reset and Home is needed. Stopping: a stop or cancel runs and the hardware does not stand still yet; do not send a robot. Restarting: the SiLA server stops for a constraint fallback restart; wait and reconnect.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>String</Basic>
+        </DataType>
+        <Constraints>
+          <Set>
+            <Value>ready</Value>
+            <Value>busy</Value>
+            <Value>stopping</Value>
+            <Value>handover in progress</Value>
+            <Value>recovery required</Value>
+            <Value>not ready</Value>
+            <Value>restarting</Value>
+            <Value>error</Value>
+            <Value>unknown</Value>
+          </Set>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>BusyReasons</Identifier>
+    <DisplayName>Busy Reasons</DisplayName>
+    <Description>Every reason why the microscope is busy now: each key of ImSwitch busy.py plus the states of the SiLA server. Other holds a reason that a newer ImSwitch adds.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <Structure>
+            <Element>
+              <Identifier>Code</Identifier>
+              <DisplayName>Code</DisplayName>
+              <Description>Reason code.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>experiment</Value>
+                      <Value>recording</Value>
+                      <Value>workflow</Value>
+                      <Value>job</Value>
+                      <Value>stage map</Value>
+                      <Value>focus lock</Value>
+                      <Value>frame calibration</Value>
+                      <Value>opm</Value>
+                      <Value>slm</Value>
+                      <Value>processing</Value>
+                      <Value>workcell lock</Value>
+                      <Value>handover</Value>
+                      <Value>sila motion</Value>
+                      <Value>autofocus</Value>
+                      <Value>homing</Value>
+                      <Value>objective change</Value>
+                      <Value>stage motion</Value>
+                      <Value>server restart</Value>
+                      <Value>other</Value>
+                    </Set>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+            <Element>
+              <Identifier>Message</Identifier>
+              <DisplayName>Message</DisplayName>
+              <Description>Text for operators.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MaximalLength>1024</MaximalLength>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+          </Structure>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>ReadinessIssues</Identifier>
+    <DisplayName>Readiness Issues</DisplayName>
+    <Description>Conditions that make commands fail until an operator acts. A scheduler reads them before it plans.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <Structure>
+            <Element>
+              <Identifier>Code</Identifier>
+              <DisplayName>Code</DisplayName>
+              <Description>Issue code.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>not homed</Value>
+                      <Value>travel limits not set</Value>
+                      <Value>focus guard not set</Value>
+                      <Value>camera not ready</Value>
+                      <Value>collision protection not armed</Value>
+                      <Value>loading position not taught</Value>
+                      <Value>storage low</Value>
+                      <Value>constraints outdated</Value>
+                      <Value>other</Value>
+                    </Set>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+            <Element>
+              <Identifier>Message</Identifier>
+              <DisplayName>Message</DisplayName>
+              <Description>Text for operators.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MaximalLength>1024</MaximalLength>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+          </Structure>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>ConstraintRevision</Identifier>
+    <DisplayName>Constraint Revision</DisplayName>
+    <Description>Increments each time the server replaces a startup constraint (travel calibration, new focus ceiling). A client that caches feature definitions keys the cache on (SessionId, ConstraintRevision) and reads the definitions again when either changes. The value starts at 0 in each session.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>Integer</Basic>
+        </DataType>
+        <Constraints>
+          <MinimalInclusive>0</MinimalInclusive>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>LockRemainingTime</Identifier>
+    <DisplayName>Lock Remaining Time</DisplayName>
+    <Description>Time until the workcell lock of the standard LockController expires if nobody uses it. The server renews the lock while a run that a lock holder started is active, and stops renewing when it ends. Empty list when the server is not locked or the lock has no timeout.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <Constrained>
+                <DataType>
+                  <Basic>Real</Basic>
+                </DataType>
+                <Constraints>
+                  <MinimalInclusive>0</MinimalInclusive>
+                  <Unit>
+                    <Label>s</Label>
+                    <Factor>1</Factor>
+                    <Offset>0</Offset>
+                    <UnitComponent>
+                      <SIUnit>Second</SIUnit>
+                      <Exponent>1</Exponent>
+                    </UnitComponent>
+                  </Unit>
+                </Constraints>
+              </Constrained>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>SessionId</Identifier>
+    <DisplayName>Session ID</DisplayName>
+    <Description>Identifier of this ImSwitch process. A new value means that ImSwitch restarted; runs that were active are then Interrupted.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>String</Basic>
+        </DataType>
+        <Constraints>
+          <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}</Pattern>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>LastError</Identifier>
+    <DisplayName>Last Error</DisplayName>
+    <Description>The last defined or undefined execution error of any SiLA command. Empty list when none since start.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <Structure>
+                <Element>
+                  <Identifier>Command</Identifier>
+                  <DisplayName>Command</DisplayName>
+                  <Description>Fully qualified command identifier.</Description>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MaximalLength>512</MaximalLength>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </Element>
+                <Element>
+                  <Identifier>Error</Identifier>
+                  <DisplayName>Error</DisplayName>
+                  <Description>Error identifier.</Description>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MaximalLength>256</MaximalLength>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </Element>
+                <Element>
+                  <Identifier>Message</Identifier>
+                  <DisplayName>Message</DisplayName>
+                  <Description>Error message.</Description>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MaximalLength>2048</MaximalLength>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </Element>
+                <Element>
+                  <Identifier>OccurredAt</Identifier>
+                  <DisplayName>Occurred At</DisplayName>
+                  <Description>Time of the error.</Description>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </Element>
+              </Structure>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+</Feature>

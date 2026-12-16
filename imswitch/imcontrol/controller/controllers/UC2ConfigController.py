@@ -729,8 +729,12 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """
         try:
             power = self._master.UC2ConfigManager.getBusPower()
-            emergency_active = self._master.UC2ConfigManager.isEmergencyActive()
             estop = self._master.UC2ConfigManager.getEstop()
+            # The firmware's own reading also knows a button pressed before ImSwitch
+            # connected; the cached flag only follows the events seen since.
+            live = estop.get("estopActive") if isinstance(estop, dict) else None
+            emergency_active = (bool(live) if live is not None
+                                else self._master.UC2ConfigManager.isEmergencyActive())
             return {
                 "power": power,
                 "emergencyActive": bool(emergency_active),
@@ -1082,8 +1086,9 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
 
         *version* (a branch, tag or commit of github.com/openUC2/os-rpi, e.g. "edge") switches
         the pallet to that version instead: `forklift plt upgrade --force --allow-downgrade
-        @<version>`, which also makes it the pallet's stored upgrade query. Empty = the stored
-        query. Returns once systemd has queued the job. The upgrade then restarts this ImSwitch
+        --set-upgrade-query @<version>`, which also makes it the pallet's stored upgrade query.
+        Empty = the stored query. Versions need the os-rpi imswitch-pallet-upgrade@.service
+        template and its polkit rule; older OS versions refuse them. Returns once systemd has queued the job. The upgrade then restarts this ImSwitch
         container; poll getPalletUpgradeStatus for its state and terminal output.
         """
         try:
@@ -1095,7 +1100,10 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         except Exception as e:
             self._logger.error(f"Could not start the pallet upgrade {unit}: {e}")
             message = str(e)
-            if version and "NoSuchUnit" in message:
+            # An OS without the imswitch-pallet-upgrade@.service template: polkit refuses the
+            # instance before systemd would report NoSuchUnit
+            if version and any(e in message for e in (
+                    "NoSuchUnit", "InteractiveAuthorizationRequired", "AccessDenied")):
                 message += (" - this OS version cannot pick the pallet version yet: run the"
                             " command shown by hand once (Cockpit terminal or SSH)")
             return {"status": "error", "message": message}
@@ -1109,7 +1117,9 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """systemd state of the last started pallet upgrade ("activating" while it runs, then
         "inactive" or "failed"), the last 500 lines of its terminal output, and the host's
         pallet versions from /run/versioning/forklift.yml ({} when it is not mounted): current
-        (booted), pending (after the next boot), pallet (local), upgrade-source (stored query)."""
+        (booted), pending (after the next boot), pallet (local), upgrade-source (stored query).
+        "up to date" instead of the state when forklift found nothing newer to upgrade to (older
+        OS versions report that as "failed")."""
         try:
             with open(self._palletUpgradeFile("unit")) as f:
                 unit = f.read().strip()
@@ -1128,6 +1138,8 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
                 log = "".join(f.readlines()[-500:])
         except OSError:
             log = ""
+        if state in ("failed", "inactive") and "no upgrade found" in log:
+            state = "up to date"
         return {"state": state, "log": log, "unit": unit, "versioning": readPalletVersioning()}
 
     @APIExport(runOnUIThread=False)

@@ -1,9 +1,10 @@
 // SLM / DMD app: an external display conjugate to the sample (SLMController backend).
 // Tabs: Patterns (built-ins, images), Draw (light where you paint on the camera image),
 // Calibrate (camera <-> display affine, automatic or by clicking spots) and Sequence
-// (upload, play, acquisition synchronised with the camera).
+// (upload, play, acquisition synchronised with the camera). A network DMD (openUC2 Photon
+// Ultra) adds the light card: on/off, LED PWM and timed pulses. Printing with the DMD is the
+// DMD 3D Print app (components/dmdprint).
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSelector } from "react-redux";
 import {
   Alert, Box, Button, Chip, Divider, FormControl, FormControlLabel, Grid, IconButton,
   InputLabel, LinearProgress, MenuItem, Paper, Select, Slider, Stack, Switch, Tab, Tabs,
@@ -21,21 +22,45 @@ import StopIcon from "@mui/icons-material/Stop";
 import DeleteIcon from "@mui/icons-material/Delete";
 import GpsFixedIcon from "@mui/icons-material/GpsFixed";
 import LiveViewControlWrapper from "../axon/LiveViewControlWrapper";
-import * as liveStreamSlice from "../state/slices/LiveStreamSlice";
+import useStoredState from "../hooks/useStoredState";
 import apiSettingsControllerGetDetectorNames from "../backendapi/apiSettingsControllerGetDetectorNames";
 import * as slm from "../backendapi/apiSLMController";
 
-const errText = (e) => e?.response?.data?.detail || e?.message || String(e);
+export const errText = (e) => {
+  const { detail, errors } = e?.response?.data || {};
+  if (errors?.length) return errors.map((x) => `${x.loc?.slice(-1)}: ${x.msg}`).join("; ");  // parameters that do not validate
+  return (typeof detail === "object" ? detail?.message : detail) || e?.message || String(e);
+};
 
-/** Stream pixels -> sensor pixels factor (the live stream may be subsampled). */
-const useSubsampling = () => {
-  const liveStream = useSelector(liveStreamSlice.getLiveStreamState);
-  return useMemo(() => {
-    const fmt = liveStream.streamSettings?.current_compression_algorithm || "jpeg";
-    if (fmt === "binary") return liveStream.streamSettings?.binary?.subsampling?.factor || 1;
-    if (fmt === "webrtc") return liveStream.streamSettings?.webrtc?.subsampling_factor || 1;
-    return 1;
-  }, [liveStream.streamSettings]);
+/** Status of the SLM backend, polled, and ``act`` to run a call: its error and the new status. */
+export const useSLM = () => {
+  const [status, setStatus] = useState(null);
+  const [error, setError] = useState("");
+  const refresh = useCallback(async () => {
+    try {
+      setStatus(await slm.apiSLMGetStatus());
+    } catch (e) {
+      setError(`SLM backend unavailable: ${errText(e)}`);
+    }
+  }, []);
+  const running = Boolean(status?.acquisition?.running || status?.calibration_run?.running
+    || status?.play?.running);
+  useEffect(() => {
+    refresh();
+    const id = setInterval(refresh, running ? 400 : 2000);
+    return () => clearInterval(id);
+  }, [refresh, running]);
+  const act = useCallback(async (fn) => {
+    try {
+      setError("");
+      await fn();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      refresh();
+    }
+  }, [refresh]);
+  return { status, error, setError, act, refresh };
 };
 
 const useDetectorNames = () => {
@@ -46,18 +71,10 @@ const useDetectorNames = () => {
   return names;
 };
 
-/** Pointer position -> image pixels for a viewer fitted ("contain") into its container. */
-const pointerToImage = (container, imageSize, clientX, clientY) => {
-  if (!container || !imageSize.width || !imageSize.height) return null;
-  const rect = container.getBoundingClientRect();
-  const fit = Math.min(rect.width / imageSize.width, rect.height / imageSize.height);
-  const ox = rect.left + (rect.width - imageSize.width * fit) / 2;
-  const oy = rect.top + (rect.height - imageSize.height * fit) / 2;
-  return { x: (clientX - ox) / fit, y: (clientY - oy) / fit };
-};
-
-const Overlay = ({ imageSize, children }) => (
+/** An SVG in image pixels over the live image (every viewer lays it on the image itself). */
+export const Overlay = ({ imageSize, svgRef, children }) => (
   <svg
+    ref={svgRef}
     style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", pointerEvents: "none" }}
     viewBox={`0 0 ${imageSize.width || 1} ${imageSize.height || 1}`}
     preserveAspectRatio="xMidYMid meet"
@@ -82,12 +99,12 @@ const DisplayCard = ({ status, act, previewNonce }) => {
         <Grid item xs={12} md={7}>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography variant="h6">{status.name}</Typography>
-            <Chip size="small" label={`${status.backend}[${status.displayIndex}]`} />
+            <Chip size="small" label={status.backend === "network" ? `network ${status.host}:${status.port}` : `${status.backend}[${status.displayIndex}]`} />
             <Chip size="small" label={`${status.width} × ${status.height} px`} />
             <Chip size="small" color={status.error ? "warning" : "success"}
               label={status.error ? "virtual fallback" : "output open"} />
-            <Chip size="small" color={status.calibrated ? "success" : "default"}
-              label={status.calibrated ? `calibrated, ${status.calibration?.residual_px?.toFixed?.(2) ?? "?"} px rms` : "not calibrated"} />
+            <Chip size="small" color={status.calibrated ? "success" : status.calibrationMismatch ? "warning" : "default"}
+              label={status.calibrated ? `calibrated, ${status.calibration?.residual_px?.toFixed?.(2) ?? "?"} px rms` : status.calibrationMismatch ? "calibrate again" : "not calibrated"} />
           </Stack>
           {status.error && <Alert severity="warning" sx={{ mt: 1 }}>{status.error}</Alert>}
           <Stack direction="row" spacing={1} sx={{ mt: 1.5 }} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -115,12 +132,56 @@ const DisplayCard = ({ status, act, previewNonce }) => {
   );
 };
 
+// ───────────────────────────── light of a network DMD ─────────────────────────────
+
+export const LightCard = ({ status, act }) => {
+  const device = status.device || {};
+  const light = device.light;
+  const [pwm, setPwm] = useState(null);
+  const [ms, setMs] = useStoredState("slm.pulseMs", 500);
+  const [info, setInfo] = useState("");
+  const devicePwm = light?.pwm;
+  useEffect(() => {  // follow the device (also when the PWM is changed on its own page)
+    if (devicePwm != null) setPwm(devicePwm);
+  }, [devicePwm]);
+  const problems = device.error ? [device.error] : Object.entries(device.errors || {}).map(([k, v]) => `${k}: ${v}`);
+  const expose = () => act(async () => {
+    const r = await slm.apiSLMExpose(Number(ms));
+    setInfo(`${r.frames} frames = ${r.ms.toFixed(1)} ms`);
+  });
+  return (
+    <Paper sx={{ p: 1.5, mb: 1 }}>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <Typography variant="subtitle2">DMD light</Typography>
+        {light && (
+          <Chip size="small" color={light.on ? "secondary" : "default"}
+            label={light.on ? (light.continuous ? "ON" : `exposing, ${Math.ceil(light.exposure_left_ms)} ms left`) : "off"} />
+        )}
+        {device.mock && <Chip size="small" color="warning" label="device in mock mode" />}
+        <Button size="small" variant="outlined" color="secondary" disabled={!light} onClick={() => act(() => slm.apiSLMSetLight({ on: true }))}>Light on</Button>
+        <Button size="small" variant="outlined" onClick={() => act(() => slm.apiSLMSetLight({ on: false }))}>Light off</Button>
+        <Typography variant="caption">LED PWM</Typography>
+        <Slider size="small" sx={{ width: 160 }} min={0} max={light?.pwm_max ?? 1023} value={pwm ?? 0} disabled={!light}
+          onChange={(e, v) => setPwm(v)} onChangeCommitted={(e, v) => act(() => slm.apiSLMSetLight({ pwm: v }))} />
+        <Typography variant="caption" sx={{ minWidth: 80 }}>{pwm ?? "-"} ({((100 * (pwm ?? 0)) / 1023).toFixed(1)} %)</Typography>
+        <TextField size="small" type="number" label="Pulse ms" value={ms} sx={{ width: 110 }} onChange={(e) => setMs(e.target.value)} />
+        <Button size="small" variant="contained" color="secondary" disabled={!light} onClick={expose}>Expose</Button>
+        {info && <Typography variant="caption">{info}</Typography>}
+      </Stack>
+      <Typography variant="caption" color="text.secondary">
+        The DMD shows the pattern only while its light is on. A pulse is timed in video frames by the DMD controller. UV: never look into the beam.
+      </Typography>
+      {problems.length > 0 && <Alert severity="warning" sx={{ mt: 1 }}>{problems.join(" · ")}</Alert>}
+    </Paper>
+  );
+};
+
 // ───────────────────────────── patterns ─────────────────────────────
 
 const PatternsTab = ({ status, act }) => {
-  const [kind, setKind] = useState("grating");
-  const [p, setP] = useState({ value: 255, period: 32, angle: 0, duty: 0.5, phase: 0, sinusoidal: false, cx: -1, cy: -1, radius: 20, nx: 3, ny: 3 });
-  const [fit, setFit] = useState("center");
+  const [kind, setKind] = useStoredState("slm.pattern", "grating");
+  const [p, setP] = useStoredState("slm.patternParams", { value: 255, period: 32, angle: 0, duty: 0.5, phase: 0, sinusoidal: false, cx: -1, cy: -1, radius: 20, nx: 3, ny: 3 });
+  const [fit, setFit] = useStoredState("slm.imageFit", "center");
   const set = (k) => (e) => setP({ ...p, [k]: e.target.type === "checkbox" ? e.target.checked : Number(e.target.value) });
   const num = (k, label, step = 1) => (
     <TextField key={k} size="small" type="number" label={label} value={p[k]} onChange={set(k)} inputProps={{ step }} sx={{ width: 120 }} />
@@ -225,19 +286,21 @@ const ShapeSvg = ({ s, i }) => {
 };
 
 const DrawTab = ({ status, act }) => {
-  const sub = useSubsampling();
-  const containerRef = useRef(null);
+  const svgRef = useRef(null);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
-  const [tool, setTool] = useState("brush");
-  const [brush, setBrush] = useState(30);
-  const [shapes, setShapes] = useState([]);
+  const [tool, setTool] = useStoredState("slm.tool", "brush");
+  const [brush, setBrush] = useStoredState("slm.brush", 30);
+  const [shapes, setShapes] = useStoredState("slm.drawing", [], window.sessionStorage);
   const [draft, setDraft] = useState(null);
-  const [invert, setInvert] = useState(false);
-  const [value, setValue] = useState(255);
+  const [invert, setInvert] = useStoredState("slm.invert", false);
+  const [value, setValue] = useStoredState("slm.value", 255);
   const [auto, setAuto] = useState(false);
   const [lastInfo, setLastInfo] = useState("");
 
-  const toImg = (e) => pointerToImage(containerRef.current, imageSize, e.clientX, e.clientY);
+  const toImg = (e) => {
+    const m = imageSize.width ? svgRef.current?.getScreenCTM() : null;
+    return m && new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+  };
   const onDown = (e) => {
     const p = toImg(e);
     if (!p) return;
@@ -261,9 +324,9 @@ const DrawTab = ({ status, act }) => {
     const { width, height } = imageSize;
     if (!width) throw new Error("no camera image yet");
     const mask = rasterizeMask(shapes, width, height);
-    const r = await slm.apiSLMShowCameraMask(mask, Math.round(width * sub), Math.round(height * sub), value, invert);
+    const r = await slm.apiSLMShowCameraMask(mask, value, invert);
     setLastInfo(`${r.on_pixels} display pixels on`);
-  }), [act, imageSize, shapes, sub, value, invert]);
+  }), [act, imageSize, shapes, value, invert]);
 
   useEffect(() => {
     if (!auto) return undefined;
@@ -272,7 +335,7 @@ const DrawTab = ({ status, act }) => {
   }, [auto, shapes, invert, value, project]);
 
   const overlay = (
-    <Overlay imageSize={imageSize}>
+    <Overlay imageSize={imageSize} svgRef={svgRef}>
       {shapes.map((s, i) => <ShapeSvg key={i} s={s} i={i} />)}
       {draft && <ShapeSvg s={draft} i="draft" />}
     </Overlay>
@@ -281,15 +344,15 @@ const DrawTab = ({ status, act }) => {
     <Grid container spacing={2}>
       <Grid item xs={12} md={8}>
         {!status?.calibrated && (
-          <Alert severity="info" sx={{ mb: 1 }}>Camera → display is not calibrated: camera pixels map 1:1 onto display pixels. Calibrate first for the light to land where you draw.</Alert>
+          <Alert severity={status?.calibrationMismatch ? "warning" : "info"} sx={{ mb: 1 }}>{status?.calibrationMismatch || "Camera → display is not calibrated."} Until then camera pixels map 1:1 onto display pixels. Calibrate for the light to land where you draw.</Alert>
         )}
-        <Box ref={containerRef} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+        <Box onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
           sx={{ border: "1px solid #444", borderRadius: 1, overflow: "hidden", cursor: "crosshair", touchAction: "none", position: "relative" }}>
           <LiveViewControlWrapper onImageLoad={(w, h) => setImageSize({ width: w, height: h })} overlayContent={overlay}
             enableStageMovement={false} enableZoomPan={false} />
         </Box>
         <Typography variant="caption" color="text.secondary">
-          {imageSize.width ? `stream ${imageSize.width}×${imageSize.height} px, ×${sub} = camera ${Math.round(imageSize.width * sub)}×${Math.round(imageSize.height * sub)} px` : "waiting for the live stream…"}
+          {imageSize.width ? `live image ${imageSize.width}×${imageSize.height} px` : "waiting for the live stream…"}
           {lastInfo && ` · ${lastInfo}`}
         </Typography>
       </Grid>
@@ -315,7 +378,7 @@ const DrawTab = ({ status, act }) => {
             <Button variant="outlined" onClick={() => act(() => slm.apiSLMShowPattern("blank", { value: 0 }))}>All off</Button>
           </Stack>
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 1 }}>
-            {shapes.length} shape(s). The drawing is rasterised at camera resolution and warped onto the display with the calibrated affine.
+            {shapes.length} shape(s). The drawing is warped onto the display with the calibrated affine.
           </Typography>
         </Paper>
       </Grid>
@@ -325,15 +388,13 @@ const DrawTab = ({ status, act }) => {
 
 // ───────────────────────────── calibration ─────────────────────────────
 
-const CalibrateTab = ({ status, act, refresh }) => {
-  const sub = useSubsampling();
+export const CalibrateTab = ({ status, act, refresh }) => {
   const detectors = useDetectorNames();
-  const containerRef = useRef(null);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
-  const [nPoints, setNPoints] = useState(5);
-  const [radius, setRadius] = useState(15);
+  const [nPoints, setNPoints] = useStoredState("slm.calibrationPoints", 5);
+  const [radius, setRadius] = useStoredState("slm.calibrationRadius", 15);
   const [detector, setDetector] = useState("");
-  const [manual, setManual] = useState(null); // {points, cam, step}
+  const [manual, setManual] = useState(null); // {points, cam (live image px), step}
   const run = status?.calibration_run || {};
   const affine = status?.affine || {};
 
@@ -346,14 +407,14 @@ const CalibrateTab = ({ status, act, refresh }) => {
   const onClick = (px, py) => {
     if (!manual) return;
     const cam = [...manual.cam];
-    cam[manual.step] = [px * sub, py * sub];
+    cam[manual.step] = [px, py];
     const step = Math.min(manual.step + 1, manual.points.length - 1);
     setManual({ ...manual, cam, step });
     if (step !== manual.step) showStep(step);
   };
   const compute = () => act(async () => {
     const pairs = manual.points.map((d, i) => [manual.cam[i], d]).filter(([c]) => c);
-    await slm.apiSLMComputeAffine(pairs.map(([c]) => c), pairs.map(([, d]) => d));
+    await slm.apiSLMComputeAffine(pairs.map(([c]) => c), pairs.map(([, d]) => d), [imageSize.width, imageSize.height]);
     await slm.apiSLMShowPattern("blank", { value: 0 });
     setManual(null);
   });
@@ -361,8 +422,8 @@ const CalibrateTab = ({ status, act, refresh }) => {
     <Overlay imageSize={imageSize}>
       {manual.cam.map((c, i) => c && (
         <g key={i}>
-          <circle cx={c[0] / sub} cy={c[1] / sub} r={8} fill="none" stroke="#0f0" strokeWidth={2} />
-          <text x={c[0] / sub + 10} y={c[1] / sub + 4} fontSize={12} fill="#0f0">{i + 1}</text>
+          <circle cx={c[0]} cy={c[1]} r={8} fill="none" stroke="#0f0" strokeWidth={2} />
+          <text x={c[0] + 10} y={c[1] + 4} fontSize={12} fill="#0f0">{i + 1}</text>
         </g>
       ))}
       <text x={10} y={22} fontSize={14} fill="#ff0" fontWeight="bold">Click spot {manual.step + 1}/{manual.points.length}</text>
@@ -373,7 +434,7 @@ const CalibrateTab = ({ status, act, refresh }) => {
       <Grid item xs={12} md={5}>
         <Paper sx={{ p: 1.5, mb: 2 }}>
           <Typography variant="subtitle2" gutterBottom>Automatic</Typography>
-          <Typography variant="caption" color="text.secondary">Shows {nPoints} spots one by one and finds each in the camera image. The DMD light path must reach the camera; pick an exposure where a spot is bright but not saturated.</Typography>
+          <Typography variant="caption" color="text.secondary">Shows {nPoints} spots one by one and finds each in the camera image. The DMD light path must reach the camera; pick an exposure where a spot is bright but not saturated. A DMD's light is pulsed inside each camera frame when the exposure is 100 ms or more, else on for the run.</Typography>
           <Stack direction="row" spacing={1} sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap alignItems="center">
             <TextField size="small" type="number" label="Points (3-9)" value={nPoints} sx={{ width: 110 }} onChange={(e) => setNPoints(Number(e.target.value))} />
             <TextField size="small" type="number" label="Spot radius px" value={radius} sx={{ width: 130 }} onChange={(e) => setRadius(Number(e.target.value))} />
@@ -431,7 +492,7 @@ const CalibrateTab = ({ status, act, refresh }) => {
         </Paper>
       </Grid>
       <Grid item xs={12} md={7}>
-        <Box ref={containerRef} sx={{ border: manual ? "2px solid #ff0" : "1px solid #444", borderRadius: 1, overflow: "hidden", position: "relative", cursor: manual ? "crosshair" : "default" }}>
+        <Box sx={{ border: manual ? "2px solid #ff0" : "1px solid #444", borderRadius: 1, overflow: "hidden", position: "relative", cursor: manual ? "crosshair" : "default" }}>
           <LiveViewControlWrapper onClick={onClick} onImageLoad={(w, h) => setImageSize({ width: w, height: h })}
             overlayContent={overlay} enableStageMovement={false} enableZoomPan={false} />
         </Box>
@@ -445,11 +506,11 @@ const CalibrateTab = ({ status, act, refresh }) => {
 const SequenceTab = ({ status, act }) => {
   const detectors = useDetectorNames();
   const [sequences, setSequences] = useState([]);
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useStoredState("slm.sequence", "");
   const [uploadName, setUploadName] = useState("");
-  const [interval, setIntervalMs] = useState(500);
-  const [loop, setLoop] = useState(false);
-  const [acq, setAcq] = useState({ detectorName: "", settleMs: "", repeats: 1, save: true, fileName: "" });
+  const [interval, setIntervalMs] = useStoredState("slm.intervalMs", 500);
+  const [loop, setLoop] = useStoredState("slm.loop", false);
+  const [acq, setAcq] = useStoredState("slm.acquisition", { detectorName: "", settleMs: "", repeats: 1, save: true, fileName: "" });
   const run = status?.acquisition || {};
   const play = status?.play || {};
   const reload = useCallback(() => slm.apiSLMListSequences().then(setSequences).catch(() => {}), []);
@@ -530,7 +591,7 @@ const SequenceTab = ({ status, act }) => {
       <Grid item xs={12} md={7}>
         <Paper sx={{ p: 1.5 }}>
           <Typography variant="subtitle2" gutterBottom>Synchronised acquisition</Typography>
-          <Typography variant="caption" color="text.secondary">Per frame: show it, wait the settle time, take exactly one camera frame (software trigger when the camera supports it). Saved as OME-TIFF under &lt;data&gt;/SLM, one channel per pattern.</Typography>
+          <Typography variant="caption" color="text.secondary">Per frame: show it, wait the settle time, take exactly one camera frame (software trigger when the camera supports it). A DMD's light then comes on only inside each camera exposure: for the exposure minus 5 video frames (83 ms); an exposure under 100 ms leaves it on for the run. Saved as OME-TIFF under &lt;data&gt;/SLM, one channel per pattern.</Typography>
           <Stack direction="row" spacing={1} sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap alignItems="center">
             <FormControl size="small" sx={{ minWidth: 150 }}>
               <InputLabel>Camera</InputLabel>
@@ -550,6 +611,7 @@ const SequenceTab = ({ status, act }) => {
               : <Button variant="contained" startIcon={<PlayArrowIcon />} disabled={!selected} onClick={start}>Start</Button>}
             {run.total > 0 && <Typography variant="body2">{run.done}/{run.total}{run.fps ? ` · ${run.fps.toFixed(1)} fps` : ""}</Typography>}
             {run.triggered != null && <Chip size="small" label={run.triggered ? "software trigger" : "free-run grab"} />}
+            {run.triggered != null && status?.device && <Chip size="small" color="secondary" label={run.light_ms != null ? `light ${run.light_ms.toFixed(0)} ms per frame` : "light on for the run"} />}
           </Stack>
           {run.total > 0 && <LinearProgress variant="determinate" value={(100 * run.done) / run.total} sx={{ mt: 1 }} />}
           {run.error && <Alert severity="error" sx={{ mt: 1 }}>{run.error}</Alert>}
@@ -568,39 +630,16 @@ const SequenceTab = ({ status, act }) => {
 // ───────────────────────────── app ─────────────────────────────
 
 const SLMController = () => {
-  const [tab, setTab] = useState(0);
-  const [status, setStatus] = useState(null);
-  const [error, setError] = useState("");
+  const [tab, setTab] = useStoredState("slm.tab", 0);
+  const { status, error, setError, act, refresh } = useSLM();
   const [previewNonce, setPreviewNonce] = useState(0);
-  const refresh = useCallback(async () => {
-    try {
-      setStatus(await slm.apiSLMGetStatus());
-    } catch (e) {
-      setError(`SLM backend unavailable: ${errText(e)}`);
-    }
-  }, []);
-  const running = Boolean(status?.acquisition?.running || status?.calibration_run?.running || status?.play?.running);
-  useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, running ? 400 : 2000);
-    return () => clearInterval(id);
-  }, [refresh, running]);
   useEffect(() => { setPreviewNonce((n) => n + 1); }, [status?.seq]);
-  const act = useCallback(async (fn) => {
-    try {
-      setError("");
-      await fn();
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      refresh();
-    }
-  }, [refresh]);
 
   return (
     <Box sx={{ p: 1 }}>
       {error && <Alert severity="error" sx={{ mb: 1 }} onClose={() => setError("")}>{error}</Alert>}
       <DisplayCard status={status} act={act} previewNonce={previewNonce} />
+      {status?.backend === "network" && <LightCard status={status} act={act} />}
       <Tabs value={tab} onChange={(e, v) => setTab(v)} sx={{ mb: 1 }}>
         <Tab label="Patterns" />
         <Tab label="Draw on camera" />

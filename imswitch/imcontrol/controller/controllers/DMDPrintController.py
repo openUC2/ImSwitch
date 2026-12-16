@@ -1,0 +1,628 @@
+"""Micro 3D printing with the DMD (projection micro-stereolithography): an STL model is
+sliced into layers (``model/dmd_print.py``) and each layer is exposed through the objective
+while Z steps by the layer thickness, an inverse z-stack. The "DMD 3D Print" app drives it.
+
+It uses the display of the SLM app (``SLMManager``: frames, the DMD light, the
+camera->display affine, the model store) and is created with it whenever "SLM" is in
+``availableWidgets``. Frames: sample µm around the DMD's centre (x right, y up as the camera
+shows it), display px (pixel centres at integers), stage Z in the user frame (µm). A part
+larger than the DMD field can be printed in tiles: the stage moves X and Y between them, and
+each is printed over its whole height. A print moves Z (and X, Y) and switches the (UV)
+light: on hardware ask first.
+"""
+import base64
+import itertools
+import threading
+import time
+from functools import partial
+from typing import Dict, List, Optional
+
+import cv2
+import numpy as np
+from fastapi import HTTPException, Response
+from pydantic import BaseModel, Field
+
+from imswitch.imcommon.model import APIExport, initLogger
+from imswitch.imcontrol.model.dmd_print import (layer_heights, orient_model, slice_layer,
+                                                tile_shifts)
+from imswitch.imcontrol.model.managers.SLMManager import encode_png, fit_frame
+from ..basecontrollers import ImConWidgetController
+from ..busy import busy_reasons
+
+FIT_MARGIN = 0.9  # the suggested scale leaves a tenth of the field free
+PREVIEW_PX = 2560  # a layer of many tiles is drawn no larger than this
+
+
+class DMDPrintModelUpload(BaseModel):
+    name: str = Field(description="Model name; kept as <name>.stl")
+    data_b64: str = Field(description="STL file (binary or ASCII) as base64")
+
+
+class DMDPrintRequest(BaseModel):
+    """A DMD print: layer i (0 = the base) is exposed with Z at
+    zStartUm + zDirection * i * layerUm (stage user frame, µm)."""
+    model: str = Field("", description="Uploaded STL (uploadPrintModel)")
+    sequence: str = Field("", description="Or layers sliced elsewhere: an SLM sequence, one "
+                                          "frame per layer, shown as it is")
+    unitUm: float = Field(1000.0, gt=0, description="µm per STL unit: 1000 = mm, 1 = µm")
+    scale: float = Field(1.0, gt=0)
+    mirror: bool = Field(False, description="Mirror the model in x, before it is turned")
+    tiltXDeg: float = Field(0.0, description="Turn about x first (the model always stands on "
+                                             "its lowest point)")
+    tiltYDeg: float = Field(0.0, description="Then about y")
+    rotationDeg: float = Field(0.0, description="Then about z: counter-clockwise from above")
+    offsetXUm: float = Field(0.0, description="The model's centre from the DMD's centre: µm to "
+                                              "the right as the camera shows it")
+    offsetYUm: float = Field(0.0, description="... and µm up")
+    pixelSizeUm: float = Field(0.0, ge=0, description="µm per DMD pixel in the sample plane; "
+                                                      "0 = from the camera calibration")
+    detectorName: str = Field("", description="Camera of the calibration; empty = default")
+    area: Optional[List[int]] = Field(
+        None, min_length=4, max_length=4,
+        description="The part of the display that prints: [x0, y0, x1, y1] px, x1 and y1 "
+                    "exclusive; None = all of it")
+    tiles: bool = Field(False, description="Print a part that is larger than the area in "
+                                           "tiles: the stage moves X and Y between them")
+    overlapUm: float = Field(20.0, ge=0, description="What neighbouring tiles share")
+    value: int = Field(255, ge=1, le=255, description="Grey value of exposed pixels")
+    layerUm: float = Field(1.0, gt=0, description="Layer thickness = Z step per layer")
+    positionerName: str = Field("", description="Empty = the first positioner")
+    axis: str = "Z"
+    zStartUm: Optional[float] = Field(None, description="Zero layer: Z of the first layer "
+                                                        "(user frame); None = Z now")
+    zDirection: int = Field(1, description="+1 / -1: the way Z steps for the next layer")
+    exposureMs: float = Field(1000.0, gt=0, description="Per layer")
+    baseLayers: int = Field(0, ge=0, description="First layers exposed with baseExposureMs")
+    baseExposureMs: float = Field(3000.0, gt=0)
+    waitMs: float = Field(500.0, ge=0, description="After each Z step, before the exposure")
+    pwm: Optional[int] = Field(None, ge=0, le=1023, description="DMD LED PWM; None = keep")
+    returnZ: bool = Field(False, description="Z back to the zero layer after the last layer "
+                                             "(not after a stop or an error)")
+
+
+def _corners(w: float, h: float) -> np.ndarray:
+    """Outer corners of a w x h px image (pixel centres at integers)."""
+    return np.array([[-0.5, -0.5], [w - 0.5, -0.5], [w - 0.5, h - 0.5], [-0.5, h - 0.5]])
+
+
+def _move_xy(stage, xy: Dict) -> None:
+    """X and Y to ``xy`` (user frame) unless they are there."""
+    now = stage.getPosition()
+    for axis, v in xy.items():
+        if abs(now.get(axis, v) - v) > 0.5:
+            stage.move(value=v, axis=axis, is_absolute=True, is_blocking=True)
+
+
+def _apply(m: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    return pts @ m[:, :2].T + m[:, 2]
+
+
+def _room(d: np.ndarray, c: np.ndarray, size) -> float:
+    """Largest f with every point c + f * d inside a ``size`` = (w, h) px image."""
+    size = np.asarray(size, float)
+    with np.errstate(divide="ignore", invalid="ignore"):  # d == 0: never selected
+        hi = np.where(d > 0, (size - 0.5 - c) / d, np.inf)
+        lo = np.where(d < 0, (-0.5 - c) / d, np.inf)
+    return float(min(hi.min(), lo.min()))
+
+
+class DMDPrintController(ImConWidgetController):
+    """See the module docstring. ``isPrintRunning`` / ``isPrintDrivingStage`` feed busy.py."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._logger = initLogger(self, tryInheritParent=False)
+        self._slm = self._master.slmManager
+        self._state: Dict = {"running": False}
+        self._stop, self._pause = threading.Event(), threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._plan: Optional[Dict] = None  # the last planned (or running) print
+
+    # ───────────────────────── models ─────────────────────────
+    @APIExport(requestType="POST")
+    def uploadPrintModel(self, request: DMDPrintModelUpload) -> dict:
+        """Store an STL model (replaces one of that name). Returns name, triangles, min and
+        size in the file's own unit."""
+        try:
+            return self._slm.save_model(request.name,
+                                        base64.b64decode(request.data_b64.split(",")[-1]))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @APIExport()
+    def listPrintModels(self) -> list:
+        return self._slm.list_models()
+
+    @APIExport()
+    def deletePrintModel(self, name: str) -> list:
+        self._slm.delete_model(name)
+        return self._slm.list_models()
+
+    @APIExport()
+    def getPrintModelFile(self, name: str) -> Response:
+        """The STL file itself (for the 3D view)."""
+        try:
+            with open(self._slm.model_path(name), "rb") as f:
+                return Response(f.read(), media_type="model/stl",
+                                headers={"Cache-Control": "no-store"})
+        except FileNotFoundError:
+            raise HTTPException(404, f"no print model {name!r}")
+
+    # ───────────────────────── geometry ─────────────────────────
+    @APIExport()
+    def getPrintField(self, pixelSizeUm: float = 0.0, detectorName: str = "") -> dict:
+        """Where the DMD prints, in sample µm around the DMD's centre (x right, y up as the
+        camera shows it): corners of the DMD field (``dmd_um``) and of
+        the camera image (``camera_um``, calibrated only), µm per DMD and camera pixel,
+        display px -> camera px (2x3, to draw a layer over the live image), and the largest
+        ``area`` of the display that the camera sees (``camera_area``). ``error`` says why
+        there is no field yet. Moves and lights nothing."""
+        req = DMDPrintRequest(pixelSizeUm=pixelSizeUm, detectorName=detectorName)
+        w, h = self._slm.size
+        cam = self._display_to_camera(req)
+        out = {"dmd_px": [w, h], "calibrated": self._slm.calibrated,
+               "calibrationMismatch": self._slm.calibration_mismatch(),
+               "display_to_camera": cam[0].tolist() if cam else None,
+               "camera_px": list(cam[1]) if cam else None,
+               "camera_um_per_px": cam[2] if cam else None,
+               "camera_area": self._slm.area_on_camera() if cam else None,
+               "dmd_um": None, "camera_um": None, "um_per_px": None, "error": ""}
+        try:
+            um_to_px = self._um_to_px(req)
+        except HTTPException as e:
+            out["error"] = str(e.detail)
+            return out
+        to_um = cv2.invertAffineTransform(um_to_px)
+        out["dmd_um"] = _apply(to_um, _corners(w, h)).tolist()
+        out["um_per_px"] = float(1 / np.sqrt(abs(np.linalg.det(um_to_px[:, :2]))))
+        if cam:
+            corners = _apply(self._slm.affine.to_matrix(), _corners(*cam[1]))
+            out["camera_um"] = _apply(to_um, corners).tolist()
+        return out
+
+    @APIExport(requestType="POST")
+    def planPrint(self, request: DMDPrintRequest) -> dict:
+        """Slice and check a print; moves and lights nothing. Returns the layers, the size as
+        placed (µm, x y z) and on the DMD (px), µm per DMD pixel, the Z range and Z now
+        (user frame), the times, whether all of the part ``fits`` where it is (in the print
+        area or, with ``tiles``, in those), the scale that fills the area from its middle
+        ``centre_um`` (``fit_scale``: area and, when calibrated, camera image, 10 % margin),
+        the ``tiles`` (shifts in display px, their corners ``tiles_um``), the ``canvas``
+        (x, y, w, h display px) of a layer's picture, and warnings. Keeps the plan for
+        getPrintLayer, so it is refused while a print runs (its layers stay on show)."""
+        if self._state.get("running"):
+            raise HTTPException(409, "a print is running; plan the next one when it has ended")
+        self._plan = self._make_plan(request)
+        return self._plan_summary(self._plan)
+
+    @APIExport()
+    def getPrintLayer(self, layer: int = 0, maxSize: int = 512) -> Response:
+        """One whole layer of the last plan or of the running print (PNG, full size with
+        maxSize 0): the plan's ``canvas``, which is the print area or all tiles together."""
+        plan = self._planned(layer)
+        return Response(encode_png(self._slice(plan, layer, plan["canvas"], PREVIEW_PX), maxSize),
+                        media_type="image/png", headers={"Cache-Control": "no-store"})
+
+    @APIExport()
+    def showPrintLayer(self, layer: int = 0) -> dict:
+        """Put one layer of the last plan on the DMD, to focus on it or to see where it
+        lands (of a part in tiles: what lies in the field now). The light stays as it is
+        (setSLMLight, exposeSLM); a display without a light of its own shows the layer at
+        once. Refused while the display is in use."""
+        slm = getattr(self._master, "getController", lambda name: None)("SLM")
+        if self._state.get("running") or slm is not None and slm.isSLMInUse():
+            raise HTTPException(409, "the display is in use (a print, acquisition, calibration "
+                                     "or playback)")
+        self._slm.show(self._layer_frame(self._planned(layer), layer),
+                       source=f"print layer {layer + 1}")
+        return {"layer": layer}
+
+    # ───────────────────────── the print ─────────────────────────
+    @APIExport(requestType="POST")
+    def startPrint(self, request: DMDPrintRequest) -> dict:
+        """Print layer by layer: move Z to zStartUm + zDirection * i * layerUm (absolute,
+        blocking), wait waitMs, expose the layer (a DMD light pulse timed by its controller;
+        a display without its own light shows the layer for the exposure). Layers with
+        nothing in them are skipped. In tiles: Z back to the zero layer, X and Y to the next
+        tile, and all layers again. Ends with the light off, the display blank, Z at the last
+        layer (``returnZ``: at the zero layer) and X and Y where they were. Moves Z (and X,
+        Y) and switches the (UV) light: on hardware ask first. Refused while anything else
+        drives the microscope or the display; manual stage moves are refused while it prints
+        (not while paused)."""
+        if self._state.get("running"):
+            raise HTTPException(409, "a print is running; stop it first")
+        reasons = busy_reasons(self._master, self._logger, ignore=("DMDPrint",))
+        slm = getattr(self._master, "getController", lambda name: None)("SLM")
+        if slm is not None and slm.isSLMPlaying():
+            reasons.append("the SLM app plays a sequence")
+        if reasons:
+            raise HTTPException(409, f"Refused: {'; '.join(reasons)}.")
+        plan = self._make_plan(request)
+        stage = plan["stage"]
+        offset = getattr(stage, "stageOffsetPositions", None) or {}
+        targets = [{request.axis: plan["z_start"]}, {request.axis: plan["z_end"]}]
+        xy = self._print_xy(plan)
+        targets += [self._tile_xy(xy, m) for m in plan["moves"]]
+        try:  # the whole range before the first layer, not halfway through
+            for target in targets:
+                stage.checkTravelLimits({a: v + float(offset.get(a, 0))
+                                         for a, v in target.items()})
+        except ValueError as e:
+            raise HTTPException(409, str(e))
+        self._plan = plan
+        self._stop.clear()
+        self._pause.clear()
+        self._state = {"running": True, "paused": False, "phase": "starting",
+                       "name": request.model or request.sequence, "layer": 0, "tile": 0,
+                       "done": 0, "total": plan["layers"] * len(plan["tiles"]), "z": None,
+                       "t_start": time.time(),
+                       "remaining_s": plan["estimated_s"], "stopped": False, "error": "",
+                       "finished": False, "plan": self._plan_summary(plan),
+                       "request": request.model_dump()}
+        self._thread = threading.Thread(target=self._print, args=(plan,), daemon=True,
+                                        name="DMDPrint")
+        self._thread.start()
+        return self._state
+
+    @APIExport()
+    def pausePrint(self) -> dict:
+        """Hold after the layer being exposed (an exposure is never cut short). The stage
+        may be moved while paused; resume puts X and Y back on the tile."""
+        if self._state.get("running"):
+            self._pause.set()
+        return self._state
+
+    @APIExport()
+    def resumePrint(self) -> dict:
+        self._pause.clear()
+        return self._state
+
+    @APIExport()
+    def stopPrint(self) -> dict:
+        """Stop now: the light goes off at once, the stage stays where it is."""
+        if self._state.get("running"):
+            self._stop.set()
+            self._pause.clear()
+            if self._slm.has_light:
+                try:
+                    self._slm.light(on=False)
+                except Exception as e:
+                    self._logger.warning(f"DMD print stop: light off failed: {e}")
+        return self._state
+
+    @APIExport()
+    def getPrintStatus(self) -> dict:
+        """phase, tile and layer in it, layers done/total, z, remaining_s, paused, stopped,
+        error, finished, and the print's plan (as planPrint returns it) and request."""
+        return self._state
+
+    def isPrintRunning(self) -> bool:
+        return bool(self._state.get("running"))
+
+    def isPrintDrivingStage(self) -> bool:
+        """A print drives the stage now (not while paused): manual moves are refused."""
+        return bool(self._state.get("running") and not self._state.get("paused"))
+
+    # ───────────────────────── helpers ─────────────────────────
+    def _calibration_camera(self, req: DMDPrintRequest):
+        name = req.detectorName or self._slm.calibrationDetector or ""
+        try:
+            dm = self._master.detectorsManager
+            return dm[name] if name else dm[dm.getCurrentDetectorName()]
+        except Exception:
+            return None
+
+    def _display_to_camera(self, req: DMDPrintRequest):
+        """(display px -> camera px 2x3, camera (w, h) px, camera µm/px), None uncalibrated."""
+        det = self._calibration_camera(req) if self._slm.calibrated else None
+        if det is None:
+            return None
+        return (cv2.invertAffineTransform(self._slm.affine.to_matrix()),
+                tuple(int(v) for v in det.shape[:2]), float(det.pixelSizeUm[-1]))
+
+    def _print_stage(self, req: DMDPrintRequest):
+        pm = self._master.positionersManager
+        name = req.positionerName or pm.getAllDeviceNames()[0]
+        try:
+            stage = pm[name]
+        except Exception:
+            raise HTTPException(404, f"positioner {name!r} not found")
+        if req.axis not in stage.axes:
+            raise HTTPException(400, f"{name} has no axis {req.axis!r}")
+        return name, stage
+
+    def _um_to_px(self, req: DMDPrintRequest) -> np.ndarray:
+        """2x3 sample µm (x right, y up as the camera shows it, 0 = the DMD's centre) ->
+        display px."""
+        w, h = self._slm.size
+        if req.pixelSizeUm > 0:
+            per_um = np.eye(2) / req.pixelSizeUm
+        elif not self._slm.calibrated:
+            raise HTTPException(400, self._slm.calibration_mismatch() or (
+                "Calibrate the camera to the DMD first, or set the DMD pixel size in the "
+                "sample plane"))
+        else:
+            det = self._calibration_camera(req)
+            if det is None:
+                raise HTTPException(404, f"detector {req.detectorName!r} not found")
+            per_um = self._slm.affine.to_matrix()[:, :2] / float(det.pixelSizeUm[-1])
+        return np.column_stack([per_um @ np.diag([1.0, -1.0]), [(w - 1) / 2, (h - 1) / 2]])
+
+    def _area(self, req: DMDPrintRequest) -> List[int]:
+        """The part of the display that prints: [x0, y0, x1, y1] px."""
+        w, h = self._slm.size
+        x0, y0, x1, y1 = np.clip(req.area or [0, 0, w, h], 0, [w, h, w, h]).tolist()
+        if x1 <= x0 or y1 <= y0:
+            raise HTTPException(400, f"the print area {req.area} is empty")
+        return [x0, y0, x1, y1]
+
+    def _stage_per_px(self, req: DMDPrintRequest, stage) -> np.ndarray:
+        """2x2 stage µm per display px: the stage move that brings what lies one display px
+        to the right (column 0) or below (column 1) to this px. ValueError: what is missing
+        for it."""
+        if not {"X", "Y"} <= set(stage.axes) - {req.axis}:
+            raise ValueError("the stage has no X and Y to move")
+        det = self._calibration_camera(req) if self._slm.calibrated else None
+        if det is None:
+            raise ValueError("calibrate the camera to the DMD")
+        pixels = getattr(self._master, "getController", lambda name: None)("PixelCalibration")
+        stored = pixels.getCalibrationData(detectorName=det.name) if pixels else {}
+        if not stored.get("success"):
+            raise ValueError("calibrate the stage to the camera (Pixel Calibration)")
+        # Measured on the sensor's own image: minus the way the image moves in px -> stage
+        # µm. A negative diagonal is an image flip, which the camera's frames already have.
+        per_px = np.array(stored["affineMatrix"], float)[:, :2]
+        per_px = per_px * np.where(np.diag(per_px) < 0, -1.0, 1.0)
+        return per_px @ np.linalg.inv(self._slm.affine.to_matrix()[:, :2])
+
+    def _place_model(self, req: DMDPrintRequest, stage) -> Dict:
+        """The model turned, scaled and moved to its place on the DMD, how it fits, and the
+        tiles it is printed in."""
+        tris = orient_model(self._slm.load_model(req.model) * (req.unitUm * req.scale),
+                            req.tiltXDeg, req.tiltYDeg, req.rotationDeg, req.mirror)
+        um_to_px = self._um_to_px(req)
+        um_per_px = float(1 / np.sqrt(abs(np.linalg.det(um_to_px[:, :2]))))
+        centre = _apply(um_to_px, np.array([req.offsetXUm, req.offsetYUm]))
+        v = tris.reshape(-1, 3)
+        reach = v[:, :2] @ um_to_px[:, :2].T  # px from the model's centre
+        area = np.array(self._area(req))
+        start, size = area[:2], area[2:] - area[:2]
+        middle = start + (size - 1) / 2
+        room = _room(reach, middle - start, size)  # standing in the middle of the area
+        cam = self._display_to_camera(req)
+        if cam:  # keep it in view as well
+            room = min(room, _room(reach @ cam[0][:, :2].T, _apply(cam[0], middle), cam[1]))
+        lo, hi = reach.min(axis=0) + centre, reach.max(axis=0) + centre
+        fits = bool((lo >= start - 0.5).all() and (hi <= area[2:] - 0.5).all())
+        tiles, moves, warnings = [(0, 0)], [], []
+        if req.tiles and not fits:
+            try:
+                per_px = self._stage_per_px(req, stage)
+                tiles = tile_shifts(lo, hi, area, req.overlapUm / um_per_px)
+                moves, fits = (tiles @ per_px.T).tolist(), True
+            except ValueError as e:
+                warnings.append(f"no tiles: {e}")
+        if not fits and ((hi < start - 0.5).any() or (lo > area[2:] - 0.5).any()):
+            warnings.append("the model lies outside the print area: nothing is printed")
+        elif not fits:
+            warnings.append(f"the model reaches past the {size[0]} x {size[1]} px print area "
+                            "and is cut there")
+        if max(hi - lo) < 3:
+            warnings.append(f"the model is only {max(hi - lo):.1f} DMD pixels wide: check the "
+                            "unit")
+        to_um = cv2.invertAffineTransform(um_to_px)
+        first, last = np.min(tiles, axis=0), np.max(tiles, axis=0)
+        return {"tris": tris, "to_px": np.column_stack([um_to_px[:, :2], centre]),
+                "z_model": layer_heights(0, v[:, 2].max(), req.layerUm),
+                "size_um": np.ptp(v, axis=0).tolist(), "size_px": (hi - lo).tolist(),
+                "um_per_px": um_per_px, "camera_um_per_px": cam[2] if cam else None,
+                "fits": fits, "warnings": warnings,
+                "fit_scale": req.scale * room * FIT_MARGIN if 0 < room < np.inf else None,
+                "centre_um": _apply(to_um, middle).tolist(), "area": area.tolist(),
+                "tiles": tiles, "moves": moves,
+                "tiles_um": [_apply(to_um, _corners(*size) + start + t).tolist()
+                             for t in tiles],
+                "canvas": [*(start + first).tolist(), *(size + last - first).tolist()]}
+
+    def _make_plan(self, req: DMDPrintRequest) -> Dict:
+        if bool(req.model) == bool(req.sequence):
+            raise HTTPException(400, "give a model (STL) or a sequence (sliced layers)")
+        w, h = self._slm.size
+        plan = {"req": req, "frames": None, "warnings": [], "size_um": None, "size_px": None,
+                "um_per_px": None, "camera_um_per_px": None, "fit_scale": None, "fits": None,
+                "centre_um": None, "area": [0, 0, w, h], "canvas": [0, 0, w, h],
+                "tiles": [(0, 0)], "moves": [], "tiles_um": []}
+        name, stage = self._print_stage(req)
+        try:
+            if req.sequence:
+                plan["frames"] = self._slm.load_sequence(req.sequence)
+                if not plan["frames"]:
+                    raise HTTPException(404, f"no frames in {req.sequence!r}")
+            else:
+                plan.update(self._place_model(req, stage))
+        except FileNotFoundError as e:
+            raise HTTPException(404, str(e))
+        n = len(plan["frames"] or plan["z_model"])
+        z_now = float(stage.getPosition()[req.axis])
+        z0 = z_now if req.zStartUm is None else float(req.zStartUm)
+        sign = 1 if req.zDirection >= 0 else -1
+        z_end = z0 + sign * (n - 1) * req.layerUm
+        limit = stage.getTravelLimitsUser().get(req.axis, {})
+        if limit.get("enabled") and any(
+                limit["min"] is not None and z < limit["min"]
+                or limit["max"] is not None and z > limit["max"] for z in (z0, z_end)):
+            plan["warnings"].append(f"Z {z0:.1f} .. {z_end:.1f} µm leaves the travel range "
+                                    f"[{limit['min']}, {limit['max']}] µm: start is refused")
+        exposures = [req.baseExposureMs if i < req.baseLayers else req.exposureMs
+                     for i in range(n)]
+        plan.update(layers=n, positioner=name, stage=stage, z_now=z_now, z_start=z0,
+                    z_end=z_end, sign=sign,
+                    exposures_ms=exposures,
+                    estimated_s=len(plan["tiles"]) * (
+                        sum(exposures) / 1000 + n * (req.waitMs / 1000 + 0.5) + 3) - 3)
+        return plan
+
+    @staticmethod
+    def _plan_summary(plan: Dict) -> dict:
+        req = plan["req"]
+        return {"source": "sequence" if plan["frames"] else "model",
+                "name": req.sequence or req.model, "layers": plan["layers"],
+                "layer_um": req.layerUm, "height_um": plan["layers"] * req.layerUm,
+                "size_um": plan["size_um"], "size_px": plan["size_px"],
+                "um_per_px": plan["um_per_px"], "camera_um_per_px": plan["camera_um_per_px"],
+                "fit_scale": plan["fit_scale"], "fits": plan["fits"],
+                "positioner": plan["positioner"], "axis": req.axis, "z_now": plan["z_now"],
+                "z_start": plan["z_start"], "z_end": plan["z_end"],
+                "exposure_s": sum(plan["exposures_ms"]) * len(plan["tiles"]) / 1000,
+                "estimated_s": plan["estimated_s"], "warnings": plan["warnings"],
+                **{k: plan[k] for k in ("centre_um", "area", "tiles", "tiles_um", "canvas")}}
+
+    def _planned(self, layer: int) -> Dict:
+        """The plan, once it is clear that it has this layer."""
+        plan = self._plan
+        if plan is None:
+            raise HTTPException(404, "plan a print first (planPrint)")
+        if not 0 <= layer < plan["layers"]:
+            raise HTTPException(404, f"layer {layer} of {plan['layers']}")
+        return plan
+
+    def _slice(self, plan: Dict, i: int, window, limit: int = 0) -> np.ndarray:
+        """Layer i in a window (x, y, w, h) of display px, which may lie beyond the display;
+        shrunk to ``limit`` px on its longer side."""
+        if plan["frames"]:
+            return fit_frame(plan["frames"][i][1], self._slm.size)
+        x, y, w, h = window
+        k = min(1.0, limit / max(w, h)) if limit else 1.0
+        to_px = k * (plan["to_px"] - [[0, 0, x - 0.5], [0, 0, y - 0.5]]) - [[0, 0, 0.5]] * 2
+        return slice_layer(plan["tris"], plan["z_model"][i], to_px, (round(k * w), round(k * h)),
+                           plan["req"].value)
+
+    def _layer_frame(self, plan: Dict, i: int, tile=(0, 0)) -> np.ndarray:
+        """The display frame that prints layer i of a tile (its shift in px); black outside
+        the print area."""
+        x0, y0, x1, y1 = plan["area"]
+        frame = np.zeros(self._slm.size[::-1], np.uint8)
+        frame[y0:y1, x0:x1] = self._slice(plan, i, (x0 + tile[0], y0 + tile[1], x1 - x0, y1 - y0))
+        return frame
+
+    @staticmethod
+    def _print_xy(plan: Dict) -> Dict:
+        """X and Y of the stage now (user frame), as far as it has them."""
+        return {a: v for a, v in plan["stage"].getPosition().items()
+                if a in ("X", "Y") and a != plan["req"].axis}
+
+    @staticmethod
+    def _tile_xy(start: Dict, move) -> Dict:
+        """X and Y for a tile: ``move`` (x, y) µm from where the print started."""
+        return {a: v + move["XY".index(a)] for a, v in start.items()}
+
+    def _print(self, plan: Dict):
+        req, st = plan["req"], self._state
+        has_light = self._slm.has_light
+        try:
+            if has_light:
+                self._slm.light(on=False, pwm=req.pwm)
+            else:  # the display is the light here: black until the first exposure
+                self._slm.show_pattern("blank", value=0)
+            self._print_layers(plan)
+        except InterruptedError:
+            st["stopped"] = True
+        except Exception as e:
+            st["error"] = str(e)
+            self._logger.error(f"DMD print: {e}")
+        finally:
+            if has_light:
+                try:
+                    self._slm.light(on=False)
+                except Exception as e:
+                    self._logger.warning(f"DMD print: light off failed: {e}")
+            try:
+                self._slm.show_pattern("blank", value=0)
+            except Exception as e:
+                self._logger.warning(f"DMD print: blanking failed: {e}")
+            st.update(running=False, paused=False, phase="", finished=True)
+
+    def _print_layers(self, plan: Dict):
+        """All layers of every tile, then X and Y back (and Z, if wanted)."""
+        req, st, stage = plan["req"], self._state, plan["stage"]
+        tiles, exposures = plan["tiles"], plan["exposures_ms"]
+        to_z = partial(stage.move, axis=req.axis, is_absolute=True, is_blocking=True)
+        xy = start = self._print_xy(plan)
+        lit_ms, left_ms, t0 = 0.0, len(tiles) * sum(exposures), time.time()
+        for done, (k, i) in enumerate(itertools.product(range(len(tiles)),
+                                                        range(plan["layers"])), 1):
+            self._hold(stage, xy)
+            z = plan["z_start"] + plan["sign"] * i * req.layerUm
+            st.update(tile=k, layer=i, z=z, phase="moving")
+            if i == 0 and plan["moves"]:  # back to the zero layer, then on to the tile
+                to_z(value=z)
+                xy = self._tile_xy(start, plan["moves"][k])
+                _move_xy(stage, xy)
+            frame = self._layer_frame(plan, i, tiles[k])
+            if frame.any():  # else there is nothing to expose
+                to_z(value=z)
+                if self._slm.has_light:  # dark until exposed; the DMD settles during the wait
+                    self._slm.show(frame, source=f"print:{i}")
+                st["phase"] = "waiting"
+                if self._stop.wait(req.waitMs / 1000.0):
+                    raise InterruptedError
+                st["phase"] = "exposing"
+                self._expose(frame, exposures[i], i)
+                lit_ms += exposures[i]
+            left_ms -= exposures[i]
+            overhead = (time.time() - t0 - lit_ms / 1000) / done
+            st.update(done=done, remaining_s=left_ms / 1000 + (st["total"] - done) * overhead)
+        st["phase"] = "moving"
+        if req.returnZ:
+            to_z(value=plan["z_start"])
+            st["z"] = plan["z_start"]
+        if plan["moves"]:
+            _move_xy(stage, start)
+
+    def _expose(self, frame: np.ndarray, ms: float, i: int) -> None:
+        if self._slm.has_light:
+            wait = self._slm.expose(ms).get("ends_in_ms", ms) / 1000.0 + 0.05
+        else:  # a display without its own light: the source shines through the frame
+            self._slm.show(frame, source=f"print:{i}", settle=0)
+            wait = ms / 1000.0
+        stopped = self._stop.wait(wait)
+        if not self._slm.has_light:
+            self._slm.show_pattern("blank", value=0)
+        if stopped:
+            raise InterruptedError
+
+    def _hold(self, stage, xy: Dict) -> None:
+        """Between layers: stop, or hold while paused and put X/Y back afterwards."""
+        if self._stop.is_set():
+            raise InterruptedError
+        if not self._pause.is_set():
+            return
+        self._state.update(paused=True, phase="paused")
+        while self._pause.is_set():
+            if self._stop.wait(0.2):
+                raise InterruptedError
+        self._state["paused"] = False
+        _move_xy(stage, xy)
+
+    def __del__(self):
+        try:
+            self._stop.set()
+        except Exception:
+            pass
+
+
+# Copyright (C) 2020-2026 ImSwitch developers
+# This file is part of ImSwitch.
+#
+# ImSwitch is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# ImSwitch is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <https://www.gnu.org/licenses/>.

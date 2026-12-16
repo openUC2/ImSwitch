@@ -476,12 +476,36 @@ class NgffImage:
 
     PYRAMID_WORKERS = 4   # planes built in parallel (zarr codecs release the GIL)
 
-    def finalize(self, min_size: int = 256, max_levels: int = 5) -> None:
+    def _bands(self, width: int, n_planes: int, memory_budget: Optional[int]) -> Tuple[int, int]:
+        """(rows per band, parallel planes) for one pyramid level.
+
+        A worker holds one band of the level before and its decimated quarter.
+        Without a budget: BAND_ROWS rows, PYRAMID_WORKERS planes at once. With
+        one (bytes), fewer planes in parallel and then fewer rows, down to two
+        rows, so a wide canvas finalized next to a running acquisition cannot
+        take the memory the acquisition needs.
+        """
+        workers = max(1, min(self.PYRAMID_WORKERS, n_planes))
+        band = self.BAND_ROWS
+        if memory_budget:
+            row_bytes = max(1, int(width * np.dtype(self.spec.dtype).itemsize * 1.25))
+            chunk_rows = self.chunks_yx[0]
+            while workers > 1 and memory_budget // (row_bytes * workers) < chunk_rows:
+                workers -= 1
+            fit = int(memory_budget // (row_bytes * workers))
+            if fit >= chunk_rows:   # whole chunk rows: no chunk is read twice
+                fit = fit // chunk_rows * chunk_rows
+            band = min(band, fit)
+        return max(2, band // 2 * 2), workers
+
+    def finalize(self, min_size: int = 256, max_levels: int = 5,
+                 memory_budget: Optional[int] = None) -> None:
         """Trim T to what was written, add 2x levels (stride decimation, row bands).
 
         Each level is decimated from the one before ([::2] of level k-1 is [::2^k]
         of level 0, the same pixels), so the full-resolution canvas is read once,
         not once per level; the planes of a level are built in parallel.
+        ``memory_budget`` (bytes) caps the bands held at once (see ``_bands``).
         """
         from concurrent.futures import ThreadPoolExecutor
         source = self.array
@@ -494,7 +518,8 @@ class NgffImage:
             shape = source.shape[:3] + (-(-y // step), -(-x // step))
             chunks = (1, 1, 1) + tuple(min(s, c) for s, c in zip(shape[3:], self.chunks_yx))
             level = self._create(str(self.levels), shape, chunks)
-            band = max(2, (self.BAND_ROWS // 2) * 2)
+            planes = list(np.ndindex(*shape[:3]))
+            band, workers = self._bands(prev.shape[4], len(planes), memory_budget)
             rows_prev = prev.shape[3]
 
             def build(plane, prev=prev, level=level, band=band, rows_prev=rows_prev):
@@ -503,8 +528,7 @@ class NgffImage:
                     rows = prev[t, c, z, y0:y0 + band, :][::2, ::2]
                     level[t, c, z, y0 // 2:y0 // 2 + rows.shape[0], :] = rows
 
-            planes = list(np.ndindex(*shape[:3]))
-            with ThreadPoolExecutor(max_workers=max(1, min(self.PYRAMID_WORKERS, len(planes)))) as pool:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
                 list(pool.map(build, planes))     # list(): re-raise a worker's error here
             prev = level
             self.levels += 1

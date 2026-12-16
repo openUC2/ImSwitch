@@ -1,0 +1,580 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.teaching"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>TeachingService</Identifier>
+  <DisplayName>Teaching Service</DisplayName>
+  <Description>Teach positions that the workcell and the imaging commands use: loading position, plate placement, plate focus and objective focus. Each command reads the current stage position and writes the ImSwitch setup. The commands are refused while anything moves.</Description>
+  <Command>
+    <Identifier>TeachLoadingPosition</Identifier>
+    <DisplayName>Teach Loading Position</DisplayName>
+    <Description>Store the current stage position as the loading position for hand-overs, device frame. Writes the setup. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>LoadingPosition</Identifier>
+      <DisplayName>Loading Position</DisplayName>
+      <Description>Stored position.</Description>
+      <DataType>
+        <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>NotHomed</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>TeachPlatePlacement</Identifier>
+    <DisplayName>Teach Plate Placement</DisplayName>
+    <Description>Store the placement of a labware from measured well centers, device frame. One point sets the position and keeps the angle. Two points far apart also set the angle. Writes the setup (experiment.platePlacements). Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Labware</Identifier>
+      <DisplayName>Labware</DisplayName>
+      <Description>Labware definition (load name) of ImSwitch.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>corning_384_wellplate_112ul_flat</Value>
+              <Value>greiner_96_wellplate_650ul_uclear</Value>
+              <Value>corning_96_wellplate_360ul_flat</Value>
+              <Value>dep_chip_8x6_uc2</Value>
+              <Value>ibidi_8well_chambered_coverslip</Value>
+              <Value>corning_6_wellplate_16.8ml_flat</Value>
+              <Value>corning_24_wellplate_3.4ml_flat</Value>
+              <Value>corning_12_wellplate_6.9ml_flat</Value>
+              <Value>ibidi_8well_muslide_high</Value>
+              <Value>corning_48_wellplate_1.6ml_flat</Value>
+              <Value>ropod_2slides_uc2</Value>
+              <Value>slide_4x_histosample_heidstar</Value>
+            </Set>
+            <!-- startup value: ExperimentController.getLabwareList load names -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Points</Identifier>
+      <DisplayName>Points</DisplayName>
+      <Description>Measured well centers.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Structure>
+                  <Element>
+                    <Identifier>Well</Identifier>
+                    <DisplayName>Well</DisplayName>
+                    <Description>Well name.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <Pattern>[A-Z]{1,2}([1-9]|[1-4][0-9])</Pattern>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                  <Element>
+                    <Identifier>X</Identifier>
+                    <DisplayName>X</DisplayName>
+                    <Description>Measured stage X.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>Real</Basic>
+                        </DataType>
+                        <Constraints>
+                          <MinimalInclusive>0</MinimalInclusive>
+                          <MaximalInclusive>118000</MaximalInclusive>
+                          <!-- startup value: setup minX/maxX, device frame, when limitXenabled; else sila2.fallbackTravel -->
+                          <Unit>
+                            <Label>µm</Label>
+                            <Factor>0.000001</Factor>
+                            <Offset>0</Offset>
+                            <UnitComponent>
+                              <SIUnit>Meter</SIUnit>
+                              <Exponent>1</Exponent>
+                            </UnitComponent>
+                          </Unit>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                  <Element>
+                    <Identifier>Y</Identifier>
+                    <DisplayName>Y</DisplayName>
+                    <Description>Measured stage Y.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>Real</Basic>
+                        </DataType>
+                        <Constraints>
+                          <MinimalInclusive>0</MinimalInclusive>
+                          <MaximalInclusive>82000</MaximalInclusive>
+                          <!-- startup value: setup minY/maxY, device frame, when limitYenabled; else sila2.fallbackTravel -->
+                          <Unit>
+                            <Label>µm</Label>
+                            <Factor>0.000001</Factor>
+                            <Offset>0</Offset>
+                            <UnitComponent>
+                              <SIUnit>Meter</SIUnit>
+                              <Exponent>1</Exponent>
+                            </UnitComponent>
+                          </Unit>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                </Structure>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>2</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Placement</Identifier>
+      <DisplayName>Placement</DisplayName>
+      <Description>Stored placement.</Description>
+      <DataType>
+        <DataTypeIdentifier>PlatePlacement</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>PlacementOutOfTolerance</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>TeachPlateFocus</Identifier>
+    <DisplayName>Teach Plate Focus</DisplayName>
+    <Description>Store the current Z as the focus of the labware for the objective in the beam. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Labware</Identifier>
+      <DisplayName>Labware</DisplayName>
+      <Description>Labware definition (load name) of ImSwitch.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>corning_384_wellplate_112ul_flat</Value>
+              <Value>greiner_96_wellplate_650ul_uclear</Value>
+              <Value>corning_96_wellplate_360ul_flat</Value>
+              <Value>dep_chip_8x6_uc2</Value>
+              <Value>ibidi_8well_chambered_coverslip</Value>
+              <Value>corning_6_wellplate_16.8ml_flat</Value>
+              <Value>corning_24_wellplate_3.4ml_flat</Value>
+              <Value>corning_12_wellplate_6.9ml_flat</Value>
+              <Value>ibidi_8well_muslide_high</Value>
+              <Value>corning_48_wellplate_1.6ml_flat</Value>
+              <Value>ropod_2slides_uc2</Value>
+              <Value>slide_4x_histosample_heidstar</Value>
+            </Set>
+            <!-- startup value: ExperimentController.getLabwareList load names -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Placement</Identifier>
+      <DisplayName>Placement</DisplayName>
+      <Description>Placement with the new focus.</Description>
+      <DataType>
+        <DataTypeIdentifier>PlatePlacement</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>PlateNotPlaced</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>TeachObjectiveFocus</Identifier>
+    <DisplayName>Teach Objective Focus</DisplayName>
+    <Description>Store the current Z as the focus of the objective in the beam (ImSwitch saveCurrentZPosition). Teach the foci of all objectives on the same spot. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>Z</Identifier>
+      <DisplayName>Z</DisplayName>
+      <Description>Stored focus Z, device frame.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <Unit>
+              <Label>µm</Label>
+              <Factor>0.000001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Meter</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>ResetPlatePlacement</Identifier>
+    <DisplayName>Reset Plate Placement</DisplayName>
+    <Description>Delete the taught placement of a labware. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Labware</Identifier>
+      <DisplayName>Labware</DisplayName>
+      <Description>Labware definition (load name) of ImSwitch.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>corning_384_wellplate_112ul_flat</Value>
+              <Value>greiner_96_wellplate_650ul_uclear</Value>
+              <Value>corning_96_wellplate_360ul_flat</Value>
+              <Value>dep_chip_8x6_uc2</Value>
+              <Value>ibidi_8well_chambered_coverslip</Value>
+              <Value>corning_6_wellplate_16.8ml_flat</Value>
+              <Value>corning_24_wellplate_3.4ml_flat</Value>
+              <Value>corning_12_wellplate_6.9ml_flat</Value>
+              <Value>ibidi_8well_muslide_high</Value>
+              <Value>corning_48_wellplate_1.6ml_flat</Value>
+              <Value>ropod_2slides_uc2</Value>
+              <Value>slide_4x_histosample_heidstar</Value>
+            </Set>
+            <!-- startup value: ExperimentController.getLabwareList load names -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <DataTypeDefinition>
+    <Identifier>StagePosition</Identifier>
+    <DisplayName>Stage Position</DisplayName>
+    <Description>A read-back stage position in the device frame of ImSwitch: motor position times step size, with the zero defined by homing. It does not change when an operator changes the stage offset. StageController.ZTowardSample gives the Z direction toward the sample (positive on a FRAME stand). The objective turret is not part of this type: ObjectiveController.TurretPosition reports it.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>X</Identifier>
+          <DisplayName>X</DisplayName>
+          <Description>Position along X.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Y</Identifier>
+          <DisplayName>Y</DisplayName>
+          <Description>Position along Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Z</Identifier>
+          <DisplayName>Z</DisplayName>
+          <Description>Focus position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>PlatePlacement</Identifier>
+    <DisplayName>Plate Placement</DisplayName>
+    <Description>Taught placement of one labware on the stage.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Labware</Identifier>
+          <DisplayName>Labware</DisplayName>
+          <Description>Load name.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>FirstWellX</Identifier>
+          <DisplayName>First Well X</DisplayName>
+          <Description>Stage X of the A1 center, device frame.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>FirstWellY</Identifier>
+          <DisplayName>First Well Y</DisplayName>
+          <Description>Stage Y of the A1 center, device frame.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Angle</Identifier>
+          <DisplayName>Angle</DisplayName>
+          <Description>Rotation of the plate on the stage.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalExclusive>-180</MinimalExclusive>
+                <MaximalInclusive>180</MaximalInclusive>
+                <Unit>
+                  <Label>°</Label>
+                  <Factor>0.017453292519943295</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Dimensionless</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Residual</Identifier>
+          <DisplayName>Residual</DisplayName>
+          <Description>Fit residual of the measured points.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>SpacingScale</Identifier>
+          <DisplayName>Spacing Scale</DisplayName>
+          <Description>Measured / nominal well spacing; 1 is nominal. No unit.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalExclusive>0</MinimalExclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Focus</Identifier>
+          <DisplayName>Focus</DisplayName>
+          <Description>Taught plate focus per objective.</Description>
+          <DataType>
+            <List>
+              <DataType>
+                <Structure>
+                  <Element>
+                    <Identifier>Slot</Identifier>
+                    <DisplayName>Slot</DisplayName>
+                    <Description>Turret slot.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>Integer</Basic>
+                        </DataType>
+                        <Constraints>
+                          <MinimalInclusive>1</MinimalInclusive>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                  <Element>
+                    <Identifier>Z</Identifier>
+                    <DisplayName>Z</DisplayName>
+                    <Description>Focus Z, device frame.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>Real</Basic>
+                        </DataType>
+                        <Constraints>
+                          <Unit>
+                            <Label>µm</Label>
+                            <Factor>0.000001</Factor>
+                            <Offset>0</Offset>
+                            <UnitComponent>
+                              <SIUnit>Meter</SIUnit>
+                              <Exponent>1</Exponent>
+                            </UnitComponent>
+                          </Unit>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                </Structure>
+              </DataType>
+            </List>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>TaughtAt</Identifier>
+          <DisplayName>Taught At</DisplayName>
+          <Description>Time of the teaching.</Description>
+          <DataType>
+            <Basic>Timestamp</Basic>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>HandoverInProgress</Identifier>
+    <DisplayName>Handover In Progress</DisplayName>
+    <Description>A labware hand-over is open, or the hand-over needs recovery. Between PrepareForInput or PrepareForOutput and LabwareDelivered or LabwareRemoved, no command can move the stage or switch light on. Complete the hand-over. After ResetHandover, call Home first.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NotHomed</Identifier>
+    <DisplayName>Not Homed</DisplayName>
+    <Description>The stage was not homed since ImSwitch started, and the setup requires homing (sila2.requireHoming, default true on a real stage). Device-frame coordinates have a defined zero only after homing. Call StageController.Home.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>PlacementOutOfTolerance</Identifier>
+    <DisplayName>Placement Out Of Tolerance</DisplayName>
+    <Description>The measured points do not fit the labware definition: the measured well spacing differs by more than 5 % from the nominal pitch. Measure the wells again.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>PlateNotPlaced</Identifier>
+    <DisplayName>Plate Not Placed</DisplayName>
+    <Description>The labware has no taught placement on the stage. Teach it with TeachingService.TeachPlatePlacement.</Description>
+  </DefinedExecutionError>
+</Feature>

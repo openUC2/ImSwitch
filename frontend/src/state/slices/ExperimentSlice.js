@@ -661,6 +661,18 @@ const experimentSlice = createSlice({
         (p.neighborPointList || []).forEach(shift);
       });
     },
+    // Check or uncheck rows of the position list for the scan: { indices, excluded },
+    // every row when indices is left out. An unchecked row keeps its settings and
+    // stays on the plate map (CoordinateCalculator.isScanned). No flag means
+    // scanned, so stored lists need no migration and included points carry nothing.
+    setPointsExcluded: (state, action) => {
+      const { indices, excluded } = action.payload;
+      state.pointList.forEach((p, i) => {
+        if (indices && !indices.includes(i)) return;
+        if (excluded) p.excluded = true;
+        else delete p.excluded;
+      });
+    },
 
     //------------------------ state
     resetState: (state) => {
@@ -751,6 +763,7 @@ export const {
   appendPoints,
   replacePoints,
   shiftPointsZ,
+  setPointsExcluded,
   removePoint,
   setPointList,
   replacePoint,

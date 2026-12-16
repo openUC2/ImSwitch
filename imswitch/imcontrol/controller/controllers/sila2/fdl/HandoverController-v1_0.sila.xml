@@ -1,0 +1,385 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.handover"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>HandoverController</Identifier>
+  <DisplayName>Handover Controller</DisplayName>
+  <Description>Status and recovery for the standard LabwareTransferSiteController, which this server implements unchanged (byte-identical definition). PrepareForInput and PrepareForOutput switch all light off (also the LED matrix), stop live view, focus lock, scans, pumps and valves, retract Z to the safe position, move XY to the loading position and then Z to the loading Z. From then until LabwareDelivered or LabwareRemoved, no SiLA, HTTP or user-interface command can move the stage or switch light on.</Description>
+  <Command>
+    <Identifier>ResetHandover</Identifier>
+    <DisplayName>Reset Handover</DisplayName>
+    <Description>Operator recovery after a hand-over that a robot did not complete. Compare-and-set: the server changes the state only when it equals ExpectedState. The stage does not move. The state becomes RecoveryRequired: until Home ends it, only Home, RetractFocus, Stop and StopAll are accepted, because the stage position and the plate are no longer trusted. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>ExpectedState</Identifier>
+      <DisplayName>Expected State</DisplayName>
+      <Description>The state that the client read before.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>idle</Value>
+              <Value>preparing for input</Value>
+              <Value>ready for input</Value>
+              <Value>preparing for output</Value>
+              <Value>ready for output</Value>
+              <Value>recovery required</Value>
+              <Value>unknown</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>PlatePresent</Identifier>
+      <DisplayName>Plate Present</DisplayName>
+      <Description>True when a plate is on the stage now.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>LabwareType</Identifier>
+      <DisplayName>Labware Type</DisplayName>
+      <Description>Labware type of the plate on the stage. Empty when none.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <MaximalLength>256</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>LabwareUniqueId</Identifier>
+      <DisplayName>Labware Unique ID</DisplayName>
+      <Description>Identifier of the plate on the stage. Empty when none.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <MaximalLength>256</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <DefinedExecutionErrors>
+      <Identifier>StateChanged</Identifier>
+      <Identifier>InstrumentBusy</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Property>
+    <Identifier>HandoverState</Identifier>
+    <DisplayName>Handover State</DisplayName>
+    <Description>State of the plate hand-over. The server stores it in the config folder, so it survives a restart.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <Basic>String</Basic>
+        </DataType>
+        <Constraints>
+          <Set>
+            <Value>idle</Value>
+            <Value>preparing for input</Value>
+            <Value>ready for input</Value>
+            <Value>preparing for output</Value>
+            <Value>ready for output</Value>
+            <Value>recovery required</Value>
+            <Value>unknown</Value>
+          </Set>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>LabwareOnStage</Identifier>
+    <DisplayName>Labware On Stage</DisplayName>
+    <Description>The labware on the stage from the last LabwareDelivered. Empty list when the stage is empty.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <Structure>
+                <Element>
+                  <Identifier>LabwareType</Identifier>
+                  <DisplayName>Labware Type</DisplayName>
+                  <Description>Labware type that the scheduler gave. Free text, because the workcell model can use names that ImSwitch does not know.</Description>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MaximalLength>256</MaximalLength>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </Element>
+                <Element>
+                  <Identifier>LabwareUniqueId</Identifier>
+                  <DisplayName>Labware Unique ID</DisplayName>
+                  <Description>Labware identifier that the scheduler gave.</Description>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MaximalLength>256</MaximalLength>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </Element>
+                <Element>
+                  <Identifier>LoadName</Identifier>
+                  <DisplayName>Load Name</DisplayName>
+                  <Description>ImSwitch labware definition that the server mapped the type to. Empty list when there is no mapping.</Description>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <List>
+                          <DataType>
+                            <Constrained>
+                              <DataType>
+                                <Basic>String</Basic>
+                              </DataType>
+                              <Constraints>
+                                <MaximalLength>128</MaximalLength>
+                              </Constraints>
+                            </Constrained>
+                          </DataType>
+                        </List>
+                      </DataType>
+                      <Constraints>
+                        <MaximalElementCount>1</MaximalElementCount>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </Element>
+                <Element>
+                  <Identifier>DeliveredAt</Identifier>
+                  <DisplayName>Delivered At</DisplayName>
+                  <Description>Time of LabwareDelivered.</Description>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </Element>
+              </Structure>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>LoadingPosition</Identifier>
+    <DisplayName>Loading Position</DisplayName>
+    <Description>Taught loading position, device frame. Empty list when not taught; then PrepareForInput and PrepareForOutput fail with InvalidCommandSequence.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>LastHandoverError</Identifier>
+    <DisplayName>Last Handover Error</DisplayName>
+    <Description>The last failure of a standard hand-over command, so that a scheduler can tell the causes apart without parsing a message. Empty list when none.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <Structure>
+                <Element>
+                  <Identifier>Step</Identifier>
+                  <DisplayName>Step</DisplayName>
+                  <Description>Hand-over command.</Description>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <Set>
+                          <Value>prepare for input</Value>
+                          <Value>labware delivered</Value>
+                          <Value>prepare for output</Value>
+                          <Value>labware removed</Value>
+                        </Set>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </Element>
+                <Element>
+                  <Identifier>Reason</Identifier>
+                  <DisplayName>Reason</DisplayName>
+                  <Description>Cause.</Description>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <Set>
+                          <Value>instrument busy</Value>
+                          <Value>loading position not taught</Value>
+                          <Value>stage occupied</Value>
+                          <Value>no labware on stage</Value>
+                          <Value>not at loading position</Value>
+                          <Value>motion failed</Value>
+                          <Value>sequence error</Value>
+                          <Value>other</Value>
+                        </Set>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </Element>
+                <Element>
+                  <Identifier>Message</Identifier>
+                  <DisplayName>Message</DisplayName>
+                  <Description>Text for operators.</Description>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MaximalLength>1024</MaximalLength>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </Element>
+                <Element>
+                  <Identifier>OccurredAt</Identifier>
+                  <DisplayName>Occurred At</DisplayName>
+                  <Description>Time of the failure.</Description>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </Element>
+              </Structure>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <DataTypeDefinition>
+    <Identifier>StagePosition</Identifier>
+    <DisplayName>Stage Position</DisplayName>
+    <Description>A read-back stage position in the device frame of ImSwitch: motor position times step size, with the zero defined by homing. It does not change when an operator changes the stage offset. StageController.ZTowardSample gives the Z direction toward the sample (positive on a FRAME stand). The objective turret is not part of this type: ObjectiveController.TurretPosition reports it.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>X</Identifier>
+          <DisplayName>X</DisplayName>
+          <Description>Position along X.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Y</Identifier>
+          <DisplayName>Y</DisplayName>
+          <Description>Position along Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Z</Identifier>
+          <DisplayName>Z</DisplayName>
+          <Description>Focus position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>StateChanged</Identifier>
+    <DisplayName>State Changed</DisplayName>
+    <Description>The hand-over state is not the expected state. Read HandoverState and retry.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+</Feature>

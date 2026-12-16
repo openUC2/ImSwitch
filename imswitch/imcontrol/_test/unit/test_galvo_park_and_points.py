@@ -2,16 +2,15 @@
 Parking and arbitrary-point scanning of the ESP32 galvo manager and controller.
 
 A park or a points upload that the board did not acknowledge must come back as
-an error all the way up to the UI, and the park position must survive a restart.
-Driven with a fake UC2-REST ``galvo``; no board, no serial port. ``HOME`` is
-pointed at a scratch folder because the park position is saved under ~/.imswitch.
+an error all the way up to the UI, and what the UI sets must survive a restart (it
+is saved in the setup file). Driven with a fake UC2-REST ``galvo``; no board, no serial
+port. ``HOME`` is a scratch folder: older versions saved under ~/.imswitch.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import os
 from types import SimpleNamespace
 
 import pytest
@@ -19,9 +18,11 @@ import pytest
 from imswitch.imcontrol.controller.controllers.GalvoScannerController import (
     GalvoScannerController,
 )
+from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.managers.galvoscanners.ESP32GalvoScannerManager import (
     ESP32GalvoScannerManager,
 )
+from imswitch.imcontrol.model.SetupInfo import GalvoScannerInfo, SetupInfo
 
 ACK_REPLIES = [
     {"return": 1, "qid": 5},           # CAN master
@@ -150,40 +151,77 @@ def test_failed_park_after_stop_is_reported():
 
 
 # --------------------------------------------------------------------------
-# park position persistence
+# settings kept in the setup file
 # --------------------------------------------------------------------------
 
-def test_park_config_survives_a_restart():
-    mgr, _ = make_manager(park_x=100, park_y=100, park_on_stop=True)
-    mgr.set_park_config(park_x=1234, park_y=3210, park_on_stop=False)
-
-    restarted, _ = make_manager(park_x=100, park_y=100, park_on_stop=True)
-    assert restarted.get_park_config() == {"park_x": 1234, "park_y": 3210,
-                                           "park_on_stop": False}
+AFFINE = {"a11": 2.0, "a12": 0.0, "tx": 100.0, "a21": 0.0, "a22": -2.0, "ty": 200.0}
 
 
-def test_park_config_is_per_scanner_and_clamped():
-    mgr, _ = make_manager(name="a")
+@pytest.fixture
+def rig(tmp_path, monkeypatch):
+    """(start, setup file): start() reads the setup file and returns (controller, manager),
+    as ImSwitch does at every start."""
+    path = tmp_path / "setup.json"
+    path.write_text(SetupInfo(galvoScanners={"galvo": GalvoScannerInfo(
+        managerName="ESP32GalvoScannerManager", managerProperties={"rs232device": "ESP32"},
+        analogChannel=None, digitalLine=None)}).to_json())
+    monkeypatch.setattr(configfiletools, "_setupFilesDir", str(tmp_path))
+    monkeypatch.setattr(configfiletools, "loadOptions",
+                        lambda: (SimpleNamespace(setupFileName=path.name), False))
+
+    def start():
+        setup = SetupInfo.from_json(path.read_text(), infer_missing=True)
+        mgr, galvo = make_manager(**setup.galvoScanners["galvo"].managerProperties)
+        galvo.set_galvo_scan = lambda **kw: galvo._do("set_galvo_scan", kw)
+        ctrl = make_controller(mgr)
+        ctrl._setupInfo = setup
+        ctrl._master.detectorsManager = SimpleNamespace(getAllDeviceNames=lambda: [])
+        return ctrl, mgr
+    return start, path
+
+
+def test_what_the_ui_sets_survives_a_restart(rig):
+    start, _ = rig
+    ctrl, _ = start()
+    ctrl.setGalvoParkConfig(park_x=1234, park_y=3210, park_on_stop=False)
+    ctrl.setGalvoAxisScale(scale_x=0.5, scale_y=0.6)
+    ctrl.setAffineTransform(**AFFINE)
+    ctrl.startGalvoScan(hw_pixel_clock=1)
+    _, mgr = start()
+    assert mgr.get_park_config() == {"park_x": 1234, "park_y": 3210, "park_on_stop": False}
+    assert mgr.get_axis_scale() == {"scale_x": 0.5, "scale_y": 0.6}
+    assert mgr.get_affine_transform_dict() == AFFINE
+    # the UI shows the config it gets from here and sends it back with every start
+    assert mgr.get_config_dict()["hw_pixel_clock"] == 1
+
+
+def test_an_unchanged_setting_does_not_rewrite_the_setup_file(rig):
+    start, path = rig
+    ctrl, _ = start()
+    ctrl.setGalvoAxisScale(scale_x=0.5)
+    before = path.stat().st_mtime_ns
+    ctrl.setGalvoAxisScale(scale_x=0.5)
+    ctrl.startGalvoScan(nx=128, hw_pixel_clock=0)       # 0 is the default: nothing to keep
+    ctrl.setAffineTransform(**AFFINE, save=False)
+    assert path.stat().st_mtime_ns == before
+
+
+def test_settings_saved_by_older_versions_fill_in_what_the_setup_file_lacks(scratch_home):
+    old = scratch_home / ".imswitch"
+    old.mkdir()
+    (old / "galvo_park_galvo.json").write_text(json.dumps({"park_x": 11, "scale_x": 0.7}))
+    (old / "galvo_affine_galvo.json").write_text(json.dumps({"affine_transform": AFFINE}))
+    mgr, _ = make_manager(park_x=22)
+    assert mgr.get_park_config()["park_x"] == 22 and mgr.get_axis_scale()["scale_x"] == 0.7
+    assert mgr.get_affine_transform_dict() == AFFINE
+    (old / "galvo_park_galvo.json").write_text("{not json")
+    assert make_manager()[0].get_axis_scale()["scale_x"] == 1.0
+
+
+def test_park_position_is_clamped():
+    mgr, _ = make_manager()
     mgr.set_park_config(park_x=-5, park_y=99999)
     assert mgr.get_park_config()["park_x"] == 0 and mgr.get_park_config()["park_y"] == 4095
-    other, _ = make_manager(name="b")
-    assert other.get_park_config() == {"park_x": 2048, "park_y": 2048, "park_on_stop": True}
-
-
-def test_setup_json_default_is_used_until_the_ui_edits_it():
-    mgr, _ = make_manager(park_x=700)
-    assert mgr.get_park_config()["park_x"] == 700
-    assert not os.path.exists(mgr._park_config_path())     # nothing saved yet
-
-
-def test_unreadable_park_file_falls_back_to_defaults():
-    mgr, _ = make_manager()
-    path = mgr._park_config_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write("{not json")
-    again, _ = make_manager()
-    assert again.get_park_config()["park_x"] == 2048
 
 
 # --------------------------------------------------------------------------
@@ -330,7 +368,7 @@ def test_arbitrary_stop_and_pause_surface_errors(method):
     assert "error" in getattr(ctrl, method)()
 
 
-def test_axis_scale_reaches_every_dac_write_and_survives_restart():
+def test_axis_scale_reaches_every_dac_write():
     """X/Y gain mismatch: values stay nominal, the board gets 2048 + s * (v - 2048)."""
     mgr, galvo = make_manager()
     assert mgr.get_axis_scale() == {"scale_x": 1.0, "scale_y": 1.0}
@@ -348,9 +386,6 @@ def test_axis_scale_reaches_every_dac_write_and_survives_restart():
 
     with pytest.raises(ValueError):
         mgr.set_axis_scale(scale_y=5)
-    mgr2, _ = make_manager()                                  # restart: scale and park restored
-    assert mgr2.get_axis_scale() == {"scale_x": 0.5, "scale_y": 1.0}
-    assert mgr2.get_park_config()["park_x"] == 1048
 
 
 def test_axis_scale_applies_to_the_raster_window():

@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import React, { useState, useEffect, useCallback } from "react";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import {
   Box,
   Tabs,
@@ -37,11 +37,9 @@ import FocusLockMiniController from "../../components/FocusLockMiniController";
 
 // State + APIs used for per-viewport camera auto-switching
 import * as liveViewSlice from "../../state/slices/LiveViewSlice.js";
-import * as liveStreamSlice from "../../state/slices/LiveStreamSlice.js";
 import * as overviewRegSlice from "../../state/slices/OverviewRegistrationSlice.js";
 import { getThemeState } from "../../state/slices/ThemeSlice.js";
-import apiLiveViewControllerStartLiveView from "../../backendapi/apiLiveViewControllerStartLiveView";
-import apiLiveViewControllerStopLiveView from "../../backendapi/apiLiveViewControllerStopLiveView";
+import { switchLiveDetector } from "../../utils/liveDetector";
 
 const VIEWPORT_STORAGE_KEY = "wp2-activeViewport";
 const PANE_STORAGE_KEY = "wp2-compactPane";
@@ -50,47 +48,6 @@ const TOUR_SEEN_KEY = "wp2-tour-seen";
 // Viewport indices that drive camera auto-switching (see VIEWPORTS below).
 const VIEW_LIVE = 1;
 const VIEW_OVERVIEW = 2;
-
-/**
- * Switch the live-view active detector to `targetIdx`, restarting the stream on
- * the new detector when one is running (mirrors DetectorToggle's switch). No-op
- * when the target is missing or already active.
- */
-async function switchToDetector({
-  dispatch,
-  detectors,
-  currentIdx,
-  isStreamRunning,
-  liveStreamState,
-  targetIdx,
-}) {
-  if (targetIdx == null || targetIdx < 0 || targetIdx === currentIdx) return;
-  dispatch(liveViewSlice.setActiveTab(targetIdx));
-  if (!isStreamRunning) return; // just remember the selection; nothing streaming
-  try {
-    await apiLiveViewControllerStopLiveView();
-    await new Promise((r) => setTimeout(r, 200));
-    const protocol = liveStreamState.imageFormat || "jpeg";
-    const name = detectors[targetIdx] || null;
-    const saved = name && liveStreamState.perDetectorSettings?.[name];
-    const override = saved && saved.protocol === protocol ? saved : null;
-    const result = await apiLiveViewControllerStartLiveView(
-      name,
-      protocol,
-      override,
-    );
-    if (result?.params && name) {
-      dispatch(
-        liveStreamSlice.updateDetectorSettings({
-          detectorName: name,
-          settings: result.params,
-        }),
-      );
-    }
-  } catch (err) {
-    console.error("[WellPlateWorkspace] camera switch failed:", err);
-  }
-}
 
 /** Resolve the widefield detector index (name match, else first non-overview, else 0). */
 const findWidefieldIdx = (detectors, overviewName) => {
@@ -275,9 +232,9 @@ const TooltipTab = React.forwardRef(function TooltipTab(
 const WellPlateWorkspace = ({ headerAction = null }) => {
   const theme = useTheme();
   const dispatch = useDispatch();
+  const store = useStore();
 
   const liveViewState = useSelector(liveViewSlice.getLiveViewState);
-  const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
   const overviewRegState = useSelector(
     overviewRegSlice.getOverviewRegistrationState,
   );
@@ -308,43 +265,25 @@ const WellPlateWorkspace = ({ headerAction = null }) => {
     localStorage.setItem(VIEWPORT_STORAGE_KEY, String(viewport));
   }, [viewport]);
 
-  // Latest live-view/stream state, read inside the auto-switch effect without
-  // making it re-run (and re-switch) on every unrelated stream-settings change.
-  const liveRef = useRef({});
-  liveRef.current = {
-    detectors: liveViewState.detectors || [],
-    activeTab: liveViewState.activeTab || 0,
-    isStreamRunning: liveViewState.isStreamRunning,
-    liveStreamState,
-  };
-
   const overviewName = overviewRegState.cameraName || "";
   const detectorsKey = (liveViewState.detectors || []).join("|");
 
   // Auto-switch the camera when entering the Live View / Overview viewports.
+  // The state is read from the store, not subscribed to, so the effect does
+  // not re-run (and re-switch) on every unrelated live-view change.
   useEffect(() => {
-    const {
-      detectors,
-      activeTab,
-      isStreamRunning,
-      liveStreamState: ls,
-    } = liveRef.current;
-    if (!detectors || detectors.length < 2) return; // nothing to switch between
+    const { detectors = [], activeTab = 0 } = store.getState().liveViewState;
+    if (detectors.length < 2) return; // nothing to switch between
     let targetIdx = -1;
     if (viewport === VIEW_LIVE)
       targetIdx = findWidefieldIdx(detectors, overviewName);
     else if (viewport === VIEW_OVERVIEW)
       targetIdx = findOverviewIdx(detectors, overviewName);
-    if (targetIdx < 0) return;
-    switchToDetector({
-      dispatch,
-      detectors,
-      currentIdx: activeTab,
-      isStreamRunning,
-      liveStreamState: ls,
-      targetIdx,
-    });
-  }, [viewport, detectorsKey, overviewName, dispatch]);
+    if (targetIdx < 0 || targetIdx === activeTab) return;
+    switchLiveDetector(dispatch, store.getState, detectors[targetIdx]).catch(
+      (err) => console.error("[WellPlateWorkspace] camera switch failed:", err),
+    );
+  }, [viewport, detectorsKey, overviewName, dispatch, store]);
 
   const handleTour = useCallback(() => launchTour(isDarkMode), [isDarkMode]);
 

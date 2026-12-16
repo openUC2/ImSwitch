@@ -1,0 +1,520 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.objective"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>ObjectiveController</Identifier>
+  <DisplayName>Objective Controller</DisplayName>
+  <Description>Objective turret: objectives with numerical aperture and pixel size, the objective in the beam, and a Z-safe objective change. Clients select an objective by name when the setup names every slot, else by slot number from 1, as on the turret and in the ImSwitch API.</Description>
+  <Command>
+    <Identifier>MoveToObjective</Identifier>
+    <DisplayName>Move To Objective</DisplayName>
+    <Description>Change the objective. The server switches the light off, moves Z to the safe focus position, turns the turret, and then, with FocusCorrection, moves Z to the stored focus of the new objective from the safe side. Without FocusCorrection, Z stays at the safe position. The camera exposure and gain of the objective are set on arrival. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Objective</Identifier>
+      <DisplayName>Objective</DisplayName>
+      <Description>The objective to move into the beam. When every slot has a unique name in objective.objectiveNames (not empty, not "No Name"), the value is that name. Otherwise it is the slot number as text, from 1. Objectives[].Key gives the value per slot. One tested server function maps it to the ImSwitch objective index (docs/OBJECTIVE_INDEXING_CONVENTION.md).</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>1</Value>
+              <Value>2</Value>
+            </Set>
+            <!-- startup value: objective.objectiveNames when all are unique and named, else "1" to "N" -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>FocusCorrection</Identifier>
+      <DisplayName>Focus Correction</DisplayName>
+      <Description>True moves Z to the stored focus of the new objective. Needs a stored focus for both objectives from the same plate in this session, and a difference not larger than sila2.maxObjectiveFocusDifference.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Slot</Identifier>
+      <DisplayName>Slot</DisplayName>
+      <Description>Slot in the beam after the change.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Objective</Identifier>
+      <DisplayName>Objective</DisplayName>
+      <Description>Key of the objective in the beam (Objectives[].Key).</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <MaximalLength>128</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>FocusCorrected</Identifier>
+      <DisplayName>Focus Corrected</DisplayName>
+      <Description>True when Z moved to the stored focus.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Stage position after the change.</Description>
+      <DataType>
+        <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>ObjectiveChangeFailed</Identifier>
+      <Identifier>ObjectiveFocusNotTaught</Identifier>
+      <Identifier>FocusDifferenceTooLarge</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>CommandStopped</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Property>
+    <Identifier>Objectives</Identifier>
+    <DisplayName>Objectives</DisplayName>
+    <Description>The objectives of the turret with their optics and stored focus. Observable, because teaching the focus or a calibration changes the values.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <DataTypeIdentifier>Objective</DataTypeIdentifier>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>CurrentObjective</Identifier>
+    <DisplayName>Current Objective</DisplayName>
+    <Description>The objective in the beam and the turret state.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Slot</Identifier>
+          <DisplayName>Slot</DisplayName>
+          <Description>Turret slot in the beam. Empty while the turret moves or when unknown.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Integer</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalInclusive>1</MinimalInclusive>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>State</Identifier>
+          <DisplayName>State</DisplayName>
+          <Description>Turret state.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>in position</Value>
+                  <Value>moving</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>TurretPosition</Identifier>
+    <DisplayName>Turret Position</DisplayName>
+    <Description>Raw position of the turret axis (ImSwitch axis A), read back, for a digital twin. Clients act on slots, not on this value. Empty list on a stand without an A axis. The unit is to be verified on the FRAME (stepsizeA); until then the value is the ImSwitch A position.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <Constrained>
+        <DataType>
+          <List>
+            <DataType>
+              <Constrained>
+                <DataType>
+                  <Basic>Real</Basic>
+                </DataType>
+                <Constraints>
+                  <Unit>
+                    <Label>µm</Label>
+                    <Factor>0.000001</Factor>
+                    <Offset>0</Offset>
+                    <UnitComponent>
+                      <SIUnit>Meter</SIUnit>
+                      <Exponent>1</Exponent>
+                    </UnitComponent>
+                  </Unit>
+                </Constraints>
+              </Constrained>
+            </DataType>
+          </List>
+        </DataType>
+        <Constraints>
+          <MaximalElementCount>1</MaximalElementCount>
+        </Constraints>
+      </Constrained>
+    </DataType>
+  </Property>
+  <DataTypeDefinition>
+    <Identifier>StagePosition</Identifier>
+    <DisplayName>Stage Position</DisplayName>
+    <Description>A read-back stage position in the device frame of ImSwitch: motor position times step size, with the zero defined by homing. It does not change when an operator changes the stage offset. StageController.ZTowardSample gives the Z direction toward the sample (positive on a FRAME stand). The objective turret is not part of this type: ObjectiveController.TurretPosition reports it.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>X</Identifier>
+          <DisplayName>X</DisplayName>
+          <Description>Position along X.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Y</Identifier>
+          <DisplayName>Y</DisplayName>
+          <Description>Position along Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Z</Identifier>
+          <DisplayName>Z</DisplayName>
+          <Description>Focus position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>Objective</Identifier>
+    <DisplayName>Objective</DisplayName>
+    <Description>One objective slot of the turret.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Slot</Identifier>
+          <DisplayName>Slot</DisplayName>
+          <Description>Turret slot, from 1.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Name</Identifier>
+          <DisplayName>Name</DisplayName>
+          <Description>Objective name from the setup.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Key</Identifier>
+          <DisplayName>Key</DisplayName>
+          <Description>The value that MoveToObjective takes for this slot: the name when every slot has a unique name, else the slot number as text.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Magnification</Identifier>
+          <DisplayName>Magnification</DisplayName>
+          <Description>Nominal magnification.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalExclusive>0</MinimalExclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>NumericalAperture</Identifier>
+          <DisplayName>Numerical Aperture</DisplayName>
+          <Description>Numerical aperture.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalExclusive>0</MinimalExclusive>
+                <MaximalInclusive>1.7</MaximalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Immersion</Identifier>
+          <DisplayName>Immersion</DisplayName>
+          <Description>Immersion medium.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>air</Value>
+                  <Value>water</Value>
+                  <Value>oil</Value>
+                  <Value>glycerol</Value>
+                  <Value>silicone</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PixelSize</Identifier>
+          <DisplayName>Pixel Size</DisplayName>
+          <Description>Calibrated pixel size in the sample plane. Empty when not calibrated.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>µm</Label>
+                          <Factor>0.000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>StoredFocus</Identifier>
+          <DisplayName>Stored Focus</DisplayName>
+          <Description>Stored focus Z, device frame. Empty when not taught.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <Unit>
+                          <Label>µm</Label>
+                          <Factor>0.000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>FocusTaughtAt</Identifier>
+          <DisplayName>Focus Taught At</DisplayName>
+          <Description>Time of the focus teaching. Empty when not taught.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>HandoverInProgress</Identifier>
+    <DisplayName>Handover In Progress</DisplayName>
+    <Description>A labware hand-over is open, or the hand-over needs recovery. Between PrepareForInput or PrepareForOutput and LabwareDelivered or LabwareRemoved, no command can move the stage or switch light on. Complete the hand-over. After ResetHandover, call Home first.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NotHomed</Identifier>
+    <DisplayName>Not Homed</DisplayName>
+    <Description>The stage was not homed since ImSwitch started, and the setup requires homing (sila2.requireHoming, default true on a real stage). Device-frame coordinates have a defined zero only after homing. Call StageController.Home.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>ObjectiveChangeFailed</Identifier>
+    <DisplayName>Objective Change Failed</DisplayName>
+    <Description>The turret did not reach the slot, or ImSwitch reported an error for the objective move. The message gives the ImSwitch reason.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>ObjectiveFocusNotTaught</Identifier>
+    <DisplayName>Objective Focus Not Taught</DisplayName>
+    <Description>A focus correction needs a stored focus for the current and for the target objective, taught on the same plate in this ImSwitch session. Teach both foci with TeachingService.TeachObjectiveFocus, or set FocusCorrection to false.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>FocusDifferenceTooLarge</Identifier>
+    <DisplayName>Focus Difference Too Large</DisplayName>
+    <Description>The difference of the stored foci of the 2 objectives is larger than sila2.maxObjectiveFocusDifference. A stale difference can drive the objective into the sample. Teach both foci again on the same spot.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>FocusSafetyLimit</Identifier>
+    <DisplayName>Focus Safety Limit</DisplayName>
+    <Description>The Z target is beyond the reference focus plus sila2.focusMargin toward the sample. The reference is the taught plate focus for the objective in the beam, else the stored focus of the objective. Teach the focus again or use a smaller Z offset.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CommandStopped</Identifier>
+    <DisplayName>Command Stopped</DisplayName>
+    <Description>Stop or StopAll stopped the command before it completed. The axes stand still. Read Position before a relative move.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CollisionDetected</Identifier>
+    <DisplayName>Collision Detected</DisplayName>
+    <Description>The collision sensor tripped during the command. The axes stopped. Stop the workflow, keep the labware in place and notify an operator.</Description>
+  </DefinedExecutionError>
+</Feature>

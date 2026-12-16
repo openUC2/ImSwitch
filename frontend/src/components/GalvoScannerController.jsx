@@ -34,6 +34,7 @@ import CameraAltIcon from '@mui/icons-material/CameraAlt';
 import GpsFixedIcon from '@mui/icons-material/GpsFixed';
 import StraightenIcon from '@mui/icons-material/Straighten';
 import ClearIcon from '@mui/icons-material/Clear';
+import TripOriginIcon from '@mui/icons-material/TripOrigin';
 import { useSelector, useDispatch } from 'react-redux';
 import { getConnectionSettingsState } from '../state/slices/ConnectionSettingsSlice';
 import {
@@ -86,6 +87,7 @@ import {
   apiSnapGalvoCameraBackground,
 } from '../backendapi/apiGalvoScannerController';
 import GalvoArbitraryPointsTab from './GalvoArbitraryPointsTab';
+import GalvoTirfTab from './GalvoTirfTab';
 import GalvoScanPreview from './GalvoScanPreview';
 import FlimLabsPanel from './FlimLabsPanel';
 import { apiFlimGetStatus } from '../backendapi/apiFlimLabs';
@@ -228,7 +230,7 @@ const GalvoScannerController = () => {
     park_y: 2048,
     park_on_stop: true,
   });
-  // Output gain of each galvo channel (server-side, saved with the park settings)
+  // Output gain of each galvo channel (server-side, saved in the setup file)
   const [axisScale, setAxisScale] = useState({ scale_x: 1, scale_y: 1 });
 
   // ========================
@@ -565,9 +567,10 @@ const GalvoScannerController = () => {
         sx={{ mb: 2 }}
         variant="fullWidth"
       >
-        <Tab icon={<GridOnIcon />} label="Raster Scan" />
-        <Tab icon={<ScatterPlotIcon />} label="Arbitrary Points" />
-        {flimAvailable && <Tab icon={<BiotechIcon />} label="FLIM" />}
+        <Tab icon={<GridOnIcon />} label="Raster Scan" value={0} />
+        <Tab icon={<ScatterPlotIcon />} label="Arbitrary Points" value={1} />
+        {flimAvailable && <Tab icon={<BiotechIcon />} label="FLIM" value={2} />}
+        <Tab icon={<TripOriginIcon />} label="TIRF" value={3} />
       </Tabs>
 
       {/* Status and Alerts — shared */}
@@ -961,7 +964,8 @@ const GalvoScannerController = () => {
                   size="small"
                   fullWidth
                   value={parkConfig.park_x}
-                  onChange={(e) => saveParkConfig({ park_x: Number(e.target.value) })}
+                  onChange={(e) => setParkConfigState((p) => ({ ...p, park_x: e.target.value }))}
+                  onBlur={(e) => saveParkConfig({ park_x: Number(e.target.value) })}
                   inputProps={{ min: 0, max: 4095 }}
                   InputProps={{ endAdornment: <InfoTip text={PARAM_TOOLTIPS.park_x} /> }}
                 />
@@ -973,7 +977,8 @@ const GalvoScannerController = () => {
                   size="small"
                   fullWidth
                   value={parkConfig.park_y}
-                  onChange={(e) => saveParkConfig({ park_y: Number(e.target.value) })}
+                  onChange={(e) => setParkConfigState((p) => ({ ...p, park_y: e.target.value }))}
+                  onBlur={(e) => saveParkConfig({ park_y: Number(e.target.value) })}
                   inputProps={{ min: 0, max: 4095 }}
                   InputProps={{ endAdornment: <InfoTip text={PARAM_TOOLTIPS.park_y} /> }}
                 />
@@ -1368,6 +1373,9 @@ const GalvoScannerController = () => {
 
       {/* ========== TAB 2: FLIM LABS bridge (only when backend-enabled) ========== */}
       {flimAvailable && activeTab === 2 && <FlimLabsPanel />}
+
+      {/* ========== TAB 3: TIRF ring illumination ========== */}
+      {activeTab === 3 && <GalvoTirfTab />}
     </Box>
   );
 };

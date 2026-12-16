@@ -73,6 +73,8 @@ class ESP32StageManager(PositionerManager):
 
         # global offset (i.e. difference between stage zero and device zero)
         self.stageOffsetPositions = {ax: positionerInfo.stageOffsets.get(f'stageOffsetPosition{ax}', 0) for ax in self._axes}
+        # orders the serial thread's position reports and offset changes (_setOffset)
+        self._frameLock = threading.Lock()
 
         # Calibrated stepsizes in µm/step
         self.stepSizes = perAxis('stepsize', 1)
@@ -492,19 +494,29 @@ class ESP32StageManager(PositionerManager):
         self._position[axis] = value
 
     def setPositionOnDevice(self, value, axis):
-        self.setPosition(value, axis)
+        """Set the board's position register of ``axis`` to ``value`` (device frame, µm);
+        the cached user position becomes value - offset."""
         self._motor.set_position(self.axisIds[axis], value)
+        self.setPosition(value - self.stageOffsetPositions.get(axis, 0), axis)
 
     def setPositionFromDevice(self, positionArray: np.array):
-        ''' mostly used for he position callback
-        If new positions are coming from the device they will be updated in ImSwitch too.
-        positionArray is indexed by stepperid (uc2rest). '''
-        posDict = {self._name: {}}
-        for axisName in self._axes:
-            positionOffsetCorrected = positionArray[self.axisIds[axisName]] - self.getStageOffsetAxis(axisName)
-            self.setPosition(positionOffsetCorrected, axisName)
-            posDict[self._name][axisName] = positionOffsetCorrected
-        self._commChannel.sigUpdateMotorPosition.emit(posDict)
+        """uc2rest position callback (serial thread, or the thread of a move that re-read a
+        wrong report). positionArray: device frame (µm) by stepperid. Caches and shows the user
+        positions (device - offset) of the axes the board has reported; uc2rest's positionKnown
+        marks the others, which are 0 plus the moves sent, not where the motor is."""
+        known = getattr(self._motor, "positionKnown", None)   # older uc2rest: every entry
+        with self._frameLock:
+            for ax in self._axes:
+                sid = self.axisIds[ax]
+                value = float(positionArray[sid])
+                if (known is None or known[sid]) and np.isfinite(value):
+                    self._position[ax] = value - self.stageOffsetPositions.get(ax, 0)
+            self._emitPosition()
+
+    def _emitPosition(self):
+        """Send the cached user positions (µm) to the UI (sigUpdateMotorPosition)."""
+        self._commChannel.sigUpdateMotorPosition.emit(
+            {self._name: {ax: self._position[ax] for ax in self._axes if ax in self._position}})
 
     def closeEvent(self):
         pass
@@ -574,8 +586,7 @@ class ESP32StageManager(PositionerManager):
             self._moveDevice({axis: hp["steps"]}, hp["speed"], is_absolute=False, is_blocking=True)
             self._moveDevice({axis: -np.sign(hp["steps"])*np.abs(hp["endposrelease"])}, hp["speed"],
                              is_absolute=False, is_blocking=True)
-            self.setPosition(axis=axis, value=0)
-            self.setPositionOnDevice(value=0, axis=axis)
+            self.setPositionOnDevice(value=0, axis=axis)     # device 0, like an endstop homing
         elif hp["enabled"]:
             hard = hp["hard"] if hardHome is None else hardHome
             # Python wait (ms) must outlast the firmware homing timeout, else a blocking
@@ -645,7 +656,7 @@ class ESP32StageManager(PositionerManager):
             if currentDevicePosition is None:
                 currentDevicePosition = self.getDevicePositionAxis(axis)
             offset = float(currentDevicePosition) - float(knownPosition)
-        self.stageOffsetPositions[axis] = offset
+        self._setOffset(axis, offset)
         self.__logger.info(
             f"Set offset for {axis} axis to {offset} um "
             f"(device={currentDevicePosition}, known={knownPosition}, knownOffset={knownOffset})."
@@ -654,7 +665,19 @@ class ESP32StageManager(PositionerManager):
     def resetStageOffsetAxis(self, axis="X"):
         """Reset the stage offset for the given axis to 0."""
         self.__logger.info(f"Resetting stage offset for {axis} axis.")
-        self.stageOffsetPositions[axis] = 0
+        self._setOffset(axis, 0)
+
+    def _setOffset(self, axis, offset):
+        """Store the stage offset of ``axis`` (device - user, µm) and move the cached user
+        position into the new frame. Without this the cache and the screen kept the old
+        frame until the board reported again, and relative moves, their travel-limit check
+        and the jog limit added the new offset to an old-frame position."""
+        with self._frameLock:
+            old = float(self.stageOffsetPositions.get(axis, 0) or 0)
+            self.stageOffsetPositions[axis] = offset
+            if axis in self._position:
+                self._position[axis] += old - offset
+            self._emitPosition()
 
     def getStageOffsetAxis(self, axis:str="X"):
         """ Get the current stage offset for a given axis.

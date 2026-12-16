@@ -1,5 +1,6 @@
 
 import os
+import secrets
 import subprocess
 import threading
 import signal
@@ -11,6 +12,28 @@ from .logger import log
 _process = None
 _monitor = None
 _webaddr = None
+_token = ""
+
+
+def jupyter_token() -> str:
+    """The token of the running Jupyter server ("" when none runs or the operator chose none).
+
+    Jupyter runs arbitrary code as the ImSwitch user, so it never starts open: the token is
+    random per start unless IMSWITCH_JUPYTER_TOKEN sets one. IMSWITCH_JUPYTER_TOKEN="" (set
+    and empty) opens it without a token, for a trusted, isolated network only.
+    """
+    return _token
+
+
+def _choose_token() -> str:
+    configured = os.environ.get("IMSWITCH_JUPYTER_TOKEN")
+    return secrets.token_urlsafe(24) if configured is None else configured
+
+
+def _bind_address() -> str:
+    """Where Jupyter listens: IMSWITCH_JUPYTER_IP, default all interfaces, because the
+    ImSwitch UI embeds it from other computers (direct on its port, or through Caddy)."""
+    return os.environ.get("IMSWITCH_JUPYTER_IP", "0.0.0.0")
 
 
 def get_server_ip():
@@ -32,8 +55,8 @@ def testnotebook(notebook_executable="jupyter-notebook"):
 
 def startnotebook(notebook_executable="jupyter-lab", port=None, directory='',
                   configfile=os.path.join(os.path.dirname(__file__), 'jupyter_notebook_config.py')):
-    global _process, _monitor, _webaddr
-    
+    global _process, _monitor, _webaddr, _token
+
     # Get config and use jupyter_port if port not specified
     config = get_config()
     if port is None:
@@ -56,17 +79,21 @@ def startnotebook(notebook_executable="jupyter-lab", port=None, directory='',
     # check if the notebook executable is available
     if not testnotebook(notebook_executable):
         print("Notebook executable not found")
+    token = _choose_token()
+    if not token:
+        print("WARNING: Jupyter starts without a token (IMSWITCH_JUPYTER_TOKEN is empty): "
+              "anyone who reaches its port can run code on this computer.")
     # it is necessary to redirect all 3 outputs or .app does not open
     if 0 < 1:
         if config.with_kernel:
             notebookp = subprocess.Popen([notebook_executable,
                                     "--port=%s" % port,
                                     "--allow-root",
-                                    "--IdentityProvider.token=",
+                                    f"--IdentityProvider.token={token}",
                                     "--ServerApp.base_url=/jupyter/",
                                     "--ServerApp.password=",
                                     "--no-browser",
-                                    "--ip=0.0.0.0",
+                                    f"--ip={_bind_address()}",
                                     "--config=%s" % configfile,
                                     "--notebook-dir=%s" % directory,
                                     "--KernelProvisionerFactory.default_provisioner_name=imswitch-provisioner"
@@ -75,16 +102,18 @@ def startnotebook(notebook_executable="jupyter-lab", port=None, directory='',
             notebookp = subprocess.Popen([notebook_executable,
                                     "--port=%s" % port,
                                     "--allow-root",
-                                    "--IdentityProvider.token=",
+                                    f"--IdentityProvider.token={token}",
                                     "--ServerApp.base_url=/jupyter/",
                                     "--ServerApp.password=",
                                     "--no-browser",
-                                    "--ip=0.0.0.0",
+                                    f"--ip={_bind_address()}",
                                     "--config=%s" % configfile,
                                     "--notebook-dir=%s" % directory,
                                     ], bufsize=1, stderr=subprocess.PIPE, env=env)
 
-        print("Starting jupyter with: %s" % " ".join(notebookp.args))
+        print("Starting jupyter with: %s" % " ".join(
+            a if not a.startswith("--IdentityProvider.token=") else "--IdentityProvider.token=***"
+            for a in notebookp.args))
         print("Waiting for server to start...")
         
         time0 = time.time()
@@ -118,6 +147,7 @@ def startnotebook(notebook_executable="jupyter-lab", port=None, directory='',
         _process = notebookp
         _monitor = notebookmonitor
         _webaddr = webaddr
+        _token = token
         return webaddr
     else:
         print("Starting jupyter with: %s" % " ".join([notebook_executable,
@@ -133,7 +163,7 @@ def startnotebook(notebook_executable="jupyter-lab", port=None, directory='',
 
 
 def stopnotebook():
-    global _process, _monitor, _webaddr
+    global _process, _monitor, _webaddr, _token
     if _process is None:
         return
     log("Sending interrupt signal to jupyter-notebook")
@@ -153,3 +183,4 @@ def stopnotebook():
     _process = None
     _monitor = None
     _webaddr = None
+    _token = ""

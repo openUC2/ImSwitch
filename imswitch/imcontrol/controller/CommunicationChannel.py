@@ -115,7 +115,9 @@ class CommunicationChannel(SignalInterface):
 
     sigDiskFull = Signal(dict)  # (diskInfoDict) - storage is (nearly) full; tell the user to free space
 
-    sigStageLimit = Signal(dict)  # ({positioner, message}) - a move into the no-go area was refused
+    sigStageLimit = Signal(dict)  # ({positioner, message, reason}) - a move into the no-go area was refused
+
+    sigTravelLimitsChanged = Signal(dict)  # ({positioner, axis, min, max, enabled}) - device frame
 
     sigUpdateLaserPower = Signal(dict)  # (laserPowerDict) - updates laser power values from device callbacks
 

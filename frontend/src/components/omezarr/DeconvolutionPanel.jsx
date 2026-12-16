@@ -65,6 +65,12 @@ const METHODS = [
   ["lbfgs", "L-BFGS (best per iteration)"],
   ["admm", "ADMM (slow on sparse samples)"],
   ["rl", "Richardson–Lucy (fast)"],
+  ["deepblur", "DeepBlur (blind, 2D, neural network)"],
+];
+// DeepBlur's blur operator (uc2deconvolution.deepblur): one PSF, or one per 320 px tile
+const OPERATORS = [
+  ["constant", "One PSF for the plane"],
+  ["tiled", "One PSF per tile (varies over the field)"],
 ];
 const remembered = () => {
   try {
@@ -181,6 +187,7 @@ const DeconvolutionPanel = ({ path, image, t, z, getCrop, cropSize, setCropSize,
     loss: "poisson",
     penalty: "good",
     background: "",
+    operator: "constant",
   });
   const [planes, setPlanes] = useState(32);
   const [preview, setPreview] = useState(null);
@@ -214,7 +221,7 @@ const DeconvolutionPanel = ({ path, image, t, z, getCrop, cropSize, setCropSize,
         if (!live) return;
         setDefaults(d);
         setOptics(d.optics.map(toForm));
-        setParams({ ...d.parameters, iterations: String(d.parameters.iterations), background: "" });
+        setParams({ ...d.parameters, iterations: String(d.parameters.iterations), background: "", operator: "constant" });
         setPlanes(Math.min(32, d.shape.z));
         setChannel((c) => (c < d.shape.c ? c : 0));
       })
@@ -303,11 +310,17 @@ const DeconvolutionPanel = ({ path, image, t, z, getCrop, cropSize, setCropSize,
   const form = optics[channel] || optics[0];
   const setShared = (key, value) => setOptics((list) => list.map((o) => ({ ...o, [key]: value })));
   const setOwn = (key, value) => setOptics((list) => list.map((o, i) => (i === channel ? { ...o, [key]: value } : o)));
-  const parameters = () => ({
-    ...params,
-    iterations: Number(params.iterations),
-    background: params.background === "" ? null : Number(params.background),
-  });
+  const blind = params.method === "deepblur"; // no optics, iterations or penalty: networks estimate the blur
+  const pupil = (Number(form.na) * Number(form.pixel_um)) / Number(form.emission_um); // cycles/px, DeepBlur's f_c
+  const parameters = () =>
+    blind
+      ? { method: params.method, operator: params.operator }
+      : {
+          ...params,
+          operator: undefined,
+          iterations: Number(params.iterations),
+          background: params.background === "" ? null : Number(params.background),
+        };
   const { shape, opticsFrom } = defaults;
   const [nyquistXY, nyquistZ] = nyquist(form);
   const undersampled = [
@@ -325,8 +338,8 @@ const DeconvolutionPanel = ({ path, image, t, z, getCrop, cropSize, setCropSize,
       return {
         ...p,
         method,
-        loss: ok.losses.includes(p.loss) ? p.loss : ok.losses[0],
-        penalty: ok.penalties.includes(p.penalty) ? p.penalty : ok.penalties[0],
+        loss: ok.losses.includes(p.loss) ? p.loss : ok.losses[0] ?? p.loss,
+        penalty: ok.penalties.includes(p.penalty) ? p.penalty : ok.penalties[0] ?? p.penalty,
       };
     });
   const voxels = shape.z * shape.y * shape.x;
@@ -612,9 +625,40 @@ const DeconvolutionPanel = ({ path, image, t, z, getCrop, cropSize, setCropSize,
             </MenuItem>
           ))}
         </TextField>
-        <Field label="Iterations" value={params.iterations} onChange={(v) => setParams((p) => ({ ...p, iterations: v }))} />
+        {!blind && (
+          <Field label="Iterations" value={params.iterations} onChange={(v) => setParams((p) => ({ ...p, iterations: v }))} />
+        )}
       </Box>
-      <Box sx={{ display: "flex", gap: 1, opacity: params.method !== "rl" ? 1 : 0.4 }}>
+      {blind && (
+        <>
+          <TextField
+            select
+            size="small"
+            label="Blur"
+            value={params.operator}
+            onChange={(e) => setParams((p) => ({ ...p, operator: e.target.value }))}
+          >
+            {OPERATORS.map(([value, text]) => (
+              <MenuItem key={value} value={value} dense>
+                {text}
+              </MenuItem>
+            ))}
+          </TextField>
+          <Typography variant="caption" color="text.secondary">
+            Estimates the PSF of every plane from the image itself and the noise, then deconvolves with a trained network
+            (Nguyen et al., arXiv:2611.34607). Ignores the optics above. Fluorescence only; lateral blur only, plane by
+            plane.{" "}
+            {defaults.methods?.deepblur?.here ? "" : "Runs on a processing worker with uc2-deconvolution[deepblur]."}
+          </Typography>
+          {(pupil < 0.12 || pupil > 0.26) && (
+            <Typography variant="caption" color="warning.main">
+              NA × pixel / λ is {pupil.toFixed(3)}; DeepBlur was trained on 0.125 to 0.25 (Nyquist to 2× oversampled).
+              {pupil < 0.12 ? " Bin the image first." : " The image is undersampled for it."}
+            </Typography>
+          )}
+        </>
+      )}
+      <Box sx={{ display: blind ? "none" : "flex", gap: 1, opacity: params.method !== "rl" ? 1 : 0.4 }}>
         {[
           ["loss", "Noise model", LOSSES],
           ["penalty", "Penalty", PENALTIES],
@@ -637,7 +681,7 @@ const DeconvolutionPanel = ({ path, image, t, z, getCrop, cropSize, setCropSize,
           </TextField>
         ))}
       </Box>
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, opacity: params.method !== "rl" ? 1 : 0.4 }}>
+      <Box sx={{ display: blind ? "none" : "flex", alignItems: "center", gap: 1.5, opacity: params.method !== "rl" ? 1 : 0.4 }}>
         <Typography variant="body2" sx={{ width: 100 }}>
           Regularisation
         </Typography>
@@ -655,16 +699,18 @@ const DeconvolutionPanel = ({ path, image, t, z, getCrop, cropSize, setCropSize,
           {params.regularization.toExponential(1)}
         </Typography>
       </Box>
-      <Field
-        label="Background"
-        unit="counts"
-        value={params.background}
-        placeholder="auto"
-        onChange={(v) => setParams((p) => ({ ...p, background: v }))}
-        helperText={preview ? `Auto from the crop: ${preview.background.toFixed(1)}` : "Empty: estimated from the data"}
-      />
+      {!blind && (
+        <Field
+          label="Background"
+          unit="counts"
+          value={params.background}
+          placeholder="auto"
+          onChange={(v) => setParams((p) => ({ ...p, background: v }))}
+          helperText={preview?.background != null ? `Auto from the crop: ${preview.background.toFixed(1)}` : "Empty: estimated from the data"}
+        />
+      )}
 
-      <Section>Preview on the Pi</Section>
+      <Section>Preview on the {blind && !defaults.methods?.deepblur?.here ? "worker" : "Pi"}</Section>
       <Box sx={{ display: "flex", gap: 1 }}>
         <TextField
           select

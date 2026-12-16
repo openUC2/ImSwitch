@@ -2126,6 +2126,11 @@ class StageMapController(ImConWidgetController):
         """True while mapping, a prescan or a strobe calibration runs (shared busy check)."""
         return self._isRunning or self._prescanThread is not None or self._strobeCalibrating
 
+    def isStageMapScanning(self) -> bool:
+        """True while a prescan or a strobe calibration drives the stage. The live map only
+        watches the user move it (busy.STAGE_CHECKS)."""
+        return self._prescanThread is not None or self._strobeCalibrating
+
     def yieldLiveMap(self, reason: str = "") -> bool:
         """Stop live mapping for work that takes over stage and camera.
 

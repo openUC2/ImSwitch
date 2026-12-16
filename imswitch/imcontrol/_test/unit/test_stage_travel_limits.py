@@ -167,6 +167,9 @@ def test_the_transport_position_is_kept_in_motor_positions():
     assert (here["X"], here["Y"]) == pytest.approx((1000, 2000))  # stage µm
     saved = stage.setTransportPositions(None)
     assert (saved["X"], saved["Y"]) == pytest.approx((275, 3156))
+    # the stage drove away since (uc2rest does not send a move to where the board says it is)
+    parent.motor._callback_motor_status({"steppers": [{"stepperid": 1, "position": 0},
+                                                      {"stepperid": 2, "position": 0}]})
     stage.moveToTransportPosition(override_endstop_z=False)
     xy = {s["stepperid"]: s for p in parent.sent if "motor" in p for s in p["motor"]["steppers"]
           if s["stepperid"] in (1, 2) and "position" in s}

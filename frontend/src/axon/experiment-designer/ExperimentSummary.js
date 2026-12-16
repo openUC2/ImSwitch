@@ -116,8 +116,8 @@ export const computeSummary = ({
       );
       totalPositions = scanConfig.metadata.totalPositions || 0;
     } catch {
-      // Fallback: use raw point list length
-      totalPositions = experimentState.pointList?.length || 0;
+      // Fallback: the number of checked rows
+      totalPositions = coordinateCalculator.scannedPoints(experimentState.pointList).length;
     }
     
     // Channels – count only those enabled for the experiment

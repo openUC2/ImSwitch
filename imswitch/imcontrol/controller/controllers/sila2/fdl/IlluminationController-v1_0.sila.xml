@@ -1,0 +1,465 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.illumination"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>IlluminationController</Identifier>
+  <DisplayName>Illumination Controller</DisplayName>
+  <Description>Light sources: lasers, LEDs and LED-matrix channels (ring, DPC). Intensity is a percentage of the native range of each source, so one constraint fits all sources. Light switched by this feature has an automatic switch-off.</Description>
+  <Command>
+    <Identifier>SetIllumination</Identifier>
+    <DisplayName>Set Illumination</DisplayName>
+    <Description>Switch a light source on at an intensity, for at most MaximumOnTime. The server switches it off at that time, also when the client is gone. Acquisition commands switch their own light and do not need this command. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Source</Identifier>
+      <DisplayName>Source</DisplayName>
+      <Description>Light source.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>LED</Value>
+              <Value>LED Matrix Ring</Value>
+              <Value>LED Matrix DPC</Value>
+            </Set>
+            <!-- startup value: lasers (without pump/valve channels) + LEDs + LED-matrix channels of getHardwareParameters -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Intensity</Identifier>
+      <DisplayName>Intensity</DisplayName>
+      <Description>Intensity in percent of the native range of the source. A validator refuses a value above the IntensityCap of the source.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalExclusive>0</MinimalExclusive>
+            <MaximalInclusive>100</MaximalInclusive>
+            <!-- startup value: highest IntensityCap over all sources -->
+            <Unit>
+              <Label>%</Label>
+              <Factor>0.01</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Dimensionless</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximumOnTime</Identifier>
+      <DisplayName>Maximum On Time</DisplayName>
+      <Description>Time after which the server switches the source off.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalExclusive>0</MinimalExclusive>
+            <MaximalInclusive>600</MaximalInclusive>
+            <!-- startup value: sila2.maxLightOnSeconds -->
+            <Unit>
+              <Label>s</Label>
+              <Factor>1</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>OffAt</Identifier>
+      <DisplayName>Off At</DisplayName>
+      <Description>Time of the automatic switch-off.</Description>
+      <DataType>
+        <Basic>Timestamp</Basic>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>IlluminationFault</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>SwitchOff</Identifier>
+    <DisplayName>Switch Off</DisplayName>
+    <Description>Switch one light source off. Not protected by the workcell lock: any client can call it.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Source</Identifier>
+      <DisplayName>Source</DisplayName>
+      <Description>Light source.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>LED</Value>
+              <Value>LED Matrix Ring</Value>
+              <Value>LED Matrix DPC</Value>
+            </Set>
+            <!-- startup value: lasers (without pump/valve channels) + LEDs + LED-matrix channels of getHardwareParameters -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <DefinedExecutionErrors>
+      <Identifier>IlluminationFault</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>SwitchOffAll</Identifier>
+    <DisplayName>Switch Off All</DisplayName>
+    <Description>Switch off all lasers, LEDs and LED-matrix channels through their ImSwitch controllers. One failed source does not stop the others. Never refused, also during a hand-over. Not protected by the workcell lock: any client can call it.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>Report</Identifier>
+      <DisplayName>Report</DisplayName>
+      <Description>One entry per source.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <Structure>
+              <Element>
+                <Identifier>Source</Identifier>
+                <DisplayName>Source</DisplayName>
+                <Description>Source name.</Description>
+                <DataType>
+                  <Constrained>
+                    <DataType>
+                      <Basic>String</Basic>
+                    </DataType>
+                    <Constraints>
+                      <MaximalLength>128</MaximalLength>
+                    </Constraints>
+                  </Constrained>
+                </DataType>
+              </Element>
+              <Element>
+                <Identifier>Off</Identifier>
+                <DisplayName>Off</DisplayName>
+                <Description>True when the source confirmed off.</Description>
+                <DataType>
+                  <Basic>Boolean</Basic>
+                </DataType>
+              </Element>
+              <Element>
+                <Identifier>Message</Identifier>
+                <DisplayName>Message</DisplayName>
+                <Description>Reason when Off is false, else empty.</Description>
+                <DataType>
+                  <Constrained>
+                    <DataType>
+                      <Basic>String</Basic>
+                    </DataType>
+                    <Constraints>
+                      <MaximalLength>1024</MaximalLength>
+                    </Constraints>
+                  </Constrained>
+                </DataType>
+              </Element>
+            </Structure>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+  </Command>
+  <Property>
+    <Identifier>IlluminationSources</Identifier>
+    <DisplayName>Illumination Sources</DisplayName>
+    <Description>The light sources of the setup.</Description>
+    <Observable>No</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <DataTypeIdentifier>IlluminationSource</DataTypeIdentifier>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <Property>
+    <Identifier>IlluminationState</Identifier>
+    <DisplayName>Illumination State</DisplayName>
+    <Description>Current state of each light source.</Description>
+    <Observable>Yes</Observable>
+    <DataType>
+      <List>
+        <DataType>
+          <Structure>
+            <Element>
+              <Identifier>Source</Identifier>
+              <DisplayName>Source</DisplayName>
+              <Description>Source name.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MaximalLength>128</MaximalLength>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+            <Element>
+              <Identifier>On</Identifier>
+              <DisplayName>On</DisplayName>
+              <Description>True when the source is on.</Description>
+              <DataType>
+                <Basic>Boolean</Basic>
+              </DataType>
+            </Element>
+            <Element>
+              <Identifier>Intensity</Identifier>
+              <DisplayName>Intensity</DisplayName>
+              <Description>Intensity in percent of the native range.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Real</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MinimalInclusive>0</MinimalInclusive>
+                    <MaximalInclusive>100</MaximalInclusive>
+                    <Unit>
+                      <Label>%</Label>
+                      <Factor>0.01</Factor>
+                      <Offset>0</Offset>
+                      <UnitComponent>
+                        <SIUnit>Dimensionless</SIUnit>
+                        <Exponent>1</Exponent>
+                      </UnitComponent>
+                    </Unit>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+            <Element>
+              <Identifier>OffAt</Identifier>
+              <DisplayName>Off At</DisplayName>
+              <Description>Time of the automatic switch-off from SetIllumination. Empty when the source is off or an acquisition controls it.</Description>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <List>
+                      <DataType>
+                        <Basic>Timestamp</Basic>
+                      </DataType>
+                    </List>
+                  </DataType>
+                  <Constraints>
+                    <MaximalElementCount>1</MaximalElementCount>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </Element>
+          </Structure>
+        </DataType>
+      </List>
+    </DataType>
+  </Property>
+  <DataTypeDefinition>
+    <Identifier>IlluminationSource</Identifier>
+    <DisplayName>Illumination Source</DisplayName>
+    <Description>One light source.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Name</Identifier>
+          <DisplayName>Name</DisplayName>
+          <Description>Source name.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Kind</Identifier>
+          <DisplayName>Kind</DisplayName>
+          <Description>Kind of source.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>laser</Value>
+                  <Value>led</Value>
+                  <Value>led matrix ring</Value>
+                  <Value>led matrix dpc</Value>
+                  <Value>led matrix other</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Wavelength</Identifier>
+          <DisplayName>Wavelength</DisplayName>
+          <Description>Center wavelength. Empty for white light or when not known.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>nm</Label>
+                          <Factor>0.000000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>MaximumPower</Identifier>
+          <DisplayName>Maximum Power</DisplayName>
+          <Description>Optical power at 100 %, when the setup declares it (lasers.&lt;name&gt;.maxPowerMw). Empty otherwise.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>mW</Label>
+                          <Factor>0.001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Kilogram</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>2</Exponent>
+                          </UnitComponent>
+                          <UnitComponent>
+                            <SIUnit>Second</SIUnit>
+                            <Exponent>-3</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>IntensityCap</Identifier>
+          <DisplayName>Intensity Cap</DisplayName>
+          <Description>Highest intensity that SiLA accepts for this source (sila2.maxIntensityPercent).</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalExclusive>0</MinimalExclusive>
+                <MaximalInclusive>100</MaximalInclusive>
+                <Unit>
+                  <Label>%</Label>
+                  <Factor>0.01</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Dimensionless</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>NativeScale</Identifier>
+          <DisplayName>Native Scale</DisplayName>
+          <Description>What ImageRecord.Channel.NativeIntensity means for this source.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>dac count</Value>
+                  <Value>pwm count</Value>
+                  <Value>milliwatt</Value>
+                  <Value>driver value</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>HandoverInProgress</Identifier>
+    <DisplayName>Handover In Progress</DisplayName>
+    <Description>A labware hand-over is open, or the hand-over needs recovery. Between PrepareForInput or PrepareForOutput and LabwareDelivered or LabwareRemoved, no command can move the stage or switch light on. Complete the hand-over. After ResetHandover, call Home first.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>IlluminationFault</Identifier>
+    <DisplayName>Illumination Fault</DisplayName>
+    <Description>A light source did not confirm the requested state. The message names the source and the ImSwitch reason.</Description>
+  </DefinedExecutionError>
+</Feature>

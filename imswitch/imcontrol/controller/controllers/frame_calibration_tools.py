@@ -64,6 +64,32 @@ SLIDES = {
 }
 TARGETS = {"plate": PLATE, "slides": SLIDES}
 
+
+def landmarks(target):
+    """{label: [x, y] µm, plate frame} of the features worth going to by hand after a
+    calibration: the slides' pinholes as "Left 1..3" (slot 1) and "Right 1..3" (slot 4),
+    numbered along +y (1 = -19 mm, top of the map), or the plate's via and holes."""
+    if "pinholes" in target:
+        n = len(target["pinholes"]) // 2
+        return {f"{side} {i + 1}": list(p) for side, ps in (("Left", target["pinholes"][:n]),
+                                                            ("Right", target["pinholes"][n:]))
+                for i, p in enumerate(sorted(ps, key=lambda p: p[1]))}
+    return {"Centre via": list(target["via"]), "Round hole": list(target["roundHole"]),
+            "Rect hole": list(target["rectHole"])}
+
+
+def tilt_points(target):
+    """{label: [x, y] µm} to focus on for the Z tilt: spread over the target, not on one line.
+    The slides: all six pinholes (90 x 38 mm). The plate: the centre via, the via grid and the
+    left edges of the two holes (a lit edge against the dark plate focuses like the rays)."""
+    if "pinholes" in target:
+        return landmarks(target)
+    g, (rx, ry), (rw, _) = target["viaGrid"], target["rectHole"], target["rectHoleSize"]
+    (ox, oy), r = target["roundHole"], target["roundHoleDiameter"] / 2
+    return {"Centre via": list(target["via"]), "Via grid": list(g["first"]),
+            "Via grid, far corner": [g["first"][0] + (g["n"] - 1) * g["pitch"], g["first"][1] + (g["n"] - 1) * g["pitch"]],
+            "Rect hole edge": [rx - rw / 2, ry], "Round hole edge": [ox - r, oy]}
+
 # where the rect hole lands if the plate is inserted wrongly (diagnosis only)
 WRONG_ORIENTATIONS = {
     "rotated 180°": [127760 - 21260, 85480 - 51500],
@@ -183,6 +209,52 @@ def light_spot(img, min_ratio=4.0):
     return [float((xs.mean() + 0.5) * b - 0.5), float((ys.mean() + 0.5) * b - 0.5)]
 
 
+def full_scale(img):
+    """Saturation level in counts: 8-bit, 12-bit (in 16-bit words) or 16-bit."""
+    img = np.asarray(img)
+    return 255.0 if img.dtype == np.uint8 else (4095.0 if img.max() < 4096 else 65535.0)
+
+
+def contrast_level(img):
+    """95th minus 5th percentile (counts) at ~384 px width: the plate's rays over its dark
+    parts, without the camera's black level. Block means first: the rays are hundreds of px
+    wide, the noise is per pixel - at a tenth of the plate exposure it would set the spread."""
+    g = gray(img)
+    b = max(1, g.shape[1] // 384)
+    if b > 1:
+        g = cv2.resize(g[:g.shape[0] // b * b, :g.shape[1] // b * b], (g.shape[1] // b, g.shape[0] // b),
+                       interpolation=cv2.INTER_AREA)
+    return float(np.percentile(g, 95) - np.percentile(g, 5))
+
+
+def spot_core_level(img, q=90.0, min_ratio=4.0):
+    """Brightness (counts) of the light spot nearest the image centre, from the inner half
+    of its radius: the q-th percentile there. A bright rim (the hole's wall) or a lit area
+    elsewhere in the frame (a slide edge) does not count - metered on the brightest pixels of
+    the frame, the exposure came out too short for the hole itself (FRAME, 2026-12-04).
+    None when nothing stands out from the black level."""
+    g = gray(img)
+    b = max(1, g.shape[1] // 384)
+    if b > 1:
+        g = cv2.resize(g[:g.shape[0] // b * b, :g.shape[1] // b * b], (g.shape[1] // b, g.shape[0] // b),
+                       interpolation=cv2.INTER_AREA)
+    lo, hi = float(np.percentile(g, 5)), float(np.percentile(g, 99.9))
+    if hi < min_ratio * max(lo, 1.0):
+        return None
+    # a low threshold: a hole dimmer than a lit edge in the same frame is still a component
+    n, lab, stats, cents = cv2.connectedComponentsWithStats((g > lo + 0.25 * (hi - lo)).astype(np.uint8))
+    if n < 2:
+        return None
+    c = np.array([(g.shape[1] - 1) / 2, (g.shape[0] - 1) / 2])
+    big = [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= 0.1 * stats[1:, cv2.CC_STAT_AREA].max()]
+    k = min(big, key=lambda i: np.hypot(*(cents[i] - c)))
+    # filled outline: a rim brighter than the hole's inside is a ring, the hole is what it encloses
+    cnts, _ = cv2.findContours((lab == k).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    filled = cv2.drawContours(np.zeros(g.shape, np.uint8), cnts, -1, 1, -1)
+    dist = cv2.distanceTransform(filled, cv2.DIST_L2, 3)
+    return float(np.percentile(g[dist >= 0.5 * dist.max()], q))
+
+
 def image_shift(a, b, width=768):
     """Content displacement (full-resolution px) of image b relative to image a by phase
     correlation at ~``width`` px, and the peak response (0..1; below ~0.05 no reliable match)."""
@@ -224,6 +296,32 @@ def pinhole_focus_metric(img):
     g = cv2.GaussianBlur(g, (0, 0), 1.0)
     mag = np.hypot(cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3), cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=3)) / 8
     return float(np.percentile(mag, 99.9) / (hi - lo))
+
+
+def predict_focus(points, x, y, z_ref, limit, min_span_mm=10.0):
+    """Expected focus Z at (x, y) µm from focus points [{x, y, z}]: the plane through them once
+    they span ``min_span_mm`` in X and in Y, else the nearest point's Z, else ``z_ref``; never
+    more than ``limit`` from ``z_ref``. Three points on one slide are nearly on a line: their
+    plane put the next point's focus 1 m away, and the sweep there would drive Z into the
+    sample (simulation, 2026-12-04)."""
+    if not points:
+        return float(z_ref)
+    xs, ys = np.array([p["x"] for p in points], float), np.array([p["y"] for p in points], float)
+    zp = None
+    if len(points) >= 3 and min(np.ptp(xs), np.ptp(ys)) >= 1000 * min_span_mm:
+        A = np.column_stack([xs, ys, np.ones(len(points))])
+        (a, b, c), *_ = np.linalg.lstsq(A, np.array([p["z"] for p in points], float), rcond=None)
+        zp = a * x + b * y + c
+    if zp is None:
+        zp = points[int(np.argmin(np.hypot(xs - x, ys - y)))]["z"]
+    return float(np.clip(zp, z_ref - limit, z_ref + limit))
+
+
+def parabola_vertex(a, b, c):
+    """Offset (in samples, -0.5..0.5) of the vertex of the parabola through (-1, a), (0, b),
+    (1, c) with b the largest: sub-step position of a sampled peak."""
+    d = a - 2 * b + c
+    return 0.0 if d >= 0 else float(np.clip(0.5 * (a - c) / d, -0.5, 0.5))
 
 
 def focus_peaked(vals, rise=1.5, fall=0.6):

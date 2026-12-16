@@ -8,6 +8,7 @@ import {
 } from "../state/slices/ConnectionSettingsSlice.js";
 import * as uc2Slice from "../state/slices/UC2Slice.js";
 import * as webSocketSlice from "../state/slices/WebSocketSlice.js";
+import apiScanNetwork from "../backendapi/apiScanNetwork.js";
 import {
   Box,
   TextField,
@@ -29,6 +30,7 @@ import {
   Accordion,
   AccordionSummary,
   AccordionDetails,
+  Link,
 } from "@mui/material";
 import {
   Wifi,
@@ -40,6 +42,7 @@ import {
   Settings,
   ExpandMore,
   Tune,
+  Search,
 } from "@mui/icons-material";
 
 import ConnectionGraphHorizontal from "./ConnectionSettings_ConnectionGraphHorizontal";
@@ -115,6 +118,38 @@ function ConnectionSettings() {
   const [isTestingConnection, setIsTestingConnection] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const pendingManualTestIdRef = useRef(null);
+
+  // Network scan: other ImSwitch servers in the connected server's subnets
+  const [scan, setScan] = useState(null); // { networks, instances } | { error }
+  const [isScanning, setIsScanning] = useState(false);
+
+  const handleScan = async () => {
+    setIsScanning(true);
+    try {
+      setScan(await apiScanNetwork());
+    } catch (e) {
+      setScan({ error: e.message });
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleUseInstance = (inst) => {
+    const port = String(inst.port);
+    setHostProtocol(inst.url.startsWith("https://") ? "https://" : "http://");
+    setHostIP(inst.host);
+    setApiPortState(port);
+    setWebsocketPortState(port);
+    dispatch(setIp(inst.url));
+    dispatch(setApiPort(port));
+    dispatch(setWebsocketPort(port));
+    setHasRunConnectionTest(true);
+    window.dispatchEvent(
+      new CustomEvent("imswitch:checkConnection", {
+        detail: { ip: inst.url, port, websocketPort: port },
+      }),
+    );
+  };
 
   // Advanced settings accordion state
   const [advancedSettingsExpanded, setAdvancedSettingsExpanded] =
@@ -645,6 +680,79 @@ function ConnectionSettings() {
             />
           </CardActions>
         )}
+      </Card>
+
+      {/* Microscopes found on the network */}
+      <Card sx={{ mb: 3 }}>
+        <CardContent>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1 }}>
+            <Typography variant="h6" sx={{ flexGrow: 1 }}>
+              Microscopes on this network
+            </Typography>
+            <Button
+              variant="outlined"
+              onClick={handleScan}
+              disabled={isScanning}
+              startIcon={
+                isScanning ? <CircularProgress size={16} /> : <Search />
+              }
+            >
+              {isScanning ? "Scanning..." : "Scan"}
+            </Button>
+          </Box>
+          <Typography variant="body2" color="text.secondary">
+            {scan?.networks
+              ? `Scanned ${scan.networks.join(", ") || "no network"}: ${
+                  scan.instances.length
+                } found.`
+              : "The connected ImSwitch tries every address of its subnet on ports 80 and 8001."}
+          </Typography>
+          {scan?.error && (
+            <Alert severity="error" sx={{ mt: 2 }}>
+              Scan failed ({scan.error}). The connected ImSwitch may be too old
+              for network scans.
+            </Alert>
+          )}
+          {scan?.instances?.length > 0 && (
+            <List dense>
+              {scan.instances.map((inst) => {
+                const base = `${inst.url}:${inst.port}`;
+                const isCurrent =
+                  connectionSettings.ip === inst.url &&
+                  String(connectionSettings.apiPort) === String(inst.port);
+                return (
+                  <ListItem key={base} divider>
+                    <ListItemIcon>
+                      <Computer fontSize="small" />
+                    </ListItemIcon>
+                    <ListItemText
+                      primary={inst.hostname || inst.host}
+                      secondary={
+                        <>
+                          <Link
+                            href={`${base}/imswitch/ui/index.html`}
+                            target="_blank"
+                            rel="noopener"
+                          >
+                            {base}
+                          </Link>
+                          {` · ${inst.version}`}
+                        </>
+                      }
+                    />
+                    {isCurrent ? (
+                      <Chip label="Current" size="small" color="success" />
+                    ) : (
+                      <Button size="small" onClick={() => handleUseInstance(inst)}>
+                        Connect
+                      </Button>
+                    )}
+                  </ListItem>
+                );
+              })}
+            </List>
+          )}
+        </CardContent>
       </Card>
 
       {/* Connection Help Card */}

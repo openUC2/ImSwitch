@@ -14,6 +14,7 @@ from imswitch.imcommon.model import dirtools, initLogger, APIExport
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons, stop_live_map
 
+from imswitch.imcontrol.model.io.background_finalizer import BackgroundFinalizer
 from imswitch.imcontrol.model.io.frame_save_worker import FrameSaveWorker
 from imswitch.imcontrol.controller.controllers.experiment_controller import ExperimentPerformanceMode, ExperimentNormalMode, ExecutionContext, Experiment, ParameterValue
 from imswitch.imcontrol.controller.controllers.experiment_controller.scan_plan import resolve_channels, z_offsets, writer_flags, build_scan_regions, regions_to_areas
@@ -65,6 +66,10 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             name="ExperimentFrameSaver",
             maxsize=32,
         )
+        # Each scan area's stitched image (OME-TIFF export, pyramid, OMERO) is
+        # written on its own thread while the next area is imaged; imaging
+        # waits when the writer falls behind or free RAM runs low.
+        self._finalizer = BackgroundFinalizer(self._frame_saver, logger=self._logger)
 
         # set default values; the XY scan speed is the instrument's (setup
         # experiment.scanSpeedXY), what the stage was tested at
@@ -160,6 +165,9 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         if self._experiment_starting and workflow_status.get("status") in (None, "", "idle"):
             workflow_status = {**workflow_status, "status": "running", "phase": "preparing"}
         # Autofocus outcome: a run can "complete" with every autofocus failed.
+        # writer: frames waiting for the disk, stitched images still being
+        # written in the background (also after the run ended or was stopped),
+        # and how long imaging waited for the writer or for free memory.
         return {
             **workflow_status,
             "autofocus": {
@@ -167,6 +175,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
                 "failures": self._af_failures,
                 "offsets_um": dict(self._experiment_af_offsets),
             },
+            "writer": self._finalizer.status() if getattr(self, "_finalizer", None) else None,
         }
 
     @APIExport(requestType="POST")
@@ -305,6 +314,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             self._restoreCameraAfterScan()
             raise
 
+        self._finalizer.reset_stats()
         self._step_timings = []  # per-step timings for the post-run violin plot
         stepsDone = 0            # drives the progress bar on the status display
 
@@ -351,11 +361,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         def _cleanup():
             if wf_thread is not None:
                 wf_thread.join()
-            for w in writers:  # a stop skips the finalize steps; finalize() is idempotent
-                try:
-                    w.finalize()
-                except Exception as err:
-                    self._logger.error(f"Post-workflow writer cleanup failed: {err}")
+            # Camera first: after a stop the writer below may still need minutes.
             self._endTriggeredAcquisition()
             self._restoreCameraAfterScan()
             if getattr(self, "_startedAcquisitionForRun", False):
@@ -364,6 +370,16 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
                     self.mDetector.stopAcquisition()
                 except Exception as err:
                     self._logger.warning(f"Could not stop the camera after the run: {err}")
+            # Every queued frame on its canvas, every area handed to the
+            # background writer finished; then the areas a stop never handed
+            # over (finalize() is idempotent and waits for a running one).
+            self._frame_saver.flush(timeout=None)
+            self._finalizer.wait_idle()
+            for w in writers:
+                try:
+                    w.finalize()
+                except Exception as err:
+                    self._logger.error(f"Post-workflow writer cleanup failed: {err}")
             self._export_step_timings_json(ctx.dir_path, wall_s=time.time() - run_started)
             self._export_step_timings_plot(ctx.dir_path)
             finished = getattr(self._commChannel, "sigExperimentFinished", None)
@@ -648,6 +664,8 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
                     )
         except Exception as e:
             self._logger.debug(f"Frame saver flush failed: {e}")
+        self._logger.info(f"{self._finalizer.status()['stitchedPending']} stitched image(s) "
+                          "left to write in the background (getExperimentStatus: writer)")
 
         # If nothing was running, return appropriate message
         if not results:

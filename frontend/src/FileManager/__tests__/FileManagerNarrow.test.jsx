@@ -62,6 +62,7 @@ const renderFileManager = ({ theme, onDelete } = {}) => {
       onRefresh={() => {}}
       onDelete={onDelete}
       filePreviewPath="http://example.invalid/imswitch/api/"
+      listFolder={() => new Promise(() => {})} // layout only: the folders stay as given
     />
   );
   return render(theme ? <ThemeProvider theme={theme}>{fileManager}</ThemeProvider> : fileManager);

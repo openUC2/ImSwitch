@@ -1,0 +1,3432 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<Feature SiLA2Version="1.1" FeatureVersion="1.0" MaturityLevel="Draft" Originator="com.openuc2" Category="microscopy.imaging"
+         xmlns="http://www.sila-standard.org"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.sila-standard.org https://gitlab.com/SiLA2/sila_base/raw/master/schema/FeatureDefinition.xsd">
+  <Identifier>ImagingController</Identifier>
+  <DisplayName>Imaging Controller</DisplayName>
+  <Description>Acquire images: at the current position, at one position, at a list of stage positions, at positions in a plate frame, or on a field grid per well. Every Acquire and Image command writes a run with a RunId; RunDataController returns its data. Their responses and intermediate responses carry metadata and JPEG previews. CaptureImage returns one image in the response and writes no file.</Description>
+  <Command>
+    <Identifier>AcquireImage</Identifier>
+    <DisplayName>Acquire Image</DisplayName>
+    <Description>Take images at the current position: one per channel and Z plane. XY does not move. The images are written to a run on the instrument at full bit depth. The response has the records and JPEG previews, no full image. RunDataController.FetchImage and FetchPositionStack return the images, with the bit depth and size the client asks for. CaptureImage returns an image without writing a file. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Channels</Identifier>
+      <DisplayName>Channels</DisplayName>
+      <Description>Channels, taken in this order at each position and plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ChannelSettings</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>8</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ZStack</Identifier>
+      <DisplayName>Z Stack</DisplayName>
+      <Description>Optional Z stack at every position. Empty list: one plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ZStack</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>SettleTime</Identifier>
+      <DisplayName>Settle Time</DisplayName>
+      <Description>Wait after each XY move and each channel switch before the exposure, against motion blur at high magnification.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>5000</MaximalInclusive>
+            <Unit>
+              <Label>ms</Label>
+              <Factor>0.001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>PreviewEdge</Identifier>
+      <DisplayName>Preview Edge</DisplayName>
+      <Description>Longest side of the JPEG preview per image in pixels. Empty list: no previews.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Integer</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>256</Value>
+                      <Value>512</Value>
+                      <Value>1024</Value>
+                    </Set>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Retention</Identifier>
+      <DisplayName>Retention</DisplayName>
+      <Description>Keep: the run stays until a client deletes it. Evictable: the server may delete the images after the client fetched each of them once, or after sila2.evictableHours (default 24 h), to save space on the instrument card. RunSummary.RetainedUntil gives the time.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>keep</Value>
+              <Value>evictable</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ClientRequestId</Identifier>
+      <DisplayName>Client Request ID</DisplayName>
+      <Description>Optional scheduler step ID. The server checks it first, before any readiness check. A second request with the same non-empty ID returns the earlier run in its terminal state (Completed, Failed, Stopped or Interrupted) without imaging again, or raises DuplicateRequest while that run is active. RunDataController.GetRunByClientRequestId finds the run after a lost connection. Empty disables the check.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[A-Za-z0-9._:\-]{0,64}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>RunLabel</Identifier>
+      <DisplayName>Run Label</DisplayName>
+      <Description>Free label stored with the run, for example a sample ID.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <MaximalLength>64</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Run</Identifier>
+      <DisplayName>Run</DisplayName>
+      <Description>Summary of the run.</Description>
+      <DataType>
+        <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Images</Identifier>
+      <DisplayName>Images</DisplayName>
+      <Description>Record and preview of each image, in index order. The previews fill the response up to 3 MiB in total; records beyond that come without a preview, so the response stays below the 4 MiB gRPC default.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <DataTypeIdentifier>ImagePreview</DataTypeIdentifier>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+    <IntermediateResponse>
+      <Identifier>AcquiredImage</Identifier>
+      <DisplayName>Acquired Image</DisplayName>
+      <Description>Sent after each image is written and flushed, so that FetchImage can read it at once: its record and an optional JPEG preview (at most 256 KiB, always inline). The server sends at most sila2.previewRate previews per second (default 2); above that the record comes without a preview. Best effort: a client that subscribes late gets only the newest one. The run on the instrument is the record; RunDataController.ListImages and FetchImages read it.</Description>
+      <DataType>
+        <DataTypeIdentifier>ImagePreview</DataTypeIdentifier>
+      </DataType>
+    </IntermediateResponse>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>IlluminationFault</Identifier>
+      <Identifier>AcquisitionFailed</Identifier>
+      <Identifier>AcquisitionStopped</Identifier>
+      <Identifier>StorageFull</Identifier>
+      <Identifier>DuplicateRequest</Identifier>
+      <Identifier>DeadlineExceeded</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+      <Identifier>PixelSizeNotCalibrated</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>AcquireImageAt</Identifier>
+    <DisplayName>Acquire Image At</DisplayName>
+    <Description>Move to one position, set the focus, and take images: one per channel and Z plane. No other client can move the stage between the move and the exposure. The response is the same as for AcquireImage. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Target position.</Description>
+      <DataType>
+        <DataTypeIdentifier>ImagingPosition</DataTypeIdentifier>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Channels</Identifier>
+      <DisplayName>Channels</DisplayName>
+      <Description>Channels, taken in this order at each position and plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ChannelSettings</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>8</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Focus</Identifier>
+      <DisplayName>Focus</DisplayName>
+      <Description>Z strategy for every position.</Description>
+      <DataType>
+        <DataTypeIdentifier>FocusSettings</DataTypeIdentifier>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ZStack</Identifier>
+      <DisplayName>Z Stack</DisplayName>
+      <Description>Optional Z stack at every position. Empty list: one plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ZStack</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>SettleTime</Identifier>
+      <DisplayName>Settle Time</DisplayName>
+      <Description>Wait after each XY move and each channel switch before the exposure, against motion blur at high magnification.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>5000</MaximalInclusive>
+            <Unit>
+              <Label>ms</Label>
+              <Factor>0.001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>PreviewEdge</Identifier>
+      <DisplayName>Preview Edge</DisplayName>
+      <Description>Longest side of the JPEG preview per image in pixels. Empty list: no previews.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Integer</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>256</Value>
+                      <Value>512</Value>
+                      <Value>1024</Value>
+                    </Set>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Retention</Identifier>
+      <DisplayName>Retention</DisplayName>
+      <Description>Keep: the run stays until a client deletes it. Evictable: the server may delete the images after the client fetched each of them once, or after sila2.evictableHours (default 24 h), to save space on the instrument card. RunSummary.RetainedUntil gives the time.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>keep</Value>
+              <Value>evictable</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ClientRequestId</Identifier>
+      <DisplayName>Client Request ID</DisplayName>
+      <Description>Optional scheduler step ID. The server checks it first, before any readiness check. A second request with the same non-empty ID returns the earlier run in its terminal state (Completed, Failed, Stopped or Interrupted) without imaging again, or raises DuplicateRequest while that run is active. RunDataController.GetRunByClientRequestId finds the run after a lost connection. Empty disables the check.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[A-Za-z0-9._:\-]{0,64}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>RunLabel</Identifier>
+      <DisplayName>Run Label</DisplayName>
+      <Description>Free label stored with the run, for example a sample ID.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <MaximalLength>64</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Run</Identifier>
+      <DisplayName>Run</DisplayName>
+      <Description>Summary of the run.</Description>
+      <DataType>
+        <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Images</Identifier>
+      <DisplayName>Images</DisplayName>
+      <Description>Record and preview of each image, in index order. The previews fill the response up to 3 MiB in total; records beyond that come without a preview, so the response stays below the 4 MiB gRPC default.</Description>
+      <DataType>
+        <List>
+          <DataType>
+            <DataTypeIdentifier>ImagePreview</DataTypeIdentifier>
+          </DataType>
+        </List>
+      </DataType>
+    </Response>
+    <IntermediateResponse>
+      <Identifier>AcquiredImage</Identifier>
+      <DisplayName>Acquired Image</DisplayName>
+      <Description>Sent after each image is written and flushed, so that FetchImage can read it at once: its record and an optional JPEG preview (at most 256 KiB, always inline). The server sends at most sila2.previewRate previews per second (default 2); above that the record comes without a preview. Best effort: a client that subscribes late gets only the newest one. The run on the instrument is the record; RunDataController.ListImages and FetchImages read it.</Description>
+      <DataType>
+        <DataTypeIdentifier>ImagePreview</DataTypeIdentifier>
+      </DataType>
+    </IntermediateResponse>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>IlluminationFault</Identifier>
+      <Identifier>AcquisitionFailed</Identifier>
+      <Identifier>AcquisitionStopped</Identifier>
+      <Identifier>StorageFull</Identifier>
+      <Identifier>DuplicateRequest</Identifier>
+      <Identifier>DeadlineExceeded</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>TravelLimitsNotSet</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>AutofocusFailed</Identifier>
+      <Identifier>NoLabwareOnStage</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+      <Identifier>PixelSizeNotCalibrated</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>CaptureImage</Identifier>
+    <DisplayName>Capture Image</DisplayName>
+    <Description>Take one image and return it in the response. The server writes no file and makes no run. With Position, the server moves there first, with the same rules as AcquireImageAt, and no other client can move the stage between the move and the exposure. The light is on only during the exposure. Unobservable, so an image above 2 MiB goes through SiLA Binary Transfer while the client waits and is downloaded at once. A move and the exposure take seconds; InstrumentController.StopAll stops the call. Use AcquireImage or AcquireImageAt to store images. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>No</Observable>
+    <Parameter>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Target position. Empty list: the current position, XY and Z do not move.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ImagingPosition</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Channel</Identifier>
+      <DisplayName>Channel</DisplayName>
+      <Description>Light source and camera settings of the exposure.</Description>
+      <DataType>
+        <DataTypeIdentifier>ChannelSettings</DataTypeIdentifier>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>OutputBitDepth</Identifier>
+      <DisplayName>Output Bit Depth</DisplayName>
+      <Description>Bits per sample of the returned image. 16: the raw camera values, unchanged. 8: the raw values scaled linearly from the camera range (0 to 2^BitDepth - 1) to 0 to 255, for display or small transfers. OME-XML records the type and the scaling.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>8</Value>
+              <Value>16</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximalEdgeLength</Identifier>
+      <DisplayName>Maximal Edge Length</DisplayName>
+      <Description>Longest side of the returned image in pixels. A larger image is reduced by the mean of n x n pixel blocks, with n the smallest integer that fits the image in this length. The OME-XML pixel size is multiplied by n. The upper bound returns every camera frame at full size.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>64</MinimalInclusive>
+            <MaximalInclusive>4096</MaximalInclusive>
+            <!-- startup value: longest edge of the largest acquisition camera frame (detector shape) -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Image</Identifier>
+      <DisplayName>Image</DisplayName>
+      <Description>Single-plane OME-TIFF with OME-XML (position in the device frame, channel, exposure, objective, pixel size), at OutputBitDepth and at most MaximalEdgeLength pixels on the longest side.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Binary</Basic>
+          </DataType>
+          <Constraints>
+            <ContentType>
+              <Type>image</Type>
+              <Subtype>tiff</Subtype>
+            </ContentType>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Channel</Identifier>
+      <DisplayName>Channel</DisplayName>
+      <Description>Channel settings that the server used.</Description>
+      <DataType>
+        <DataTypeIdentifier>ChannelRecord</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Position</Identifier>
+      <DisplayName>Position</DisplayName>
+      <Description>Stage position at the exposure, read back, device frame.</Description>
+      <DataType>
+        <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Width</Identifier>
+      <DisplayName>Width</DisplayName>
+      <Description>Width of the returned image in pixels.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>Height</Identifier>
+      <DisplayName>Height</DisplayName>
+      <Description>Height of the returned image in pixels.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>PixelSize</Identifier>
+      <DisplayName>Pixel Size</DisplayName>
+      <Description>Pixel size of the returned image in the sample plane. Empty when the objective has no calibrated pixel size.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Real</Basic>
+                  </DataType>
+                  <Constraints>
+                    <MinimalExclusive>0</MinimalExclusive>
+                    <Unit>
+                      <Label>µm</Label>
+                      <Factor>0.000001</Factor>
+                      <Offset>0</Offset>
+                      <UnitComponent>
+                        <SIUnit>Meter</SIUnit>
+                        <Exponent>1</Exponent>
+                      </UnitComponent>
+                    </Unit>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Response>
+    <Response>
+      <Identifier>AcquiredAt</Identifier>
+      <DisplayName>Acquired At</DisplayName>
+      <Description>Time of the exposure.</Description>
+      <DataType>
+        <Basic>Timestamp</Basic>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>IlluminationFault</Identifier>
+      <Identifier>AcquisitionFailed</Identifier>
+      <Identifier>ResultTooLarge</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>TravelLimitsNotSet</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>CommandStopped</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>ImagePositions</Identifier>
+    <DisplayName>Image Positions</DisplayName>
+    <Description>Image a list of stage positions in the given order, device frame. The server checks every position and the expected image count (at most sila2.maxImagesPerRun) before the first move, moves Z-safe between positions (Z first when it moves away from the sample, else XY first), switches each light on only during its exposure, and writes the images at full bit depth into an OME-Zarr run on the instrument. Full images never travel in intermediate responses. RunDataController.ActiveRun gives the RunId from the start of the run. Runs as an ImSwitch experiment (startWellplateExperiment). Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Positions</Identifier>
+      <DisplayName>Positions</DisplayName>
+      <Description>Positions in imaging order.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ImagingPosition</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>10000</MaximalElementCount>
+            <!-- startup value: sila2.maxPositions -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Channels</Identifier>
+      <DisplayName>Channels</DisplayName>
+      <Description>Channels, taken in this order at each position and plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ChannelSettings</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>8</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Focus</Identifier>
+      <DisplayName>Focus</DisplayName>
+      <Description>Z strategy for every position.</Description>
+      <DataType>
+        <DataTypeIdentifier>FocusSettings</DataTypeIdentifier>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ZStack</Identifier>
+      <DisplayName>Z Stack</DisplayName>
+      <Description>Optional Z stack at every position. Empty list: one plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ZStack</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>SettleTime</Identifier>
+      <DisplayName>Settle Time</DisplayName>
+      <Description>Wait after each XY move and each channel switch before the exposure, against motion blur at high magnification.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>5000</MaximalInclusive>
+            <Unit>
+              <Label>ms</Label>
+              <Factor>0.001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>PreviewEdge</Identifier>
+      <DisplayName>Preview Edge</DisplayName>
+      <Description>Longest side of the JPEG preview per image in pixels. Empty list: no previews.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Integer</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>256</Value>
+                      <Value>512</Value>
+                      <Value>1024</Value>
+                    </Set>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Retention</Identifier>
+      <DisplayName>Retention</DisplayName>
+      <Description>Keep: the run stays until a client deletes it. Evictable: the server may delete the images after the client fetched each of them once, or after sila2.evictableHours (default 24 h), to save space on the instrument card. RunSummary.RetainedUntil gives the time.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>keep</Value>
+              <Value>evictable</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximumDuration</Identifier>
+      <DisplayName>Maximum Duration</DisplayName>
+      <Description>Deadline of the run. On expiry the server stops the hardware, switches the light off, closes the files and raises DeadlineExceeded.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalExclusive>0</MinimalExclusive>
+            <MaximalInclusive>172800</MaximalInclusive>
+            <Unit>
+              <Label>s</Label>
+              <Factor>1</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ClientRequestId</Identifier>
+      <DisplayName>Client Request ID</DisplayName>
+      <Description>Optional scheduler step ID. The server checks it first, before any readiness check. A second request with the same non-empty ID returns the earlier run in its terminal state (Completed, Failed, Stopped or Interrupted) without imaging again, or raises DuplicateRequest while that run is active. RunDataController.GetRunByClientRequestId finds the run after a lost connection. Empty disables the check.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[A-Za-z0-9._:\-]{0,64}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>RunLabel</Identifier>
+      <DisplayName>Run Label</DisplayName>
+      <Description>Free label stored with the run, for example a sample ID.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <MaximalLength>64</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Run</Identifier>
+      <DisplayName>Run</DisplayName>
+      <Description>Summary of the run.</Description>
+      <DataType>
+        <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <IntermediateResponse>
+      <Identifier>AcquiredImage</Identifier>
+      <DisplayName>Acquired Image</DisplayName>
+      <Description>Sent after each image is written and flushed, so that FetchImage can read it at once: its record and an optional JPEG preview (at most 256 KiB, always inline). The server sends at most sila2.previewRate previews per second (default 2); above that the record comes without a preview. Best effort: a client that subscribes late gets only the newest one. The run on the instrument is the record; RunDataController.ListImages and FetchImages read it.</Description>
+      <DataType>
+        <DataTypeIdentifier>ImagePreview</DataTypeIdentifier>
+      </DataType>
+    </IntermediateResponse>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>IlluminationFault</Identifier>
+      <Identifier>AcquisitionFailed</Identifier>
+      <Identifier>AcquisitionStopped</Identifier>
+      <Identifier>StorageFull</Identifier>
+      <Identifier>DuplicateRequest</Identifier>
+      <Identifier>DeadlineExceeded</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>TravelLimitsNotSet</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>AutofocusFailed</Identifier>
+      <Identifier>NoLabwareOnStage</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+      <Identifier>PixelSizeNotCalibrated</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>ImagePlatePositions</Identifier>
+    <DisplayName>Image Plate Positions</DisplayName>
+    <Description>Image positions given in the plate frame: offsets from the A1 center with the axis directions of the UniteLabs labware frame, X toward higher column numbers, Y toward the back of the plate (toward row A, so later rows have negative Y). A client sends its library well coordinates minus the A1 center unchanged. The server applies one Y flip to the ImSwitch plate-map frame and converts with the taught placement (stage = A1 + R(angle) * flip(offset)). Without Labware the server uses the placement of the labware on the stage from the last hand-over. With Labware a validator also checks each point against its footprint. Every converted target is checked against the travel limits. The server checks every position and the expected image count (at most sila2.maxImagesPerRun) before the first move, moves Z-safe between positions (Z first when it moves away from the sample, else XY first), switches each light on only during its exposure, and writes the images at full bit depth into an OME-Zarr run on the instrument. Full images never travel in intermediate responses. RunDataController.ActiveRun gives the RunId from the start of the run. Runs as an ImSwitch experiment (startWellplateExperiment). Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Labware</Identifier>
+      <DisplayName>Labware</DisplayName>
+      <Description>Optional ImSwitch labware definition (load name) with a taught placement. Empty list: the labware on the stage. The geometry of the positions comes from the client, not from this definition.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>corning_384_wellplate_112ul_flat</Value>
+                      <Value>greiner_96_wellplate_650ul_uclear</Value>
+                      <Value>corning_96_wellplate_360ul_flat</Value>
+                      <Value>dep_chip_8x6_uc2</Value>
+                      <Value>ibidi_8well_chambered_coverslip</Value>
+                      <Value>corning_6_wellplate_16.8ml_flat</Value>
+                      <Value>corning_24_wellplate_3.4ml_flat</Value>
+                      <Value>corning_12_wellplate_6.9ml_flat</Value>
+                      <Value>ibidi_8well_muslide_high</Value>
+                      <Value>corning_48_wellplate_1.6ml_flat</Value>
+                      <Value>ropod_2slides_uc2</Value>
+                      <Value>slide_4x_histosample_heidstar</Value>
+                    </Set>
+                    <!-- startup value: ExperimentController.getLabwareList load names -->
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Positions</Identifier>
+      <DisplayName>Positions</DisplayName>
+      <Description>Positions in imaging order.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>PlatePosition</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>10000</MaximalElementCount>
+            <!-- startup value: sila2.maxPositions -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Channels</Identifier>
+      <DisplayName>Channels</DisplayName>
+      <Description>Channels, taken in this order at each position and plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ChannelSettings</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>8</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Focus</Identifier>
+      <DisplayName>Focus</DisplayName>
+      <Description>Z strategy for every position.</Description>
+      <DataType>
+        <DataTypeIdentifier>FocusSettings</DataTypeIdentifier>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ZStack</Identifier>
+      <DisplayName>Z Stack</DisplayName>
+      <Description>Optional Z stack at every position. Empty list: one plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ZStack</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>SettleTime</Identifier>
+      <DisplayName>Settle Time</DisplayName>
+      <Description>Wait after each XY move and each channel switch before the exposure, against motion blur at high magnification.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>5000</MaximalInclusive>
+            <Unit>
+              <Label>ms</Label>
+              <Factor>0.001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>PreviewEdge</Identifier>
+      <DisplayName>Preview Edge</DisplayName>
+      <Description>Longest side of the JPEG preview per image in pixels. Empty list: no previews.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Integer</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>256</Value>
+                      <Value>512</Value>
+                      <Value>1024</Value>
+                    </Set>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Retention</Identifier>
+      <DisplayName>Retention</DisplayName>
+      <Description>Keep: the run stays until a client deletes it. Evictable: the server may delete the images after the client fetched each of them once, or after sila2.evictableHours (default 24 h), to save space on the instrument card. RunSummary.RetainedUntil gives the time.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>keep</Value>
+              <Value>evictable</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximumDuration</Identifier>
+      <DisplayName>Maximum Duration</DisplayName>
+      <Description>Deadline of the run. On expiry the server stops the hardware, switches the light off, closes the files and raises DeadlineExceeded.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalExclusive>0</MinimalExclusive>
+            <MaximalInclusive>172800</MaximalInclusive>
+            <Unit>
+              <Label>s</Label>
+              <Factor>1</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ClientRequestId</Identifier>
+      <DisplayName>Client Request ID</DisplayName>
+      <Description>Optional scheduler step ID. The server checks it first, before any readiness check. A second request with the same non-empty ID returns the earlier run in its terminal state (Completed, Failed, Stopped or Interrupted) without imaging again, or raises DuplicateRequest while that run is active. RunDataController.GetRunByClientRequestId finds the run after a lost connection. Empty disables the check.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[A-Za-z0-9._:\-]{0,64}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>RunLabel</Identifier>
+      <DisplayName>Run Label</DisplayName>
+      <Description>Free label stored with the run, for example a sample ID.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <MaximalLength>64</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Run</Identifier>
+      <DisplayName>Run</DisplayName>
+      <Description>Summary of the run.</Description>
+      <DataType>
+        <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <IntermediateResponse>
+      <Identifier>AcquiredImage</Identifier>
+      <DisplayName>Acquired Image</DisplayName>
+      <Description>Sent after each image is written and flushed, so that FetchImage can read it at once: its record and an optional JPEG preview (at most 256 KiB, always inline). The server sends at most sila2.previewRate previews per second (default 2); above that the record comes without a preview. Best effort: a client that subscribes late gets only the newest one. The run on the instrument is the record; RunDataController.ListImages and FetchImages read it.</Description>
+      <DataType>
+        <DataTypeIdentifier>ImagePreview</DataTypeIdentifier>
+      </DataType>
+    </IntermediateResponse>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>IlluminationFault</Identifier>
+      <Identifier>AcquisitionFailed</Identifier>
+      <Identifier>AcquisitionStopped</Identifier>
+      <Identifier>StorageFull</Identifier>
+      <Identifier>DuplicateRequest</Identifier>
+      <Identifier>DeadlineExceeded</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>TravelLimitsNotSet</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>AutofocusFailed</Identifier>
+      <Identifier>NoLabwareOnStage</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+      <Identifier>PlateNotPlaced</Identifier>
+      <Identifier>PlateFocusNotTaught</Identifier>
+      <Identifier>PixelSizeNotCalibrated</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>ImageWells</Identifier>
+    <DisplayName>Image Wells</DisplayName>
+    <Description>Image a field grid at each well of a labware with a taught placement. The field size comes from the calibrated pixel size. A validator refuses more than sila2.maxPositions positions (wells x FieldsX x FieldsY) and more than sila2.maxImagesPerRun images. The server checks every position and the expected image count (at most sila2.maxImagesPerRun) before the first move, moves Z-safe between positions (Z first when it moves away from the sample, else XY first), switches each light on only during its exposure, and writes the images at full bit depth into an OME-Zarr run on the instrument. Full images never travel in intermediate responses. RunDataController.ActiveRun gives the RunId from the start of the run. Runs as an ImSwitch experiment (startWellplateExperiment). Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Observable>Yes</Observable>
+    <Parameter>
+      <Identifier>Labware</Identifier>
+      <DisplayName>Labware</DisplayName>
+      <Description>Labware definition (load name) with a taught placement.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>corning_384_wellplate_112ul_flat</Value>
+              <Value>greiner_96_wellplate_650ul_uclear</Value>
+              <Value>corning_96_wellplate_360ul_flat</Value>
+              <Value>dep_chip_8x6_uc2</Value>
+              <Value>ibidi_8well_chambered_coverslip</Value>
+              <Value>corning_6_wellplate_16.8ml_flat</Value>
+              <Value>corning_24_wellplate_3.4ml_flat</Value>
+              <Value>corning_12_wellplate_6.9ml_flat</Value>
+              <Value>ibidi_8well_muslide_high</Value>
+              <Value>corning_48_wellplate_1.6ml_flat</Value>
+              <Value>ropod_2slides_uc2</Value>
+              <Value>slide_4x_histosample_heidstar</Value>
+            </Set>
+            <!-- startup value: ExperimentController.getLabwareList load names -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Wells</Identifier>
+      <DisplayName>Wells</DisplayName>
+      <Description>Well names, imaged in this order.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>String</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Pattern>[A-Z]{1,2}([1-9]|[1-4][0-9])</Pattern>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>1536</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>FieldsX</Identifier>
+      <DisplayName>Fields X</DisplayName>
+      <Description>Fields per well along X.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+            <MaximalInclusive>20</MaximalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>FieldsY</Identifier>
+      <DisplayName>Fields Y</DisplayName>
+      <Description>Fields per well along Y.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Integer</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>1</MinimalInclusive>
+            <MaximalInclusive>20</MaximalInclusive>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Overlap</Identifier>
+      <DisplayName>Overlap</DisplayName>
+      <Description>Overlap of neighboring fields.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>50</MaximalInclusive>
+            <Unit>
+              <Label>%</Label>
+              <Factor>0.01</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Dimensionless</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Detector</Identifier>
+      <DisplayName>Detector</DisplayName>
+      <Description>Acquisition camera.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>WidefieldCamera</Value>
+            </Set>
+            <!-- startup value: detectorsManager names with forAcquisition true -->
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Channels</Identifier>
+      <DisplayName>Channels</DisplayName>
+      <Description>Channels, taken in this order at each position and plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ChannelSettings</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MinimalElementCount>1</MinimalElementCount>
+            <MaximalElementCount>8</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Focus</Identifier>
+      <DisplayName>Focus</DisplayName>
+      <Description>Z strategy for every position.</Description>
+      <DataType>
+        <DataTypeIdentifier>FocusSettings</DataTypeIdentifier>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ZStack</Identifier>
+      <DisplayName>Z Stack</DisplayName>
+      <Description>Optional Z stack at every position. Empty list: one plane.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <DataTypeIdentifier>ZStack</DataTypeIdentifier>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>SettleTime</Identifier>
+      <DisplayName>Settle Time</DisplayName>
+      <Description>Wait after each XY move and each channel switch before the exposure, against motion blur at high magnification.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalInclusive>0</MinimalInclusive>
+            <MaximalInclusive>5000</MaximalInclusive>
+            <Unit>
+              <Label>ms</Label>
+              <Factor>0.001</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>PreviewEdge</Identifier>
+      <DisplayName>Preview Edge</DisplayName>
+      <Description>Longest side of the JPEG preview per image in pixels. Empty list: no previews.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <List>
+              <DataType>
+                <Constrained>
+                  <DataType>
+                    <Basic>Integer</Basic>
+                  </DataType>
+                  <Constraints>
+                    <Set>
+                      <Value>256</Value>
+                      <Value>512</Value>
+                      <Value>1024</Value>
+                    </Set>
+                  </Constraints>
+                </Constrained>
+              </DataType>
+            </List>
+          </DataType>
+          <Constraints>
+            <MaximalElementCount>1</MaximalElementCount>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>Retention</Identifier>
+      <DisplayName>Retention</DisplayName>
+      <Description>Keep: the run stays until a client deletes it. Evictable: the server may delete the images after the client fetched each of them once, or after sila2.evictableHours (default 24 h), to save space on the instrument card. RunSummary.RetainedUntil gives the time.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Set>
+              <Value>keep</Value>
+              <Value>evictable</Value>
+            </Set>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>MaximumDuration</Identifier>
+      <DisplayName>Maximum Duration</DisplayName>
+      <Description>Deadline of the run. On expiry the server stops the hardware, switches the light off, closes the files and raises DeadlineExceeded.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+          <Constraints>
+            <MinimalExclusive>0</MinimalExclusive>
+            <MaximalInclusive>172800</MaximalInclusive>
+            <Unit>
+              <Label>s</Label>
+              <Factor>1</Factor>
+              <Offset>0</Offset>
+              <UnitComponent>
+                <SIUnit>Second</SIUnit>
+                <Exponent>1</Exponent>
+              </UnitComponent>
+            </Unit>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>ClientRequestId</Identifier>
+      <DisplayName>Client Request ID</DisplayName>
+      <Description>Optional scheduler step ID. The server checks it first, before any readiness check. A second request with the same non-empty ID returns the earlier run in its terminal state (Completed, Failed, Stopped or Interrupted) without imaging again, or raises DuplicateRequest while that run is active. RunDataController.GetRunByClientRequestId finds the run after a lost connection. Empty disables the check.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <Pattern>[A-Za-z0-9._:\-]{0,64}</Pattern>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Parameter>
+      <Identifier>RunLabel</Identifier>
+      <DisplayName>Run Label</DisplayName>
+      <Description>Free label stored with the run, for example a sample ID.</Description>
+      <DataType>
+        <Constrained>
+          <DataType>
+            <Basic>String</Basic>
+          </DataType>
+          <Constraints>
+            <MaximalLength>64</MaximalLength>
+          </Constraints>
+        </Constrained>
+      </DataType>
+    </Parameter>
+    <Response>
+      <Identifier>Run</Identifier>
+      <DisplayName>Run</DisplayName>
+      <Description>Summary of the run.</Description>
+      <DataType>
+        <DataTypeIdentifier>RunSummary</DataTypeIdentifier>
+      </DataType>
+    </Response>
+    <IntermediateResponse>
+      <Identifier>AcquiredImage</Identifier>
+      <DisplayName>Acquired Image</DisplayName>
+      <Description>Sent after each image is written and flushed, so that FetchImage can read it at once: its record and an optional JPEG preview (at most 256 KiB, always inline). The server sends at most sila2.previewRate previews per second (default 2); above that the record comes without a preview. Best effort: a client that subscribes late gets only the newest one. The run on the instrument is the record; RunDataController.ListImages and FetchImages read it.</Description>
+      <DataType>
+        <DataTypeIdentifier>ImagePreview</DataTypeIdentifier>
+      </DataType>
+    </IntermediateResponse>
+    <DefinedExecutionErrors>
+      <Identifier>InstrumentBusy</Identifier>
+      <Identifier>HandoverInProgress</Identifier>
+      <Identifier>CameraNotReady</Identifier>
+      <Identifier>IlluminationFault</Identifier>
+      <Identifier>AcquisitionFailed</Identifier>
+      <Identifier>AcquisitionStopped</Identifier>
+      <Identifier>StorageFull</Identifier>
+      <Identifier>DuplicateRequest</Identifier>
+      <Identifier>DeadlineExceeded</Identifier>
+      <Identifier>NotHomed</Identifier>
+      <Identifier>TravelLimitsNotSet</Identifier>
+      <Identifier>StageLimitReached</Identifier>
+      <Identifier>MotionFailed</Identifier>
+      <Identifier>AutofocusFailed</Identifier>
+      <Identifier>NoLabwareOnStage</Identifier>
+      <Identifier>FocusSafetyLimit</Identifier>
+      <Identifier>FocusGuardNotSet</Identifier>
+      <Identifier>CollisionProtectionNotArmed</Identifier>
+      <Identifier>CollisionDetected</Identifier>
+      <Identifier>PlateNotPlaced</Identifier>
+      <Identifier>PlateFocusNotTaught</Identifier>
+      <Identifier>PixelSizeNotCalibrated</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <Command>
+    <Identifier>StopRun</Identifier>
+    <DisplayName>Stop Run</DisplayName>
+    <Description>Stop the running acquisition after the current image. The files are closed, the light is off, and the command ends with AcquisitionStopped. The run then has the state Stopped and its images stay fetchable. Idempotent: returns WasRunning false when no run is active. Not protected by the workcell lock: any client can call it.</Description>
+    <Observable>No</Observable>
+    <Response>
+      <Identifier>WasRunning</Identifier>
+      <DisplayName>Was Running</DisplayName>
+      <Description>True when a run was active.</Description>
+      <DataType>
+        <Basic>Boolean</Basic>
+      </DataType>
+    </Response>
+    <DefinedExecutionErrors>
+      <Identifier>StopIncomplete</Identifier>
+    </DefinedExecutionErrors>
+  </Command>
+  <DataTypeDefinition>
+    <Identifier>ImagingPosition</Identifier>
+    <DisplayName>Imaging Position</DisplayName>
+    <Description>One target in the device frame. The server builds this type at start with the travel limits of the setup.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Label</Identifier>
+          <DisplayName>Label</DisplayName>
+          <Description>Client label, echoed in each ImageRecord. Can be empty.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>64</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>X</Identifier>
+          <DisplayName>X</DisplayName>
+          <Description>Target X.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>118000</MaximalInclusive>
+                <!-- startup value: setup minX/maxX, device frame, when limitXenabled; else sila2.fallbackTravel -->
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Y</Identifier>
+          <DisplayName>Y</DisplayName>
+          <Description>Target Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>82000</MaximalInclusive>
+                <!-- startup value: setup minY/maxY, device frame, when limitYenabled; else sila2.fallbackTravel -->
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Z</Identifier>
+          <DisplayName>Z</DisplayName>
+          <Description>Target Z for FocusSettings.ZReference Given. Empty for the other references.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalInclusive>-5000</MinimalInclusive>
+                        <MaximalInclusive>4000</MaximalInclusive>
+                        <!-- startup value: setup minZ/maxZ, the sample-side bound replaced by sila2.focusCeilingZ when that is tighter -->
+                        <Unit>
+                          <Label>µm</Label>
+                          <Factor>0.000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>PlatePosition</Identifier>
+    <DisplayName>Plate Position</DisplayName>
+    <Description>One target in the plate frame: offset from the A1 center in the axis directions of the UniteLabs labware frame (docs.unitelabs.io, Deck, Coordinate system): X toward higher column numbers, Y toward the back of the plate, that is toward row A.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Label</Identifier>
+          <DisplayName>Label</DisplayName>
+          <Description>Client label, echoed in each ImageRecord. Can be empty.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>64</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>X</Identifier>
+          <DisplayName>X</DisplayName>
+          <Description>Offset from the A1 center toward higher column numbers.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>-160000</MinimalInclusive>
+                <MaximalInclusive>160000</MaximalInclusive>
+                <!-- startup value: +/- largest labware footprint length -->
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Y</Identifier>
+          <DisplayName>Y</DisplayName>
+          <Description>Offset from the A1 center toward row A. Wells in later rows have negative Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>-85480</MinimalInclusive>
+                <MaximalInclusive>85480</MaximalInclusive>
+                <!-- startup value: +/- largest labware footprint width -->
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>FocusSettings</Identifier>
+    <DisplayName>Focus Settings</DisplayName>
+    <Description>How the server sets Z at each position.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>ZReference</Identifier>
+          <DisplayName>Z Reference</DisplayName>
+          <Description>Given: the Z of the position. Current: the Z at the start of the run. ObjectiveFocus: the stored focus of the objective. PlateFocus: the taught plate focus for the objective.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>given</Value>
+                  <Value>current</Value>
+                  <Value>objective focus</Value>
+                  <Value>plate focus</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ZOffset</Identifier>
+          <DisplayName>Z Offset</DisplayName>
+          <Description>Offset added to the reference. Positive moves toward the sample on a stand with ZTowardSample positive.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>-200</MinimalInclusive>
+                <MaximalInclusive>200</MaximalInclusive>
+                <!-- startup value: +/- sila2.maxZOffset (default 200 µm) -->
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Autofocus</Identifier>
+          <DisplayName>Autofocus</DisplayName>
+          <Description>When to run the autofocus.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>none</Value>
+                  <Value>first position</Value>
+                  <Value>every position</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Range</Identifier>
+          <DisplayName>Range</DisplayName>
+          <Description>Full width of the autofocus sweep around the target Z.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalExclusive>0</MinimalExclusive>
+                <MaximalInclusive>200</MaximalInclusive>
+                <!-- startup value: sila2.maxAutofocusRange (default 200 µm) -->
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Step</Identifier>
+          <DisplayName>Step</DisplayName>
+          <Description>Autofocus plane distance.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0.1</MinimalInclusive>
+                <MaximalInclusive>50</MaximalInclusive>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>AutofocusChannel</Identifier>
+          <DisplayName>Autofocus Channel</DisplayName>
+          <Description>Light and camera settings for the autofocus, for example a brightfield LED before fluorescence channels, so the sweep does not bleach the sample. Empty list: the first imaging channel.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <DataTypeIdentifier>ChannelSettings</DataTypeIdentifier>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>OnFailure</Identifier>
+          <DisplayName>On Failure</DisplayName>
+          <Description>What to do when the autofocus finds no focus: fail the run, skip the position, or image at the target Z.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>fail run</Value>
+                  <Value>skip position</Value>
+                  <Value>image at target</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>ZStack</Identifier>
+    <DisplayName>Z Stack</DisplayName>
+    <Description>Planes around the focus Z of each position. The names do not depend on the sign of Z on the stand.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>AwayFromSample</Identifier>
+          <DisplayName>Away From Sample</DisplayName>
+          <Description>Extent away from the sample.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>1000</MaximalInclusive>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>TowardSample</Identifier>
+          <DisplayName>Toward Sample</DisplayName>
+          <Description>Extent toward the sample. A validator checks it against the focus margin.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>200</MaximalInclusive>
+                <!-- startup value: sila2.maxZOffset -->
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Step</Identifier>
+          <DisplayName>Step</DisplayName>
+          <Description>Plane distance.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0.1</MinimalInclusive>
+                <MaximalInclusive>100</MaximalInclusive>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Order</Identifier>
+          <DisplayName>Order</DisplayName>
+          <Description>ChannelThenZ: all channels at a plane, then the next plane. ZThenChannel: the whole stack per channel, then the next channel. run.json records it.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>channel then z</Value>
+                  <Value>z then channel</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>ChannelSettings</Identifier>
+    <DisplayName>Channel Settings</DisplayName>
+    <Description>One image channel: the light source, its intensity, and the camera settings for the exposure. The light is on only during the exposure of this channel. The server builds this type at start with the names and ranges of the running setup.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Illumination</Identifier>
+          <DisplayName>Illumination</DisplayName>
+          <Description>Light source of the channel. LED-matrix channels are sources too. Laser channels that drive pumps or valves are not light sources.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>LED</Value>
+                  <Value>LED Matrix Ring</Value>
+                  <Value>LED Matrix DPC</Value>
+                </Set>
+                <!-- startup value: lasers (without pump/valve channels) + LEDs + LED-matrix channels of getHardwareParameters -->
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Intensity</Identifier>
+          <DisplayName>Intensity</DisplayName>
+          <Description>Intensity in percent of the native range of the source (valueRangeMin to valueRangeMax). A validator refuses a value above the IntensityCap of the source.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalExclusive>0</MinimalExclusive>
+                <MaximalInclusive>100</MaximalInclusive>
+                <!-- startup value: highest IntensityCap over all sources (sila2.maxIntensityPercent) -->
+                <Unit>
+                  <Label>%</Label>
+                  <Factor>0.01</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Dimensionless</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ExposureTime</Identifier>
+          <DisplayName>Exposure Time</DisplayName>
+          <Description>Exposure time of the camera. The constraint is the union over all acquisition cameras; a validator checks the range of the selected camera.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0.03</MinimalInclusive>
+                <MaximalInclusive>2000</MaximalInclusive>
+                <!-- startup value: union of exposure valueMin/valueMax over acquisition cameras -->
+                <Unit>
+                  <Label>ms</Label>
+                  <Factor>0.001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Second</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Gain</Identifier>
+          <DisplayName>Gain</DisplayName>
+          <Description>Camera gain in the native scale of the camera driver. CameraController.Detectors gives the scale and the range per camera.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>23.9</MaximalInclusive>
+                <!-- startup value: union of gain valueMin/valueMax over acquisition cameras -->
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>ChannelRecord</Identifier>
+    <DisplayName>Channel Record</DisplayName>
+    <Description>The channel settings that the server used for one image. Output type: it has no setup-dependent constraint, so a run from an earlier setup always serializes.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Illumination</Identifier>
+          <DisplayName>Illumination</DisplayName>
+          <Description>Name of the light source.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Intensity</Identifier>
+          <DisplayName>Intensity</DisplayName>
+          <Description>Intensity in percent of the native range of the source.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>100</MaximalInclusive>
+                <Unit>
+                  <Label>%</Label>
+                  <Factor>0.01</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Dimensionless</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>NativeIntensity</Identifier>
+          <DisplayName>Native Intensity</DisplayName>
+          <Description>The value that ImSwitch sent to the source (a DAC or PWM count, or a driver value). It has no unit; IlluminationSource.NativeScale says what it means.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ExposureTime</Identifier>
+          <DisplayName>Exposure Time</DisplayName>
+          <Description>Exposure time.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <Unit>
+                  <Label>ms</Label>
+                  <Factor>0.001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Second</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Gain</Identifier>
+          <DisplayName>Gain</DisplayName>
+          <Description>Camera gain in the native scale of the camera.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ExcitationWavelength</Identifier>
+          <DisplayName>Excitation Wavelength</DisplayName>
+          <Description>Center wavelength of the source. Empty for white light or when the setup does not declare it.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>nm</Label>
+                          <Factor>0.000000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>StagePosition</Identifier>
+    <DisplayName>Stage Position</DisplayName>
+    <Description>A read-back stage position in the device frame of ImSwitch: motor position times step size, with the zero defined by homing. It does not change when an operator changes the stage offset. StageController.ZTowardSample gives the Z direction toward the sample (positive on a FRAME stand). The objective turret is not part of this type: ObjectiveController.TurretPosition reports it.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>X</Identifier>
+          <DisplayName>X</DisplayName>
+          <Description>Position along X.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Y</Identifier>
+          <DisplayName>Y</DisplayName>
+          <Description>Position along Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Z</Identifier>
+          <DisplayName>Z</DisplayName>
+          <Description>Focus position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Real</Basic>
+              </DataType>
+              <Constraints>
+                <Unit>
+                  <Label>µm</Label>
+                  <Factor>0.000001</Factor>
+                  <Offset>0</Offset>
+                  <UnitComponent>
+                    <SIUnit>Meter</SIUnit>
+                    <Exponent>1</Exponent>
+                  </UnitComponent>
+                </Unit>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>ImageRecord</Identifier>
+    <DisplayName>Image Record</DisplayName>
+    <Description>Metadata of one stored image (one plane of one channel at one position). The image itself is in the run on the instrument; RunDataController.FetchImage returns it as OME-TIFF.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>RunId</Identifier>
+          <DisplayName>Run ID</DisplayName>
+          <Description>The run that holds the image.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ImageIndex</Identifier>
+          <DisplayName>Image Index</DisplayName>
+          <Description>Index of the image in the run, from 0, without gaps, in the order of acquisition.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PositionIndex</Identifier>
+          <DisplayName>Position Index</DisplayName>
+          <Description>Index of the position in the request, from 0.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Label</Identifier>
+          <DisplayName>Label</DisplayName>
+          <Description>The label of the position from the request. Empty when the client gave none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>64</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Well</Identifier>
+          <DisplayName>Well</DisplayName>
+          <Description>Well name for a plate run. Empty list for a stage-frame run.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <Pattern>[A-Z]{1,2}([1-9]|[1-4][0-9])</Pattern>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Field</Identifier>
+          <DisplayName>Field</DisplayName>
+          <Description>Field of the well grid as column and row index from 0. Empty list when the run has no field grid.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Structure>
+                      <Element>
+                        <Identifier>Column</Identifier>
+                        <DisplayName>Column</DisplayName>
+                        <Description>Field column index.</Description>
+                        <DataType>
+                          <Constrained>
+                            <DataType>
+                              <Basic>Integer</Basic>
+                            </DataType>
+                            <Constraints>
+                              <MinimalInclusive>0</MinimalInclusive>
+                            </Constraints>
+                          </Constrained>
+                        </DataType>
+                      </Element>
+                      <Element>
+                        <Identifier>Row</Identifier>
+                        <DisplayName>Row</DisplayName>
+                        <Description>Field row index.</Description>
+                        <DataType>
+                          <Constrained>
+                            <DataType>
+                              <Basic>Integer</Basic>
+                            </DataType>
+                            <Constraints>
+                              <MinimalInclusive>0</MinimalInclusive>
+                            </Constraints>
+                          </Constrained>
+                        </DataType>
+                      </Element>
+                    </Structure>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ChannelIndex</Identifier>
+          <DisplayName>Channel Index</DisplayName>
+          <Description>Index of the channel in the request, from 0.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+                <MaximalInclusive>7</MaximalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ZIndex</Identifier>
+          <DisplayName>Z Index</DisplayName>
+          <Description>Index of the plane in the Z stack, from 0. 0 without a Z stack.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Channel</Identifier>
+          <DisplayName>Channel</DisplayName>
+          <Description>Channel settings of the exposure.</Description>
+          <DataType>
+            <DataTypeIdentifier>ChannelRecord</DataTypeIdentifier>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Position</Identifier>
+          <DisplayName>Position</DisplayName>
+          <Description>Stage position at the exposure, read back, device frame.</Description>
+          <DataType>
+            <DataTypeIdentifier>StagePosition</DataTypeIdentifier>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>FocusOutcome</Identifier>
+          <DisplayName>Focus Outcome</DisplayName>
+          <Description>Result of the autofocus at this position.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>not run</Value>
+                  <Value>succeeded</Value>
+                  <Value>failed</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Width</Identifier>
+          <DisplayName>Width</DisplayName>
+          <Description>Image width in pixels.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Height</Identifier>
+          <DisplayName>Height</DisplayName>
+          <Description>Image height in pixels.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>BitDepth</Identifier>
+          <DisplayName>Bit Depth</DisplayName>
+          <Description>Significant bits per pixel of the raw frame.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+                <MaximalInclusive>32</MaximalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>SamplesPerPixel</Identifier>
+          <DisplayName>Samples Per Pixel</DisplayName>
+          <Description>1 for a monochrome image, 3 for an RGB image of a color camera. An RGB image is one channel with interleaved samples.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>1</Value>
+                  <Value>3</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Binning</Identifier>
+          <DisplayName>Binning</DisplayName>
+          <Description>Camera binning at the exposure, the same in X and Y.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PixelSize</Identifier>
+          <DisplayName>Pixel Size</DisplayName>
+          <Description>Pixel size in the sample plane: calibrated pixel size of the objective in the beam at the exposure, times Binning. Empty when the objective has no calibrated pixel size.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>µm</Label>
+                          <Factor>0.000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>DisplayMinimum</Identifier>
+          <DisplayName>Display Minimum</DisplayName>
+          <Description>Lower end of the display window of the JPEG preview: the 0.1 percentile of the raw pixel values. The OME-Zarr store has the same window. No unit.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>DisplayMaximum</Identifier>
+          <DisplayName>Display Maximum</DisplayName>
+          <Description>Upper end of the display window: the 99.9 percentile of the raw pixel values. No unit.</Description>
+          <DataType>
+            <Basic>Real</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Objective</Identifier>
+          <DisplayName>Objective</DisplayName>
+          <Description>Turret slot of the objective in the beam. Empty when unknown.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Integer</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalInclusive>1</MinimalInclusive>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>AcquiredAt</Identifier>
+          <DisplayName>Acquired At</DisplayName>
+          <Description>Time of the exposure.</Description>
+          <DataType>
+            <Basic>Timestamp</Basic>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>LabwareReference</Identifier>
+    <DisplayName>Labware Reference</DisplayName>
+    <Description>The labware that a run used.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>LoadName</Identifier>
+          <DisplayName>Load Name</DisplayName>
+          <Description>Labware definition (load name) of ImSwitch that the run used. Empty for a stage-frame run without a plate.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>128</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>LabwareType</Identifier>
+          <DisplayName>Labware Type</DisplayName>
+          <Description>Labware type that the scheduler gave in PrepareForInput. Empty when the labware did not come through a SiLA hand-over.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>256</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>LabwareUniqueId</Identifier>
+          <DisplayName>Labware Unique ID</DisplayName>
+          <Description>Labware identifier that the scheduler gave in PrepareForInput, for example a barcode. Empty when not known.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>256</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>RunSummary</Identifier>
+    <DisplayName>Run Summary</DisplayName>
+    <Description>State and counts of one run. Every acquisition and every job that takes images makes a run. The run is stored on the instrument as OME-Zarr below the data folder and is identified by its RunId only. No element is a file system path.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>RunId</Identifier>
+          <DisplayName>Run ID</DisplayName>
+          <Description>Server-generated identifier of the run (UUID version 4).</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Pattern>[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}</Pattern>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>RunSequence</Identifier>
+          <DisplayName>Run Sequence</DisplayName>
+          <Description>Server counter of runs, persisted in the run index. A larger value is a newer run. Run lists and LastEndedRun use it for ordering, because the Raspberry Pi clock can jump at the first time synchronization after boot.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>1</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ClientRequestId</Identifier>
+          <DisplayName>Client Request ID</DisplayName>
+          <Description>The ClientRequestId of the request. Empty when the client gave none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Pattern>[A-Za-z0-9._:\-]{0,64}</Pattern>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Label</Identifier>
+          <DisplayName>Label</DisplayName>
+          <Description>The RunLabel of the request. Empty when the client gave none.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <MaximalLength>64</MaximalLength>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Kind</Identifier>
+          <DisplayName>Kind</DisplayName>
+          <Description>The command or source that made the run.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>snapshot</Value>
+                  <Value>positions</Value>
+                  <Value>plate positions</Value>
+                  <Value>wells</Value>
+                  <Value>job</Value>
+                  <Value>experiment</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Origin</Identifier>
+          <DisplayName>Origin</DisplayName>
+          <Description>The interface that started the run.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>sila</Value>
+                  <Value>http</Value>
+                  <Value>ui</Value>
+                  <Value>job</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>State</Identifier>
+          <DisplayName>State</DisplayName>
+          <Description>Run state. Completed means that all images are written and all files are closed. Interrupted means that ImSwitch stopped while the run was active.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>running</Value>
+                  <Value>paused</Value>
+                  <Value>stopping</Value>
+                  <Value>completed</Value>
+                  <Value>failed</Value>
+                  <Value>stopped</Value>
+                  <Value>interrupted</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>StartedAt</Identifier>
+          <DisplayName>Started At</DisplayName>
+          <Description>Start time.</Description>
+          <DataType>
+            <Basic>Timestamp</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>EndedAt</Identifier>
+          <DisplayName>Ended At</DisplayName>
+          <Description>End time. Empty while the run is active.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PositionsTotal</Identifier>
+          <DisplayName>Positions Total</DisplayName>
+          <Description>Number of positions in the request.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PositionsDone</Identifier>
+          <DisplayName>Positions Done</DisplayName>
+          <Description>Number of positions with all images written.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ImagesExpected</Identifier>
+          <DisplayName>Images Expected</DisplayName>
+          <Description>Number of images that the request asks for.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>ImagesStored</Identifier>
+          <DisplayName>Images Stored</DisplayName>
+          <Description>Number of images written so far. Image indices 0 to ImagesStored - 1 can be fetched.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>Integer</Basic>
+              </DataType>
+              <Constraints>
+                <MinimalInclusive>0</MinimalInclusive>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Labware</Identifier>
+          <DisplayName>Labware</DisplayName>
+          <Description>Labware of the run. Empty for a run without labware.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <DataTypeIdentifier>LabwareReference</DataTypeIdentifier>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Objective</Identifier>
+          <DisplayName>Objective</DisplayName>
+          <Description>Turret slot of the objective. Empty when unknown.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Integer</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalInclusive>1</MinimalInclusive>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PixelSize</Identifier>
+          <DisplayName>Pixel Size</DisplayName>
+          <Description>Calibrated pixel size. Empty when not calibrated.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Real</Basic>
+                      </DataType>
+                      <Constraints>
+                        <MinimalExclusive>0</MinimalExclusive>
+                        <Unit>
+                          <Label>µm</Label>
+                          <Factor>0.000001</Factor>
+                          <Offset>0</Offset>
+                          <UnitComponent>
+                            <SIUnit>Meter</SIUnit>
+                            <Exponent>1</Exponent>
+                          </UnitComponent>
+                        </Unit>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PerImageAccess</Identifier>
+          <DisplayName>Per Image Access</DisplayName>
+          <Description>True when the run has an image index, so that ListImages, FetchImage and FetchImages work. Runs of jobs and of the ImSwitch user interface can have false; then PrepareExport and FetchExportPart are the only access.</Description>
+          <DataType>
+            <Basic>Boolean</Basic>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Retention</Identifier>
+          <DisplayName>Retention</DisplayName>
+          <Description>Keep: the run stays until a client deletes it. Evictable: the server may delete the images after RetainedUntil.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>keep</Value>
+                  <Value>evictable</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>RetainedUntil</Identifier>
+          <DisplayName>Retained Until</DisplayName>
+          <Description>Earliest time at which the server may delete the images of an Evictable run. Empty for Keep.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Basic>Timestamp</Basic>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Orientation</Identifier>
+          <DisplayName>Orientation</DisplayName>
+          <Description>Image orientation relative to the stage axes, from the sign of the calibrated pixel scale of the objective. A client that stitches or overlays tiles needs it. Empty when the objective has no affine calibration.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Structure>
+                      <Element>
+                        <Identifier>FlipX</Identifier>
+                        <DisplayName>Flip X</DisplayName>
+                        <Description>True when image columns run against stage X.</Description>
+                        <DataType>
+                          <Basic>Boolean</Basic>
+                        </DataType>
+                      </Element>
+                      <Element>
+                        <Identifier>FlipY</Identifier>
+                        <DisplayName>Flip Y</DisplayName>
+                        <Description>True when image rows run against stage Y.</Description>
+                        <DataType>
+                          <Basic>Boolean</Basic>
+                        </DataType>
+                      </Element>
+                    </Structure>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>DataUrl</Identifier>
+          <DisplayName>Data URL</DisplayName>
+          <Description>HTTP URL of the run folder on the ImSwitch server, for clients in the instrument network. Empty list unless the setup sets sila2.publishHttpUrl. The ImSwitch HTTP server has no authentication; the SiLA fetch commands are the supported path.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>String</Basic>
+                      </DataType>
+                      <Constraints>
+                        <Pattern>https?://\S+/imswitch/data/\S+</Pattern>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Errors</Identifier>
+          <DisplayName>Errors</DisplayName>
+          <Description>Errors and warnings of the run, in order.</Description>
+          <DataType>
+            <List>
+              <DataType>
+                <Structure>
+                  <Element>
+                    <Identifier>Code</Identifier>
+                    <DisplayName>Code</DisplayName>
+                    <Description>Error code.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <Set>
+                            <Value>acquisition failed</Value>
+                            <Value>autofocus failed</Value>
+                            <Value>position skipped</Value>
+                            <Value>camera not ready</Value>
+                            <Value>storage full</Value>
+                            <Value>stopped</Value>
+                            <Value>cancelled</Value>
+                            <Value>deadline exceeded</Value>
+                            <Value>interrupted</Value>
+                            <Value>other</Value>
+                          </Set>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                  <Element>
+                    <Identifier>Message</Identifier>
+                    <DisplayName>Message</DisplayName>
+                    <Description>Text for operators.</Description>
+                    <DataType>
+                      <Constrained>
+                        <DataType>
+                          <Basic>String</Basic>
+                        </DataType>
+                        <Constraints>
+                          <MaximalLength>2048</MaximalLength>
+                        </Constraints>
+                      </Constrained>
+                    </DataType>
+                  </Element>
+                </Structure>
+              </DataType>
+            </List>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DataTypeDefinition>
+    <Identifier>ImagePreview</Identifier>
+    <DisplayName>Image Preview</DisplayName>
+    <Description>Record of one stored image and an optional preview.</Description>
+    <DataType>
+      <Structure>
+        <Element>
+          <Identifier>Record</Identifier>
+          <DisplayName>Record</DisplayName>
+          <Description>Image metadata.</Description>
+          <DataType>
+            <DataTypeIdentifier>ImageRecord</DataTypeIdentifier>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>Preview</Identifier>
+          <DisplayName>Preview</DisplayName>
+          <Description>8-bit JPEG, stretched to Record.DisplayMinimum and DisplayMaximum, at most 256 KiB so that it always travels inline. Empty list when PreviewStatus is not Included.</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <List>
+                  <DataType>
+                    <Constrained>
+                      <DataType>
+                        <Basic>Binary</Basic>
+                      </DataType>
+                      <Constraints>
+                        <ContentType>
+                          <Type>image</Type>
+                          <Subtype>jpeg</Subtype>
+                        </ContentType>
+                        <MaximalLength>262144</MaximalLength>
+                      </Constraints>
+                    </Constrained>
+                  </DataType>
+                </List>
+              </DataType>
+              <Constraints>
+                <MaximalElementCount>1</MaximalElementCount>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+        <Element>
+          <Identifier>PreviewStatus</Identifier>
+          <DisplayName>Preview Status</DisplayName>
+          <Description>Included; NotRequested (PreviewEdge empty); RateLimited (above sila2.previewRate, or the encoder fell behind); BudgetExceeded (the response byte budget of AcquireImage is used up).</Description>
+          <DataType>
+            <Constrained>
+              <DataType>
+                <Basic>String</Basic>
+              </DataType>
+              <Constraints>
+                <Set>
+                  <Value>included</Value>
+                  <Value>not requested</Value>
+                  <Value>rate limited</Value>
+                  <Value>budget exceeded</Value>
+                  <Value>unknown</Value>
+                </Set>
+              </Constraints>
+            </Constrained>
+          </DataType>
+        </Element>
+      </Structure>
+    </DataType>
+  </DataTypeDefinition>
+  <DefinedExecutionError>
+    <Identifier>InstrumentBusy</Identifier>
+    <DisplayName>Instrument Busy</DisplayName>
+    <Description>Another operation uses the microscope: a SiLA command (also a running execution of this same command), a job, an experiment, or an operation from the ImSwitch user interface or HTTP API. The server refuses the command at initiation, before anything moves. The message lists the busy reasons. Wait until InstrumentController.BusyReasons is empty, or call StopAll.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>HandoverInProgress</Identifier>
+    <DisplayName>Handover In Progress</DisplayName>
+    <Description>A labware hand-over is open, or the hand-over needs recovery. Between PrepareForInput or PrepareForOutput and LabwareDelivered or LabwareRemoved, no command can move the stage or switch light on. Complete the hand-over. After ResetHandover, call Home first.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CameraNotReady</Identifier>
+    <DisplayName>Camera Not Ready</DisplayName>
+    <Description>The camera is a placeholder (the real camera did not open) or its stream stalled. Images would be fake or missing. Restart ImSwitch or check the camera.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>IlluminationFault</Identifier>
+    <DisplayName>Illumination Fault</DisplayName>
+    <Description>A light source did not confirm the requested state. The message names the source and the ImSwitch reason.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>AcquisitionFailed</Identifier>
+    <DisplayName>Acquisition Failed</DisplayName>
+    <Description>The run ended with an error. The images written before the error stay readable. The message starts with the RunId. Read the run with RunDataController.GetRun.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>AcquisitionStopped</Identifier>
+    <DisplayName>Acquisition Stopped</DisplayName>
+    <Description>StopRun or StopAll stopped the run. The files are closed and the images written so far stay readable. The message starts with the RunId.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StorageFull</Identifier>
+    <DisplayName>Storage Full</DisplayName>
+    <Description>The data folder has not enough free space for the run. Delete runs or change the data folder.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>DuplicateRequest</Identifier>
+    <DisplayName>Duplicate Request</DisplayName>
+    <Description>A run with the same ClientRequestId is running. The message gives its RunId. Follow it with RunDataController.ActiveRun. A run with the same ClientRequestId that has ended is not an error: the command returns that run in its terminal state.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>DeadlineExceeded</Identifier>
+    <DisplayName>Deadline Exceeded</DisplayName>
+    <Description>The run or job took longer than MaximumDuration. The server stopped the hardware, switched the light off and closed the files. The message starts with the RunId.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>FocusSafetyLimit</Identifier>
+    <DisplayName>Focus Safety Limit</DisplayName>
+    <Description>The Z target is beyond the reference focus plus sila2.focusMargin toward the sample. The reference is the taught plate focus for the objective in the beam, else the stored focus of the objective. Teach the focus again or use a smaller Z offset.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>FocusGuardNotSet</Identifier>
+    <DisplayName>Focus Guard Not Set</DisplayName>
+    <Description>The setup of this real stage has no sila2.focusCeilingZ. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must set the focus ceiling.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CollisionProtectionNotArmed</Identifier>
+    <DisplayName>Collision Protection Not Armed</DisplayName>
+    <Description>The setup requires an armed collision sensor (sila2.requireCollisionProtection) for Z motion toward the sample, and the sensor is not armed.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CollisionDetected</Identifier>
+    <DisplayName>Collision Detected</DisplayName>
+    <Description>The collision sensor tripped during the command. The axes stopped. Stop the workflow, keep the labware in place and notify an operator.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>PixelSizeNotCalibrated</Identifier>
+    <DisplayName>Pixel Size Not Calibrated</DisplayName>
+    <Description>The objective in the beam has no calibrated pixel size. ImageWells always needs it; the other imaging commands need it when sila2.requirePixelSizeCalibration is true (default on a real stage), because a wrong pixel size silently corrupts stitching and measurements. Calibrate the objective.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NotHomed</Identifier>
+    <DisplayName>Not Homed</DisplayName>
+    <Description>The stage was not homed since ImSwitch started, and the setup requires homing (sila2.requireHoming, default true on a real stage). Device-frame coordinates have a defined zero only after homing. Call StageController.Home.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>TravelLimitsNotSet</Identifier>
+    <DisplayName>Travel Limits Not Set</DisplayName>
+    <Description>The setup has no enabled travel limit for an axis of this move, and sila2.requireTravelLimits is true (default on a real stage). Run the FRAME travel calibration or set the limits in the setup. An operator must fix this.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StageLimitReached</Identifier>
+    <DisplayName>Stage Limit Reached</DisplayName>
+    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or the focus ceiling. This can happen when the limits changed after the command started. The message gives the axis, the target and the limits in the device frame. Read TravelLimits and InstrumentController.ConstraintRevision.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>MotionFailed</Identifier>
+    <DisplayName>Motion Failed</DisplayName>
+    <Description>ImSwitch or the firmware refused or did not complete the move. The message gives the ImSwitch reason.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>AutofocusFailed</Identifier>
+    <DisplayName>Autofocus Failed</DisplayName>
+    <Description>The focus sweep found no valid sharpness peak. Z is back at the start position. Retry with a larger range or another channel, or skip the sample.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>NoLabwareOnStage</Identifier>
+    <DisplayName>No Labware On Stage</DisplayName>
+    <Description>The setup requires a plate for imaging (sila2.requirePlateForImaging) and no labware came through a hand-over.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>ResultTooLarge</Identifier>
+    <DisplayName>Result Too Large</DisplayName>
+    <Description>The result would be larger than sila2.maxBinaryBytes. The server checks the size before it reads pixels. Fetch single images, a higher pyramid level or export parts.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>CommandStopped</Identifier>
+    <DisplayName>Command Stopped</DisplayName>
+    <Description>Stop or StopAll stopped the command before it completed. The axes stand still. Read Position before a relative move.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>PlateNotPlaced</Identifier>
+    <DisplayName>Plate Not Placed</DisplayName>
+    <Description>The labware has no taught placement on the stage. Teach it with TeachingService.TeachPlatePlacement.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>PlateFocusNotTaught</Identifier>
+    <DisplayName>Plate Focus Not Taught</DisplayName>
+    <Description>The labware has no taught focus for the objective in the beam. Teach it with TeachingService.TeachPlateFocus, or use another Z reference.</Description>
+  </DefinedExecutionError>
+  <DefinedExecutionError>
+    <Identifier>StopIncomplete</Identifier>
+    <DisplayName>Stop Incomplete</DisplayName>
+    <Description>The hardware did not confirm the stop within the wait time. The message names the parts that did not confirm. Treat the instrument as not safe and notify an operator.</Description>
+  </DefinedExecutionError>
+</Feature>

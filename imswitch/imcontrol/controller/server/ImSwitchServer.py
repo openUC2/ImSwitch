@@ -24,7 +24,7 @@ from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
 import imswitch
 from functools import wraps
 import socket
-from typing import Dict
+from typing import Dict, Tuple
 from imswitch import __ssl__, __httpport__, __version__
 from imswitch.imcontrol.model import configfiletools
 from fastapi.responses import RedirectResponse
@@ -135,6 +135,17 @@ async def _workcell_lock_guard(request: Request, call_next):
         return JSONResponse(status_code=423, content={"detail": reason})
     return await call_next(request)
 
+
+@app.middleware("http")
+async def _stage_motion_guard(request: Request, call_next):
+    """While a run drives the stage, refuse manual stage moves (409, controller/busy.py). The
+    run's own moves are in-process calls and do not pass here."""
+    from imswitch.imcontrol.controller import busy
+    detail = busy.manual_motion_refusal(request.url.path, request.query_params)
+    if detail:
+        return JSONResponse(status_code=409, content={"detail": detail})
+    return await call_next(request)
+
 '''Add Endpoints for Filemanager'''
 
 # Pydantic Model for folder creation
@@ -162,6 +173,18 @@ def get_version():
     Returns the current version of the ImSwitch server.
     """
     return {"version": VERSION}
+
+@api_router.get("/scanNetwork")
+def scan_network(timeout: float = 0.4):
+    """
+    Finds ImSwitch servers in this server's own subnets (each cut to a /24): every host
+    is tried on ports 80 and 8001, `timeout` (s) per TCP connect, then GET
+    /imswitch/api/version. Takes about 2 s per subnet; moves and lights nothing.
+    Returns {networks: ["192.168.1.0/24"], instances: [{url, host, port, version, hostname}]},
+    `url` with scheme and without port, as the connection settings store it.
+    """
+    from imswitch.imcontrol.model import network_scan
+    return network_scan.scan(timeout=min(max(timeout, 0.05), 3.0))
 
 @api_router.get("/getAvailableControllers")
 def get_available_controllers() -> Dict[str, List[str]]:
@@ -204,7 +227,7 @@ def create_folder(body: CreateFolderRequest):
     try:
         folder_path.mkdir(parents=True, exist_ok=True)
         
-        # Return full folder metadata matching list_items structure
+        # Return full folder metadata matching list_folder structure
         return _build_item_metadata(folder_path, base_path, is_dir_override=True)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
@@ -288,30 +311,31 @@ def _unique_destination(dest_dir: Path, name: str) -> Path:
     raise HTTPException(status_code=409, detail="Too many copy name conflicts")
 
 
-# Utility: List files/folders
-def list_items(directory: Path, base_path: Path) -> List[Dict]:
-    """Every file and folder below ``directory``, newest first.
+def list_folder(directory: Path, base_path: Path, offset: int = 0,
+                limit: int = 0) -> Tuple[List[Dict], int]:
+    """One page of the files and folders directly in ``directory`` (newest first) and how many
+    there are.
 
-    A ``*.zarr`` store is listed as one folder and not entered: a scan has millions of chunk
-    files. Asking for a path inside a store still lists that part of it.
+    One level and one page at a time: listing a data folder with every subfolder took seconds
+    and megabytes. Sorting needs one stat per entry; only the page (``limit`` 0 = all) gets the
+    full metadata. A ``*.zarr`` store is one entry; listing the store shows its content.
     """
+    entries = []
+    with os.scandir(directory) as it:
+        for entry in it:
+            try:
+                entries.append((entry.stat().st_mtime, entry.path))
+            except OSError:
+                continue  # removed while listing, or a broken link
+    entries.sort(reverse=True)
+    page = entries[offset:offset + limit] if limit > 0 else entries[offset:]
     items = []
-
-    def scan_directory(path: Path):
-        with os.scandir(path) as it:
-            for entry in it:
-                try:
-                    full_path = Path(entry.path)
-                    items.append(_build_item_metadata(full_path, base_path))
-                    if entry.is_dir() and not entry.name.endswith(".zarr"):
-                        scan_directory(full_path)
-                except Exception as e:
-                    print(f"Error scanning {entry.path}: {e}")
-
-    scan_directory(directory)
-    # Sort items by modification time (newest first)
-    items.sort(key=lambda x: x["modifiedTime"], reverse=True)
-    return items
+    for _, path in page:
+        try:
+            items.append(_build_item_metadata(Path(path), base_path))
+        except OSError:
+            continue
+    return items, len(entries)
 
 
 
@@ -410,8 +434,8 @@ _IMAGE_SUFFIXES = (".zarr", ".ome.tif", ".ome.tiff")
 def find_datasets(directory: Path, base_path: Path, limit: int = 2000) -> List[Dict]:
     """Every *.zarr folder and *.ome.tif(f) file below ``directory``, newest first.
 
-    Unlike ``list_items`` this never walks into a zarr store, so it stays fast on a data
-    folder with millions of chunk files.
+    It never walks into a zarr store, so it stays fast on a data folder with millions of
+    chunk files.
     """
     found = []
     for root, dirs, files in os.walk(directory):
@@ -442,12 +466,21 @@ def get_datasets(path: str = "", limit: int = 2000):
 
 
 @api_router.get("/FileManager/")
-def get_items(path: str = ""):
+def get_items(response: Response, path: str = "", offset: int = 0, limit: int = 0):
+    """Files and folders directly in ``path`` (relative to the data folder), newest first.
+
+    ``offset``/``limit`` page the list (``limit`` 0: all of it); the ``X-Total-Count`` header
+    gives the number of entries in the folder. Subfolders are listed by their own request.
+    """
     base_path = _get_base_path()
     directory = _safe_resolve_path(base_path, path)
-    if not directory.exists():
+    if not directory.is_dir():
         raise HTTPException(status_code=404, detail="Path not found")
-    return list_items(directory, base_path)
+    items, total = list_folder(directory, base_path, max(offset, 0), max(limit, 0))
+    response.headers["X-Total-Count"] = str(total)
+    # the UI may be served from another origin (dev server, remote host)
+    response.headers["Access-Control-Expose-Headers"] = "X-Total-Count"
+    return items
 
 @api_router.post("/FileManager/upload")
 def upload_file(file: UploadFile = File(...), parentId: Optional[str] = Form(None)):
@@ -467,7 +500,7 @@ def upload_file(file: UploadFile = File(...), parentId: Optional[str] = Form(Non
     with open(file_location, "wb") as buffer:
         shutil.copyfileobj(file.file, buffer)
     
-    # Return full file metadata matching list_items structure
+    # Return full file metadata matching list_folder structure
     return _build_item_metadata(file_location, base_path, is_dir_override=False)
 
 # Copy File(s) or Folder(s)
@@ -819,7 +852,8 @@ class ImSwitchServer(Worker):
         that IP. `port` and `path` let the caller rebuild the address against
         whatever host it is already talking to: behind Caddy (Docker) the path
         is proxied on the API port, on a plain local instance Jupyter is only
-        reachable on its own port.
+        reachable on its own port. `token` opens it (Jupyter never runs without one unless
+        the operator set IMSWITCH_JUPYTER_TOKEN to ""); the UI adds it as ?token=.
         """
         from imswitch.config import get_config
         config = get_config()
@@ -831,7 +865,12 @@ class ImSwitchServer(Worker):
         if not isinstance(jupyter_url, str) or not jupyter_url.startswith("http"):
             jupyter_url = f"http://localhost:{config.jupyter_port}{path}"
 
-        return {"url": jupyter_url, "port": config.jupyter_port, "path": path}
+        try:
+            from imswitch.imnotebook.view.notebook_process import jupyter_token
+            token = jupyter_token()
+        except Exception:   # notebook module not installed
+            token = ""
+        return {"url": jupyter_url, "port": config.jupyter_port, "path": path, "token": token}
 
     @api_router.get("/plugins")
     def get_plugins():

@@ -8,6 +8,7 @@ import FileList from "./FileList/FileList";
 import MetadataPane from "./MetadataPane/MetadataPane";
 import Actions from "./Actions/Actions";
 import { FilesProvider } from "../contexts/FilesContext";
+import { listFolderAPI } from "../api/listFolderAPI";
 import { FileNavigationProvider } from "../contexts/FileNavigationContext";
 import { SelectionProvider } from "../contexts/SelectionContext";
 import { ClipBoardProvider } from "../contexts/ClipboardContext";
@@ -76,6 +77,7 @@ const FileManager = ({
   height = "100%",
   width = "100%",
   initialPath = "/",
+  listFolder = listFolderAPI, // (path, offset) => { items, total }: one page of a folder
 }) => {
   const triggerAction = useTriggerAction();
   const uiScale = useUiScale();
@@ -136,7 +138,7 @@ const FileManager = ({
           <CircularProgress size={40 * uiScale} aria-label="Loading files" />
         </Box>
       )}
-      <FilesProvider filesData={files} onError={onError}>
+      <FilesProvider filesData={files} onError={onError} listFolder={listFolder}>
         <FileNavigationProvider initialPath={initialPath}>
           <SelectionProvider onDownload={onDownload}>
             <ClipBoardProvider onPaste={onPaste}>
@@ -337,6 +339,7 @@ FileManager.propTypes = {
   onOpenWithVizarr: PropTypes.func,
   onOpenInNapari: PropTypes.func,
   onError: PropTypes.func,
+  listFolder: PropTypes.func,
   layout: PropTypes.oneOf(["grid", "list"]),
   maxFileSize: PropTypes.number,
   enableFilePreview: PropTypes.bool,

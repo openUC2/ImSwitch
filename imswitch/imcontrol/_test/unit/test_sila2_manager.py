@@ -77,3 +77,34 @@ def test_workcell_lock_http_rule():
         assert wl.http_refusal(api + "movePositioner") == ""
     finally:
         wl.set_lock_state(None)
+
+
+
+def test_settings_panel_values_are_checked_and_named():
+    from fastapi import HTTPException
+    from imswitch.imcontrol.controller.controllers.SiLa2Controller import (
+        SiLA2SettingsRequest, _checked_settings)
+    info = SiLA2Info()
+    ok = _checked_settings(SiLA2SettingsRequest(
+        serverName=" FRAME 12 ", serverPort=50060, serverUUID="",
+        cloudEndpoint="https://abc.unitelabs.io/"), info)
+    assert ok == {"serverName": "FRAME 12", "serverPort": 50060, "serverUUID": None,
+                  "cloudEndpoint": "abc.unitelabs.io"}
+    cleared = _checked_settings(SiLA2SettingsRequest(cloudEndpoint=""), info)
+    assert cleared == {"cloudEndpoint": None}
+    for bad, key in ((dict(serverPort=70000), "serverPort"), (dict(serverUUID="x"), "serverUUID"),
+                     (dict(serverName=" "), "serverName"), (dict(tls=True), "tls"),
+                     (dict(cloudEndpoint="a b"), "cloudEndpoint")):
+        with pytest.raises(HTTPException) as e:
+            _checked_settings(SiLA2SettingsRequest(**bad), info)
+        assert e.value.status_code == 422 and e.value.detail.startswith(f"sila2.{key}")
+
+
+def test_the_server_runs_only_when_listed_and_enabled():
+    assert not SiLa2Manager(SiLA2Info(), listed=False).is_enabled()
+    assert not SiLa2Manager(SiLA2Info(enabled=False), listed=True).is_enabled()
+    assert not SiLa2Manager(None, listed=True).is_enabled()
+    m = SiLa2Manager(SiLA2Info(), listed=True)
+    assert m.is_enabled()
+    m.set_info(SiLA2Info(), listed=False)
+    assert not m.is_enabled()

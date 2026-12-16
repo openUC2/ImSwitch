@@ -20,7 +20,7 @@ const notificationSlice = createSlice({
   reducers: {
     setNotification: {
       reducer: (state, action) => {
-        const { id, message, type, autoHideDuration } = action.payload;
+        const { id, message, type, autoHideDuration, limitAxis } = action.payload;
 
         if (!message) {
           return;
@@ -31,6 +31,7 @@ const notificationSlice = createSlice({
           message,
           type,
           autoHideDuration,
+          limitAxis, // a refused move: the toast offers the limits of this axis
         });
 
         // Keep queue bounded.
@@ -49,6 +50,7 @@ const notificationSlice = createSlice({
             message,
             type,
             autoHideDuration: payload.autoHideDuration,
+            limitAxis: payload.limitAxis,
           },
         };
       },

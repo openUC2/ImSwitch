@@ -11,7 +11,7 @@
  * to both the device and the configuration file.
  */
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useSelector } from "react-redux";
 import {
   Box,
@@ -78,10 +78,15 @@ const TabPanel = ({ children, value, index, ...other }) => (
 );
 
 // Axis configuration panel component
-const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL }) => {
+const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL, showLimits }) => {
   const [localSettings, setLocalSettings] = useState(settings || {});
   const [hasChanges, setHasChanges] = useState(false);
   const [testing, setTesting] = useState(false);
+  const limitsRef = useRef(null);
+
+  useEffect(() => {
+    if (showLimits) limitsRef.current?.scrollIntoView?.({ block: "center" });
+  }, [showLimits]);
 
   useEffect(() => {
     setLocalSettings(settings || {});
@@ -344,7 +349,10 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
       </Accordion>
 
       {/* Limit Settings */}
-      <Accordion>
+      <Accordion
+        defaultExpanded={showLimits}
+        ref={limitsRef}
+      >
         <AccordionSummary expandIcon={<ExpandMore />}>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <Warning color="primary" />
@@ -367,6 +375,28 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
                 label="Refuse moves and stop jogs outside Min/Max Position (travel range)"
               />
             </Grid>
+            {"focusCeiling" in limits && (
+              <Grid item xs={12}>
+                <TextField
+                  label="Focus ceiling (µm, device frame)"
+                  type="number"
+                  size="small"
+                  InputLabelProps={{ shrink: true }}
+                  sx={{ width: 260 }}
+                  value={limits.focusCeiling ?? ""}
+                  placeholder="none"
+                  onChange={(e) =>
+                    handleChange("limits", "focusCeiling", e.target.value === "" ? null : Number(e.target.value))
+                  }
+                />
+                <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
+                  Software limit: Z moves {limits.zTowardSign < 0 ? "below" : "above"} it are refused, whether the travel
+                  range is on or not. Jogging and the gamepad are not stopped by it. The FRAME calibration sets it to the focus
+                  nearest the objective plus a margin, and overwrites it the next time. Empty = no ceiling. Before you
+                  move it: check the gap to the objective, and do not switch objectives while Z is past the old value.
+                </Typography>
+              </Grid>
+            )}
             <Grid item xs={12}>
               <Divider sx={{ my: 1 }} />
               <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
@@ -888,8 +918,9 @@ const JoystickSettingsPanel = ({ axes: AXES = ["X", "Y", "Z", "A"] }) => {
 };
 
 // Main component
-const MotorSettingsController = () => {
-  const [tabIndex, setTabIndex] = useState(0);
+/** limitsAxis: open at the limits of this axis (e.g. "Z"; from the toast of a refused move). */
+const MotorSettingsController = ({ limitsAxis = null }) => {
+  const [chosenTab, setTabIndex] = useState(null);
   const [tmcAxisIndex, setTmcAxisIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1051,6 +1082,7 @@ const MotorSettingsController = () => {
     ? Object.keys(motorSettings.axes)
     : ["X", "Y", "Z", "A"];
   const axisTabs = [...axisList, "Global", "Joystick", "TMC"];
+  const tabIndex = chosenTab ?? Math.max(0, axisList.indexOf(limitsAxis));
   const globalTab = axisList.length, joystickTab = globalTab + 1, tmcTab = globalTab + 2;
 
   if (!isBackendConnected) {
@@ -1140,6 +1172,7 @@ const MotorSettingsController = () => {
                   onSave={handleSaveAxisSettings}
                   isSaving={saving}
                   baseURL={baseURL}
+                  showLimits={axis === limitsAxis}
                 />
               </TabPanel>
             ))}

@@ -669,15 +669,32 @@ def test_vat_print_refuses_what_would_press_the_part_through_the_film(vat):
     assert "zTowardSample" in c.planPrint(down)["warnings"][0]
     with pytest.raises(HTTPException, match="towards the objective"):
         c.startPrint(down)
-    stage.limits["Z"]["max"] = 5000.0  # far past the film: said, not refused
-    assert "5000 µm past the zero layer" in c.planPrint(c.req)["warnings"][0]
-    stage.stageOffsetPositions = {"Z": 30.0}
-    for limits in ({}, {"Z": {"enabled": False, "min": -3000.0, "max": 200.0}},
-                   {"Z": {"enabled": True, "min": -3000.0, "max": None}}):
-        stage.limits = limits
-        with pytest.raises(HTTPException, match="the max one .* at 230 µm"):  # device frame
-            c.startPrint(c.req)
     assert not c.events and not c.isPrintRunning()
+
+
+def test_vat_print_needs_no_z_limits_it_runs_between_the_zero_layer_and_home(vat):
+    c = vat
+    stage = c._master.positionersManager["Stage"]
+    stage.limits = {"Z": {"enabled": False, "min": None, "max": None}}  # as on a new FRAME
+    stage.homeParams = {"Z": {"enabled": True, "direction": -1}}
+    stage.stageOffsetPositions = {"Z": 30.0}  # home (motor 0) is at -30
+    req = c.req.model_copy(update={"zStartUm": 4000})
+    plan = c.planPrint(req)
+    assert (plan["z_first"], plan["z_top"], plan["warnings"]) == (3950, -30, [])
+    c.startPrint(req)
+    c._thread.join(20)
+    assert c.getPrintStatus()["done"] == 3 and not c.getPrintStatus()["error"]
+    z = [v for axis, v in c.events if axis == "Z"]
+    assert max(z) == 3950 and min(z) == z[-1] == -30
+    # no room for the last lift: said, not refused (Z may not have been homed)
+    for z_start, z_top in ((1000, -150), (-500, -5650)):
+        plan = c.planPrint(c.req.model_copy(update={"zStartUm": z_start}))
+        assert plan["z_top"] == z_top
+        assert "past home (-30 µm)" in plan["warnings"][0] and "refused" not in plan["warnings"][0]
+    # homing that goes towards the film is no end for the lift
+    stage.homeParams["Z"]["direction"] = 1
+    plan = c.planPrint(req)
+    assert (plan["z_top"], plan["warnings"]) == (-1150, [])
 
 
 def test_vat_test_squares_stay_at_one_height_with_one_lift_at_the_end(vat):

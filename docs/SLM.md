@@ -286,8 +286,23 @@ layer), `z_first`, `z_end` (last layer) and `z_top` (where Z ends). "Up" is away
 2. Per layer (`phase`): down to `z_i` + `approachUm` at `returnSpeedUmS`, the rest at
    `approachSpeedUmS` (`lowering`); `waitMs`, for base layers `baseWaitMs` (`waiting`); the light
    pulse (`exposing`); `restMs` in the dark; up to `z_i` + `liftUm` at `liftSpeedUmS` (`lifting`).
-3. Up to `z_top`: `endLiftUm` above the last layer, less if the Z limit is nearer, at least
-   `liftUm`. Z never goes back down.
+3. Up to `z_top`: `endLiftUm` above the last layer, less if home is nearer, at least `liftUm`.
+   Z never goes back down.
+
+The zero layer is the only position to set. Home Z first (homing moves the plate all the way up),
+then lower the plate until it is in focus at the film and take that Z. The print runs between
+these two: never below its first layer, and up to home (motor position 0) at most. Z limits are
+not needed; if the motor settings have them, they apply as well, the upper one instead of home.
+A part so high that the last lift ends past home gives a warning, not a refusal: ImSwitch
+cannot tell whether Z was homed.
+
+"Move refused ... past the focus ceiling" on the way down to the film is another software limit:
+the FRAME calibration stores the focus nearest the objective plus 300 µm as `focusCeilingZ`,
+measured with a slide, and a printing plate may have to go further. Raise it under *Motor
+Settings*, Z, *Limit Settings* ("Change limit" in the message leads there). It counts at once and
+stays in the setup until the next FRAME calibration; jogging and the gamepad ignore it. Check the
+gap to the objective first, and do not switch objectives then: the switch also moves Z by the
+difference of their focus positions.
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -310,10 +325,8 @@ has to flow out from under the whole coverslip, which takes much longer for thin
   it. The test squares show all 32 pictures at one height, `layerUm` above the film, and lift
   once: the first firm square gives the exposure of one layer. Do not divide it by the layers.
 * **Refused**, because it would press the part through the film: `returnZ`, `tiles` (400 from
-  `planPrint`), a `zDirection` that the setup's `zTowardSample` says goes to the objective, and
-  Z limits that are missing on either side (409 from `startPrint`, a warning in the plan). Set
-  the limit towards the film 0.2 mm past the zero layer (UC2 motor settings, device frame); more
-  than 0.5 mm gives a warning.
+  `planPrint`), and a `zDirection` that the setup's `zTowardSample` says goes to the objective
+  (409 from `startPrint`, a warning in the plan).
 * **Speeds** are in µm/s and go to the stage in motor steps/s (`stepSizes`), no faster than its
   `maxSpeed`. Every Z move is checked: the next one waits until the stage reads its target and
   stands still, and a move that does not arrive (lost steps, a tripped sensor) ends the print

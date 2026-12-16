@@ -912,6 +912,7 @@ const WebSocketHandler = () => {
           notificationSlice.setNotification({
             message: dataJson.args?.p0?.message || "Move refused: outside the travel range",
             type: "warning",
+            limitAxis: dataJson.args?.p0?.axis,
           }),
         );
         //----------------------------------------------

@@ -35,7 +35,6 @@ FIT_MARGIN = 0.9  # the suggested scale leaves a tenth of the field free
 PREVIEW_PX = 2560  # a layer of many tiles is drawn no larger than this
 ARRIVED_UM = 2.0  # vat: Z this close to its target has arrived
 STANDSTILL_S = 1.5  # vat: Z overdue and not moving for this long did not arrive
-FILM_MARGIN_UM = 500.0  # vat: a Z limit further past the zero layer does not save the film
 
 
 class DMDPrintModelUpload(BaseModel):
@@ -98,7 +97,7 @@ class DMDPrintRequest(BaseModel):
         "Wait before the exposure of a base layer (waitMs: of the others): close to the film "
         "the resin takes long to flow out from under the whole surface"))
     endLiftUm: float = Field(5000.0, ge=0, description=(
-        "Lift after the last layer, as far as the Z limit allows; at least liftUm"))
+        "Lift after the last layer, no further than home (or the Z limit); at least liftUm"))
     testGapUm: float = Field(0.0, ge=0, description=(
         "For the test squares: all layers are exposed at this one height above the zero layer, "
         "so that their light adds up, with one lift at the end; 0 = off"))
@@ -259,7 +258,7 @@ class DMDPrintController(ImConWidgetController):
         tile, and all layers again. Ends with the light off, the display blank, Z at the last
         layer (``returnZ``: at the zero layer) and X and Y where they were. With ``lift`` (a
         vat with a film): down to the layer, wait, expose, wait restMs, lift by liftUm, and so
-        on; ends at ``z_top``, never back down, and needs Z limits on both sides. Moves Z (and
+        on, between the first layer and home; ends at ``z_top``, never back down. Moves Z (and
         X, Y) and switches the (UV) light: on hardware ask first. Refused while anything else
         drives the microscope or the display; manual stage moves are refused while it prints
         (not while paused)."""
@@ -335,7 +334,7 @@ class DMDPrintController(ImConWidgetController):
     @APIExport()
     def liftPart(self) -> dict:
         """After a print with ``lift`` was stopped or failed: Z up by its liftUm at its
-        liftSpeedUmS (less at the Z limit), because the part may still stick to the film.
+        liftSpeedUmS (less at home or the Z limit), because the part may still stick to the film.
         Moves Z. Returns the print status."""
         st = self._state
         if st.get("running") or st.get("lifting") or not (st.get("stopped") or st.get("error")) \
@@ -526,7 +525,7 @@ class DMDPrintController(ImConWidgetController):
                         sum(exposures) / 1000 + n * (req.waitMs / 1000 + 0.5) + 3) - 3)
         if req.lift:
             heights = [z0 + sign * (req.testGapUm or (i + 1) * req.layerUm) for i in range(n)]
-            plan.update(self._vat_plan(req, stage, z0, heights, exposures))
+            plan.update(self._vat_plan(req, stage, heights, exposures))
         plan.update(heights=heights, z_first=heights[0], z_end=heights[-1])
         z_top = plan.setdefault("z_top", plan["z_end"])
         limit = stage.getTravelLimitsUser().get(req.axis, {})
@@ -540,18 +539,32 @@ class DMDPrintController(ImConWidgetController):
         return plan
 
     @staticmethod
-    def _highest(stage, axis: str, z: float, sign: int, want: float, least: float = 0.0) -> float:
-        """Z ``want`` µm above ``z`` (``sign``: the way up), shortened to the travel limit, but
-        never less than ``least`` above it."""
+    def _home(stage, axis: str, sign: int) -> Optional[float]:
+        """Where homing leaves the axis (motor position 0, in the user frame) if that is the
+        way up (``sign``), else None."""
+        homing = (getattr(stage, "homeParams", None) or {}).get(axis) or {}
+        if not homing.get("enabled") or homing.get("direction", 0) * sign <= 0:
+            return None
+        return -float((getattr(stage, "stageOffsetPositions", None) or {}).get(axis, 0))
+
+    def _highest(self, stage, axis: str, z: float, sign: int, want: float,
+                 least: float = 0.0) -> float:
+        """Z ``want`` µm above ``z`` (``sign``: the way up), shortened to the travel limit or,
+        without one, to home, but never less than ``least`` above it."""
         limit = stage.getTravelLimitsUser().get(axis, {})
         bound = limit.get("max" if sign > 0 else "min") if limit.get("enabled") else None
+        if bound is None:
+            bound = self._home(stage, axis, sign)
+            if bound is not None and sign * (bound - z) < -ARRIVED_UM:
+                bound = None  # already past home: it was not homed, so that says nothing
         room = np.inf if bound is None else sign * (bound - z)
         return z + sign * max(least, min(want, room))
 
-    def _vat_plan(self, req: DMDPrintRequest, stage, z0: float, heights: List[float],
+    def _vat_plan(self, req: DMDPrintRequest, stage, heights: List[float],
                   exposures: List[float]) -> Dict:
         """What a print in a vat adds to the plan: where Z ends, the waits, the time of each
-        layer, and what speaks against it."""
+        layer, and what speaks against it. It needs no Z limits: the first layer, just above the
+        zero layer, is the lowest Z of the print, and home is the highest."""
         if req.returnZ:
             raise HTTPException(400, "with a vat Z never goes back to the zero layer: it would "
                                      "press the part through the film")
@@ -565,16 +578,13 @@ class DMDPrintController(ImConWidgetController):
             refusals.append(f"Z {'+' if sign > 0 else '−'} goes towards the objective in this "
                             "setup (zTowardSample) and would press the part through the film: "
                             "the next layer is the other way")
-        limit = stage.getTravelLimitsUser().get(req.axis, {})
-        film = limit.get("min" if sign > 0 else "max")
-        if not limit.get("enabled") or limit.get("min") is None or limit.get("max") is None:
-            offset = float((getattr(stage, "stageOffsetPositions", None) or {}).get(req.axis, 0))
-            refusals.append(f"a vat needs {req.axis} limits on both sides (motor settings), the "
-                            f"{'min' if sign > 0 else 'max'} one 0.2 mm past the zero layer, at "
-                            f"{z0 - sign * 200 + offset:.0f} µm, to save the film")
-        elif sign * (z0 - film) > FILM_MARGIN_UM:
-            warnings.append(f"the {req.axis} limit towards the film is {sign * (z0 - film):.0f} µm "
-                            "past the zero layer; 200 µm would save the film")
+        z_top = self._highest(stage, req.axis, heights[-1], sign, max(req.liftUm, req.endLiftUm),
+                              least=req.liftUm)
+        home = self._home(stage, req.axis, sign)
+        if home is not None and sign * (z_top - home) > 0:
+            warnings.append(f"the last lift ends at {req.axis} {z_top:.0f} µm, past home "
+                            f"({home:.0f} µm): home {req.axis} and take the zero layer again, or "
+                            "print a lower part")
         if req.approachUm > req.liftUm:
             warnings.append("the slow stretch is longer than the lift: all of the way down is slow")
         test = req.testGapUm > 0  # one height: down for the first layer, up after the last
@@ -585,10 +595,8 @@ class DMDPrintController(ImConWidgetController):
         up = req.restMs / 1000 + req.liftUm / req.liftSpeedUmS
         layer_s = [(e + w) / 1000 + 0.5 + down * (not test or i == 0) + up * (not test or i == n - 1)
                    for i, (e, w) in enumerate(zip(exposures, waits))]
-        return {"z_top": self._highest(stage, req.axis, heights[-1], sign,
-                                       max(req.liftUm, req.endLiftUm), least=req.liftUm),
-                "waits_ms": waits, "layer_s": layer_s, "estimated_s": sum(layer_s) + 3,
-                "refusals": refusals, "vat_warnings": warnings}
+        return {"z_top": z_top, "waits_ms": waits, "layer_s": layer_s,
+                "estimated_s": sum(layer_s) + 3, "refusals": refusals, "vat_warnings": warnings}
 
     @staticmethod
     def _plan_summary(plan: Dict) -> dict:

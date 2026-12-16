@@ -518,7 +518,7 @@ const DMDPrintController = () => {
       content: (
         <>
           <Typography variant="body2" color="text.secondary">
-            {p.lift ? "Lower the coverslip slowly until it just touches the film. Then take that Z: the first layer is one layer dz above it."
+            {p.lift ? "Home Z first: that moves the printing plate all the way up. Then lower it slowly until it is in focus and just touches the film, and take that Z. The print goes from there back towards home."
               : "Focus on the surface the part grows on; a layer on the DMD helps to see it. Then take that Z."}
           </Typography>
           <Stack {...row}>

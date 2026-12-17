@@ -180,6 +180,7 @@ class CameraHIK:
         # Live-stream latency instrumentation (see getStreamDiagnostics()).
         self._streamStats = self._newStreamStats()
         self._autoRate = None          # frame rate cap set by _keepUp, None: none
+        self._hostRate = None          # frames/s the host took when it fell behind (_keepUp)
         self._nodeNumRet = None       # hex return of MV_CC_SetImageNodeNum
         self._grabStrategyRet = None  # hex return of MV_CC_SetGrabStrategy
         self.camera = None
@@ -779,6 +780,10 @@ class CameraHIK:
 
         # Fresh latency stats for this streaming session.
         self._streamStats = self._newStreamStats()
+        # A host that fell behind before will again: start below it (see _keepUp).
+        if self._hostRate and "cont" in str(getattr(self, "trigger_source", "Continuous")).lower():
+            self._autoRate = 0.85 * self._hostRate
+            self._applyAutoRate(self._autoRate)
         # What the camera itself expects to deliver (exposure/bandwidth-limited).
         # If the callback fps ends up BELOW this, the surplus is piling up in the
         # camera's on-board memory (see cam_lag_ms_* in the stream stats).
@@ -1258,7 +1263,7 @@ class CameraHIK:
         elif property_name == "roi_size":
             self.roi_size = property_value
         elif property_name == "frame_rate":
-            self._autoRate = None
+            self._autoRate = self._hostRate = None
             self.set_frame_rate(property_value)
         elif property_name == "trigger_source":
             self.setTriggerSource(property_value)
@@ -1365,7 +1370,7 @@ class CameraHIK:
 
             self.trigger_source = trigger_source      # remember selection
             if "cont" not in tlow and self._autoRate is not None:
-                self._applyAutoRate(None)              # the trigger sets the pace now
+                self._applyAutoRate(None)              # the trigger sets the pace now (start_live caps again)
             return True
 
         finally:
@@ -1629,24 +1634,27 @@ class CameraHIK:
         """Free-running camera faster than the callback: cap it below what gets through.
 
         The surplus waits in the camera's memory, and every picture comes late: 0.6 s at
-        60 fps against 14 (FRAME, 2026-12-17), which put a prescan's frames 15 mm off. The cap
-        goes up again when the callback gets faster, and off with a trigger (setTriggerSource).
-        ``frame_rate`` keeps what the user asked for. The camera is set from a thread of its
-        own: this runs in the SDK's callback."""
+        60 fps against 14 (FRAME, 2026-12-17), which put a prescan's frames 15 mm off. On
+        frames dropped the cap goes to 70 % of what got through (a queue drains only as fast
+        as the cap is below that), later up to 85 % of it; what got through is remembered,
+        so the next start begins capped (start_live). A trigger takes the cap off
+        (setTriggerSource), and so does setting the frame rate. ``frame_rate`` keeps what the
+        user asked for. The camera is set from a thread of its own: this runs in the SDK's
+        callback."""
         missed = s["frame_gaps"] - s.get("_gaps_before", 0)
         s["_gaps_before"] = s["frame_gaps"]
         if "cont" not in str(getattr(self, "trigger_source", "Continuous")).lower():
             return
         if s["frames"] <= self.KEEP_UP_EVERY or s["callback_ms_avg"] <= 0:
             return                                  # the first frames are slower
-        can = 1000.0 / s["callback_ms_avg"]
+        through = s["fps_callback"] or 1000.0 / s["callback_ms_avg"]
         if missed > 0.1 * self.KEEP_UP_EVERY:
-            rate = max(2.0, 0.8 * min(can, s["fps_callback"] or can))
-        elif self._autoRate is not None and 0.5 * can > self._autoRate:
-            rate = 0.7 * can
-            asked = self.frame_rate if self.frame_rate and self.frame_rate > 0 else None
-            if asked is not None:
-                rate = min(rate, asked)
+            limit = self._autoRate or float(s.get("resulting_fps") or through)
+            self._hostRate = min(through, limit) if self._hostRate is None else min(self._hostRate, through, limit)
+            rate = max(2.0, 0.7 * self._hostRate)
+        elif self._autoRate is not None and self._hostRate and self._autoRate < 0.8 * self._hostRate \
+                and (s.get("cam_lag_ms_now") is None or s["cam_lag_ms_now"] < 50):
+            rate = 0.85 * self._hostRate
         else:
             return
         self._autoRate = rate

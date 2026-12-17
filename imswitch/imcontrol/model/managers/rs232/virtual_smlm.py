@@ -11,6 +11,7 @@ exposure and the focus change the data the way they do on a microscope:
   after a blink     bleached with probability bleachPerBlink
   PSF               Gaussian, σ0 = 0.21 · λem / NA, wider by sqrt(1 + (dz / focusDepthUm)²)
   camera            (Poisson(photons + background) + read noise) / electronsPerADU + offset
+  drift             driftUmPerMin (x, y, z): the sample creeps while frames are taken
 
 ``truth`` holds the dyes that were on in the last frame, so a localizer can be checked.
 """
@@ -30,6 +31,7 @@ DEFAULTS = dict(
     excitationChannel=1, activationChannel=2,     # channel_index of the two virtual lasers
     maxPower=1000.0,                # laser value that counts as 1
     offset=100.0, electronsPerADU=0.5, readNoise=1.6, bitDepth=16,
+    driftUmPerMin=(0.0, 0.0, 0.0),
     seed=0,
 )
 
@@ -47,6 +49,7 @@ class SMLMSimulator:
         self.brightness = self.rng.lognormal(0, 0.25, n).astype(np.float32)
         self.truth = np.zeros((0, 3))                                   # x, y (px), photons
         self._noise = self._noiseLevel = None
+        self.drift = np.zeros(3)        # µm so far
 
     def _filaments(self) -> np.ndarray:
         p, rng, size, step = self.p, self.rng, self.sampleUm, 0.05
@@ -99,10 +102,12 @@ class SMLMSimulator:
         a = min(max(float(intensity(p["activationChannel"])) / p["maxPower"], 0.0), 1.0)
         s = e / (e + 0.2)
         share = self._switch(exposureMs / 1000.0, s, a)
+        self.drift += np.asarray(p["driftUmPerMin"], float) * exposureMs / 60000
         electrons = self._noiseField(p["backgroundPerMs"] * exposureMs * e).copy()
 
         lit = np.flatnonzero(share)
         stage = np.array([float(position.get("X", 0)), float(position.get("Y", 0))])
+        stage = stage + self.drift[:2]
         xy = (self.dyes[lit] + stage) % self.sampleUm / self.pixelUm
         photons = p["photonsPerMs"] * s * exposureMs * share[lit] * self.brightness[lit]
         seen = (xy[:, 0] < self.width) & (xy[:, 1] < self.height) & (photons > 0)
@@ -110,7 +115,7 @@ class SMLMSimulator:
         # a pixel's centre is at its integer index, as localizations are usually given
         self.truth = np.column_stack([xy - 0.5, photons])
         if len(xy):
-            dz = float(position.get("Z", 0)) / p["focusDepthUm"]
+            dz = (float(position.get("Z", 0)) + self.drift[2]) / p["focusDepthUm"]
             sigma = 0.21 * p["emissionNm"] / 1000 / p["NA"] / self.pixelUm * math.hypot(1, dz)
             r = int(min(40, math.ceil(4 * sigma)))
             x0 = np.floor(xy).astype(int)

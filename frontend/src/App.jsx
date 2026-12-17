@@ -529,6 +529,12 @@ function App() {
     if (navOverlay) setSidebarVisible(false);
   };
 
+  const mainRef = useRef(null);
+  // Every app opens at its top, not where the one before was scrolled to
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [selectedPlugin]);
+
   // Refresh files whenever the FileManager view is opened
   useEffect(() => {
     if (selectedPlugin === "FileManager") {
@@ -753,6 +759,7 @@ function App() {
 
             <Box
               component="main"
+              ref={mainRef}
               sx={{
                 top: topBarHeight,
                 flexGrow: 1,

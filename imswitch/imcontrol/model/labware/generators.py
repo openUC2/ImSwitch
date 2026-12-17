@@ -270,6 +270,28 @@ _BUILTIN_SPECS = [
         format_override="48Standard",
         tags=["SBS", "wellPlate", "_generated"],
     ),
+    # 35 mm dishes in the middle of a plate-size insert: one round well, A1. `well_diameter_mm`
+    # is what can be imaged: the whole bottom, or the glass (or film) window in it.
+    *(
+        dict(
+            rows=1, cols=1,
+            well_diameter_mm=diameter,
+            well_depth_mm=10.0,
+            total_volume_uL=2000.0,
+            well_spacing_x_mm=0.0,
+            well_spacing_y_mm=0.0,
+            a1_x_offset_mm=63.88,
+            a1_y_offset_mm=42.74,
+            load_name=load_name,
+            display_name=display_name,
+            tags=["dish", "petri", "_generated"],
+        )
+        for diameter, load_name, display_name in (
+            (34.0, "petri_dish_35mm", "Petri dish 35 mm"),
+            (14.0, "petri_dish_35mm_window_14mm", "Petri dish 35 mm, 14 mm glass bottom"),
+            (21.0, "petri_dish_35mm_window_21mm", "Petri dish 35 mm, 21 mm window (µ-Dish)"),
+        )
+    ),
 ]
 
 

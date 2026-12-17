@@ -5,6 +5,8 @@ This controller manages per-detector streaming with dedicated worker threads and
 multiple streaming protocols (binary, JPEG, MJPEG, WebRTC).
 """
 import asyncio
+import base64
+import json
 import os
 from dataclasses import dataclass, field
 from typing import Dict, Optional, Any
@@ -17,6 +19,7 @@ from pydantic import BaseModel
 
 from imswitch.imcommon.framework import Signal, Worker
 from imswitch.imcommon.model import APIExport, initLogger
+from imswitch.imcontrol.model.live_levels import Levels, Overview, crop
 from imswitch.imcontrol.model.managers.detectors.DetectorManager import getDetectorExposureMs
 from ..basecontrollers import LiveUpdatedController
 from ..busy import busy_reasons
@@ -44,16 +47,23 @@ class StreamParams:
     subsampling_factor: int = 4
     throttle_ms: int = 50
 
-    # Crop parameters (applied before subsampling)
-    crop_size: int = 0  # 0 means no crop (full FOV), >0 crops quadratic region around center
+    # Detail window (applied before subsampling): a square of crop_size camera pixels around
+    # (crop_x, crop_y), given as a fraction of the frame; 0 = the whole field. JPEG and binary
+    # then also carry a small picture of the whole field. Only the stream, not the camera.
+    crop_size: int = 0
+    crop_x: float = 0.5
+    crop_y: float = 0.5
 
     # JPEG/MJPEG parameters
     jpeg_quality: int = 80
 
-    # 8-bit protocols (JPEG, MJPEG, WebRTC) with a 16-bit camera. False: a fixed shift, so
-    # brightness is comparable but anything below some 100 counts is nearly black. True: the
-    # darkest to the brightest pixels fill the 8 bits, for dim samples (SMLM).
+    # Levels of the 8-bit protocols (JPEG, MJPEG, WebRTC), in camera counts; see
+    # model/live_levels.py. auto_contrast: the darkest to the brightest pixels fill the 8 bits,
+    # for dim samples (SMLM). window_low/window_high: these counts are black and white. Neither:
+    # a fixed shift, so brightness is comparable but below some 100 counts it is nearly black.
     auto_contrast: bool = False
+    window_low: Optional[float] = None
+    window_high: Optional[float] = None
 
     # WebRTC parameters
     stun_servers: list = field(default_factory=list)  # Empty by default - works without internet!
@@ -83,8 +93,12 @@ class StreamParams:
             "subsampling_factor": self.subsampling_factor,
             "throttle_ms": self.throttle_ms,
             "crop_size": self.crop_size,
+            "crop_x": self.crop_x,
+            "crop_y": self.crop_y,
             "jpeg_quality": self.jpeg_quality,
             "auto_contrast": self.auto_contrast,
+            "window_low": self.window_low,
+            "window_high": self.window_high,
             "stun_servers": self.stun_servers,
             "turn_servers": self.turn_servers,
             "max_width": self.max_width,
@@ -141,42 +155,6 @@ class _JpegEncoder:
         raise RuntimeError("cv2.imencode returned False")
 
 
-def apply_center_crop(frame: np.ndarray, crop_size: int) -> np.ndarray:
-    """
-    Apply quadratic (square) center crop to frame.
-    
-    Args:
-        frame: Input image (2D or 3D array)
-        crop_size: Size of the square crop region. If 0 or >= min(height, width), returns original frame.
-    
-    Returns:
-        Cropped frame
-    """
-    if crop_size <= 0:
-        return frame
-
-    height, width = frame.shape[:2]
-    min_dim = min(height, width)
-
-    # Clamp crop_size to image dimensions
-    crop_size = min(crop_size, min_dim)
-
-    # Calculate center crop coordinates
-    center_y, center_x = height // 2, width // 2
-    half_crop = crop_size // 2
-
-    y_start = center_y - half_crop
-    y_end = y_start + crop_size
-    x_start = center_x - half_crop
-    x_end = x_start + crop_size
-
-    # Crop the frame
-    if len(frame.shape) == 2:
-        return frame[y_start:y_end, x_start:x_end]
-    else:
-        return frame[y_start:y_end, x_start:x_end, :]
-
-
 def _freeRunning(detector) -> bool:
     """False when the camera waits for software or hardware triggers (frames come on demand)."""
     try:
@@ -230,19 +208,44 @@ class StreamWorker(Worker):
         # cast and the image "wraps"; we ratchet this up from the observed data
         # max so deeper cameras scale correctly (never down, to avoid flicker).
         self._u16_shift = 4
-        self._window: Optional[np.ndarray] = None   # auto_contrast: (low, high), smoothed
+        self._levels = Levels()
+        self._overview = None       # made with the first detail window
 
-    def _auto_contrast_lut(self, src: np.ndarray) -> np.ndarray:
-        """uint16 → uint8 table that spreads the values in ``src`` over 0..255."""
-        step = max(1, int((src.size / 100_000) ** 0.5))
-        window = np.percentile(src[::step, ::step], (0.5, 99.95))
-        if self._window is None or abs(window - self._window).max() > 2 * np.ptp(self._window):
-            self._window = window       # first frame, or the light changed: no slow fade
-        else:
-            self._window += 0.2 * (window - self._window)
-        low, high = self._window
-        scaled = (np.arange(65536, dtype=np.float32) - low) * (255 / max(high - low, 8))
-        return np.clip(scaled, 0, 255).astype(np.uint8)
+    def _cropped(self, frame: np.ndarray) -> np.ndarray:
+        """The detail window of ``frame`` (a view), the whole frame without one."""
+        p = self._params
+        detail, self._shown = crop(frame, p.crop_size, p.crop_x, p.crop_y)
+        return detail
+
+    def _about(self, frame: np.ndarray, detail: np.ndarray, histogram: bool = False) -> dict:
+        """What goes along with a streamed frame. view: the part of the camera frame shown, in
+        camera pixels, and the pixels of it per streamed pixel. levels and histogram (8-bit
+        streams): camera counts. overview: a small JPEG of the whole field, now and then."""
+        x, y, width, height = self._shown
+        about = {"view": {"x": x, "y": y, "width": width, "height": height,
+                          "sensorWidth": frame.shape[1], "sensorHeight": frame.shape[0],
+                          "subsampling": max(1, int(self._params.subsampling_factor))}}
+        if histogram:
+            about["levels"] = self._levels.as_dict()
+            counts = self._levels.histogram(detail)
+            if counts:
+                about["histogram"] = counts
+        if (width, height) != (frame.shape[1], frame.shape[0]):
+            if self._overview is None:
+                self._overview = Overview(_JpegEncoder(logger=self._logger).encode)
+            picture = self._overview.picture(frame)
+            if picture:
+                about["overview"] = base64.b64encode(picture).decode("ascii")
+        return about
+
+    def _to_u8(self, src: np.ndarray) -> np.ndarray:
+        """``src`` (uint8 or uint16) in the 8 bits of the stream, with the chosen levels."""
+        if src.dtype == np.uint16:
+            return self._u16_to_u8_no_alloc(src)
+        self._levels.window(src, self._params)
+        if self._levels.low <= 0 and self._levels.high == 255:
+            return src
+        return self._levels.table(256)[src]
 
     def _u16_to_u8_no_alloc(self, src: np.ndarray) -> np.ndarray:
         """Convert ``src`` (uint16) → uint8 via ``>> 4`` without allocating.
@@ -263,8 +266,9 @@ class StreamWorker(Worker):
                 or self._u8_buf.shape != src.shape):
             self._u8_buf = np.empty(src.shape, dtype=np.uint8)
             self._u16_tmp = np.empty(src.shape, dtype=np.uint16)
-        if self._params.auto_contrast:
-            return np.take(self._auto_contrast_lut(src), src, out=self._u8_buf, mode='clip')
+        self._levels.window(src, self._params)
+        if self._params.auto_contrast or self._params.window_high is not None:
+            return np.take(self._levels.table(65536), src, out=self._u8_buf, mode='clip')
         # Pick a right-shift that maps the data into 0..255 without wrapping.
         # >>4 is correct for a 12-bit sensor; for >12-bit data the uint8 cast
         # would otherwise overflow (modulo-256 "wrapping"). Derive the minimum
@@ -281,6 +285,7 @@ class StreamWorker(Worker):
         # requires matching dtypes for ``out``, hence the u16 scratch
         # buffer plus ``np.copyto`` with ``casting='unsafe'`` for the
         # truncation to u8.
+        self._levels.low, self._levels.high = 0.0, float(2 ** (8 + self._u16_shift) - 1)
         np.right_shift(src, self._u16_shift, out=self._u16_tmp)
         np.copyto(self._u8_buf, self._u16_tmp, casting='unsafe')
         return self._u8_buf
@@ -455,9 +460,8 @@ class BinaryStreamWorker(StreamWorker):
             if frame.dtype not in [np.uint8, np.uint16]:
                 frame = np.uint8(frame)
 
-            # Apply center crop if specified (before subsampling)
-            if self._params.crop_size > 0:
-                frame = apply_center_crop(frame, self._params.crop_size)
+            whole = frame
+            frame = self._cropped(frame)
 
             # Get encoder
             encoder = self._get_encoder()
@@ -479,6 +483,7 @@ class BinaryStreamWorker(StreamWorker):
             }
             # Merge encoding metadata (compression info, etc.)
             metadata.update(encoding_metadata)
+            metadata.update(self._about(whole, frame))
 
             # Create pre-formatted message for socket.io
             message = {
@@ -547,8 +552,8 @@ class JPEGStreamWorker(StreamWorker):
             # pixels (unchanged semantics from the previous implementation).
             #
             # 1) Crop (slice view, no copy).
-            if self._params.crop_size > 0:
-                frame = apply_center_crop(frame, self._params.crop_size)
+            whole = frame
+            frame = detail = self._cropped(frame)
 
             # 2) Subsample (stride view, no copy).
             if self._params.subsampling_factor > 1:
@@ -558,8 +563,8 @@ class JPEGStreamWorker(StreamWorker):
             # buffer (see StreamWorker._u16_to_u8_no_alloc). Avoids both the
             # float64 intermediate the old ``frame / 16`` produced AND the
             # per-frame alloc that ``(frame >> 4).astype(np.uint8)`` does.
-            if frame.dtype == np.uint16:
-                frame = self._u16_to_u8_no_alloc(frame)
+            if frame.dtype in (np.uint16, np.uint8):
+                frame = self._to_u8(frame)
 
             # 4) Ensure C-contiguous for the encoder. The preallocated
             # buffer above is contiguous, so this is a no-op on the u16
@@ -592,7 +597,6 @@ class JPEGStreamWorker(StreamWorker):
                 # plain <img>, which is the simplest, most robust path
                 # (the raw-bytes/Blob experiment was reverted). msgpack
                 # ships the string as-is.
-                import base64
                 encoded_image = base64.b64encode(jpeg_bytes).decode('utf-8')
 
                 # Create unified metadata structure
@@ -605,6 +609,7 @@ class JPEGStreamWorker(StreamWorker):
                     'protocol': 'jpeg',
                     'jpeg_quality': self._params.jpeg_quality
                 }
+                metadata.update(self._about(whole, detail, histogram=True))
 
                 # Create pre-formatted message for socket.io
                 # Use unified 'frame' event for consistency with binary
@@ -672,8 +677,7 @@ class MJPEGStreamWorker(StreamWorker):
             # vmin/vmax on the already-subsampled thumbnail (step 2 below).
 
             # 1) Crop (view).
-            if self._params.crop_size > 0:
-                frame = apply_center_crop(frame, self._params.crop_size)
+            frame = self._cropped(frame)
 
             # 2) Subsample (view). The MJPEG worker previously skipped this
             # entirely, encoding the full sensor every frame — single biggest
@@ -682,10 +686,9 @@ class MJPEGStreamWorker(StreamWorker):
                 frame = frame[::self._params.subsampling_factor, ::self._params.subsampling_factor]
 
             # 3) Convert to uint8.
-            if frame.dtype == np.uint16:
-                # Preallocated-buffer right-shift; matches JPEGStreamWorker.
-                frame = self._u16_to_u8_no_alloc(frame)
-            elif frame.dtype != np.uint8:
+            if frame.dtype in (np.uint16, np.uint8):
+                frame = self._to_u8(frame)      # the levels, as in JPEGStreamWorker
+            else:
                 # Float or other dtype: rare path. Keep the previous min/max
                 # stretch, but it now runs on the already-cropped+subsampled
                 # frame (≪ 1/16 the cost) instead of the full sensor.
@@ -787,8 +790,7 @@ class WebRTCStreamWorker(StreamWorker):
                 return None
 
             # 1) Crop (view).
-            if self._params.crop_size > 0:
-                frame = apply_center_crop(frame, self._params.crop_size)
+            frame = self._cropped(frame)
 
             # 2) Subsample via stride slice (view; cheap).
             sub = max(1, int(getattr(self._params, "subsampling_factor", 1)))
@@ -798,9 +800,9 @@ class WebRTCStreamWorker(StreamWorker):
             # 3) uint16 → uint8. Preallocated-buffer right-shift; matches
             # JPEG/MJPEG workers. (For genuinely 16-bit data this
             # discards 4 low bits — fine for a lossy WebRTC codec.)
-            if frame.dtype == np.uint16:
-                frame = self._u16_to_u8_no_alloc(frame)
-            elif frame.dtype != np.uint8:
+            if frame.dtype in (np.uint16, np.uint8):
+                frame = self._to_u8(frame)
+            else:
                 # Rare path: float or other dtype. Run min/max stretch on
                 # the already-cropped+subsampled frame, not the full sensor.
                 vmin = float(frame.min())
@@ -1053,6 +1055,7 @@ class LiveViewController(LiveUpdatedController):
         # back to the config. They are seeded into _detectorParams here so
         # the first startLiveView() call uses them.
         self._loadDetectorDefaultsFromConfig()
+        self._loadKeptStreamParams()
 
         # Connect to communication channel signals
         self._commChannel.sigStartLiveAcquistion.connect(self._onStartLiveAcquisition)
@@ -1066,6 +1069,47 @@ class LiveViewController(LiveUpdatedController):
             self.sigAcquisitionStarted.emit()
             '''
         self._logger.info("LiveViewController initialized")
+
+    # What the user chose for a camera's stream is kept over a restart, in the config folder.
+    # Not kept: the detail window (after a restart the whole field is shown) and everything
+    # that is the setup's business (STUN servers, frame fan-out).
+    KEPT = ("protocol", "compression_algorithm", "compression_level", "subsampling_factor",
+            "throttle_ms", "jpeg_quality", "auto_contrast", "window_low", "window_high",
+            "max_width")
+
+    def _keptPath(self):
+        from imswitch.imcommon.model import dirtools
+        return os.path.join(dirtools.UserFileDirs.Config, "liveview_streams.json")
+
+    def _loadKeptStreamParams(self) -> None:
+        """The stream settings of the last session on top of the setup's defaults."""
+        try:
+            with open(self._keptPath(), encoding="utf-8") as f:
+                kept = json.load(f)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as e:
+            self._logger.warning(f"Stream settings of the last session not read: {e}")
+            return
+        for name, values in kept.items():
+            if not isinstance(values, dict) or values.get("protocol") not in self._streamParams:
+                continue
+            base = self._detectorParams.get(name) or StreamParams()
+            self._detectorParams[name] = StreamParams.from_dict(
+                {**base.to_dict(), **{k: v for k, v in values.items() if k in self.KEPT}})
+
+    def _keepStreamParams(self) -> None:
+        """Write the stream settings of all cameras (a crash mid-write keeps the old file)."""
+        try:
+            path = self._keptPath()
+            kept = {name: {k: getattr(p, k) for k in self.KEPT}
+                    for name, p in self._detectorParams.items()}
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(kept, f, indent=1)
+            os.replace(path + ".tmp", path)
+        except Exception as e:
+            self._logger.warning(f"Stream settings not kept for the next session: {e}")
 
     def _loadDetectorDefaultsFromConfig(self) -> None:
         """Seed per-detector stream params from ``DetectorInfo.defaultStreamSettings``.
@@ -1354,7 +1398,8 @@ class LiveViewController(LiveUpdatedController):
                 # like subsampling_factor, throttle_ms that are protocol-agnostic
                 stream_params = StreamParams(**global_params.to_dict())
                 # Carry over common detector-specific settings
-                for common_key in ('subsampling_factor', 'throttle_ms', 'crop_size'):
+                for common_key in ('subsampling_factor', 'throttle_ms', 'crop_size', 'crop_x',
+                                   'crop_y', 'auto_contrast', 'window_low', 'window_high'):
                     if hasattr(saved_detector, common_key):
                         setattr(stream_params, common_key, getattr(saved_detector, common_key))
             else:
@@ -1365,6 +1410,7 @@ class LiveViewController(LiveUpdatedController):
 
             # Persist effective params for this detector
             self._detectorParams[detectorName] = StreamParams(**stream_params.to_dict())
+            self._keepStreamParams()
 
             # Create appropriate worker
             worker = self._createWorker(detector, protocol, stream_params)
@@ -1546,7 +1592,6 @@ class LiveViewController(LiveUpdatedController):
             for key, value in params.items():
                 if hasattr(stream_params, key):
                     setattr(stream_params, key, value)
-                    print(f"Set {protocol} param {key} to {value}")
 
             # Push the same updates into every running worker of this
             # protocol — no restart needed. The worker reads
@@ -1578,6 +1623,8 @@ class LiveViewController(LiveUpdatedController):
                     if saved is not None and hasattr(saved, key):
                         setattr(saved, key, value)
                 updated_detectors.append(detector_name)
+            if updated_detectors:
+                self._keepStreamParams()
 
             response = {
                 "status": "success",
@@ -1615,7 +1662,6 @@ class LiveViewController(LiveUpdatedController):
     def getLiveViewPresets(self) -> Dict[str, Any]:
         """The saved live-view presets: {"presets": [...]}, or {"presets": None} if none were
         ever saved on this instrument (the frontend then uploads its browser copy once)."""
-        import json
         try:
             with open(self._presetsPath(), encoding="utf-8") as f:
                 return {"presets": json.load(f)}
@@ -1625,7 +1671,6 @@ class LiveViewController(LiveUpdatedController):
     @APIExport(runOnUIThread=False, requestType="POST")
     def setLiveViewPresets(self, body: Dict[str, Any]) -> Dict[str, Any]:
         """Replace the saved live-view presets with body["presets"] (a list)."""
-        import json
         presets = body.get("presets")
         if not isinstance(presets, list):
             return {"status": "error", "message": "body needs a 'presets' list"}
@@ -1756,7 +1801,14 @@ class LiveViewController(LiveUpdatedController):
     @APIExport(requestType="POST")
     def setDetectorStreamParameters(self, detectorName: str, params: Dict[str, Any]) -> Dict[str, Any]:
         """
-        Set stream parameters for a specific detector.
+        Set stream parameters for a specific detector, kept over a restart of ImSwitch.
+
+        Levels (JPEG, MJPEG, WebRTC) in camera counts: {"auto_contrast": true} follows the image,
+        {"auto_contrast": false, "window_low": 100, "window_high": 400} holds them.
+        Detail window in camera pixels: {"crop_size": 512, "crop_x": 0.5, "crop_y": 0.5,
+        "subsampling_factor": 1}, crop_x/crop_y = its centre as a fraction of the frame,
+        crop_size 0 = the whole field (not kept over a restart). Moves nothing and leaves the
+        camera and recordings as they are.
         These override the global protocol defaults when the detector is next started.
         If the detector is currently streaming, the stream is restarted with the new params.
         """
@@ -1767,7 +1819,10 @@ class LiveViewController(LiveUpdatedController):
             for key, value in params.items():
                 if hasattr(saved, key):
                     setattr(saved, key, value)
+            if detectorName in self._activeStreams:     # the worker's class decides
+                saved.protocol = self._activeStreams[detectorName][0]
             self._detectorParams[detectorName] = saved
+            self._keepStreamParams()
 
             # If currently active, mutate the running worker's params
             # in place instead of stopping and restarting. Same rationale
@@ -2062,7 +2117,6 @@ class LiveViewController(LiveUpdatedController):
         try:
             from aiortc import RTCPeerConnection, RTCSessionDescription
             import asyncio
-            import json
         except ImportError:
             return {"status": "error", "message": "aiortc not available"}
 

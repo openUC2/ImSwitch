@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import { Box, useTheme } from "@mui/material";
 
 // Oblique/perspective animation of the Z-stack: a tapered sample chamber
@@ -6,7 +6,7 @@ import { Box, useTheme } from "@mui/material";
 // convention), a Z ruler with First/Last ticks, a highlighted focal plane
 // that tracks the live stage Z, and optional tick markers for individual
 // slice positions. Clicking/dragging anywhere in the chamber commands the
-// stage to that Z — the same "click to move" pattern the XY wellplate
+// stage to that Z, once, when the pointer is let go — the same "click to move" pattern the XY wellplate
 // canvas uses (see WellSelectorCanvas.js's MOVE_CAMERA click handler),
 // just projected onto a single vertical axis.
 //
@@ -32,6 +32,7 @@ const ZStackVisualization = ({
 }) => {
   const theme = useTheme();
   const svgRef = useRef(null);
+  const [aim, setAim] = useState(null); // Z under the pointer, the target of the move
 
   const zMin = Math.min(firstAbs, lastAbs);
   const zMax = Math.max(firstAbs, lastAbs);
@@ -69,17 +70,15 @@ const ZStackVisualization = ({
     [zMin, zMax, zSpan],
   );
 
-  const handlePointer = useCallback(
-    (e) => {
-      if (!onSeek || !svgRef.current) return;
-      const rect = svgRef.current.getBoundingClientRect();
-      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-      const fracY = (clientY - rect.top) / rect.height;
-      const y = fracY * VIEW_H;
-      onSeek(clampSeek(yToZ(y)));
-    },
-    [onSeek, yToZ, clampSeek],
-  );
+  const handlePointer = (e) => {
+    if (!onSeek || !svgRef.current) return;
+    const rect = svgRef.current.getBoundingClientRect();
+    setAim(clampSeek(yToZ(((e.clientY - rect.top) / rect.height) * VIEW_H)));
+  };
+  const handleRelease = () => {
+    if (aim != null) onSeek(aim);
+    setAim(null);
+  };
 
   // Half-width of the chamber at a given y (linear taper top -> bottom).
   const halfWidthAtY = (y) => {
@@ -111,8 +110,10 @@ const ZStackVisualization = ({
           handlePointer(e);
         }}
         onPointerMove={(e) => {
-          if (e.buttons === 1) handlePointer(e);
+          if (aim != null && e.buttons === 1) handlePointer(e);
         }}
+        onPointerUp={handleRelease}
+        onPointerCancel={() => setAim(null)}
       >
         {/* Sample chamber (tapered frustum, oblique/perspective look) */}
         <path
@@ -201,6 +202,18 @@ const ZStackVisualization = ({
             strokeWidth="2.5"
           />
         </g>
+
+        {aim != null && (
+          <g>
+            <line
+              x1={CHAMBER_CX - CHAMBER_TOP_HALF_W} x2={RULER_X} y1={zToY(aim)} y2={zToY(aim)}
+              stroke={accentColor} strokeWidth="1.5" strokeDasharray="5,3"
+            />
+            <text x={RULER_X + 8} y={zToY(aim) + 3} fill={accentColor} fontSize="10" fontWeight="bold">
+              {aim.toFixed(1)}
+            </text>
+          </g>
+        )}
 
         {/* Objective, viewed from below (inverted microscope) */}
         <path

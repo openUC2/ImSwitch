@@ -21,7 +21,6 @@ import {
   TableCell,
   TableContainer,
   Paper,
-  Slider,
   Alert,
   Divider,
   Tooltip,
@@ -40,6 +39,7 @@ import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import * as positionSlice from "../../state/slices/PositionSlice";
 import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
 import apiPositionerControllerMovePositionerXYZ from "../../backendapi/apiPositionerControllerMovePositionerXYZ";
+import FocusSlider from "../../components/FocusSlider";
 import FreeNumberField from "../../components/FreeNumberField";
 import ZStackVisualization from "./ZStackVisualization";
 
@@ -48,7 +48,7 @@ const UI_TABS = { RANGE: "range", INDIVIDUAL: "individual", TABLE: "table" };
 /**
  * ZStackPanel — ZEN-style Z-Stack configuration: an oblique animation of the
  * focal plane within the sample, First/Last bounds that mutually recompute
- * against slice count/interval, a position slider, and (Individual/Table
+ * against slice count/interval, a focus slider, and (Individual/Table
  * tabs) hand-picked non-uniform Z planes.
  *
  * The backend only ever receives RELATIVE offsets (zStackMin/zStackMax/
@@ -78,8 +78,14 @@ const ZStackPanel = () => {
   const [keepMode, setKeepMode] = useState("interval");
   const [nudgeStep, setNudgeStep] = useState(5);
 
-  const toAbs = useCallback((offset) => (anchored ? anchorZ + offset : offset), [anchored, anchorZ]);
-  const toOffset = useCallback((abs) => (anchored ? abs - anchorZ : abs), [anchored, anchorZ]);
+  // Until First/Last are set the offsets lie around where the stage is. They used to be shown as
+  // absolute positions then, and a click on the drawing sent the stage to about Z = 0.
+  const baseZ = anchored ? anchorZ : positionState.z;
+  const toAbs = useCallback((offset) => baseZ + offset, [baseZ]);
+  const toOffset = useCallback((abs) => abs - baseZ, [baseZ]);
+  const anchorHere = useCallback(() => {
+    if (!anchored) dispatch(experimentUISlice.setZStackAnchorZ(positionState.z));
+  }, [anchored, positionState.z, dispatch]);
 
   // Anchors on first use (if not yet anchored) and returns the relative
   // offset for the live stage Z — shared by Set First / Set Last / Add slice.
@@ -137,11 +143,13 @@ const ZStackPanel = () => {
     reconcileAfterBoundsChange(parameterValue.zStackMin, offset);
   };
   const handleFirstAbsCommit = (newAbs) => {
+    anchorHere();
     const offset = toOffset(newAbs);
     dispatch(experimentSlice.setZStackMin(offset));
     reconcileAfterBoundsChange(offset, parameterValue.zStackMax);
   };
   const handleLastAbsCommit = (newAbs) => {
+    anchorHere();
     const offset = toOffset(newAbs);
     dispatch(experimentSlice.setZStackMax(offset));
     reconcileAfterBoundsChange(parameterValue.zStackMin, offset);
@@ -161,13 +169,14 @@ const ZStackPanel = () => {
 
   const moveToZ = useCallback(
     (zAbs) => {
+      anchorHere(); // else the drawing moves along with the stage
       apiPositionerControllerMovePositionerXYZ({
         z: zAbs,
         isAbsolute: true,
         speed: parameterValue.z_speed || 3000,
       }).catch((error) => console.error("[ZStackPanel] Error moving Z:", error));
     },
-    [parameterValue.z_speed],
+    [parameterValue.z_speed, anchorHere],
   );
 
   const applyNudge = (delta) => {
@@ -200,9 +209,6 @@ const ZStackPanel = () => {
   const sortedIndividualWithIndex = parameterValue.zStackOffsets
     .map((v, i) => ({ v, i }))
     .sort((a, b) => a.v - b.v);
-
-  const sliderMin = Math.min(firstAbs, lastAbs);
-  const sliderMax = Math.max(firstAbs, lastAbs);
 
   return (
     <Box>
@@ -271,6 +277,7 @@ const ZStackPanel = () => {
 
       {uiTab === UI_TABS.RANGE && (
         <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
+          <FocusSlider speed={parameterValue.z_speed || 3000} />
           <ZStackVisualization
             firstAbs={firstAbs}
             lastAbs={lastAbs}
@@ -338,25 +345,13 @@ const ZStackPanel = () => {
               </RadioGroup>
             </FormControl>
 
-            <Box>
-              <Typography variant="caption" color="textSecondary">
-                Position (µm)
-              </Typography>
-              <Slider
-                value={Math.min(sliderMax, Math.max(sliderMin, positionState.z))}
-                min={sliderMin}
-                max={sliderMax}
-                step={stepSize}
-                valueLabelDisplay="auto"
-                onChangeCommitted={(e, v) => moveToZ(v)}
-              />
-            </Box>
           </Box>
         </Box>
       )}
 
       {uiTab === UI_TABS.INDIVIDUAL && (
         <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
+          <FocusSlider speed={parameterValue.z_speed || 3000} />
           <ZStackVisualization
             firstAbs={firstAbs}
             lastAbs={lastAbs}

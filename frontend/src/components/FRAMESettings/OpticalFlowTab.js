@@ -227,7 +227,7 @@ const OpticalFlowTab = () => {
 
       <Box sx={{ mb: 2, border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
         <Box sx={{ maxHeight: 360, overflow: "hidden" }}>
-          <LiveViewControlWrapper useFastMode={true} />
+          <LiveViewControlWrapper />
         </Box>
       </Box>
 

@@ -1,74 +1,22 @@
-import React from 'react';
-import { render, screen } from '@testing-library/react';
-import { Provider } from 'react-redux';
-import { configureStore } from '@reduxjs/toolkit';
-import LiveViewComponent from './LiveViewComponent';
-import liveStreamReducer from '../state/slices/LiveStreamSlice';
+import React from "react";
+import { render, screen } from "@testing-library/react";
+import { Provider } from "react-redux";
+import { configureStore } from "@reduxjs/toolkit";
+import "@testing-library/jest-dom";
+import detector from "../state/slices/DetectorParametersSlice";
+import liveStream from "../state/slices/LiveStreamSlice";
+import objective from "../state/slices/ObjectiveSlice";
+import LiveViewComponent from "./LiveViewComponent";
 
-// Create a mock store for testing
-const createMockStore = (initialState = {}) => {
-  return configureStore({
-    reducer: {
-      liveStreamState: liveStreamReducer,
-    },
-    preloadedState: {
-      liveStreamState: {
-        liveViewImage: "",
-        minVal: 0,
-        maxVal: 255,
-        pixelSize: null,
-        histogramX: [],
-        histogramY: [],
-        showHistogram: false,
-        ...initialState,
-      },
-    },
-  });
-};
+beforeAll(() => {
+  global.ResizeObserver = class { observe() {} disconnect() {} };
+});
 
-describe('LiveViewComponent', () => {
-  test('renders loading message when no image is available', () => {
-    const store = createMockStore();
-    
-    render(
-      <Provider store={store}>
-        <LiveViewComponent />
-      </Provider>
-    );
-    
-    expect(screen.getByText('Loading image...')).toBeInTheDocument();
-  });
-
-  test('renders intensity slider with correct range', () => {
-    const store = createMockStore({
-      liveViewImage: "test-base64-image-data",
-      minVal: 50,
-      maxVal: 200,
-    });
-    
-    render(
-      <Provider store={store}>
-        <LiveViewComponent />
-      </Provider>
-    );
-    
-    // Check if intensity label is present
-    expect(screen.getByText('Intensity')).toBeInTheDocument();
-  });
-
-  test('renders scale bar when pixelSize is available', () => {
-    const store = createMockStore({
-      liveViewImage: "test-base64-image-data",
-      pixelSize: 0.2,
-    });
-    
-    render(
-      <Provider store={store}>
-        <LiveViewComponent />
-      </Provider>
-    );
-    
-    // Check if scale bar text is present
-    expect(screen.getByText('10.00 µm')).toBeInTheDocument();
-  });
+test("says that it waits until the first frame is there", () => {
+  const store = configureStore({ reducer: {
+    detectorParametersState: detector, liveStreamState: liveStream, objectiveState: objective,
+  } });
+  render(<Provider store={store}><LiveViewComponent overlayContent={<b>overlay</b>} /></Provider>);
+  expect(screen.getByText("Loading image...")).toBeInTheDocument();
+  expect(screen.getByText("overlay")).toBeInTheDocument();
 });

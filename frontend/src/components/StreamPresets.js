@@ -57,7 +57,7 @@ import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as laserSlice from "../state/slices/LaserSlice.js";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 
-import apiLiveViewControllerSetStreamParameters from "../backendapi/apiLiveViewControllerSetStreamParameters";
+import apiLiveViewControllerSetDetectorStreamParameters from "../backendapi/apiLiveViewControllerSetDetectorStreamParameters";
 import apiLiveViewControllerGetStreamParameters from "../backendapi/apiLiveViewControllerGetStreamParameters";
 import apiLiveViewControllerStartLiveView from "../backendapi/apiLiveViewControllerStartLiveView";
 import apiLiveViewControllerStopLiveView from "../backendapi/apiLiveViewControllerStopLiveView";
@@ -66,6 +66,26 @@ import {
   apiLiveViewControllerGetLiveViewPresets,
   apiLiveViewControllerSetLiveViewPresets,
 } from "../backendapi/apiLiveViewControllerLiveViewPresets";
+
+const PRESET_PARAMS = [
+  "subsampling_factor", "throttle_ms", "jpeg_quality", "compression_algorithm",
+  "compression_level", "auto_contrast", "window_low", "window_high",
+];
+
+/** The stream parameters of a preset, in the names of the backend. */
+export const presetStreamParams = (preset) => {
+  if (preset.streamParams) return preset.streamParams;
+  const s = preset.streamSettings?.[preset.imageFormat];
+  if (!s) return null;
+  const params = {
+    subsampling_factor: s.subsampling?.factor ?? s.subsampling_factor,
+    throttle_ms: s.throttle_ms,
+    jpeg_quality: s.quality,
+    compression_algorithm: s.compression?.algorithm,
+    compression_level: s.compression?.level,
+  };
+  return Object.fromEntries(Object.entries(params).filter(([, v]) => v != null));
+};
 
 const STORAGE_KEY_V1 = "imswitch.streamPresets.v1";
 const STORAGE_KEY = "imswitch.streamPresets.v2";
@@ -282,6 +302,16 @@ const StreamPresets = () => {
     return result;
   };
 
+  const fetchStreamParams = async () => {
+    try {
+      const all = await apiLiveViewControllerGetStreamParameters();
+      const p = all?.per_detector?.[currentSnapshot.currentDetector];
+      return p ? Object.fromEntries(PRESET_PARAMS.map((key) => [key, p[key]])) : null;
+    } catch (_e) {
+      return null;
+    }
+  };
+
   const handleSave = async () => {
     const name = newName.trim();
     if (!name) {
@@ -316,6 +346,9 @@ const StreamPresets = () => {
       streamSettings: saveSections.streaming
         ? currentSnapshot.streamSettings
         : null,
+      // What the server uses for this camera (names of StreamParams); presets saved before
+      // 2026-12 have only streamSettings.
+      streamParams: saveSections.streaming ? await fetchStreamParams() : null,
       snapFormat: saveSections.streaming ? currentSnapshot.snapFormat : null,
       recordFormat: saveSections.streaming
         ? currentSnapshot.recordFormat
@@ -429,68 +462,13 @@ const StreamPresets = () => {
 
       // 1) Stream format + settings → Redux + backend
       if (sec.streaming && preset.imageFormat) {
-        dispatch(liveStreamSlice.setImageFormat(preset.imageFormat));
-        // Auto-stretch the histogram window to the format's native range, the
-        // same way StreamControlOverlay does it when the user clicks the
-        // protocol button — otherwise binary frames stay clipped to the old
-        // (likely JPEG 0–255) min/max and look black.
-        if (preset.imageFormat === "jpeg" || preset.imageFormat === "mjpeg") {
-          dispatch(liveStreamSlice.setMinVal(0));
-          dispatch(liveStreamSlice.setMaxVal(255));
-        } else {
-          // binary / webrtc → full 16-bit range
-          dispatch(liveStreamSlice.setMinVal(0));
-          dispatch(liveStreamSlice.setMaxVal(65535));
-        }
-      }
-      if (sec.streaming && preset.streamSettings) {
-        dispatch(liveStreamSlice.setStreamSettings(preset.streamSettings));
-      }
-      // Push the protocol-specific params to the backend so the actual stream
-      // matches what the preset describes. Because no stream is running at
-      // this point (we stopped everything in step 0), setStreamParameters
-      // just updates defaults — it won't auto-restart on the old detector.
-      if (sec.streaming && preset.streamSettings) {
-        const bin = preset.streamSettings.binary;
-        const jpg = preset.streamSettings.jpeg;
-        if (bin?.enabled) {
+        dispatch(liveStreamSlice.setFormat(preset.imageFormat));
+        const params = presetStreamParams(preset);
+        const name = preset.currentDetector || currentSnapshot.currentDetector;
+        if (params && name) {
           try {
-            await apiLiveViewControllerSetStreamParameters("binary", {
-              compression_algorithm: bin.compression?.algorithm,
-              compression_level: bin.compression?.level,
-              subsampling_factor:
-                bin.subsampling?.factor ?? bin.subsampling_factor ?? 4,
-              throttle_ms: bin.throttle_ms ?? 100,
-            });
-          } catch (_e) {
-            /* non-fatal */
-          }
-        }
-        if (jpg?.enabled) {
-          try {
-            await apiLiveViewControllerSetStreamParameters("jpeg", {
-              jpeg_quality: jpg.quality,
-              subsampling_factor:
-                jpg.subsampling?.factor ?? jpg.subsampling_factor ?? 1,
-              throttle_ms: jpg.throttle_ms ?? 100,
-            });
-          } catch (_e) {
-            /* non-fatal */
-          }
-        }
-        // MJPEG defaults use the same knobs as JPEG; the worker class
-        // is different on the backend but the StreamParams overlap.
-        const mjp = preset.streamSettings.mjpeg;
-        if (mjp?.enabled) {
-          try {
-            await apiLiveViewControllerSetStreamParameters("mjpeg", {
-              jpeg_quality: mjp.quality ?? jpg?.quality ?? 85,
-              subsampling_factor:
-                mjp.subsampling?.factor ??
-                mjp.subsampling_factor ??
-                jpg?.subsampling?.factor ??
-                1,
-              throttle_ms: mjp.throttle_ms ?? jpg?.throttle_ms ?? 100,
+            await apiLiveViewControllerSetDetectorStreamParameters(name, {
+              ...params, protocol: preset.imageFormat,
             });
           } catch (_e) {
             /* non-fatal */
@@ -649,50 +627,6 @@ const StreamPresets = () => {
             `startLiveView(${det || "default"}, ${proto}): ${e.message || e}`,
           );
         }
-      }
-
-      // 6) Re-confirm backend stream params and push them back into Redux so
-      // the settings dialog / overlay reflects the new state on next open.
-      // Without this, the dialog keeps showing the pre-apply draft because it
-      // hydrates from Redux at mount time.
-      try {
-        const fresh = await apiLiveViewControllerGetStreamParameters();
-        const protos = fresh?.protocols || {};
-        const currentProtocol = fresh?.current_protocol || preset.imageFormat;
-        const merged = {
-          binary: {
-            enabled: protos.binary?.is_active ?? currentProtocol === "binary",
-            compression: {
-              algorithm: protos.binary?.compression_algorithm ?? "lz4",
-              level: protos.binary?.compression_level ?? 0,
-            },
-            subsampling: { factor: protos.binary?.subsampling_factor ?? 4 },
-            throttle_ms: protos.binary?.throttle_ms ?? 100,
-          },
-          jpeg: {
-            enabled: protos.jpeg?.is_active ?? currentProtocol === "jpeg",
-            quality: protos.jpeg?.jpeg_quality ?? 85,
-            subsampling: { factor: protos.jpeg?.subsampling_factor ?? 1 },
-            throttle_ms: protos.jpeg?.throttle_ms ?? 100,
-          },
-          webrtc: {
-            enabled: protos.webrtc?.is_active ?? currentProtocol === "webrtc",
-            max_width: protos.webrtc?.max_width ?? 1280,
-            throttle_ms: protos.webrtc?.throttle_ms ?? 33,
-            subsampling_factor: protos.webrtc?.subsampling_factor ?? 1,
-          },
-          crop_size:
-            protos.binary?.crop_size ||
-            protos.jpeg?.crop_size ||
-            protos.webrtc?.crop_size ||
-            0,
-        };
-        dispatch(liveStreamSlice.setStreamSettings(merged));
-        if (currentProtocol) {
-          dispatch(liveStreamSlice.setImageFormat(currentProtocol));
-        }
-      } catch (_e) {
-        /* ignore */
       }
 
       if (illuErrors.length > 0) {

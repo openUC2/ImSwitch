@@ -1,17 +1,56 @@
-import { autoRange, rangeMaxFor } from "./DisplayRangeControl";
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Provider } from "react-redux";
+import { configureStore } from "@reduxjs/toolkit";
+import "@testing-library/jest-dom";
+import detector from "../state/slices/DetectorParametersSlice";
+import liveStream, * as stream from "../state/slices/LiveStreamSlice";
+import liveView, { setDetectors } from "../state/slices/LiveViewSlice";
+import setDetectorStreamParameters from "../backendapi/apiLiveViewControllerSetDetectorStreamParameters";
+import DisplayRangeControl, { histogramPath } from "./DisplayRangeControl";
 
-test("raw range follows the brightest bin up to the next 2^n - 1", () => {
-  expect(rangeMaxFor(true, [], [])).toBe(255);
-  expect(rangeMaxFor(false, [0, 1000, 3000], [5, 5, 1])).toBe(4095); // 12-bit
-  expect(rangeMaxFor(false, [0, 1000, 70000], [5, 5, 0])).toBe(1023);
-  expect(rangeMaxFor(false, [], [])).toBe(65535);
-  expect(rangeMaxFor(false, [0, 1000, 70000], [5, 5, 1], 12)).toBe(4095); // reported depth wins
-  expect(rangeMaxFor(true, [], [], 12)).toBe(255); // JPEG stays 8-bit
+jest.mock("../backendapi/apiLiveViewControllerSetDetectorStreamParameters", () => jest.fn());
+
+const counts = new Array(256).fill(0);
+counts[64] = 900; // 100 + 64/256 * 400 = 200 counts
+counts[192] = 100; // 400 counts
+
+const open = (format) => {
+  setDetectorStreamParameters.mockResolvedValue({});
+  const store = configureStore({
+    reducer: { detectorParametersState: detector, liveStreamState: liveStream, liveViewState: liveView },
+  });
+  store.dispatch(setDetectors(["cam"]));
+  store.dispatch(stream.setFormat(format));
+  store.dispatch(stream.setHistogram({ counts, from: 100, to: 500, top: 4095 }));
+  store.dispatch(stream.setServerLevels({ low: 0, high: 4095, auto: false }));
+  render(<Provider store={store}><DisplayRangeControl /></Provider>);
+  return store;
+};
+const click = (name) => fireEvent.click(screen.getByRole("button", { name }));
+const sent = (params) => waitFor(() =>
+  expect(setDetectorStreamParameters).toHaveBeenLastCalledWith("cam", params));
+
+test("JPEG: the levels are set on the server, in camera counts", async () => {
+  open("jpeg");
+  click("Auto");
+  await sent({ auto_contrast: false, window_low: 200, window_high: 402 });
+  expect(screen.getByLabelText("Black")).toHaveValue("200");
+  fireEvent.click(screen.getByLabelText("Follow"));
+  await sent({ auto_contrast: true });
+  click("Full");
+  await sent({ auto_contrast: false, window_low: null, window_high: null });
 });
 
-test("auto range clips the darkest and brightest 0.1 %", () => {
-  const x = [...Array(100).keys()];
-  const y = x.map(() => 100);
-  expect(autoRange(x, y)).toEqual([0, 99]);
-  expect(autoRange([0, 10, 20], [0, 0, 0])).toBeNull();
+test("raw: the browser sets the levels, the server is not asked", () => {
+  const store = open("binary");
+  expect(store.getState().liveStreamState.followRaw).toBe(true); // raw is never black at first
+  click("Auto");
+  const { minVal, maxVal, followRaw } = store.getState().liveStreamState;
+  expect([minVal, maxVal, followRaw]).toEqual([200, 402, false]);
+  expect(setDetectorStreamParameters).not.toHaveBeenCalled();
+});
+
+test("the histogram is drawn down to the axis", () => {
+  expect(histogramPath([0, 1], false)).toBe("M0,72 L64,72.0 L192,0.0 L256,72 Z");
 });

@@ -3,6 +3,9 @@ import { useDispatch, useSelector } from "react-redux";
 import { Box, Slider, Typography, Paper } from "@mui/material";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
 import { processUC2FPacket, processUC2FPacketWithMetadata, checkFeatureSupport } from "../stream/uc2f.js";
+import { followLevels, histogramOf } from "../utils/levels";
+
+const HISTOGRAM_MS = 250; // how often the histogram is counted, and the levels follow
 
 /**
  * WebGL2-based 16-bit image viewer with window/level controls and zoom/pan
@@ -35,7 +38,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
   const [featureSupport, setFeatureSupport] = useState({ webgl2: false, intTextures: false, lz4: false });
   const [stats, setStats] = useState({ fps: 0, bps: 0, compressionRatio: 0 });
   const [isWebGL, setIsWebGL] = useState(false);
-  const [currentImageData, setCurrentImageData] = useState(null); // Store current image for histogram
 
   // Mouse interaction state
   const [isDragging, setIsDragging] = useState(false);
@@ -49,8 +51,14 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
     compressedBytes: 0
   });
 
-  // Histogram computation counter
-  const histogramCounterRef = useRef(0);
+  // Brightness levels in camera counts. A ref, so that a frame is drawn with the levels found
+  // in it; Redux gets them for the controls.
+  const { minVal, maxVal, gamma, followRaw } = liveStreamState;
+  const levelsRef = useRef({});
+  levelsRef.current = {
+    low: minVal || 0, high: maxVal || 65535, gamma: gamma || 1, follow: followRaw,
+  };
+  const lastHistogramRef = useRef(-Infinity);
 
   // WebGL2 shaders
   const vertexShaderSource = `#version 300 es
@@ -92,35 +100,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
     }
   `;
 
-  // Canvas2D fallback shader (software implementation)
-  const applyWindowLevelGamma = useCallback((imageData, width, height, minVal, maxVal, gamma) => {
-    const data = imageData.data;
-    const scale = 255.0 / Math.max(1, maxVal - minVal);
-    
-    for (let i = 0; i < data.length; i += 4) {
-      // Get luminance (assuming grayscale)
-      let value = data[i]; // Use red channel
-      
-      // Apply window/level
-      let windowed;
-      if (value <= minVal) {
-        windowed = 0;
-      } else if (value >= maxVal) {
-        windowed = 255;
-      } else {
-        windowed = (value - minVal) * scale;
-      }
-      
-      // Apply gamma
-      const gamma_corrected = Math.pow(windowed / 255.0, 1.0 / gamma) * 255;
-      
-      data[i] = gamma_corrected;     // R
-      data[i + 1] = gamma_corrected; // G  
-      data[i + 2] = gamma_corrected; // B
-      // Alpha channel (i + 3) remains unchanged
-    }
-  }, []);
-
   // Initialize WebGL2 context and shaders
   const initWebGL = useCallback(() => {
     const canvas = canvasRef.current;
@@ -142,7 +121,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       return false;
     }
 
-    console.log('WebGL2 context created successfully');
     glRef.current = gl;
 
     // Check for integer texture support
@@ -169,7 +147,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       console.error('Fragment shader compilation failed:', gl.getShaderInfoLog(fragmentShader));
       return false;
     }
-    console.log('Shaders compiled successfully');
 
     // Create program
     const program = gl.createProgram();
@@ -181,7 +158,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       console.error('Program linking failed:', gl.getProgramInfoLog(program));
       return false;
     }
-    console.log('Shader program linked successfully');
 
     programRef.current = program;
 
@@ -279,7 +255,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       const textureLocation = gl.getUniformLocation(program, 'u_texture');
       if (textureLocation !== null) {
         gl.uniform1i(textureLocation, 0);
-        console.log('Set u_texture uniform to unit 0 - SUCCESS');
       } else {
         console.warn('u_texture uniform not found in shader - creating fallback');
         // The uniform was optimized out, use a simple fallback shader
@@ -344,7 +319,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
     } catch (e) {
       console.warn('Initial random texture setup failed:', e);
     }
-    console.log('WebGL initialization complete');
     return true;
   }, []);
 
@@ -452,15 +426,10 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       gl.uniform1i(textureLocation, 0);
     }
 
-    // Get window/level values (no auto-windowing)
-    const minVal = liveStreamState.minVal || 0;
-    const maxVal = liveStreamState.maxVal || 65535;
-    const gamma = liveStreamState.gamma || 1.0;
-
-    // Set uniforms
-    if (minLocation !== null) gl.uniform1f(minLocation, minVal);
-    if (maxLocation !== null) gl.uniform1f(maxLocation, maxVal);
-    if (gammaLocation !== null) gl.uniform1f(gammaLocation, gamma);
+    const levels = levelsRef.current;
+    if (minLocation !== null) gl.uniform1f(minLocation, levels.low);
+    if (maxLocation !== null) gl.uniform1f(maxLocation, levels.high);
+    if (gammaLocation !== null) gl.uniform1f(gammaLocation, levels.gamma);
 
     // Apply view transform
     const { scale, translateX, translateY } = viewTransform;
@@ -481,7 +450,9 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
     if (error !== gl.NO_ERROR) {
       console.error(`WebGL render error: ${error}`);
     }
-  }, [liveStreamState.minVal, liveStreamState.maxVal, liveStreamState.gamma, viewTransform.scale, viewTransform.translateX, viewTransform.translateY]);
+    // the levels are read from the ref; they are listed so that a change redraws the last frame
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [minVal, maxVal, gamma, viewTransform.scale, viewTransform.translateX, viewTransform.translateY]);
 
   // Mouse event handlers for zoom and pan
   const handleMouseDown = useCallback((e) => {
@@ -495,7 +466,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       lastMousePosRef.current = { x: e.clientX, y: e.clientY };
       e.preventDefault();
     }
-    console.log('Mouse down, xy:', e.clientX, e.clientY);
   }, [enableViewportControls]);
 
   const handleMouseMove = useCallback((e) => {
@@ -512,7 +482,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
     const rect = canvas.getBoundingClientRect();
     const normalizedDeltaX = (deltaX / rect.width) * 2.0;
     const normalizedDeltaY = -(deltaY / rect.height) * 2.0; // Invert Y
-    console.log(`Mouse move delta: ${deltaX}, ${deltaY} => normalized: ${normalizedDeltaX.toFixed(3)}, ${normalizedDeltaY.toFixed(3)}`);
     setViewTransform(prev => ({
       ...prev,
       translateX: prev.translateX + normalizedDeltaX / prev.scale,
@@ -528,7 +497,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       return;
     }
 
-    console.log('Mouse up');
     setIsDragging(false);
     e.preventDefault();
   }, [enableViewportControls]);
@@ -555,20 +523,7 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
     const imageData = ctx.createImageData(width, height);
     const data = imageData.data;
     
-    const minVal = liveStreamState.minVal || 0;
-    const maxVal = liveStreamState.maxVal || 65535;
-    const gamma = liveStreamState.gamma || 1.0;
-    
-    console.log(`Canvas2D window/level: min=${minVal}, max=${maxVal}, gamma=${gamma}`);
-    
-    // Ensure valid range
-    let actualMin = minVal;
-    let actualMax = maxVal;
-    if (actualMin >= actualMax) {
-      actualMin = 0;
-      actualMax = 65535;
-    }
-    
+    const { low: actualMin, high: actualMax, gamma } = levelsRef.current;
     const scale = 255.0 / (actualMax - actualMin);
     
     for (let i = 0; i < u16Data.length; i++) {
@@ -598,7 +553,7 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.putImageData(imageData, 0, 0);
     
-  }, [liveStreamState.minVal, liveStreamState.maxVal, liveStreamState.gamma]);
+  }, []);
 
   // Update FPS stats
   const updateStats = useCallback((compressedSize, uncompressedSize) => {
@@ -629,52 +584,23 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
     }
   }, [dispatch]);
 
-  // Compute histogram from 16-bit data (client-side)
-  const computeHistogram = useCallback((u16Data, width, height) => {
-    // Only compute histogram every 5th frame to avoid performance issues
-    histogramCounterRef.current++;
-    if (histogramCounterRef.current % 5 !== 0) return;
-
-    // Use requestIdleCallback if available, otherwise setTimeout
-    const computeAsync = (callback) => {
-      if (window.requestIdleCallback) {
-        window.requestIdleCallback(callback);
-      } else {
-        setTimeout(callback, 0);
+  // The histogram of a frame and, while following, the levels that go with it
+  const measure = useCallback((data) => {
+    const now = performance.now();
+    if (now - lastHistogramRef.current < HISTOGRAM_MS) return;
+    lastHistogramRef.current = now;
+    const levels = levelsRef.current;
+    const histogram = histogramOf(data, levels.follow ? null : [levels.low, levels.high]);
+    if (!histogram) return;
+    if (levels.follow) {
+      const [low, high] = followLevels([levels.low, levels.high], histogram.auto);
+      if (low !== levels.low || high !== levels.high) {
+        levelsRef.current = { ...levels, low, high };
+        dispatch(liveStreamSlice.setMinVal(low));
+        dispatch(liveStreamSlice.setMaxVal(high));
       }
-    };
-
-    computeAsync(() => {
-      try {
-        const binCount = 4096; // Coarse histogram for performance
-        const maxValue = 65535; // 16-bit max
-        const binSize = maxValue / binCount;
-        
-        const histogram = new Array(binCount).fill(0);
-        const histogramX = new Array(binCount);
-        
-        // Initialize x-axis values
-        for (let i = 0; i < binCount; i++) {
-          histogramX[i] = Math.round(i * binSize);
-        }
-        
-        // Count pixel values
-        for (let i = 0; i < u16Data.length; i++) {
-          const value = u16Data[i];
-          const bin = Math.min(Math.floor(value / binSize), binCount - 1);
-          histogram[bin]++;
-        }
-        
-        // Update Redux with histogram data
-        dispatch(liveStreamSlice.setHistogramData({
-          x: histogramX,
-          y: histogram
-        }));
-        
-      } catch (error) {
-        console.warn('Histogram computation failed:', error);
-      }
-    });
+    }
+    dispatch(liveStreamSlice.setHistogram(histogram));
   }, [dispatch]);
 
   // Handle binary frame events
@@ -699,26 +625,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       
 
       setImageSize({ width: packet.width, height: packet.height });
-      setCurrentImageData(packet.dataU16); // Store for histogram computation
-      
-      // Log pixel data range for debugging (with one-time manual adjustment for testing)
-      if (packet.dataU16.length > 0) {
-        // Find actual min/max values from a sample of the data for debugging only
-        const sampleSize = Math.min(10000, packet.dataU16.length);
-        const step = Math.max(1, Math.floor(packet.dataU16.length / sampleSize));
-        
-        let actualMin = packet.dataU16[0];
-        let actualMax = packet.dataU16[0];
-        
-        for (let i = 0; i < packet.dataU16.length; i += step) {
-          const value = packet.dataU16[i];
-          if (value < actualMin) actualMin = value;
-          if (value > actualMax) actualMax = value;
-        }
-                
-        // No auto-windowing - manual window/level control only
-      }
-      
       // Notify parent of image dimensions only if they changed
       if (onImageLoad && 
           (packet.width !== prevDimensionsRef.current.width || 
@@ -730,19 +636,12 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       // Update stats
       updateStats(packet.compSize, packet.dataU16.length * 2);
       
-      // Compute histogram (async, throttled)
-      computeHistogram(packet.dataU16, packet.width, packet.height);
+      measure(packet.dataU16);
       
       if (isWebGL) {
         uploadTexture(packet.dataU16, packet.width, packet.height);
         renderFrame();
         
-        // Force a re-render after Redux state update to ensure new window/level values are applied
-        setTimeout(() => {
-          if (isWebGL && glRef.current) {
-            renderFrame();
-          }
-        }, 10); // Small delay to allow Redux state to update
       } else {
         renderCanvas2D(packet.dataU16, packet.width, packet.height);
       }
@@ -751,7 +650,7 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       console.error('LiveViewerGL: Frame processing error:', error);
       console.error('LiveViewerGL: Error stack:', error.stack);
     }
-  }, [isWebGL, uploadTexture, renderFrame, renderCanvas2D, onImageLoad, updateStats, computeHistogram, liveStreamState.minVal, liveStreamState.maxVal, dispatch]);
+  }, [isWebGL, uploadTexture, renderFrame, renderCanvas2D, onImageLoad, updateStats, measure]);
 
   // Initialize component
   useEffect(() => {
@@ -762,21 +661,19 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
     const webglSuccess = support.webgl2 && initWebGL();
     setIsWebGL(webglSuccess);
     
-    if (!webglSuccess) {
-      console.log('LiveViewerGL: Using Canvas2D fallback');
-    } else {
-      console.log('LiveViewerGL: Using WebGL2 rendering');
-    }
   }, [initWebGL]);
 
   // Listen for frame events
   useEffect(() => {
     window.addEventListener('uc2:frame', handleFrameEvent);
     
-    return () => {      window.removeEventListener('uc2:frame', handleFrameEvent);
-      window.removeEventListener('uc2:frame', handleFrameEvent);
-    };
+    return () => window.removeEventListener('uc2:frame', handleFrameEvent);
   }, [handleFrameEvent]);
+
+  // New levels or another zoom show at once, also when no frame comes (stopped, long exposure)
+  useEffect(() => {
+    if (isWebGL) renderFrame();
+  }, [isWebGL, renderFrame]);
 
   // Send HUD data to parent component
   useEffect(() => {
@@ -806,8 +703,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
           renderFrame();
         }
       }
-    } else {
-      console.log(`ImageSize is invalid (${imageSize.width}x${imageSize.height}) - keeping canvas at current size`);
     }
   }, [imageSize.width, imageSize.height, isWebGL]); // Removed renderFrame dependency
 
@@ -904,15 +799,6 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       translateX: translateX,
       translateY: translateY
     };
-    
-    console.log('LiveViewerGL click:', {
-      screenClick: [x, y],
-      normalized: [normX, normY],
-      imageCoords: [imageX, imageY],
-      pixelCoords: [pixelX, pixelY],
-      imageSize: [imageSize.width, imageSize.height],
-      displayInfo
-    });
     
     onClick(pixelX, pixelY, imageSize.width, imageSize.height, displayInfo);
   }, [viewTransform, imageSize, onClick]);

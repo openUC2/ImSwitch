@@ -30,7 +30,7 @@ import {
   PhotoCamera,
   Settings,
 } from "@mui/icons-material";
-import StreamControlOverlay from "../components/StreamControlOverlay";
+import StreamSettings from "./StreamSettings";
 import StreamPresets from "./StreamPresets";
 import DetectorParameters from "./DetectorParameters";
 import CameraSettingsDialog from "./CameraSettingsDialog.jsx";
@@ -64,11 +64,6 @@ export default function StreamControls({
   lastCapturePath,
 }) {
   const dispatch = useDispatch();
-
-  // Redux state
-  const showHistogram = useSelector(
-    (state) => state.liveStreamState.showHistogram,
-  );
 
   // Internal state for file name
   // Default is empty - detector name is now automatically included in timestamp-based filename
@@ -268,26 +263,6 @@ export default function StreamControls({
     }
   }, [dispatch, liveViewState.snapFormat, liveViewState.recordFormat]);
 
-  // State for HUD data for overlay display
-  const [hudData, setHudData] = useState({
-    stats: { fps: 0, bps: 0 },
-    featureSupport: { webgl2: false, lz4: false },
-    isWebGL: false,
-    imageSize: { width: 0, height: 0 },
-    viewTransform: { scale: 1, translateX: 0, translateY: 0 },
-  });
-
-  // Sync hudData stats with Redux stats for overlay display
-  useEffect(() => {
-    setHudData((prevData) => ({
-      ...prevData,
-      stats: {
-        fps: liveStreamState.stats.fps || 0,
-        bps: liveStreamState.stats.bps || 0,
-      },
-    }));
-  }, [liveStreamState.stats.fps, liveStreamState.stats.bps]);
-
   // Periodic status check to keep Redux in sync with backend
   // This catches cases where backend state changes without frontend knowledge
   const checkLiveViewStatus = useCallback(async () => {
@@ -475,21 +450,6 @@ export default function StreamControls({
             </span>
           </Tooltip>
 
-          <FormControlLabel
-            control={
-              <Switch
-                checked={showHistogram}
-                onChange={(e) =>
-                  dispatch(liveStreamSlice.setShowHistogram(e.target.checked))
-                }
-                size="small"
-                color="success"
-              />
-            }
-            label="Histogram"
-            sx={{ ml: 1 }}
-          />
-
           <Tooltip arrow title="Heat map of the sharpness across the field, with a guide through the FRAME's alignment screws (JPEG stream)">
             <FormControlLabel
               control={
@@ -508,7 +468,7 @@ export default function StreamControls({
 
           <Tooltip
             arrow
-            title="All camera parameters (black level, trigger, cooling, …) and the live-stream format, compression and display range"
+            title="All parameters of the camera (black level, trigger, cooling, …) and the format, size and rate of the live stream"
           >
             <Button
               variant="outlined"
@@ -864,16 +824,7 @@ export default function StreamControls({
           setSettingsOpen(false);
           setParamsRefresh((n) => n + 1);
         }}
-        streamPanel={
-          <StreamControlOverlay
-            stats={hudData.stats}
-            featureSupport={hudData.featureSupport}
-            isWebGL={hudData.isWebGL}
-            imageSize={hudData.imageSize}
-            viewTransform={hudData.viewTransform}
-            forceExpanded={true}
-          />
-        }
+        streamPanel={<StreamSettings />}
       />
     </Box>
   );

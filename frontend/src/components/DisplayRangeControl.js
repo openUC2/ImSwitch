@@ -1,132 +1,138 @@
-import React, { useEffect, useState } from "react";
-import { Box, Button, Slider, TextField, Typography } from "@mui/material";
-import { useDispatch, useSelector } from "react-redux";
-import {
-  getLiveStreamState,
-  setMinVal,
-  setMaxVal,
-} from "../state/slices/LiveStreamSlice";
+import React, { useRef, useState } from "react";
+import { Box, Button, FormControlLabel, Switch, Tooltip, Typography } from "@mui/material";
+import { useSelector } from "react-redux";
 import { getDetectorParameters } from "../state/slices/DetectorParametersSlice";
+import { useLiveLevels } from "../hooks/useLiveStream";
+import FreeNumberField from "./FreeNumberField";
 
-// Highest value a frame can hold: 255 for JPEG; for raw frames 2^bitDepth - 1 as
-// the backend reports it (getDetectorParameters.bitDepth). Cameras that do not
-// report one get the smallest 2^n - 1 that holds the brightest histogram bin.
-export function rangeMaxFor(isJpeg, histX = [], histY = [], bitDepth = null) {
-  if (isJpeg) return 255;
-  if (bitDepth >= 8 && bitDepth <= 16) return 2 ** bitDepth - 1;
-  let top = 0;
-  for (let i = histY.length - 1; i >= 0; i--) {
-    if (histY[i] > 0) {
-      top = Number(histX[i]) || 0;
-      break;
-    }
-  }
-  if (top <= 0) return 65535;
-  return Math.min(65535, Math.max(255, 2 ** Math.ceil(Math.log2(top + 1)) - 1));
-}
+const WIDTH = 256;
+const HEIGHT = 72;
 
-// Auto range: the values below which lo and hi of all pixels lie.
-export function autoRange(histX = [], histY = [], lo = 0.001, hi = 0.999) {
-  const total = histY.reduce((a, b) => a + b, 0);
-  if (!total) return null;
-  let acc = 0;
-  let min = null;
-  let max = null;
-  for (let i = 0; i < histY.length; i++) {
-    acc += histY[i];
-    if (min === null && acc >= lo * total) min = Number(histX[i]);
-    if (max === null && acc >= hi * total) max = Number(histX[i]);
-  }
-  return min < max ? [min, max] : null;
+// The outline of the histogram as an SVG path, filled down to the axis
+export function histogramPath(counts, log) {
+  const value = log ? (c) => Math.log1p(c) : (c) => c;
+  const highest = Math.max(1e-9, ...counts.map(value));
+  const points = counts.map(
+    (c, i) => `${((i + 0.5) / counts.length) * WIDTH},${(HEIGHT * (1 - value(c) / highest)).toFixed(1)}`,
+  );
+  return `M0,${HEIGHT} L${points.join(" L")} L${WIDTH},${HEIGHT} Z`;
 }
 
 /**
- * Display range (min/max) of the live image: one range slider, two number
- * fields and Auto from the histogram. Changes only what is shown, not what the
- * camera records. onDark: white text for the histogram overlay on the image.
+ * Brightness of the live image, as in Micro-Manager: the histogram in camera counts with the two
+ * levels as handles in it (drag; double-click = Auto), number fields, Auto, and Follow to keep
+ * the levels at the image's own range. Changes only what is shown, not what the camera records.
+ * onDark: for an overlay on the image.
  */
 export default function DisplayRangeControl({ onDark = false }) {
-  const dispatch = useDispatch();
-  const {
-    minVal = 0,
-    maxVal = 255,
-    imageFormat,
-    histogramX = [],
-    histogramY = [],
-  } = useSelector(getLiveStreamState);
   const { bitDepth } = useSelector(getDetectorParameters);
-  const isJpeg = imageFormat === "jpeg";
-  const top = rangeMaxFor(isJpeg, histogramX, histogramY, bitDepth);
-  const lo = Math.min(minVal ?? 0, top);
-  const hi = Math.min(maxVal ?? top, top);
+  const { low, high, follow, histogram, auto, set, setFollow, full } = useLiveLevels();
+  const [log, setLog] = useState(true);
+  const [dragged, setDragged] = useState(null); // "low" | "high"
+  const svgRef = useRef(null);
 
-  const [draft, setDraft] = useState({ min: String(lo), max: String(hi) });
-  useEffect(() => setDraft({ min: String(lo), max: String(hi) }), [lo, hi]);
-
-  const commit = (key) => {
-    const v = Math.round(Number(draft[key]));
-    if (!Number.isFinite(v)) return setDraft({ min: String(lo), max: String(hi) });
-    if (key === "min") dispatch(setMinVal(Math.max(0, Math.min(v, hi - 1))));
-    else dispatch(setMaxVal(Math.min(top, Math.max(v, lo + 1))));
+  const from = histogram?.from ?? 0;
+  const to = histogram?.to ?? 255;
+  const top = bitDepth > 8 ? 2 ** bitDepth - 1 : histogram?.top ?? 255;
+  const toX = (v) => Math.min(WIDTH, Math.max(0, ((v - from) / (to - from)) * WIDTH));
+  const valueAt = (event) => {
+    const box = svgRef.current.getBoundingClientRect();
+    const share = Math.min(1, Math.max(0, (event.clientX - box.left) / (box.width || 1)));
+    return from + share * (to - from);
   };
-  const auto = () => {
-    const r = autoRange(histogramX, histogramY);
-    dispatch(setMinVal(r ? r[0] : 0));
-    dispatch(setMaxVal(r ? r[1] : top));
+  const move = (which, v) =>
+    which === "low" ? set(Math.min(v, high - 1), high) : set(low, Math.max(v, low + 1));
+
+  const onPointerDown = (event) => {
+    const v = valueAt(event);
+    const which = Math.abs(v - low) < Math.abs(v - high) ? "low" : "high";
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    setDragged(which);
+    move(which, v);
   };
 
-  const color = onDark ? "#fff" : undefined;
-  const field = (key, label) => (
-    <TextField
-      size="small"
+  const ink = onDark ? "#fff" : "text.primary";
+  const faint = onDark ? "#bbb" : "text.secondary";
+  const line = onDark ? "#ffeb3b" : "#e65100";
+  const field = (label, value, commit) => (
+    <FreeNumberField
       label={label}
-      value={draft[key]}
-      onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
-      onBlur={() => commit(key)}
-      onKeyDown={(e) => e.key === "Enter" && commit(key)}
-      inputProps={{ inputMode: "numeric", style: { padding: "2px 6px", color } }}
-      InputLabelProps={{ shrink: true, style: { color } }}
+      value={Math.round(value)}
+      onCommit={commit}
+      min={0}
+      max={65535}
+      fullWidth={false}
+      InputLabelProps={{ shrink: true, sx: { color: ink } }}
       sx={{
-        width: 76,
-        "& fieldset": onDark ? { borderColor: "rgba(255,255,255,0.4)" } : {},
+        width: "5.2rem",
+        "& input": { py: "4px", color: ink },
+        ...(onDark && { "& fieldset": { borderColor: "rgba(255,255,255,0.4)" } }),
       }}
     />
   );
-
   // Keep clicks and drags off the image below (click-to-move, pan, zoom).
   const stop = (e) => e.stopPropagation();
   return (
     <Box
-      onPointerDown={stop}
-      onMouseDown={stop}
-      onClick={stop}
-      onWheel={stop}
-      onDoubleClick={stop}
+      onPointerDown={stop} onMouseDown={stop} onClick={stop} onWheel={stop} onDoubleClick={stop}
+      sx={{ color: ink }}
     >
-      <Slider
-        value={[lo, hi]}
-        min={0}
-        max={top}
-        step={1}
-        disableSwap
-        size="small"
-        valueLabelDisplay="auto"
-        aria-label="Display range"
-        onChange={(_, [a, b]) => {
-          dispatch(setMinVal(a));
-          dispatch(setMaxVal(b));
-        }}
-        sx={{ py: 1, color: onDark ? "#9fe" : undefined }}
-      />
-      <Box sx={{ display: "flex", gap: 1, alignItems: "center", mt: 0.5 }}>
-        {field("min", "Min")}
-        {field("max", "Max")}
-        <Typography variant="caption" sx={{ color: onDark ? "#bbb" : "text.secondary" }}>
-          of {top}
+      {histogram ? (
+        <>
+          <svg
+            ref={svgRef} viewBox={`0 0 ${WIDTH} ${HEIGHT}`} preserveAspectRatio="none" role="img"
+            aria-label="Histogram of the live image"
+            style={{ width: "100%", height: 90, display: "block", cursor: "ew-resize", touchAction: "none" }}
+            onPointerDown={onPointerDown}
+            onPointerMove={(e) => dragged && move(dragged, valueAt(e))}
+            onPointerUp={() => setDragged(null)}
+            onPointerCancel={() => setDragged(null)}
+            onDoubleClick={auto}
+          >
+            <path d={histogramPath(histogram.counts, log)} fill={onDark ? "rgba(255,255,255,0.55)" : "#90a4ae"} />
+            <path
+              d={`M${toX(low)},${HEIGHT} L${toX(high)},0`} stroke={line} strokeWidth="1"
+              strokeDasharray="3 3" vectorEffect="non-scaling-stroke" fill="none"
+            />
+            {[low, high].map((v, i) => (
+              <line
+                key={i} x1={toX(v)} x2={toX(v)} y1="0" y2={HEIGHT} stroke={line} strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+              />
+            ))}
+          </svg>
+          <Box sx={{ display: "flex", justifyContent: "space-between", color: faint }}>
+            <Typography variant="caption">{Math.round(from)}</Typography>
+            <Typography variant="caption">camera counts, of {top}</Typography>
+            <Typography variant="caption">{Math.round(to)}</Typography>
+          </Box>
+        </>
+      ) : (
+        <Typography variant="caption" sx={{ color: faint }}>
+          No histogram: the live view is stopped, or its format (MJPEG, WebRTC) has none.
         </Typography>
-        <Button size="small" onClick={auto} sx={{ ml: "auto", minWidth: 0, color }}>
-          Auto
-        </Button>
+      )}
+      <Box sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap", mt: 1 }}>
+        {field("Black", low, (v) => set(Math.min(v, high - 1), high))}
+        {field("White", high, (v) => set(low, Math.max(v, low + 1)))}
+        <Tooltip describeChild arrow title="Set black and white once from the image">
+          <Button size="small" variant="contained" onClick={auto} sx={{ minWidth: 0 }}>Auto</Button>
+        </Tooltip>
+        <Tooltip describeChild arrow title="The whole range of the camera: brightness is comparable, dim images look black">
+          <Button size="small" onClick={() => full(top)} sx={{ minWidth: 0, color: ink }}>Full</Button>
+        </Tooltip>
+        <Tooltip describeChild arrow title="Keep black and white at the darkest and brightest pixels while the image changes">
+          <FormControlLabel
+            control={<Switch size="small" checked={follow} onChange={(e) => setFollow(e.target.checked)} />}
+            label={<Typography variant="caption">Follow</Typography>}
+            sx={{ m: 0 }}
+          />
+        </Tooltip>
+        <FormControlLabel
+          control={<Switch size="small" checked={log} onChange={(e) => setLog(e.target.checked)} />}
+          label={<Typography variant="caption">Log</Typography>}
+          sx={{ m: 0 }}
+        />
       </Box>
     </Box>
   );

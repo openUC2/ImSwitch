@@ -316,7 +316,7 @@ const SetLasersTab = () => {
                 backgroundColor: '#000'
               }}
             >
-              <LiveViewControlWrapper useFastMode={true} />
+              <LiveViewControlWrapper />
             </Box>
           </Paper>
         </Grid>

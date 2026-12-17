@@ -1289,7 +1289,6 @@ const FocusLockController = () => {
             <CardContent>
               <Box sx={{ height: 300, position: "relative" }}>
                 <LiveViewControlWrapper
-                  useFastMode={true}
                   enableStageMovement={false}
                 />
               </Box>

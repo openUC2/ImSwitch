@@ -60,26 +60,6 @@ import CameraHealthBanner from "./CameraHealthBanner";
 import DetectorStreamToggle from "./DetectorStreamToggle.jsx";
 import { stopLiveStreams } from "../utils/liveDetector";
 
-/*
-<ImageViewport
-            detectors={detectors}
-            activeTab={activeTab}
-            imageUrls={imageUrls}
-            pollImageUrl={pollImageUrl}
-            showHistogram={showHistogram}
-            histogramActive={histogramActive}
-            histogramX={histogramX}
-            histogramY={histogramY}
-            histogramData={histogramData}
-            chartOptions={chartOptions}
-            pixelSize={pixelSize}
-            minVal={minVal}
-            maxVal={maxVal}
-            onRangeChange={handleRangeChange}
-            onRangeCommit={handleRangeCommit}
-            onMove={moveStage}
-          />*/
-
 export default function LiveView({ setFileManagerInitialPath }) {
   // Redux dispatcher
   const dispatch = useDispatch();
@@ -149,25 +129,6 @@ export default function LiveView({ setFileManagerInitialPath }) {
     5: "PNG",
     6: "JPG",
   };
-
-  /* min/max - disabled auto-windowing to allow manual control via slider */
-  // Commented out to prevent overriding manual slider settings
-  /*
-  useEffect(() => {
-    (async () => {
-      try {
-        const r = await fetch(
-          `${hostIP}:${hostPort}/imswitch/api/HistogrammController/minmaxvalues`
-        );
-        if (!r.ok) return;
-        const d = await r.json();
-        // Update Redux state instead of local state
-        dispatch(liveStreamSlice.setMinVal(d.minVal || 0));
-        dispatch(liveStreamSlice.setMaxVal(d.maxVal || 65535));
-      } catch {}
-    })();
-  }, [hostIP, hostPort, dispatch]);
-  */
 
   /* Check if stream is running and auto-start if not active (only on initial mount or connection change) */
   useEffect(() => {
@@ -283,26 +244,16 @@ export default function LiveView({ setFileManagerInitialPath }) {
       if (shouldStart) {
         const protocol = liveStreamState.imageFormat || "jpeg";
 
-        console.log(
-          `Starting ${protocol} stream (imageFormat: ${liveStreamState.imageFormat})`,
-        );
-
         const detectorName = detectors[activeTab] || null;
-        const savedParams =
-          detectorName && liveStreamState.perDetectorSettings[detectorName];
-        const overrideParams =
-          savedParams && savedParams.protocol === protocol ? savedParams : null;
-
         // Clicking Start is an explicit request, so force past the
         // long-exposure block the backend applies to auto-start. The stream
         // will be slow, but the user asked for it.
         const result = await apiLiveViewControllerStartLiveView(
           detectorName,
           protocol,
-          overrideParams,
+          null, // what the server keeps for this camera
           isLongExposure,
         );
-        console.log(`Started ${protocol} stream for detector: ${detectorName}`);
 
         if (result?.status === "long_exposure") {
           // Only reachable if the backend refused despite force (older backend)
@@ -325,7 +276,6 @@ export default function LiveView({ setFileManagerInitialPath }) {
       } else {
         // Every camera's stream, after a camera switch still running
         await stopLiveStreams(dispatch);
-        console.log("Stopped stream");
       }
 
       // Update Redux state

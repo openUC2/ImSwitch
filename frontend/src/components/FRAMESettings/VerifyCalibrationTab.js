@@ -254,7 +254,6 @@ const VerifyCalibrationTab = () => {
               </Typography>
               <Box sx={{ border: '1px solid #ddd', borderRadius: 2, overflow: 'hidden', minHeight: 400, maxHeight: 520, backgroundColor: '#000', position: 'relative' }}>
                 <LiveViewControlWrapper
-                  useFastMode={true}
                   onClick={handleImageClick}
                   onImageLoad={(w, h) => setImageDims({ width: w, height: h })}
                   overlayContent={renderOverlay()}

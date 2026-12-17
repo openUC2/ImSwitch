@@ -771,7 +771,7 @@ const ReadNoiseCalibrationTab = () => {
           <Grid container spacing={2}>
             <Grid item xs={12} md={6}>
               <Box sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden", maxHeight: 360 }}>
-                <LiveViewControlWrapper useFastMode={true} />
+                <LiveViewControlWrapper />
               </Box>
             </Grid>
             <Grid item xs={12} md={6}>

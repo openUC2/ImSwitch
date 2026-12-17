@@ -7,7 +7,7 @@
 // touchscreen with a mouse plugged in reports a fine pointer and would
 // otherwise get the desktop UI.
 
-import { createSlice } from "@reduxjs/toolkit";
+import { createSelector, createSlice } from "@reduxjs/toolkit";
 
 export const TRI_STATE = ["auto", "on", "off"];
 
@@ -20,6 +20,9 @@ const initialState = {
   // Size of the whole interface (text, spacing, controls), 1 = as designed.
   // Scales like the browser's zoom but leaves canvases alone (themes/appTheme.js).
   uiScale: 1,
+  // Controls shown at the live image (components/LiveViewQuickBar.jsx)
+  liveQuickItems: ["auto", "follow", "histogram", "format", "detail", "region", "light", "focus"],
+  liveFocusSlider: false,
 };
 
 const uiPreferencesSlice = createSlice({
@@ -38,10 +41,21 @@ const uiPreferencesSlice = createSlice({
       const s = Number(action.payload);
       if (s >= 0.5 && s <= 1.6) state.uiScale = Math.round(s * 100) / 100;
     },
+    setLiveQuickItems: (state, action) => {
+      state.liveQuickItems = action.payload;
+    },
+    setLiveFocusSlider: (state, action) => {
+      state.liveFocusSlider = Boolean(action.payload);
+    },
   },
 });
 
-export const { setTouchMode, setOnScreenKeypad, setUiScale } = uiPreferencesSlice.actions;
-export const getUIPreferences = (state) =>
-  state.uiPreferencesState || initialState;
+export const {
+  setTouchMode, setOnScreenKeypad, setUiScale, setLiveQuickItems, setLiveFocusSlider,
+} = uiPreferencesSlice.actions;
+// What an older version of the app has stored lacks the preferences added since.
+export const getUIPreferences = createSelector(
+  (state) => state.uiPreferencesState,
+  (stored) => ({ ...initialState, ...stored }),
+);
 export default uiPreferencesSlice.reducer;

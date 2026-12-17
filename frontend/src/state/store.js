@@ -77,12 +77,13 @@ const liveStreamPersistConfig = {
     "minVal",
     "maxVal",
     "gamma",
+    "followRaw",
     "imageFormat", // Persist selected format (binary/jpeg/webrtc)
     "streamSettings", // Persist all stream settings
     "isLegacyBackend",
     "backendCapabilities",
   ],
-  // Don't persist: histogramX, histogramY, showHistogram, zoom, translateX, translateY, stats
+  // Don't persist: histogram, view, showHistogram, zoom, translateX, translateY, stats
 };
 
 //#####################################################################################

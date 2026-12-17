@@ -1,8 +1,10 @@
 // A small map of a camera's whole field with the part that is shown or read out; drag or click
 // in the map to put that part elsewhere. Lies on the live view (position: absolute).
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import { Close } from "@mui/icons-material";
+
+const SETTLE_MS = 2000; // the camera needs a moment to go where the map was dragged to
 
 /** Top left corner of a [w, h] window around (cx, cy), kept inside a [width, height] field. */
 export const windowAt = (cx, cy, [w, h], [width, height]) => [
@@ -20,7 +22,13 @@ export default function RegionMap({
   full, region, picture, caption, label, onMove, onClose, closeTitle, sx,
 }) {
   const svgRef = useRef(null);
-  const [dragged, setDragged] = useState(null); // [x, y] under the pointer
+  const [dragged, setDragged] = useState(null); // [x, y] under the pointer or just let go
+  const dragging = useRef(false);
+  const settle = useRef(null);
+  useEffect(() => {
+    if (!dragging.current) setDragged(null); // the camera has arrived
+  }, [region.x, region.y]);
+  useEffect(() => () => clearTimeout(settle.current), []);
   const size = [region.width, region.height];
   const [x, y] = dragged || [region.x, region.y];
   const at = (event) => {
@@ -33,7 +41,10 @@ export default function RegionMap({
   };
   const follow = (event, done) => {
     const corner = at(event);
-    setDragged(done ? null : corner);
+    dragging.current = !done;
+    setDragged(corner);
+    clearTimeout(settle.current);
+    if (done) settle.current = setTimeout(() => setDragged(null), SETTLE_MS);
     onMove(corner[0], corner[1], done);
   };
   const stop = (e) => e.stopPropagation(); // keep drags off the image below
@@ -62,9 +73,9 @@ export default function RegionMap({
           e.currentTarget.setPointerCapture?.(e.pointerId);
           follow(e, false);
         })}
-        onPointerMove={(e) => dragged && follow(e, false)}
-        onPointerUp={(e) => dragged && follow(e, true)}
-        onPointerCancel={() => setDragged(null)}
+        onPointerMove={(e) => dragging.current && follow(e, false)}
+        onPointerUp={(e) => dragging.current && follow(e, true)}
+        onPointerCancel={() => { dragging.current = false; setDragged(null); }}
       >
         <rect width={full[0]} height={full[1]} fill="rgba(255,255,255,0.12)" stroke="#bbb"
           vectorEffect="non-scaling-stroke" />

@@ -12,7 +12,7 @@ Set-up: nodes 10, 11, 12, 13 are single-axis motor satellites for A, X, Y, Z
 
 | # | What happens | How sure is the cause | Effect |
 |---|---|---|---|
-| 1 | X or Y is reported with **A's** position, in `/motor_get` and in move reports | From the code, and the timing in the log fits; not yet confirmed on the bus | Positions 30 mm off; a move can be reported finished too early; perhaps a false "homed" |
+| 1 | X or Y is reported with **A's** position, in `/motor_get` and in move reports | From the code, and a fixed window per axis once per second fits it; not yet confirmed on the bus | Positions 30 mm off; a move can be reported finished too early; perhaps a false "homed" |
 | 2 | A move that a limit switch ends is reported as a normal `isDone: 1` | Switch suspected, not proven; that the reason is not passed on is in the code | The host believes it arrived |
 | 3 | `endoffset` of `/home_act` never reaches a satellite | From the code | The release distance in the setup does nothing on CAN |
 | 4 | After the boards were flashed, Z = 0 was about 35 700 steps too low | Not known, three candidates below | Stored focus positions would drive the slide into the objective |
@@ -37,6 +37,11 @@ The wrong replies come at fixed moments of the second. From 13:22 to 13:30 all s
 two narrow windows: at 346, 358, 359 and 364 ms, and at 979 and 998 ms. Between 335 and 375 ms
 three replies were right and four wrong; the about 160 replies outside the windows were all
 right. Something that repeats every second opens them.
+
+A second test, after a restart, with all axes at rest: 2339 replies in 3 minutes. X carried A's
+position in 42 of them (1.8 %), all between 775 and 825 ms of the second. Y did in 22 (0.9 %),
+all between 750 and 775 ms, and Z once. Outside these windows there were none. Each axis
+has its own window, and the windows do not move within the 3 minutes.
 
 ### Likely cause
 

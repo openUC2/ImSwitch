@@ -108,7 +108,7 @@ plan, and the checks still open on the FRAME: [OVERVIEW_CAMERA.md](OVERVIEW_CAME
 | `setOverviewLight` (POST) | `{name, value}`: the light for overview pictures, saved in the setup; empty name: lights stay as set by hand |
 | `snapOverviewCamera` | base64 JPEG, stage position, corners in stage µm once calibrated |
 | `calibrateOverviewCamera` (POST) | `{pixels, stage, stageX, stageY, width, height}` |
-| `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`, 6 x 5 positions by default; moves X and Y over the whole travel, in the background |
+| `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`, 6 x 5 positions by default; without `exposureMs` the longest that does not saturate the white; moves X and Y over the whole travel, in the background |
 | `getOverviewCalibrationState` / `stopOverviewCalibration` | `{running, step, done, total, result, error}` |
 | `anchorOverviewCamera` (POST) | `{pictureX, pictureY, stageX, stageY}`: shifts the mapping |
 | `captureTrayOverview` (POST) | `{slots}`; counts as busy for runs and manual moves; also says from how many positions, in what time, and what share of the slides was on lit background (`shown`) |

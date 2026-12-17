@@ -337,8 +337,14 @@ class ImSwitchMicroscope:
         self._device("pump", pump).stop()
 
     def stop_pumps(self) -> None:
-        if self._has("pumpsManager"):
-            self._group("pump").execOnAll(lambda pump: pump.stop())
+        failed = []
+        for name in self.devices("pump"):   # one unreachable pump must not keep the others running
+            try:
+                self._device("pump", name).stop()
+            except Exception as e:
+                failed.append(f"{name}: {e}")
+        if failed:
+            raise RuntimeError("; ".join(failed))
 
     def set_valve(self, valve, position) -> None:
         self._device("valve", valve).set_position(position)

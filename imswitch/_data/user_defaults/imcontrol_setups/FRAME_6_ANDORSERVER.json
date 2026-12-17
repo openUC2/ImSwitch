@@ -186,7 +186,36 @@
                 "serialport": "/dev/cu.usbmodem101",
                 "baudrate_": 115200,
                 "baudrate": 921600,
-                "debug": true
+                "debug": true,
+                "requireMaster": true
+            }
+        },
+        "ESP32Pump": {
+            "managerName": "ESP32Manager",
+            "managerProperties": {
+                "serialport": "auto",
+                "deviceID": "7C:E8:B1:A5:4F:14",
+                "baudrate": 115200
+            }
+        }
+    },
+    "pumps": {
+        "pump": {
+            "managerName": "DCMotorPumpManager",
+            "managerProperties": {
+                "rs232device": "ESP32Pump",
+                "axis": "A",
+                "calibrationDocu": "[[PWM duty 0..1023, uL/min], ...] - PLACEHOLDER, weigh the pumped volume at a few rates and replace",
+                "calibration": [
+                    [
+                        0,
+                        0
+                    ],
+                    [
+                        1023,
+                        1000
+                    ]
+                ]
             }
         }
     },

@@ -586,7 +586,7 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   button in the Live View sidebar. `listAufgabenMacros()` returns name, title, description and
   parameters; `runAufgabenMacro(request{name, parameters, confirmed})` (POST) starts one with the
   same refusals as `startAufgabenJob`. `listAufgabenMacroTemplates()` lists the bundled example
-  macros (autofocus, shutter, bead PSF stack) that the Live View "From template" button copies under a new name. A macro leaves the light as its steps leave it (all off
+  macros (autofocus, shutter, bead PSF stack, pump volume, pump on/off) that the Live View "From template" button copies under a new name. A macro leaves the light as its steps leave it (all off
   only when it is stopped or fails) and gets a run folder only when it takes frames. Any job
   switches the camera to software trigger only when it takes frames. `AufgabenController` is
   loaded on every setup, listed in `availableWidgets` or not. **Ask first** before running a
@@ -599,7 +599,13 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   follows jobs; `sigAufgabenEvent` carries state, step, log, question and task-progress events.
 - Peripherals for jobs: the `pumps`, `valves` and `digitalIO` setup blocks (managers in
   `model/managers/pumps|valves/`, `DigitalIOManager.py`). Pumps and valves drive a laser channel
-  (PWM) or a positioner axis; those laser channels are not light sources for jobs. `send_serial`
+  (PWM) or a positioner axis; those laser channels are not light sources for jobs. A pump can also
+  sit on its own USB board: `DCMotorPumpManager` drives the openUC2 XIAO microscopy board (DC motor,
+  firmware from 2026-12-08), a second `ESP32Manager` in `rs232devices`. With two UC2 boards on USB
+  pin both, the pump board with `deviceID` (USB serial number) and the stage controller with
+  `requireMaster: true`: motor A is the pump on one and the objective turret on the other.
+  `FRAME_6_ANDORSERVER.json` is the example. A run that is stopped or fails stops the pumps it
+  started; `stopPumps()` stops all of them at any time, also during an experiment. `send_serial`
   talks to plain `RS232Manager` devices and is ask-first. The virtual setup has a pump and a valve.
 - Analysis steps (`measure_intensity`, `count_objects`, `focus_metric`, `detect_background`,
   `points_from_mask`, `regions_from_overview`) read an earlier step's image and return

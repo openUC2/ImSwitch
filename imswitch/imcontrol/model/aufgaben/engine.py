@@ -5,7 +5,8 @@ thread; ``run()`` does the same synchronously. Control: ``pause``, ``resume``,
 ``finish`` (stop at the next node, keep data), ``abort(force=...)`` (also stop
 the stage and the pumps and switch the light off), ``answer`` for question nodes.
 A run ends with every light off; with ``lights_off_at_end=False`` (macros) a job
-that runs to its end leaves the light as its steps left it.
+that runs to its end leaves the light as its steps left it. A run that ends early
+(``finish``, ``abort``, a failed step) stops the pumps it started, ``abort`` at once.
 
 Every node starts at a checkpoint: stop first, then pause. Loops push a frame
 (index, count, item) that expressions read as ``loop.<id>`` and that gives
@@ -220,6 +221,7 @@ class Run:
         self._pixel_size: Optional[float] = None
         self._bit_depth: Optional[int] = None
         self._lit: Optional[tuple] = None     # (key, channel) of the light that is on
+        self._pumps: set = set()              # pumps this run started and did not stop
 
     # -- public control -------------------------------------------------------
     def prepare(self, confirmed: bool = False) -> Report:
@@ -257,9 +259,16 @@ class Run:
 
     def abort(self, force: bool = False, message: str = "aborted on request") -> None:
         self._request_stop("aborted", message)
+        self._stop_own_pumps()      # also ends the pump_volume step that may be running
         if force:
             for stop in (self.hw.stop_stage, self.hw.stop_pumps, self.hw.illumination_off):
                 self._try(stop)
+
+    def _stop_own_pumps(self) -> None:
+        for pump in list(self._pumps):
+            def stop_pump(pump=pump):
+                self.hw.pump_stop(pump)
+            self._try(stop_pump)
 
     def answer(self, text: str) -> None:
         self._answer = str(text)
@@ -323,6 +332,8 @@ class Run:
                 self._try(self._dark)   # only the capture light the run itself switched on
             else:
                 self._try(self.hw.illumination_off)
+            if not completed:
+                self._stop_own_pumps()
             self._lit = None
             if self.sink is not None:
                 self._try(self.sink.close)
@@ -481,7 +492,17 @@ class Run:
             kwargs[name] = self.hw if kind == "hw" else self._ctx
         if "objective" in task.flags.needs:   # the pixel size follows the objective: read again
             self._pixel_size = None
+        pump = kwargs.get("pump")
+        if pump is not None:
+            self._pumps.add(pump)
+            if self._stop.is_set():     # stopped since the checkpoint: do not start it any more
+                raise _Stop()
         result = task.function(**kwargs)
+        if pump is not None:
+            if node.task != "pump_run":     # volume done, or stopped
+                self._pumps.discard(pump)
+            if self._stop.is_set():     # cut short: as the last step it would end "finished"
+                raise _Stop()
         return self._save_derived(node, result) if isinstance(result, DerivedImage) else result
 
     def _save_derived(self, node: Node, image: DerivedImage) -> dict:

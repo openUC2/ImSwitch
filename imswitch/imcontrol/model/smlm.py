@@ -21,6 +21,8 @@ import numpy as np
 from pydantic import BaseModel, Field
 from scipy.special import ndtr
 
+from .smlm_drift import DriftTracker, interpolate
+
 # one localization: columns of the arrays below
 COLUMNS = ("frame", "x", "y", "photons", "background", "sigma", "precision")
 FRAME, X, Y, PHOTONS, BACKGROUND, SIGMA, PRECISION = range(len(COLUMNS))
@@ -49,6 +51,11 @@ class LocalizationSettings(BaseModel):
                                         "None: the darkest pixels of the first frame")
     electrons_per_adu: float = Field(1.0, gt=0, description="Camera gain")
     read_noise_e: float = Field(1.6, ge=0, description="Read noise, electrons")
+    correct_drift: bool = Field(True, description="Follow the XY drift of the sample from the "
+                                "localizations and take it out of the reconstruction; the "
+                                "localization table keeps the measured positions")
+    drift_localizations: int = Field(500, ge=100, le=20000, description="Localizations per drift "
+                                     "estimate: more are steadier, fewer follow faster")
 
 
 def bandpass(frame: np.ndarray, sigma: float) -> np.ndarray:
@@ -215,9 +222,14 @@ class Localizer:
 
 
 class LiveReconstruction:
-    """Adds up localizations: image, totals and one line per second."""
+    """Adds up localizations: image, totals and one line per second.
+
+    With ``correct_drift`` new localizations are drawn with the drift known so far and drawn
+    again once the drift of their own time is known (every ``drift_localizations``).
+    """
 
     HISTORY = 900           # s
+    DRIFT_SHARE = 0.1       # of the time the drift may take; beyond it the steps get longer
 
     def __init__(self, shape: Tuple[int, int], pixel_nm: float, settings: LocalizationSettings):
         self.pixel_nm = pixel_nm
@@ -226,6 +238,12 @@ class LiveReconstruction:
         self.image = np.zeros([int(math.ceil(n * self.zoom)) for n in shape], np.uint32)
         self.widefield = np.zeros(shape, np.float64)
         self.frames = self.total = 0
+        self.drift = DriftTracker((shape[1] * pixel_nm, shape[0] * pixel_nm),
+                                  step=settings.drift_localizations
+                                  ) if settings.correct_drift else None
+        self._waiting: List[np.ndarray] = []        # drawn, but with a drift of earlier
+        self._waiting_drift = np.zeros(2)           # px, what they were drawn with
+        self._settled_at = time.monotonic()
         self.recent: Deque[np.ndarray] = collections.deque(maxlen=20)    # blocks
         self.history: Deque[List[float]] = collections.deque(maxlen=self.HISTORY)
         self._second = [0, 0]               # frames and localizations of the running second
@@ -242,12 +260,11 @@ class LiveReconstruction:
         self.frames += len(frames)
         self.total += len(found)
         if len(found):
-            h, w = self.image.shape
-            col = ((found[:, X] + 0.5) * self.zoom).astype(int)
-            row = ((found[:, Y] + 0.5) * self.zoom).astype(int)
-            inside = (row >= 0) & (row < h) & (col >= 0) & (col < w)
-            np.add.at(self.image, (row[inside], col[inside]), 1)
+            self._draw(found, self._waiting_drift)
             self.recent.append(found)
+            if self.drift is not None:
+                self._waiting.append(found)
+                self._follow_drift(found)
         self._second[0] += len(frames)
         self._second[1] += len(found)
         now = time.monotonic()
@@ -257,6 +274,37 @@ class LiveReconstruction:
                                  round(self._second[1] / self._second[0], 2),
                                  values["photons"], values["precision_nm"]])
             self._second, self._second_at = [0, 0], now
+
+    def _draw(self, found: np.ndarray, drift_px: np.ndarray, count: int = 1) -> None:
+        """Add localizations (count 1) at their place without the drift, or take them away."""
+        h, w = self.image.shape
+        col = np.floor((found[:, X] - drift_px[..., 0] + 0.5) * self.zoom).astype(int)
+        row = np.floor((found[:, Y] - drift_px[..., 1] + 0.5) * self.zoom).astype(int)
+        inside = (row >= 0) & (row < h) & (col >= 0) & (col < w)
+        (np.add if count > 0 else np.subtract).at(self.image, (row[inside], col[inside]), 1)
+
+    def _follow_drift(self, found: np.ndarray) -> None:
+        started = time.perf_counter()
+        if self.drift.add(found[:, FRAME], (found[:, [X, Y]] + 0.5) * self.pixel_nm):
+            self._settle()
+            now = time.monotonic()
+            spent = time.perf_counter() - started
+            if spent > self.DRIFT_SHARE * max(now - self._settled_at, spent):
+                self.drift.step = int(1.5 * self.drift.step)
+            self._settled_at = now
+
+    def _settle(self) -> None:
+        """Draw the waiting localizations again, each with the drift of its own frame."""
+        waiting, self._waiting = np.concatenate(self._waiting), []
+        self._draw(waiting, self._waiting_drift, -1)
+        trace = np.array(self.drift.trace[-2:])
+        self._draw(waiting, interpolate(trace, waiting[:, FRAME]) / self.pixel_nm)
+        self._waiting_drift = self.drift.drift / self.pixel_nm
+
+    def finish(self) -> None:
+        """The run is over: settle the drift of the last localizations."""
+        if self._waiting and self.drift.finish():
+            self._settle()
 
     def _medians(self) -> Dict[str, Optional[float]]:
         names = ("photons", "background", "sigma_px", "precision_nm")
@@ -273,6 +321,7 @@ class LiveReconstruction:
         return {"frames": self.frames, "localizations": self.total,
                 "locsPerFrame": self.history[-1][1] if self.history else None,
                 **self._medians(), "history": list(self.history),
+                "drift": self.drift.status() if self.drift is not None else None,
                 "superResolutionPixelNm": round(self.super_resolution_pixel_nm, 2)}
 
     def render(self, kind: str = "reconstruction", max_size: int = 1024) -> np.ndarray:
@@ -364,6 +413,8 @@ class LiveLocalization:
             self._stopping = True
             self._wake.notify()
         self._thread.join()
+        if self.reconstruction is not None:
+            self.reconstruction.finish()
 
     def stats(self) -> Dict[str, Any]:
         stats = self.reconstruction.stats() if self.reconstruction else {

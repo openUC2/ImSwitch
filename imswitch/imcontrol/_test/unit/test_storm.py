@@ -224,3 +224,27 @@ def test_only_recording_leaves_localizing_to_websmlm(controller, tmp_path):
     assert 80 < status["offsetAdu"] < 110               # webSMLM needs it; the camera has 100
     assert status["data_folder"] == f"/STORMController/{started['session_id']}"
     assert (tmp_path / status["data_folder"][1:]).is_dir()
+
+
+def test_the_live_reconstruction_follows_the_drift():
+    """Sharper filaments than without, and no localization is lost on the way."""
+    simulator = SMLMSimulator(driftUmPerMin=(1.2, -0.8, 0))
+    frames = [simulator.render({}, {1: 1000, 2: 30}.get, 10) for _ in range(1200)]
+    sharpness, totals = {}, {}
+    for correct in (False, True):
+        live = LiveLocalization(LocalizationSettings(correct_drift=correct, **SETTINGS), 100.0)
+        for first in range(0, len(frames), 64):
+            while live._bytes > live.MAX_WAITING:
+                time.sleep(0.01)
+            live.on_frames(frames[first:first + 64], first)
+        live.stop()
+        image = live.reconstruction.image.astype(float)
+        totals[correct] = image.sum()
+        sharpness[correct] = (image ** 2).sum() / image.sum()
+        drift = live.stats()["drift"]
+        assert (drift is None) is not correct
+    assert live.error is None and live.skipped == 0
+    # 240 nm and -160 nm in 12 s, counted from the middle of the first step
+    assert drift["xNm"] == pytest.approx(215, abs=40) and drift["yNm"] == pytest.approx(-145, abs=40)
+    assert totals[True] == pytest.approx(totals[False], rel=0.005)
+    assert sharpness[True] > 1.25 * sharpness[False]

@@ -96,6 +96,8 @@ class DriftTracker:
         reference = np.sqrt(cv2.GaussianBlur(self._canvas, (0, 0), sigma))
         # a chequerboard: the halves share no molecule, so they err independently
         half = np.floor(points / 1500).sum(axis=1) % 2 == 0
+        if not 0 < half.sum() < len(half):      # a field of a single tile
+            half = np.arange(len(points)) % 2 == 0
         search = self.search
         for _ in range(2):
             scores = [self._scores(reference, points[part], search) for part in (half, ~half)]

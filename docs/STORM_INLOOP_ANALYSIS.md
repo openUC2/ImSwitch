@@ -4,9 +4,10 @@ Blinking and fluctuation data (dSTORM, PALM, PAINT, SOFI, SRRF) need every frame
 delivers. This page says how ImSwitch records them, how the STORM app localizes on the fly, how
 webSMLM checks the result, and what still has to be tried on hardware.
 
-**State, 2026-12-16:** tested with the virtual SMLM microscope, with unit tests and in the dark with a
-Tucsen Libra 16 on a Raspberry Pi 5. Not yet tried with blinking dyes or with a HIK or Toupcam
-camera; see [Trying it on hardware](#trying-it-on-hardware).
+**State, 2026-12-17:** recording and live localization were tested with the virtual SMLM microscope, with
+unit tests and in the dark with a Tucsen Libra 16 on a Raspberry Pi 5. Drift correction, focus keeping,
+the test frames and the report have only seen simulated data so far; see
+[Trying it on hardware](#trying-it-on-hardware).
 
 ## Recording every frame
 
@@ -55,12 +56,45 @@ Manager. It records until stopped, for a number of frames or for a time, and loc
 3. rendering on a fine pixel grid, plus localizations per frame, precision, photons and PSF width
    over time.
 
-**Localize with** chooses who does it: ImSwitch (as above), webSMLM in the browser, or both. With webSMLM
-alone ImSwitch records the frames and saves no localizations (`process_locally: false`).
+**Who localizes during the run** chooses who does it: nobody (only record, the least work for the
+computer), ImSwitch (as above), webSMLM in the browser, or both. With "nobody" and with webSMLM alone
+ImSwitch records the frames and saves no localizations (`process_locally: false`). Every recording can
+be localized later, see [Afterwards](#afterwards).
 
-The live view shows only the camera region that is read out; a small map in its corner shows where that
-lies on the sensor. **Auto contrast** (JPEG stream) spreads the 16-bit values over the 8 bits of the
-preview (`auto_contrast` in `setStreamParameters`); without it, values below some 100 counts look black.
+The **camera region** (512², 256², … or drawn on a map of the sensor) belongs to this page: leaving it
+gives the camera back its region from before, after the end of a run that is still going on
+(`restoreSTORMRegion`). The live view with its levels and histogram is the same as everywhere
+(`docs/LIVE_VIEW.md`).
+
+The page also has the lights, the XYZ stage with a focus slider, and the load of the computer: CPU,
+memory, and how long the disk lasts at this frame size and rate.
+
+### Setting up with test frames
+
+**Test frames** switches the ticked lights on for a few frames only, fits them and puts the lights back
+as they were. The picture shows the spots found; below are photons, precision and width, and hints
+in words (too dense, too dark, saturated, out of focus). Threshold and PSF width are suggested from the
+frames. Changed settings are tried on the same frames, without more light. "Use these settings"
+takes them over for the run. Nothing is saved.
+
+### At the end of a run
+
+**Lights off when done** (on by default, `lights_off_after`) switches all lights off when the run ends:
+after its frames or time, by Stop, or by an error. If ImSwitch itself dies, they stay as they are.
+
+### Drift and focus during a run
+
+- **Drift** (`model/smlm_drift.py`, `DriftTracker`): every few hundred localizations are laid over a blurred
+  picture of all earlier ones and shifted until they fit; a step takes some 10 ms. The live
+  reconstruction is drawn with the drift taken out (`correct_drift`, on by default). `_locs.csv` keeps the
+  measured positions, `_drift.csv` has what to subtract (nm over frames). An estimate counts only when
+  two independent halves of the localizations agree; until then the last one holds.
+- **Follow the focus** (off by default, `focus: {every_s, step_um, limit_um}`, `model/smlm_focus.py`): when the
+  median width of the blinks has grown, Z goes one step below and above, and to the minimum of the
+  parabola through the three widths. It needs no extra camera or laser, and **it moves Z by itself**:
+  at most `limit_um` (3 µm) from the start, within the stage's limits. With too few molecules it
+  goes back to where the check began. It needs Z steps well below the depth of focus
+  (`getPositionerMotorSteps`).
 
 Localizing runs on its own thread. When it is slower than the camera it leaves frames out and says
 so; the recording never waits for it. A 256² frame with five blinks takes about 1.3 ms on a laptop;
@@ -74,14 +108,46 @@ What the numbers tell during a run:
 - **Precision / photons**: right only with the camera's real gain (electrons per ADU) and offset in
   the analysis settings. The offset is estimated from the first frame when left empty.
 
-Not in it: drift correction, 3D, multi-emitter fits, linking of blinks over frames. Do these
-afterwards with the CSV (ThunderSTORM columns; Picasso and webSMLM read it too).
+Not in it: 3D, multi-emitter fits, linking of blinks over frames. Do these afterwards with the CSV
+(ThunderSTORM columns; Picasso and webSMLM read it too).
 
 Files in `<data>/STORMController/<time>_<name>/`: raw frames (`.ome.tiff` or `.ome.zarr`),
-`_frames.csv` (camera frame numbers and times), `_locs.csv`, `_reconstruction.ome.tiff`,
+`_frames.csv` (camera frame numbers and times), `_locs.csv`, `_drift.csv`, `_reconstruction.ome.tiff`,
 `_storm.json` (settings and result).
 
 Endpoints: AGENTS.md §4.12.
+
+## Afterwards
+
+The tab **Recordings** lists the runs on the disk.
+
+- **Localize again** plays a recording to ImSwitch, to webSMLM or to both, with every frame, as fast as
+  they can follow (`startSTORMReanalysis`). Light and camera stay off. New results go into
+  `analysis_<date>/` next to the raw frames, which stay as they are.
+- **Quality, drift** (`analyseSTORMRun`) measures a run in some seconds to a minute: localizations per frame
+  and fading, photons, precision, width over time (focus), drift, resolution (FRC) before and after the
+  correction, and in words what limits the run. It writes `_quality.png`, `_quality.json`, `_drift.csv`,
+  `_corrected.csv` and `_corrected.ome.tiff` beside the table.
+
+For many recordings at once, also from other software (any CSV with ThunderSTORM's column names, or raw
+`.ome.tiff` stacks, which are localized first):
+
+```bash
+python -m imswitch.imcontrol.model.smlm_report /path/to/recordings --out report --corrected
+```
+
+`report/index.html` shows all runs in one file to pass on, `runs.csv` has the numbers. Nothing in the
+recordings is changed. Raw stacks need the pixel size where the file does not say it (`--pixel-nm`).
+
+The drift for this is measured by `overlap_drift`, which follows the idea of COMET (Reinkensmeier,
+Aufmkolk, Farabella, Egner, Bates, bioRxiv 2026, doi 10.64898/2026.03.27.714864): the true drift is the one
+that makes the localizations overlap best, over pairs of localizations, with a Gaussian that gets narrower
+from round to round. It is written from the paper's description, not from its code, and runs on the
+CPU; start value, thinning of the pairs and interpolation are ours. For the authors' own version take
+`_locs.csv` to <https://smlm.tools>.
+
+On simulated runs it found drifts of 340 and 450 nm to within a few nm and brought the FRC resolution
+from about 160 to 20–26 nm. Real data has not been tried.
 
 ## Cross-check with webSMLM
 
@@ -94,7 +160,8 @@ app shows its localizations per frame next to ImSwitch's own. Two independent an
 say more about the data than one.
 
 - Frames for webSMLM that do not fit in 64 MB of waiting chunks are left out and counted. The
-  recording does not notice.
+  recording does not notice. Localize the recording again to have webSMLM take every frame; that waits
+  up to a minute for the page and ends with a message when none is open.
 - The whole rate goes over the network: 256² at 100 fps is 13 MB/s, 512² at 100 fps 52 MB/s. Over
   Wi-Fi use a small region.
 - One page at a time; the last one to connect gets the frames.
@@ -115,7 +182,7 @@ the 640 laser on (1000) first. The virtual camera has 0.5 electrons per ADU. The
 takes the values listed in `DEFAULTS` of that file.
 
 The normal live view is a subsampled 8-bit picture and shows dim blinks badly, as it does for a real
-camera. Switch on "Auto contrast" in the STORM app, or use "Latest frame".
+camera. Click "Auto" in the live view, open the detail window, or use "Latest frame".
 
 ## Trying it on hardware
 
@@ -130,7 +197,10 @@ Start with the light off, then with low power.
 3. Open the file in Fiji; the number of images must match.
 4. Multi-dimensional acquisition, one position, period 0, "Until stopped"; click Stop and check that
    the light goes off and the file opens.
-5. STORM app with beads or dim blinking dyes; set gain and offset from the data sheet.
+5. STORM app with beads or dim blinking dyes; set gain and offset from the data sheet, then "Test frames".
+6. Beads on the coverslip for 15 minutes with "Follow the focus" off, then with it on. "Quality, drift"
+   shows the drift of the stand and whether the width stays. Watch the first checks: Z must move by
+   no more than the step set.
 
 Tucsen Libra 16, measured in the dark:
 
@@ -146,6 +216,9 @@ strategy), Toupcam (queue options accepted), Tucsen (frame index counts by one p
 
 ## Open
 
+- Active correction of X and Y drift by the stage: not built. Correcting the positions afterwards is
+  exact as long as the molecules stay in the region; a step of the XY motors is larger than the
+  precision of a localization.
 - Steering the 405 nm laser from the localization rate: not built. Raising laser power by software
   needs a decision on laser, maximum, ramp and who switches it on.
 - webSMLM upstream: localization counts in the answers and connecting by URL parameter would replace

@@ -294,6 +294,7 @@ setup declares its hardware.
 | `movePositionerXYZ(positionerName, x, y, z, a, isAbsolute, isBlocking, speed)` | Coordinated multi-axis move |
 | `setPositioner(positionerName, axis, position)` | Sets the *reported* position; does not move |
 | `setPositionerSpeed(positionerName, axis, speed)` | |
+| `getPositionerMotorSteps()` | Smallest move per axis in µm (one motor step) |
 | `setPositionerStepSize(positionerName, stepSize)` | |
 | `stepPositionerUp/Down(positionerName, axis)` | One configured step |
 | `movePositionerForever(positionerName, axis, speed, is_stop)` | Constant-velocity; **you must stop it** |
@@ -343,7 +344,7 @@ whether and why. The run's own moves are in-process calls and pass.
 | Function | Notes |
 |---|---|
 | `getDetectorNames()` | |
-| `getDetectorParameters()` / `getDetectorParameter(detectorName, parameterName)` | `bitDepth` = bits of the raw frames (from `previewMaxValue`; null if the camera does not say) |
+| `getDetectorParameters()` / `getDetectorParameter(detectorName, parameterName)` | `bitDepth` = bits of the raw frames (from `previewMaxValue`; null if the camera does not say); `region` = `{frameStart, shape, fullShape}` (px) the camera reads out, null when it cannot be cropped |
 | `getDetectorParameterTree(detectorName)` | Structured, typed parameter tree — best for agents |
 | `setDetectorParameterValue(body)` (POST) | Typed setter |
 | `setDetectorParameter(detectorName, parameterName, value)` | Generic setter |
@@ -372,6 +373,8 @@ Backends live in `model/managers/detectors/`: `HikCamManager`, `ToupCamManager`,
 - `getLaserValue` / `setLaserValue(laserName, value)`
 - `getLaserActive` / `setLaserActive(laserName, active)`
 - `setLaserChannelIndex` / `getLaserChannelIndex`
+- `sigUpdateLaserPower {name: {power, enabled}}` announces every change within half a second, whoever
+  made it (runs, jobs, other clients), and all lights every 10 s
 
 `LEDController` covers the simple `LEDs` block: `getLEDNames`, `getLEDValueRange(ledName)`,
 `setLEDValue(ledName, value)`, `setLEDActive(ledName, active)`.
@@ -392,7 +395,11 @@ Backends live in `model/managers/detectors/`: `HikCamManager`, `ToupCamManager`,
 - `getLiveViewActive()`, `getActiveStreams()`, `getStreamStatus()`,
   `getCurrentStreamProtocol()`
 - `setStreamParameters(protocol, params)` (POST) / `getStreamParameters`
-- `setDetectorStreamParameters(detectorName, params)` (POST)
+- `setDetectorStreamParameters(detectorName, params)` (POST) — kept per camera over a restart
+  (`liveview_streams.json` in the config folder). Levels of the 8-bit streams in camera counts
+  (`auto_contrast`, `window_low`, `window_high`), detail window at full resolution (`crop_size` px, `crop_x`,
+  `crop_y` as fractions), `subsampling_factor` 0 = automatic, about 800 px. Changes the picture only,
+  not the camera or recordings (`docs/LIVE_VIEW.md`)
 - `getStreamDiagnostics(detectorName)` — FPS, drops, backpressure
 - `getCameraHealth()` — per camera `placeholder` (the real camera did not open; a simulated one
   stands in and its images are fake) and `stalled` (the live stream gets no new frames, e.g.
@@ -681,10 +688,17 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
 - `get_storage_status()`, `list_external_drives()`, `set_active_path(path, persist)`,
   `get_config_paths()`, `update_config_paths(config_path, data_path, persist)`
 
+- Copies of recordings to a NAS (mounted folder or WebDAV) or Dropbox (`model/upload.py`,
+  `docs/storage_management.md`): `getUploadTargets` (without secrets), `setUploadTarget` (POST),
+  `deleteUploadTarget(name)`, `getDropboxLink(app_key)`, `startUpload({target, paths})` (POST, paths below the
+  data folder), `getUploadStatus`, `cancelUpload` (POST). **Ask first** before starting an upload: it sends
+  data out of the house. Pauses while an acquisition runs; deletes nothing
+
 File manager (plain FastAPI routes, not `@APIExport`) under `/imswitch/api/FileManager/…`:
 list (`?path&offset&limit`: one folder level, newest first, one page; the folder's entry count in
 the `X-Total-Count` header; a `*.zarr` store is one entry), `datasets` (OME-Zarr stores and
-OME-TIFF files, for the viewer), `folder` (POST), `upload`, `download/{path}`, rename, copy/move,
+OME-TIFF files, for the viewer), `folder` (POST), `upload`, `download/{path}` (a folder as one ZIP that is made while it is
+sent), `files?path=` (every file below a folder, with size), rename, copy/move,
 delete, `tiffzarr/{file}/{key}` (a TIFF read as a Zarr v2 store, one tile per chunk; the OME-Zarr
 viewer opens OME-TIFF through it). `/imswitch/data/…` serves the data folder as it is now, also
 after `set_active_path`.
@@ -816,7 +830,7 @@ Present only when the setup enables them. Discover with `getAvailableControllers
 | Controller | Purpose |
 |---|---|
 | `SIMController` | Structured illumination microscopy |
-| `STORMReconController` | SMLM / STORM (`docs/STORM_INLOOP_ANALYSIS.md`): `startSTORMReconstructionLocal` (POST `{session_id, acquisition_parameters, processing_parameters, save_enabled}`) records every camera frame and localizes meanwhile (`model/smlm.py`; leaves frames out when slower than the camera, the recording does not); 409 while anything else runs; moves nothing, switches no light. `stopSTORMReconstructionLocal`, `getSTORMReconstructionStatus` (recording, analysis, webSMLM, `data_folder` for the File Manager), `getSTORMImage(kind=reconstruction\|widefield\|frame)` (JPEG), `get`/`setSTORMProcessingParameters`. WebSocket `/imswitch/ws/websmlm`: the running acquisition for the bundled webSMLM page (`model/websmlm.py`) |
+| `STORMReconController` | SMLM / STORM (`docs/STORM_INLOOP_ANALYSIS.md`): `startSTORMReconstructionLocal` (POST `{session_id, acquisition_parameters, processing_parameters, save_enabled}`) records every camera frame and localizes meanwhile (`model/smlm.py`; leaves frames out when slower than the camera, the recording does not); 409 while anything else runs. Switches no light on, and **all lights off at the end** unless `lights_off_after: false`. With `focus: {every_s, step_um, limit_um}` it **moves Z by itself**, at most `limit_um` (3 µm) from the start: **ask first**. `stopSTORMReconstructionLocal`, `getSTORMReconstructionStatus` (recording, analysis with `drift`, `focus`, webSMLM, `system` load, `data_folder` for the File Manager), `getSTORMImage(kind=reconstruction\|widefield\|frame)` (JPEG), `get`/`setSTORMProcessingParameters`. `snapSTORMTestFrames` (POST `{lights, frames}`; **switches the named lights on** for these frames, like a laser: **ask first**) and `fitSTORMTestFrames` (POST) set the analysis up. `setSTORMRegion(width, height, x, y)` crops the camera, `restoreSTORMRegion` gives the region of before back. Stored runs: `listSTORMRuns`, `startSTORMReanalysis` (POST `{path, process_locally, websmlm}`; no camera, no light), `analyseSTORMRun(path)` (POST) → `getSTORMRunAnalysis` (quality, drift, FRC); for whole folders `python -m imswitch.imcontrol.model.smlm_report <folder> --out <dir>`. WebSocket `/imswitch/ws/websmlm`: the frames for the bundled webSMLM page (`model/websmlm.py`) |
 | `DPCController` | Differential phase contrast (LED-matrix halves) |
 | `InLineHoloController`, `OffAxisHoloController`, `HoloController` | Digital holography. Off-axis also has `find_sideband_offaxisholo` (selects the +1 order, returns the fringe period) and a fringe trace for interferometer drift: `start_fringe_trace_offaxisholo(x_frac, y_frac, radius)` / `get_fringe_trace_offaxisholo(since)` / `stop_…` (one pixel box per frame, only while a live stream delivers frames). Snapshot reconstruction, the simulator and the build guides run in the browser (`frontend/src/components/holo/`) |
 | `LightsheetController` | Light-sheet scanning |
@@ -988,6 +1002,8 @@ npm run build
 
 - **Reads/writes:** `imswitch/imcontrol/_test/`, `examples/conftest.py`. Reads application
   code.
+- `imswitch/conftest.py` gives every test run a config folder of its own, so that tests never write into
+  the user's `~/ImSwitchConfig`. Keep it.
 - **Commands:**
 
 ```bash

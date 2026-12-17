@@ -12,7 +12,7 @@ The **Layout** picker has two groups:
 | Group | What | Where the wells are |
 |---|---|---|
 | Holders | Blank, 4 Slide Heidstar, Ropod, DEP Chip | Fixed stage µm (built into the UI) |
-| Plates and slides | Every labware definition the backend knows (`imswitch/imcontrol/model/labware/definitions`): Corning 6–384, Greiner 96, ibidi 8-well, ... | Computed by the backend from the plate's placement (`getPlateLayout`) |
+| Plates, slides and dishes | Every labware definition the backend knows (`imswitch/imcontrol/model/labware/definitions`): Corning 6–384, Greiner 96, ibidi 8-well, 35 mm petri dishes (whole, or with a 14 or 21 mm window), ... | Computed by the backend from the plate's placement (`getPlateLayout`) |
 
 The Opentrons-style labware panel that used to sit above the map is gone: its well patterns,
 condition labels and sub-position grids are now options of the Well tool.

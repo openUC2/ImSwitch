@@ -60,6 +60,16 @@ stage at S₀, places every snapshot:
 
     stage point = M(pixel) + (S − S₀)
 
+How many snapshots it takes depends on the white behind the slides. The capture plans with
+the true shape of the lit area (`overview_camera.capture_positions`): one picture shows about
+90 x 59 mm at the slides, so the four slides need 4 positions with white everywhere, 6 or 7
+with only the two objectives in front of it.
+
+The picture is also on the WellPlate app's plate map: tab *Overview*, *Slides from above*,
+*Take overview*. There it is the layer *Overview camera image*, slide by slide
+(`ExperimentController/getOverviewOverlayData`); a slide registered by hand later replaces its
+part.
+
 So snapshots at several stage positions stitch into one tray picture
 (`model/overview_camera.py`, 50 µm/px, feathered overlaps). `captureTrayOverview`
 moves the stage only when one snapshot does not show the ticked slots, returns it
@@ -98,10 +108,11 @@ plan, and the checks still open on the FRAME: [OVERVIEW_CAMERA.md](OVERVIEW_CAME
 | `setOverviewLight` (POST) | `{name, value}`: the light for overview pictures, saved in the setup; empty name: lights stay as set by hand |
 | `snapOverviewCamera` | base64 JPEG, stage position, corners in stage µm once calibrated |
 | `calibrateOverviewCamera` (POST) | `{pixels, stage, stageX, stageY, width, height}` |
-| `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`; moves X and Y over the whole travel, in the background |
+| `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`, 6 x 5 positions by default; moves X and Y over the whole travel, in the background |
 | `getOverviewCalibrationState` / `stopOverviewCalibration` | `{running, step, done, total, result, error}` |
 | `anchorOverviewCamera` (POST) | `{pictureX, pictureY, stageX, stageY}`: shifts the mapping |
-| `captureTrayOverview` (POST) | `{slots, overlap}`; counts as busy for runs and manual moves |
+| `captureTrayOverview` (POST) | `{slots}`; counts as busy for runs and manual moves; also says from how many positions, in what time, and what share of the slides was on lit background (`shown`) |
+| `getTrayOverview` | the last tray picture with its bounds, also after a restart (`<config>/slidescanner/tray_overview.png`) |
 | `planSlideScan` / `startSlideScan` (POST) | `{slides: [{slot, name, blank, sections}], profile}` |
 
 ## Tissue detection (`imswitch/imcontrol/model/tissue_detection.py`)

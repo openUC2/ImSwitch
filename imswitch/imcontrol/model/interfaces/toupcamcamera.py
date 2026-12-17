@@ -113,6 +113,9 @@ class CameraToupcam:
       analog-gain percent range in :meth:`set_gain`.
     """
 
+    # tap(frame, frame_number, timestamp): gets every frame (see setFrameTap)
+    frame_tap = None
+
     def __init__(self, cameraNo=None, exposure_time=100, gain=0, frame_rate=-1,
                  blacklevel=200, isRGB=False, binning=1, flipImage=(False, False),
                  heat=False, lowNoise=True, conversionGain="HCG",
@@ -617,6 +620,9 @@ class CameraToupcam:
         self.timestamp = ts
         self.frame = frame
         self.shape = frame.shape[:2]
+        tap = self.frame_tap
+        if tap is not None:
+            tap(frame, fid, ts)
         self._updateStreamStats(t_entry)
 
     # ---------------------------------------------------------------------
@@ -810,12 +816,36 @@ class CameraToupcam:
             return latest_frame, latest_frame_id
         return latest_frame
 
+    def setFrameTap(self, tap, budget_bytes: int = 256 * 2**20):
+        """Hand every frame to ``tap(frame, frame_number, timestamp)``; None ends it.
+
+        Runs on the SDK's event thread with an array of its own: queue it and
+        return. The stream restarts, because the SDK allocates its two frame
+        queues (about 256 MB each for a burst, else its defaults) at the start.
+        """
+        def apply():
+            self.frame_tap = tap
+            frontend, backend = 4, 3      # SDK defaults
+            if tap is not None:
+                height, width = self.shape[:2]
+                size = max(1, int(width) * int(height) * (3 if self.isRGB else 2))
+                frontend = backend = int(min(1024, max(4, budget_bytes // size)))
+            for name, value in (("FRONTEND", frontend), ("BACKEND", backend)):
+                try:
+                    self.hcam.put_Option(
+                        getattr(toupcam, f"TOUPCAM_OPTION_{name}_DEQUE_LENGTH"), value)
+                except Exception as e:
+                    self.__logger.warning(f"Could not set the {name} frame queue to {value}: {e}")
+
+        self._reconfigureStopped(apply)
+
     def flushBuffer(self):
         # Clear the SDK-side queue too, so the next grab cannot return a frame
         # exposed before the flush (same rationale as MV_CC_ClearImageBuffer
         # in the HIK driver).
         try:
-            if self.hcam is not None:
+            # During a burst the SDK queue holds frames the tap still has to get.
+            if self.hcam is not None and self.frame_tap is None:
                 self.hcam.put_Option(toupcam.TOUPCAM_OPTION_FLUSH, 3)
         except Exception as e:
             self.__logger.debug(f"SDK flush failed: {e}")
@@ -2107,7 +2137,12 @@ class CameraToupcam:
     def getStreamDiagnostics(self) -> dict:
         s = self._streamStats
         elapsed = max(time.time() - s["t_start"], 1e-6)
+        try:
+            sdk_dropped = self.hcam.get_Option(toupcam.TOUPCAM_OPTION_NUMBER_DROP_FRAME)
+        except Exception:
+            sdk_dropped = None
         return {
+            "sdk_dropped_frames": sdk_dropped,   # grabbed from USB, then dropped by the SDK
             "fps_callback": s["n_frames"] / elapsed,
             "frame_interval_ms_avg": s["dt_avg_ms"],
             "frames_received": s["n_frames"],

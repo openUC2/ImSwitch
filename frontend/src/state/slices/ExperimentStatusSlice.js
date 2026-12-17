@@ -7,6 +7,8 @@ const initialExperimentStatusState = {
   // Background writer of the stitched images (getExperimentStatus().writer):
   // frames queued, areas still being written, waits for the writer / for RAM.
   writer: null,
+  // Burst of the running or last run (getExperimentStatus().burst): frames, rate, lost frames.
+  burst: null,
 };
 
 // Create slice
@@ -19,6 +21,9 @@ const experimentStatusSlice = createSlice({
     },
     setWriter: (state, action) => {
       state.writer = action.payload || null;
+    },
+    setBurst: (state, action) => {
+      state.burst = action.payload || null;
     },
        
     //------------------------ state
@@ -33,6 +38,7 @@ const experimentStatusSlice = createSlice({
 export const {
     setStatus,
     setWriter,
+    setBurst,
 
     resetState
 } = experimentStatusSlice.actions;

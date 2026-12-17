@@ -33,6 +33,7 @@ import {
   AccountTree as AccountTreeIcon,
   Texture as TextureIcon,
   Layers as LayersIcon,
+  PrecisionManufacturing as PrecisionManufacturingIcon,
 } from "@mui/icons-material";
 
 /**
@@ -240,14 +241,14 @@ export const APP_REGISTRY = {
 
   stormLocal: {
     id: "stormLocal",
-    name: "STORM Local",
+    name: "STORM / SMLM",
     description:
-      "Super-resolution STORM microscopy processing. Local reconstruction and analysis of single-molecule data.",
+      "Single-molecule localization: records every camera frame at full speed and localizes blinking molecules meanwhile, with a live super-resolved image, density and precision, and webSMLM as a cross-check.",
     category: APP_CATEGORIES.APPS,
     icon: AutoFixHighIcon,
     enabled: false,
     essential: false,
-    keywords: ["storm", "superresolution", "reconstruction", "singlemolecule"],
+    keywords: ["storm", "palm", "paint", "smlm", "blinking", "superresolution", "reconstruction", "singlemolecule", "websmlm"],
     pluginId: "STORMLocal",
   },
 
@@ -761,6 +762,19 @@ export const APP_REGISTRY = {
       "external",
     ],
     pluginId: "DetectorTrigger",
+  },
+
+  siLA2: {
+    id: "siLA2",
+    name: "Lab Automation (SiLA 2)",
+    description:
+      "SiLA 2 server for lab-automation workcells. Status, lock, plate hand-over and server settings.",
+    category: APP_CATEGORIES.SYSTEM,
+    icon: PrecisionManufacturingIcon,
+    enabled: false,
+    essential: false,
+    keywords: ["sila", "sila2", "lab", "automation", "workcell", "robot", "handover"],
+    pluginId: "SiLA2",
   },
 
   extendedLEDMatrix: {

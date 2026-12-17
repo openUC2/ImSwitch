@@ -14,6 +14,7 @@ import ContentCutOutlined from "@mui/icons-material/ContentCutOutlined";
 import ContentPasteOutlined from "@mui/icons-material/ContentPasteOutlined";
 import CreateNewFolderOutlined from "@mui/icons-material/CreateNewFolderOutlined";
 import DeleteOutlined from "@mui/icons-material/DeleteOutlined";
+import DriveFileMoveOutlined from "@mui/icons-material/DriveFileMoveOutlined";
 import DriveFileRenameOutlineOutlined from "@mui/icons-material/DriveFileRenameOutlineOutlined";
 import FileDownloadOutlined from "@mui/icons-material/FileDownloadOutlined";
 import FileUploadOutlined from "@mui/icons-material/FileUploadOutlined";
@@ -156,6 +157,12 @@ const Toolbar = ({
             />
             <ToolbarAction
               iconOnly={isNarrow}
+              icon={<DriveFileMoveOutlined fontSize="small" />}
+              label="Copy to"
+              onClick={() => triggerAction.show("copyTo")}
+            />
+            <ToolbarAction
+              iconOnly={isNarrow}
               icon={<DeleteOutlined fontSize="small" />}
               label="Delete"
               onClick={() => triggerAction.show("delete")}
@@ -228,6 +235,12 @@ const Toolbar = ({
                 onClick={() => triggerAction.show("uploadFile")}
               />
             )}
+            <ToolbarAction
+              iconOnly={isPhone}
+              icon={<DriveFileMoveOutlined fontSize="small" />}
+              label="Copy to"
+              onClick={() => triggerAction.show("copyTo")}
+            />
             {!!clipBoard && (
               <ToolbarAction
                 iconOnly={isPhone}

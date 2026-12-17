@@ -7,6 +7,7 @@ import OpenInNewOutlined from "@mui/icons-material/OpenInNewOutlined";
 import ViewInArOutlined from "@mui/icons-material/ViewInArOutlined";
 import { useSelection } from "../../../contexts/SelectionContext";
 import { getFileManagerBaseUrl } from "../../../api/api";
+import { downloadUrl } from "../../../api/downloadFileAPI";
 import { getDataSize } from "../../../utils/getDataSize";
 import FileIcon from "../../../components/FileIcon";
 import { DescriptionBlock, MetadataTable, metadataRows } from "../../../components/MetadataTable";
@@ -47,14 +48,13 @@ const ImagePreviewAction = ({ onOpenWithVizarr, onOpenInNapari, triggerAction })
 
   const base = getFileManagerBaseUrl();
   const thumbUrl = file.thumbnailPath ? `${base}${file.thumbnailPath}?size=1024` : null;
-  const cleanPath = file.path.startsWith("/") ? file.path.slice(1) : file.path;
-  const downloadUrl = `${base}/download/${cleanPath}`;
+  const fileUrl = downloadUrl(file.path);
 
   const isZarr = /\.(zarr|tiff?)$/i.test(file.name || ""); // what the dataset viewer opens
 
   const handleDownload = () => {
     const link = document.createElement("a");
-    link.href = downloadUrl;
+    link.href = fileUrl;
     link.setAttribute("download", file.name);
     document.body.appendChild(link);
     link.click();
@@ -62,11 +62,11 @@ const ImagePreviewAction = ({ onOpenWithVizarr, onOpenInNapari, triggerAction })
   };
 
   const handleOpenInTab = () => {
-    window.open(downloadUrl, "_blank");
+    window.open(fileUrl, "_blank");
   };
 
   const handleOpenInFiji = () => {
-    const fijiUrl = `fiji://open?url=${encodeURIComponent(downloadUrl)}`;
+    const fijiUrl = `fiji://open?url=${encodeURIComponent(fileUrl)}`;
     window.open(fijiUrl, "_self");
   };
 

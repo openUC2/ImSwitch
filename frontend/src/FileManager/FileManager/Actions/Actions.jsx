@@ -1,6 +1,7 @@
 import { Box, Dialog, DialogTitle, IconButton } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import DeleteAction from "./Delete/Delete.action";
+import CopyToAction from "./CopyTo/CopyTo.action";
 import UploadFileAction from "./UploadFile/UploadFile.action";
 import PreviewFileAction from "./PreviewFile/PreviewFile.action";
 import ImagePreviewAction from "./ImagePreview/ImagePreview.action";
@@ -46,6 +47,11 @@ const Actions = ({
       title: "Delete",
       component: <DeleteAction triggerAction={triggerAction} onDelete={onDelete} />,
       maxWidth: "xs",
+    },
+    copyTo: {
+      title: "Copy to",
+      component: <CopyToAction triggerAction={triggerAction} />,
+      maxWidth: "sm",
     },
     previewFile: {
       title: selectedFiles[0]?.name ?? "Preview",

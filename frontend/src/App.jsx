@@ -404,7 +404,7 @@ function App() {
   };
 
   const handleDownload = async (files) => {
-    await downloadFile(files, hostIP, apiPort);
+    await downloadFile(files);
   };
 
   const handleRefresh = () => getFiles();

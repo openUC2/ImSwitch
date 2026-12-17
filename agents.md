@@ -34,7 +34,8 @@ with them.
   toward the sample is the single most damaging thing you can do.
 - **Check `getExperimentStatus` / `getWorkflowStatus` / `isRecording` before starting
   anything new.** ImSwitch does not universally refuse concurrent acquisitions.
-- **Use the virtual microscope** (`example_virtual_microscope.json`) for development, tests,
+- **Use the virtual microscope** (`example_virtual_microscope.json`; for SMLM
+  `example_virtual_smlm.json`, blinking dyes that react to the lasers) for development, tests,
   and exploration. It exercises the full stack with no hardware attached.
 - **Report what actually happened.** If a call errored or a move was refused, say so and
   include the response body.
@@ -136,7 +137,9 @@ python -m imswitch --no-ssl --http-port 8001 --config-file ~/ImSwitchConfig/imco
 ```
 
 Add `--config-folder` / `--data-folder` pointing at a scratch directory to keep a test session out of
-the user's config. Startup writes `config/imcontrol_options.json`, `modules.json` and overview
+the user's config. **Create both folders first**: a folder that does not exist is ignored without a
+word, and the session then overwrites `~/ImSwitchConfig/config/imcontrol_options.json` (the user's
+default setup). Startup writes `config/imcontrol_options.json`, `modules.json` and overview
 registration files into the config folder.
 
 ---
@@ -415,9 +418,13 @@ Backends live in `model/managers/detectors/`: `HikCamManager`, `ToupCamManager`,
 - `snapImageToPath(fileName, saveFormat, …)` — snap straight to disk
 - `snapImage(output=False, toList=True)` — return pixels in the response
 - `snapNumpyToFastAPI(detectorName, resizeFactor)` — single frame as an image response
-- `startRecording(mSaveFormat=1, fileName)` / `stopRecording()`
+- `startRecording(mSaveFormat=1, fileName)` / `stopRecording()` — TIFF and ZARR take every frame
+  the camera delivers at its full rate (`model/io/burst.py`, `BurstRecorder`: a tap in the camera
+  SDK's callback for HIK, Toupcam, Tucsen); a start that fails answers 500 with the reason, a
+  second recording of the same camera is refused
 - `isRecording()`, `getRecordingStatus()`, `getRecordingDuration()`,
-  `getRecordingFrameCount()`
+  `getRecordingFrameCount()`; `getRecordingStatus().cameras`: per camera frames, fps and lost
+  frames (`lostCamera`, `lostDisk`). Lost frames are counted, never hidden
 - A scan region's stitched canvas (OME-Zarr / OME-TIFF) is kept while its uncompressed size fits in
   half the free disk space, or under `IMSWITCH_MAX_CANVAS_GIB` where set; else single TIFFs only
   (`ome_writer.canvas_budget_bytes`)
@@ -505,6 +512,11 @@ Running:
   `{name, parameterValue: {illumination, illuIntensities, timeLapsePeriod, numberOfImages,
   autoFocus, …}, pointList: [{name, x, y, z, iX, iY, wellId, …}], scanAreas?, scanMetadata?,
   focusMap?, timepoints}`
+- Period 0 (`timeLapsePeriod: 0`) at one position, one plane and one channel is a burst: every
+  camera frame in one file, the light on meanwhile (`docs/STORM_INLOOP_ANALYSIS.md`).
+  `parameterValue.burstStop`: `frames` (`numberOfImages`), `duration` (`burstDurationS`) or `manual`
+  (until `stopExperiment`); the last two are refused for any other run. It cannot be paused.
+  `getExperimentStatus().burst`: frames, fps, lost frames
 - `getExperimentStatus()` (`running` with `phase: "preparing"` while the focus map and the
   shading reference are measured), `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
   `forceStopExperiment()`; signal `sigExperimentTileAcquired` {x, y, w, h (stage µm), t, run}
@@ -804,7 +816,7 @@ Present only when the setup enables them. Discover with `getAvailableControllers
 | Controller | Purpose |
 |---|---|
 | `SIMController` | Structured illumination microscopy |
-| `STORMReconController` | Single-molecule localisation / STORM |
+| `STORMReconController` | SMLM / STORM (`docs/STORM_INLOOP_ANALYSIS.md`): `startSTORMReconstructionLocal` (POST `{session_id, acquisition_parameters, processing_parameters, save_enabled}`) records every camera frame and localizes meanwhile (`model/smlm.py`; leaves frames out when slower than the camera, the recording does not); 409 while anything else runs; moves nothing, switches no light. `stopSTORMReconstructionLocal`, `getSTORMReconstructionStatus` (recording, analysis, webSMLM, `data_folder` for the File Manager), `getSTORMImage(kind=reconstruction\|widefield\|frame)` (JPEG), `get`/`setSTORMProcessingParameters`. WebSocket `/imswitch/ws/websmlm`: the running acquisition for the bundled webSMLM page (`model/websmlm.py`) |
 | `DPCController` | Differential phase contrast (LED-matrix halves) |
 | `InLineHoloController`, `OffAxisHoloController`, `HoloController` | Digital holography. Off-axis also has `find_sideband_offaxisholo` (selects the +1 order, returns the fringe period) and a fringe trace for interferometer drift: `start_fringe_trace_offaxisholo(x_frac, y_frac, radius)` / `get_fringe_trace_offaxisholo(since)` / `stop_…` (one pixel box per frame, only while a live stream delivers frames). Snapshot reconstruction, the simulator and the build guides run in the browser (`frontend/src/components/holo/`) |
 | `LightsheetController` | Light-sheet scanning |

@@ -20,7 +20,8 @@ This implementation provides support for Tucsen cameras in ImSwitch, specificall
   - Binning
   - Trigger modes (Continuous, Software, External)
 - Frame buffering
-- ROI support (placeholder)
+- ROI (`setROI`, multiples of 8 px; not yet tried on a camera)
+- Every frame for burst recordings (`setFrameTap`)
 
 ## Configuration
 
@@ -100,7 +101,7 @@ The mock implementation generates:
 
 ## Future Improvements
 
-1. Complete ROI implementation
+1. Try the ROI on a camera
 2. More sophisticated binning support
 3. Camera model detection and specific optimizations
 4. Advanced trigger modes

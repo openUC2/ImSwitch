@@ -10,7 +10,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import * as objectiveSlice from "../../state/slices/ObjectiveSlice.js";
 import * as laserSlice from "../../state/slices/LaserSlice.js";
-import * as stormSlice from "../../state/slices/STORMSlice.js";
 import * as detectorParametersSlice from "../../state/slices/DetectorParametersSlice.js";
 import { shiftPointsZ } from "../../state/slices/ExperimentSlice.js";
 import { setNotification } from "../../state/slices/NotificationSlice.js";
@@ -107,7 +106,6 @@ export default function useObjectiveActions() {
           hostPort,
           dispatch,
           laserSlice,
-          stormSlice,
           detectorParametersSlice,
         });
         if (restored?.errors?.length > 0) {

@@ -17,7 +17,8 @@ from ..busy import busy_reasons, stop_live_map
 from imswitch.imcontrol.model.io.background_finalizer import BackgroundFinalizer
 from imswitch.imcontrol.model.io.frame_save_worker import FrameSaveWorker
 from imswitch.imcontrol.controller.controllers.experiment_controller import ExperimentPerformanceMode, ExperimentNormalMode, ExecutionContext, Experiment, ParameterValue
-from imswitch.imcontrol.controller.controllers.experiment_controller.scan_plan import resolve_channels, z_offsets, writer_flags, build_scan_regions, regions_to_areas
+from imswitch.imcontrol.controller.controllers.experiment_controller.scan_plan import (
+    burst_limits, build_scan_regions, regions_to_areas, resolve_channels, writer_flags, z_offsets)
 from imswitch.imcontrol.model.aufgaben.focus_map import FocusMapManager
 
 
@@ -176,6 +177,8 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
                 "offsets_um": dict(self._experiment_af_offsets),
             },
             "writer": self._finalizer.status() if getattr(self, "_finalizer", None) else None,
+            # Frames, rate and losses of the current or last burst (period 0), else None
+            "burst": self._burst.status() if getattr(self, "_burst", None) else None,
         }
 
     @APIExport(requestType="POST")
@@ -221,6 +224,11 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         snake_tiles, region_meta = build_scan_regions(mExperiment, self.mStage.getPosition, self._logger)
         self._last_scan_areas = regions_to_areas(snake_tiles, region_meta)
         z_positions = z_offsets(p)
+        try:
+            burst = burst_limits(p, snake_tiles, z_positions, plan)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        self._burst = None
         for flag, value in writer_flags(p, snake_tiles).items():
             setattr(self, f"_ome_{flag}", value)
 
@@ -248,7 +256,8 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             self._announceDisplay("Focus mapping")
             self._run_focus_map_phase(self._last_scan_areas, focusMapConfig,
                                       af_kwargs=self._focus_map_af_kwargs(p))
-        self._switch_off_all_illumination()
+        if not plan.passthrough:    # else the operator's light would go dark
+            self._switch_off_all_illumination()
 
         timeStamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         dirPath = os.path.join(dirtools.UserFileDirs.getValidatedDataPath(), 'ExperimentController', timeStamp)
@@ -266,7 +275,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             initial_xyz=self._initial_experiment_position,
             keep_illumination_on=plan.keep_illumination_on, is_rgb=self.isRGB,
             illumination_kinds=plan.kinds, illumination_params=plan.params, region_meta=region_meta,
-            illumination_passthrough=plan.passthrough,
+            illumination_passthrough=plan.passthrough, burst=burst,
         )
 
         # 3. Execute.
@@ -348,7 +357,8 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
 
         # Deterministic triggered acquisition for every acquire_frame(); falls back
         # to frame-number polling when the detector has no software trigger.
-        self._beginTriggeredAcquisition()
+        if not ctx.burst:
+            self._beginTriggeredAcquisition()
         run_started = time.time()
         self.workflow_manager.start_workflow(wf, context)
 
@@ -361,6 +371,9 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         def _cleanup():
             if wf_thread is not None:
                 wf_thread.join()
+            # A stopped or failed run skips its "Turn off illumination" steps.
+            if not ctx.illumination_passthrough:
+                self._switch_off_all_illumination()
             # Camera first: after a stop the writer below may still need minutes.
             self._endTriggeredAcquisition()
             self._restoreCameraAfterScan()
@@ -577,6 +590,9 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         performance_status = self.performance_mode.get_scan_status()
         if performance_status["running"]:
             return {"status": "error", "message": "Cannot pause experiment in performance mode"}
+        burst = getattr(self, "_burst", None)
+        if burst is not None and burst.status()["running"]:
+            return {"status": "error", "message": "A burst cannot be paused, only stopped"}
 
         if workflow_status == "running":
             return self.workflow_manager.pause_workflow()
@@ -620,6 +636,9 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         # Stop workflow if running
         if workflow_status in ["running", "paused", "stopping"]:
             results["workflow"] = self.workflow_manager.stop_workflow()
+            burst = getattr(self, "_burst", None)
+            if burst is not None:
+                burst.stop(wait=False)      # before the stage moves back below
 
         # Stop performance mode if running
         if performance_status["running"]:

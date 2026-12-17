@@ -1,0 +1,49 @@
+webSMLM — browser-based single-molecule localization microscopy
+Copyright (c) 2026 Johannes Hohlbein
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------------------------------------------------------------------------
+NOTE ON BUNDLED THIRD-PARTY COMPONENTS
+------------------------------------------------------------------------
+The distributable file webSMLM.html includes third-party code under its own
+licence, separate from the MIT copyright notice above. Full BSD notices are
+retained in the head comment of webSMLM.html:
+  - UTIF.js  Copyright (c) Photopea — https://github.com/photopea/UTIF.js
+             MIT
+  - pako     Copyright (c) 2014-2017 Vitaly Puzrin and Andrei Tuputcyn
+             MIT — https://github.com/nodeca/pako
+  - inSiliScope microtubule cell field — Koen J. A. Martens and contributors
+             BSD-3-Clause — https://github.com/kjamartens/inSiliScope
+  - Interactive-H-Watershed — Max Planck Institute of Molecular Cell Biology
+             and Genetics, Dresden, Germany
+             BSD-3-Clause — https://github.com/mpicbg-scicomp/Interactive-H-Watershed
+------------------------------------------------------------------------
+
+------------------------------------------------------------------------
+NOTE ON PAST RELEASES
+------------------------------------------------------------------------
+Versions 0.1.0 through 0.11.2 (and their Zenodo-archived snapshots) were
+published under the Creative Commons Attribution 4.0 International license
+(CC BY 4.0) and remain available under those terms; those specific archived
+versions are not retroactively relicensed. This MIT License applies going
+forward, starting with the first release published under it.
+------------------------------------------------------------------------

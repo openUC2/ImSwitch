@@ -10,7 +10,7 @@ class MockCameraTucsen:
     def __init__(self, cameraNo=None, exposure_time=10000, gain=0, frame_rate=-1, blacklevel=100, isRGB=False, binning=1):
         self.__logger = initLogger(self, tryInheritParent=False)
 
-        self.model = "MockTucsen"
+        self.model = "mock"     # DetectorManager.isPlaceholder looks for this
         self.shape = (0, 0)
         self.is_connected = True
         self.is_streaming = False

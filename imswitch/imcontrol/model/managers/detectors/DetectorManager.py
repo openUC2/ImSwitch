@@ -447,6 +447,23 @@ class DetectorManager(SignalInterface):
         (numFrames, height, width). """
         pass
 
+    def setFrameTap(self, tap) -> bool:
+        """ Hands every frame the camera delivers to
+        ``tap(frame, frameNumber, timestamp)`` until called with None, next to
+        getLatestFrame and getChunk, which keep working. A gap in frameNumber is
+        a lost frame. The tap runs on the camera SDK's delivery thread with an
+        array of its own: queue it and return. The stream restarts, so that the
+        SDK allocates buffers for a burst (and frees them again). Returns False
+        when this camera has no per-frame callback; poll it then (BurstRecorder
+        does). Raises RuntimeError while another tap is set. """
+        camera = getattr(self, '_camera', None)
+        if not hasattr(camera, 'setFrameTap'):
+            return False
+        if tap is not None and getattr(camera, 'frame_tap', None) is not None:
+            raise RuntimeError(f'{self.name} is already being recorded')
+        self._performSafeCameraAction(lambda: camera.setFrameTap(tap))
+        return True
+
     @abstractmethod
     def flushBuffers(self) -> None:
         """ Flushes the detector buffers so that getChunk starts at the last

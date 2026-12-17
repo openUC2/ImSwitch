@@ -510,14 +510,15 @@ export default function LiveView({ setFileManagerInitialPath }) {
       }
       const response = await fetch(url);
       if (!response.ok) {
-        throw new Error(`Start recording failed: ${response.status}`);
+        const reason = await response.json().catch(() => null);
+        throw new Error(reason?.detail || `HTTP ${response.status}`);
       }
       setIsRecording(true);
       const label = formatLabels[format] || "Unknown";
       showNotification(`Recording started (${label})`, "info");
     } catch (error) {
       console.error("Start recording failed:", error);
-      showNotification("Recording start failed", "error");
+      showNotification(`Recording start failed: ${error.message}`, "error");
     }
   };
   const stopRec = async () => {
@@ -584,13 +585,14 @@ export default function LiveView({ setFileManagerInitialPath }) {
       }
       const response = await fetch(url);
       if (!response.ok) {
-        throw new Error(`Start recording failed: ${response.status}`);
+        const reason = await response.json().catch(() => null);
+        throw new Error(reason?.detail || `HTTP ${response.status}`);
       }
       setIsRecording(true);
       showNotification(`Recording ${seconds}s…`, "info");
     } catch (error) {
       console.error("Timed recording failed to start:", error);
-      showNotification("Recording start failed", "error");
+      showNotification(`Recording start failed: ${error.message}`, "error");
       return;
     }
 

@@ -106,9 +106,8 @@ class RecordingController(ImConWidgetController):
         """
         Start a streaming recording session (see RecordingService.start_streaming).
         
-        This is the modern approach for continuous recordings with OME-Zarr support.
-        Uses automatic frame capture via signal callback for continuous recording.
-        
+        Records every frame the cameras deliver, at their full rate (BurstRecorder).
+
         Args:
             folder: Base path for recording data
             detector_names: List of detectors to record (None = all)
@@ -791,31 +790,15 @@ class RecordingController(ImConWidgetController):
                 filepath=f"{self.savename}.mp4",
                 fps=None
             )
-        elif save_format == SaveFormat.TIFF:
-            self.start_streaming_recording(
-                folder=self.savename,
-                detector_names=self.recordingArgs["detectorNames"],
-                n_time_points=10000,  # Large buffer for continuous recording
-                write_zarr=False,
-                write_tiff=True,
-            )
-        elif save_format == SaveFormat.ZARR:
-            self.start_streaming_recording(
-                folder=self.savename,
-                detector_names=self.recordingArgs["detectorNames"],
-                n_time_points=10000,
-                write_zarr=True,
-                write_tiff=False,
-            )
         else:
-            self.__logger.warning(f"Record format {save_format} not yet implemented, using TIFF")
-            self.start_streaming_recording(
-                folder=self.savename,
-                detector_names=self.recordingArgs["detectorNames"],
-                n_time_points=10000,
-                write_zarr=False,
-                write_tiff=True,
-            )
+            as_zarr = save_format in (SaveFormat.ZARR, SaveFormat.OME_ZARR)
+            if not as_zarr and save_format not in (SaveFormat.TIFF, SaveFormat.OME_TIFF):
+                self.__logger.warning(f"Cannot record as {save_format}, using TIFF")
+            if not self.start_streaming_recording(
+                    folder=self.savename, detector_names=self.recordingArgs["detectorNames"],
+                    write_zarr=as_zarr, write_tiff=not as_zarr):
+                raise HTTPException(status_code=500, detail="The recording did not start; "
+                                                            "the log has the reason")
         self._commChannel.sigRecordingStarted.emit()
     
     def _stop_recording(self):
@@ -1117,7 +1100,7 @@ class RecordingController(ImConWidgetController):
         headers = {"Content-Disposition": 'inline; filename="test.png"'}
         return Response(im_bytes, headers=headers, media_type="image/png")
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def startRecording(self, mSaveFormat: int = SaveFormat.TIFF, fileName: Optional[str] = None) -> Dict[str, Any]:
         """Starts recording with the set settings to the set file path using RecordingService.
         

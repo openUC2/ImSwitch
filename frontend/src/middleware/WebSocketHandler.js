@@ -936,7 +936,6 @@ const WebSocketHandler = () => {
       } else if (dataJson.name === "sigUpdateLaserPower") {
         // Handle laser power/enabled state updates from backend
         // Signal format: { "p0": { "635": { "power": 10000, "enabled": true }, ... } }
-        console.log("sigUpdateLaserPower received:", dataJson);
         try {
           const laserData = dataJson.args?.p0;
 

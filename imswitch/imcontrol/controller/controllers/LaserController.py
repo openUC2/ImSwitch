@@ -1,4 +1,5 @@
-from typing import List, Optional, Union
+import threading
+from typing import Dict, List, Optional, Union
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.view.guitools.ViewSetupInfo import LaserPresetInfo
@@ -29,7 +30,37 @@ class LaserController(ImConWidgetController):
         self._commChannel.sigScanStarting.connect(lambda: self.scanChanged(True))
         self._commChannel.sigScanEnded.connect(lambda: self.scanChanged(False))
 
+        self._announced: Dict[str, dict] = {}
+        self._closing = threading.Event()
+        threading.Thread(target=self._watch, daemon=True, name="light-watch").start()
+
+    def _watch(self):
+        """Tell the UI which lights are on, whoever switched them: runs, jobs and other clients set
+        the managers directly. Changes within half a second, everything every 10 s."""
+        tick = 0
+        while not self._closing.wait(0.5):
+            try:
+                self.announceLights(everything=tick % 20 == 0)
+            except Exception as e:
+                self._logger.debug(f"Could not read the lights: {e}")
+            tick += 1
+
+    def announceLights(self, everything: bool = False):
+        """Emit sigUpdateLaserPower {name: {power, enabled}} for lights that changed since the
+        last call, or for all. Reads what the managers remember, not the hardware."""
+        lights = {}
+        for name, laser in self._master.lasersManager:
+            state = {"enabled": bool(getattr(laser, "enabled", False))}
+            if getattr(laser, "power", None) is not None:
+                state["power"] = float(laser.power)
+            lights[name] = state
+        changed = {n: s for n, s in lights.items() if everything or self._announced.get(n) != s}
+        self._announced = lights
+        if changed:
+            self._commChannel.sigUpdateLaserPower.emit(changed)
+
     def closeEvent(self):
+        self._closing.set()
         self._master.lasersManager.execOnAll(lambda l: l.setScanModeActive(False))
         self._master.lasersManager.execOnAll(lambda l: l.setValue(0))
 

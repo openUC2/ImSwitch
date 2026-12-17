@@ -50,7 +50,7 @@ class DetectorInfo(DeviceInfo):
 
     Recognised top-level keys (all optional):
       - ``protocol``: ``"binary" | "jpeg" | "mjpeg" | "webrtc"``
-      - ``subsampling_factor``: int >= 1
+      - ``subsampling_factor``: int >= 1, or 0 = automatic (the default)
       - ``throttle_ms``: int
       - ``jpeg_quality``: int (0..100, JPEG-specific)
       - ``compression_algorithm``: ``"lz4" | "zstd" | ...`` (binary-specific)

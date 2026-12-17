@@ -74,7 +74,7 @@ def test_8_bit_cameras_have_levels_too():
 def test_a_detail_window_comes_with_a_picture_of_the_whole_field():
     for worker in (JPEGStreamWorker, BinaryStreamWorker):
         sent = _stream(worker, _frame(), count=2, crop_size=128, crop_x=0.88, crop_y=0.5,
-                       subsampling_factor=1)
+                       subsampling_factor=4)
         about = [m["data"]["metadata"] if worker is JPEGStreamWorker else m["metadata"]
                  for m in sent]
         assert about[0]["view"] == {"x": 640, "y": 236, "width": 128, "height": 128,
@@ -85,8 +85,18 @@ def test_a_detail_window_comes_with_a_picture_of_the_whole_field():
 
 
 def test_the_whole_field_needs_no_overview():
-    about = _stream(JPEGStreamWorker, _frame())[0]["data"]["metadata"]
+    about = _stream(JPEGStreamWorker, _frame(), subsampling_factor=4)[0]["data"]["metadata"]
     assert "overview" not in about and about["view"]["subsampling"] == 4
+
+
+def test_automatic_subsampling_keeps_a_small_camera_region_sharp():
+    steps = []
+    for width in (3000, 1440, 1024, 512):
+        for worker in (JPEGStreamWorker, BinaryStreamWorker):
+            sent = _stream(worker, np.zeros((width, width), np.uint16))[0]
+            about = sent["data"]["metadata"] if worker is JPEGStreamWorker else sent["metadata"]
+            steps.append(about["view"]["subsampling"])
+    assert steps == [4, 4, 2, 2, 1, 1, 1, 1]
 
 
 def test_levels_follow_the_image_smoothly_but_a_new_light_at_once():
@@ -124,3 +134,17 @@ def test_a_broken_settings_file_is_ignored(tmp_path):
     (tmp_path / "liveview_streams.json").write_text("{not json")
     ctl._loadKeptStreamParams()
     assert ctl._detectorParams == {}
+
+
+def test_clients_get_the_subsampling_in_use_not_the_word_for_automatic(tmp_path):
+    ctl = _controller(tmp_path)
+    ctl._master = types.SimpleNamespace(detectorsManager={"cam": types.SimpleNamespace(
+        shape=(3000, 2000))})
+    reported = ctl.getStreamParameters(detectorName="cam")
+    assert reported["protocols"]["jpeg"]["subsampling_factor"] == 4
+    worker = JPEGStreamWorker(types.SimpleNamespace(name="cam"), 50, StreamParams())
+    worker._captureAndEmit(np.zeros((1600, 1600), np.uint16), 1)
+    ctl._activeStreams["cam"] = ("jpeg", worker)
+    reported = ctl.getStreamParameters()
+    assert reported["protocols"]["jpeg"]["subsampling_factor"] == 2
+    assert StreamParams().subsampling_factor == 0

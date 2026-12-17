@@ -13,8 +13,8 @@ from typing import List
 import os
 import re
 import shutil
-from fastapi.responses import FileResponse, Response
-import zipfile
+from urllib.parse import quote
+from fastapi.responses import FileResponse, Response, StreamingResponse
 import uvicorn
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -27,6 +27,7 @@ import socket
 from typing import Dict, Tuple
 from imswitch import __ssl__, __httpport__, __version__
 from imswitch.imcontrol.model import configfiletools
+from imswitch.imcontrol.model.io.zip_stream import folder_entries, zip_length, zip_stream
 from fastapi.responses import RedirectResponse
 try:
     # On-the-fly thumbnails + OME metadata for the FileManager (optional: never block startup).
@@ -626,22 +627,30 @@ def delete_item(body: DeleteRequest):
 #  Download File(s) or Folder(s)
 @api_router.get("/FileManager/download/{path:path}")
 def download_file(path: str):
-    base_path = _get_base_path()
-    target = _safe_resolve_path(base_path, path)
+    """A file as it is (also in parts: HTTP ranges), a folder as a ZIP made while it is sent."""
+    target = _safe_resolve_path(_get_base_path(), path)
     if not target.exists():
         raise HTTPException(status_code=404, detail="File/Folder not found")
     if target.is_file():
         return FileResponse(str(target), filename=target.name)
-    # If it's a folder, zip it and send
-    # Assuming target is a string representing the path
-    zip_path = str(target) + ".zip"
-    with zipfile.ZipFile(zip_path, "w") as zipf:
-        for root, _, files in os.walk(str(target)):
-            for file in files:
-                full_path = os.path.join(root, file)
-                arcname = os.path.relpath(full_path, os.path.dirname(str(target)))
-                zipf.write(full_path, arcname=arcname)
-    return FileResponse(zip_path, filename=os.path.basename(zip_path))
+    entries = folder_entries(target)
+    return StreamingResponse(
+        zip_stream(entries), media_type="application/zip", headers={
+            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(target.name)}.zip",
+            "Content-Length": str(zip_length(entries)),
+        })
+
+
+@api_router.get("/FileManager/files")
+def get_folder_files(path: str = ""):
+    """Every file below the folder ``path`` (relative to the data folder), to download them one
+    by one: [{path, size}], the path relative to the data folder, the size in bytes."""
+    base_path = _get_base_path()
+    folder = _safe_resolve_path(base_path, path)
+    if not folder.is_dir():
+        raise HTTPException(status_code=404, detail="Path not found")
+    return [{"path": _make_rel_path(base_path, entry.path), "size": entry.size}
+            for entry in folder_entries(folder)]
 
 
 # Custom exception handler for validation errors

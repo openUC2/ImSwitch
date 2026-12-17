@@ -108,10 +108,10 @@ def test_clicked_points_calibrate_and_the_tray_is_stitched_where_it_lies(scanner
     assert _calibrate(c)["rmsUm"] < 1.0
     assert np.allclose(c._mapping()["M"], M, atol=1e-6)
     out = c.captureTrayOverview(TrayCapture(slots=[1]))
-    assert out["shots"] == 3 and out["shown"] == 1.0         # 78 mm of slot 1 in 30 mm views
+    assert out["shots"] == 3 and out["shown"] == 1.0         # 76 mm of slot 1 in 30 mm views
     assert (stage.x, stage.y) == START and len(stage.moves) == 4   # 3 shots, then back
     b = stage_map.bounds
-    assert b == {"minX": 2900.0, "maxX": 33900.0, "minY": 1600.0, "maxY": 79600.0}
+    assert b == {"minX": 3900.0, "maxX": 32900.0, "minY": 2600.0, "maxY": 78600.0}
     r0, c0 = int((b["minY"] - T0) / UPP), int((b["minX"] - T0) / UPP)
     h, w = stage_map.picture.shape
     truth = _tray()[r0:r0 + h, c0:c0 + w].astype(float)
@@ -128,10 +128,10 @@ def test_the_tray_picture_is_kept_and_cut_into_its_slides(scanner):
     slides = c.traySlidePictures()
     assert list(slides) == ["1", "2"]
     b = slides["2"]["stageBounds"]
-    assert (b["minX"], b["maxX"], b["minY"], b["maxY"]) == (32900.0, 63900.0, 1600.0, 79600.0)
+    assert (b["minX"], b["maxX"], b["minY"], b["maxY"]) == (33900.0, 62900.0, 2600.0, 78600.0)
     cut = cv2.imdecode(np.frombuffer(base64.b64decode(slides["2"]["imageBase64"]), np.uint8), 1)[..., 0]
     whole = stage_map.picture[:, -cut.shape[1]:]
-    assert cut.shape == (1560, 620) and np.abs(cut.astype(float) - whole).mean() < 4
+    assert cut.shape == (1520, 580) and np.abs(cut.astype(float) - whole).mean() < 4
 
 
 def test_the_plate_map_shows_the_newest_picture_of_each_slide():
@@ -311,6 +311,23 @@ class Lamp:
 
     def setEnabled(self, enabled):
         self.enabled = enabled
+
+
+def test_the_calibration_shortens_an_exposure_that_saturates_the_white(lit, monkeypatch):
+    c, stage, camera, _ = lit
+    monkeypatch.setattr(type(c), "EXPOSURE_S", 0.0)
+    camera.exposure, see = 40.0, camera.getLatestFrame
+
+    def exposed(returnFrameNumber=False):              # 10 ms gives what the tests above see
+        frame, n = see(returnFrameNumber=True)
+        frame = np.clip(frame.astype(np.float32) * camera.exposure / 10.0, 0, 255).astype(np.uint8)
+        return (frame, n) if returnFrameNumber else frame
+    camera.getLatestFrame = exposed
+    out = _run(c, stage)
+    assert out["rmsUm"] < 60 and camera.exposure == 40.0       # as it was found
+    used = c._mapping()["exposureMs"]
+    assert 8.0 < used < 12.5
+    assert c.captureTrayOverview(TrayCapture(slots=[1]))["shown"] == 1.0
 
 
 @pytest.fixture

@@ -50,7 +50,9 @@ class StageCalibration(BaseModel):
     columns: int = Field(6, ge=3, le=30, description="Stage positions along X")
     rows: int = Field(5, ge=3, le=30, description="Stage positions along Y")
     exposureMs: Optional[float] = Field(None, gt=0, description="Overview camera exposure, also for "
-                                                                "the captures; None: as it is set")
+                                                                "the captures; None: the longest that "
+                                                                "keeps the white background below "
+                                                                "saturation")
     speed: Optional[float] = Field(None, gt=0, description="XY speed (the stage's unit), also for "
                                                            "the captures; None: the setup's "
                                                            "experiment.scanSpeedXY, else the stage's own")
@@ -90,9 +92,11 @@ class SlideScannerController(ImConWidgetController):
     """Overview camera (snapshot, calibration, tray picture), scan plan and start."""
 
     UPP = 50.0         # µm per pixel of the tray picture; the tissue finder works at 50
-    MARGIN_UM = 2000.0  # around the slots: the holder's edges are in the picture too
+    MARGIN_UM = 1000.0  # around the slots; every millimetre more can cost positions
     ARRIVED_UM = 50.0   # a position reading this close to the target is believed
+    SATURATED_SHARE = 0.005  # of the picture may saturate: reflections on glass edges and metal
     STANDSTILL_S = 1.5  # no change of the reading for this long: the stage has stopped
+    EXPOSURE_S = 0.5    # until a webcam's frames have a new exposure
     Z_TOLERANCE_UM = 50.0  # an overview this far off its calibrated Z is still the same picture
     AUTO_EXPOSURE_S = 2.0  # a webcam that sets its own exposure has followed the new light by then
 
@@ -362,18 +366,18 @@ class SlideScannerController(ImConWidgetController):
     @APIExport(runInThreadpool=True)
     def snapOverviewCamera(self) -> Dict:
         """One frame of the overview camera (base64 JPEG) in the overview light (see
-        setOverviewLight), the stage position it was taken at and, once calibrated, where its
+        setOverviewLight) with the exposure of its calibration, the stage position it was taken at and, once calibrated, where its
         corners lie in stage µm (TL, TR, BR, BL)."""
         cam = self._overviewCamera()
         if self._overviewLight() is not None:    # it would fall into the pictures of a scan
             self._getReady("the overview snapshot")
-        with self._overviewLit(cam):
+        mapping = self._mapping()
+        with self._overviewLit(cam), self._overviewSettings(cam, self._stage(), {
+                "exposureMs": (mapping or {}).get("exposureMs")}):
             frame = self._grab(cam)
-        pos = self._stage().getPosition()
-        x, y = float(pos.get("X", 0.0)), float(pos.get("Y", 0.0))
+        x, y = self._xy(self._stage())
         out = {"image": _jpeg(frame), "width": int(frame.shape[1]), "height": int(frame.shape[0]),
                "stageX": x, "stageY": y}
-        mapping = self._mapping()
         if mapping is not None:
             w, h = frame.shape[1], frame.shape[0]
             corners = self._model(mapping, frame).to_offset([[0, 0], [w, 0], [w, h], [0, h]])
@@ -575,13 +579,18 @@ class SlideScannerController(ImConWidgetController):
                 stage.move(z_cal, "Z", is_absolute=True, is_blocking=True)
             if exposure:
                 before = cam.getParameter("exposure")
-                cam.setParameter("exposure", exposure)
+                self._setExposure(cam, exposure, before)
             yield
         finally:
             if before is not None:
                 cam.setParameter("exposure", before)
             if moved:
                 stage.move(z, "Z", is_absolute=True, is_blocking=True)
+
+    def _setExposure(self, cam, exposure, now=None):
+        if exposure != now:
+            cam.setParameter("exposure", exposure)
+            time.sleep(self.EXPOSURE_S)
 
     @staticmethod
     def _model(mapping, frame) -> oc.CameraModel:
@@ -658,9 +667,11 @@ class SlideScannerController(ImConWidgetController):
         motion, frames, stages = oc.StageMotion(), [], []
         x0, x1, y0, y1 = self._travel(stage)
         try:
-            with self._overviewLit(cam), self._overviewSettings(cam, stage, {"exposureMs": exposure}):
-                if exposure is None and hasattr(cam, "getParameter"):
-                    exposure = cam.getParameter("exposure")
+            now = cam.getParameter("exposure") if hasattr(cam, "getParameter") else None
+            with self._overviewLit(cam), self._overviewSettings(cam, stage, {"exposureMs": exposure or now}):
+                if exposure is None and now is not None:
+                    self._moveXY(stage, ((x0 + x1) / 2, (y0 + y1) / 2), speed)
+                    exposure = self._fitExposure(cam)
                 for j, y in enumerate(np.linspace(y0, y1, request.rows)):
                     xs = np.linspace(x0, x1, request.columns)
                     for x in (xs if j % 2 == 0 else xs[::-1]):
@@ -682,7 +693,7 @@ class SlideScannerController(ImConWidgetController):
         if old is not None:      # same pixel under the objective as before
             under = self._model(old, frames[0]).to_pixel([[0.0, 0.0]])
             model = model.shifted(*(-model.to_offset(under)[0]))
-        inner = self.MARGIN_UM * 2
+        inner = 4000.0      # within the slots: clear of the holder's edges
         slots = slide_scan.SLOTS
         white, usable = oc.white_reference(frames, stages, model, {
             "minX": min(s["x"] - s["width"] / 2 for s in slots) + inner,
@@ -707,6 +718,25 @@ class SlideScannerController(ImConWidgetController):
                           f"{report['rmsUm']:.0f} µm rms")
         return {**report, "frames": len(frames), "anchored": record["anchored"],
                 "usableMm": [round((x1 - x0) / 1000, 1), round((y1 - y0) / 1000, 1)]}
+
+    def _fitExposure(self, cam) -> Optional[float]:
+        """The camera's exposure, shortened or lengthened until the brightest channel of the
+        picture just does not saturate (glass edges and metal may). It is set and returned;
+        the old one comes back with the calibration's end (_overviewSettings)."""
+        exposure = cam.getParameter("exposure")
+        if not isinstance(exposure, (int, float)) or exposure <= 0 or self._exposesItself(cam):
+            return exposure
+        longer = True
+        for _ in range(14):
+            brightest = np.atleast_3d(self._grab(cam)).max(axis=2)
+            if (brightest >= 250).mean() > self.SATURATED_SHARE:
+                exposure, longer = exposure * 0.8, False
+            elif longer and np.percentile(brightest, 98) < 170:
+                exposure *= 1.25
+            else:
+                break
+            self._setExposure(cam, exposure)
+        return round(float(exposure), 2)
 
     def _storeModel(self, record, model):
         M = np.linalg.inv(model.H)

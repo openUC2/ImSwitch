@@ -1,0 +1,50 @@
+name: test-macos
+
+# Once a night and by hand, not for every push: GitHub often has no free macOS runner, and a job
+# that gets none within 15 minutes counts as failed, which made every check red.
+on:
+  schedule:
+    - cron: "30 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    timeout-minutes: 60
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          version: "latest"
+
+      - name: Install project with uv sync
+        run: uv sync --locked --extra dev
+
+      - name: Run Unit Tests
+        run: |
+          uv run python -m pytest \
+            imswitch/imcontrol/_test/unit \
+            -p no:arkitekt_next \
+            -v --tb=short 2>&1 | tee test.log
+        shell: bash
+
+      - name: Show which tests failed
+        # As annotations: they can be read without signing in, the log cannot
+        if: failure()
+        run: |
+          grep -hE '^(FAILED|ERROR) ' test.log | head -10 | while read -r line; do
+            echo "::error title=Test::$line"
+          done || true
+        shell: bash

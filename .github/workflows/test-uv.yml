@@ -15,15 +15,21 @@ on:
         description: "Git ref (optional)"
         required: false
 
+# A newer push to a pull request replaces the run of the older one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]     # macOS: test-macos.yml, once a night
         python-version: ["3.12", "3.13"]
     runs-on: ${{ matrix.os }}
 
@@ -37,7 +43,6 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install Linux system deps (Xvfb/X11)
-        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -86,15 +91,17 @@ jobs:
       - name: Run Unit Tests
         run: |
           # -p no:arkitekt_next disables the arkitekt pytest plugin (requires a live arkitekt server)
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            xvfb-run --server-args "-screen 0 1920x1080x24" uv run python -m pytest \
-              imswitch/imcontrol/_test/unit \
-              -p no:arkitekt_next \
-              -v --tb=short
-          else
-            uv run python -m pytest \
-              imswitch/imcontrol/_test/unit \
-              -p no:arkitekt_next \
-              -v --tb=short
-          fi
+          xvfb-run --server-args "-screen 0 1920x1080x24" uv run python -m pytest \
+            imswitch/imcontrol/_test/unit \
+            -p no:arkitekt_next \
+            -v --tb=short 2>&1 | tee test.log
+        shell: bash
+
+      - name: Show which tests failed
+        # As annotations: they can be read without signing in, the log cannot
+        if: failure()
+        run: |
+          grep -hE '^(FAILED|ERROR) ' test.log | head -10 | while read -r line; do
+            echo "::error title=Test::$line"
+          done || true
         shell: bash

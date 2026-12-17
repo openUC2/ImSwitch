@@ -22,7 +22,7 @@ jobs:
         uses: upsidr/merge-gatekeeper@v1
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          timeout: 900 # 15-minute timeout, since checks may take 8 minutes to run
+          timeout: 2700 # 45 minutes: the tests take up to 25 minutes, and wait for a runner
           interval: 15
 
       - name: Run Merge Gatekeeper in Merge Queue
@@ -31,5 +31,5 @@ jobs:
         with:
           ref: ${{github.ref}}
           token: ${{ secrets.GITHUB_TOKEN }}
-          timeout: 900 # 15-minute timeout, since checks may take 8 minutes to run
+          timeout: 2700 # 45 minutes: the tests take up to 25 minutes, and wait for a runner
           interval: 15

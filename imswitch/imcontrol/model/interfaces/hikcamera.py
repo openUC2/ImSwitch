@@ -108,6 +108,36 @@ def _cameraCandidates(number, checksums, claimed, logger):
     return [i for i, c in enumerate(checksums) if c not in claimed]
 
 
+# The Bayer conversion that fits a raw frame after it was mirrored in X or Y (even width and height).
+_BAYER_MIRRORED_X = {"RG": "GR", "GR": "RG", "BG": "GB", "GB": "BG"}
+_BAYER_MIRRORED_Y = {"RG": "GB", "GB": "RG", "BG": "GR", "GR": "BG"}
+
+
+def flip_frame(frame, flip):
+    """``frame`` mirrored by ``flip`` = (Y, X). cv2 instead of np.flip: copying a view that
+    numpy turned on both axes takes 60 ms for 6 MP in colour on a Raspberry Pi 5."""
+    import cv2
+    y, x = bool(flip[0]), bool(flip[1])
+    if not (x or y):
+        return frame
+    return cv2.flip(frame, -1 if x and y else (0 if y else 1))
+
+
+def debayer(raw, code, flip=(False, False)):
+    """RGB from the mosaic ``raw`` (cv2 ``code`` COLOR_Bayer??2RGB), mirrored by ``flip`` = (Y, X):
+    the mosaic is turned first, a third of the bytes of the colour picture."""
+    import cv2
+    if raw.shape[0] % 2 or raw.shape[1] % 2:
+        return flip_frame(cv2.cvtColor(raw, code), flip)
+    names = {getattr(cv2, f"COLOR_Bayer{n}2RGB"): n for n in _BAYER_MIRRORED_X}
+    name = names[code]
+    if flip[0]:
+        name = _BAYER_MIRRORED_Y[name]
+    if flip[1]:
+        name = _BAYER_MIRRORED_X[name]
+    return cv2.cvtColor(flip_frame(raw, flip), getattr(cv2, f"COLOR_Bayer{name}2RGB"))
+
+
 class CameraHIK:
     """Minimal wrapper that grabs frames via SDK callback (no polling)."""
 
@@ -149,6 +179,7 @@ class CameraHIK:
         self._bufferLock = threading.Lock()
         # Live-stream latency instrumentation (see getStreamDiagnostics()).
         self._streamStats = self._newStreamStats()
+        self._autoRate = None          # frame rate cap set by _keepUp, None: none
         self._nodeNumRet = None       # hex return of MV_CC_SetImageNodeNum
         self._grabStrategyRet = None  # hex return of MV_CC_SetGrabStrategy
         self.camera = None
@@ -430,8 +461,9 @@ class CameraHIK:
         # getLast() / the debug stack return whatever the SDK wrote most
         # recently — not the frame acquired at this fid. This is what made grabs
         # appear "out of sync" with the stage unless the settle time was large.
-        # Store an owned, contiguous copy (NBuffer is small, so this is cheap).
-        frame = np.array(frame, copy=True)
+        # Store an owned, contiguous array; a colour conversion or a flip already made one.
+        if not (frame.flags.owndata and frame.flags.c_contiguous):
+            frame = np.array(frame, copy=True)
         with self._bufferLock:
             self.frame_buffer.append(frame)
             self.frameid_buffer.append(fid)
@@ -467,6 +499,7 @@ class CameraHIK:
                 self._pix_logged = True
 
             frame = None
+            flipped = False     # the raw mosaic was turned before the colour conversion
 
             # build NumPy view over the SDK buffer (zero-copy)
             # For >8-bit unpacked mono formats, each pixel is 2 bytes (uint16)
@@ -546,7 +579,8 @@ class CameraHIK:
                         (c_ubyte * nSize).from_address(addressof(pData.contents)),
                         dtype=np.uint8
                     ).reshape(h, w)
-                    frame = cv2.cvtColor(raw, bayer_map[pix])
+                    frame = debayer(raw, bayer_map[pix], self.flipImage)
+                    flipped = True
 
             else:
                 buf = np.frombuffer(
@@ -596,11 +630,8 @@ class CameraHIK:
                 self.__logger.error(f"Unsupported pixel type 0x{pix:x}")
                 return
 
-            # Apply flip if needed (zero-CPU operation using numpy)
-            if self.flipImage[0]:  # flipY
-                frame = np.flip(frame, axis=0)
-            if self.flipImage[1]:  # flipX
-                frame = np.flip(frame, axis=1)
+            if not flipped:
+                frame = flip_frame(frame, self.flipImage)
 
             # on mac we want to print the current pixel
             if platform == "darwin":
@@ -1227,6 +1258,7 @@ class CameraHIK:
         elif property_name == "roi_size":
             self.roi_size = property_value
         elif property_name == "frame_rate":
+            self._autoRate = None
             self.set_frame_rate(property_value)
         elif property_name == "trigger_source":
             self.setTriggerSource(property_value)
@@ -1332,6 +1364,8 @@ class CameraHIK:
                 return False
 
             self.trigger_source = trigger_source      # remember selection
+            if "cont" not in tlow and self._autoRate is not None:
+                self._applyAutoRate(None)              # the trigger sets the pace now
             return True
 
         finally:
@@ -1568,6 +1602,8 @@ class CameraHIK:
         s["_last_frame_num"] = frame_num
         if lost_packets:
             s["lost_packets"] += int(lost_packets)
+        if s["frames"] % self.KEEP_UP_EVERY == 0:
+            self._keepUp(s)
         # Periodic compact report so the buildup is visible in plain logs.
         if s["frames"] % 200 == 0:
             fmt = lambda v: "n/a" if v is None else f"{v:.0f}"
@@ -1586,6 +1622,51 @@ class CameraHIK:
                 self.__logger.warning(line + "  <-- frame backlog building upstream of Python (SDK/driver queue)")
             else:
                 self.__logger.info(line)
+
+    KEEP_UP_EVERY = 40      # frames between two looks at whether the host keeps up
+
+    def _keepUp(self, s):
+        """Free-running camera faster than the callback: cap it below what gets through.
+
+        The surplus waits in the camera's memory, and every picture comes late: 0.6 s at
+        60 fps against 14 (FRAME, 2026-12-17), which put a prescan's frames 15 mm off. The cap
+        goes up again when the callback gets faster, and off with a trigger (setTriggerSource).
+        ``frame_rate`` keeps what the user asked for. The camera is set from a thread of its
+        own: this runs in the SDK's callback."""
+        missed = s["frame_gaps"] - s.get("_gaps_before", 0)
+        s["_gaps_before"] = s["frame_gaps"]
+        if "cont" not in str(getattr(self, "trigger_source", "Continuous")).lower():
+            return
+        if s["frames"] <= self.KEEP_UP_EVERY or s["callback_ms_avg"] <= 0:
+            return                                  # the first frames are slower
+        can = 1000.0 / s["callback_ms_avg"]
+        if missed > 0.1 * self.KEEP_UP_EVERY:
+            rate = max(2.0, 0.8 * min(can, s["fps_callback"] or can))
+        elif self._autoRate is not None and 0.5 * can > self._autoRate:
+            rate = 0.7 * can
+            asked = self.frame_rate if self.frame_rate and self.frame_rate > 0 else None
+            if asked is not None:
+                rate = min(rate, asked)
+        else:
+            return
+        self._autoRate = rate
+        threading.Thread(target=self._applyAutoRate, args=(rate,), daemon=True).start()
+
+    def _applyAutoRate(self, rate):
+        """Cap the camera at ``rate`` fps, or (None) give back what the user asked for."""
+        asked = self.frame_rate
+        try:
+            if rate is None:
+                self.set_frame_rate(asked)
+            else:
+                self.set_frame_rate(rate)
+                self.__logger.info(f"Camera capped at {rate:.1f} fps: the host does not keep up with more, "
+                                   "and pictures would come late")
+        except Exception as e:
+            self.__logger.warning(f"Could not set the camera's frame rate: {e}")
+        finally:
+            self.frame_rate = asked
+            self._autoRate = rate
 
     def getStreamDiagnostics(self) -> dict:
         """Snapshot of the streaming pipeline health (poll while live view runs).

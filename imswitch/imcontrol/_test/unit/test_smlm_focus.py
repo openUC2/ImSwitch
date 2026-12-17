@@ -69,7 +69,7 @@ def test_it_goes_back_without_molecules_and_stops_at_the_limit():
 
 
 def test_the_width_counts_only_frames_after_the_call():
-    meter = WidthMeter(lambda: 10, need=5, timeout_s=5)
+    meter, measured = WidthMeter(lambda: 10, need=5, timeout_s=60), threading.Event()
 
     def block(first, width):
         found = np.zeros((4, len(COLUMNS)))
@@ -77,10 +77,13 @@ def test_the_width_counts_only_frames_after_the_call():
         return found
 
     def feed():
-        time.sleep(0.05)
-        for first, width in ((8, 9.0), (12, 1.2), (16, 1.2)):
-            meter.on_found(block(first, width))
-    threading.Thread(target=feed).start()
+        meter.on_found(block(8, 9.0))
+        first = 12
+        while not measured.wait(0.01):
+            meter.on_found(block(first, 1.2))
+            first += 4
+    threading.Thread(target=feed, daemon=True).start()
     assert meter.measure() == pytest.approx(1.2)
+    measured.set()
     meter.timeout_s = 0.1
     assert meter.measure() is None

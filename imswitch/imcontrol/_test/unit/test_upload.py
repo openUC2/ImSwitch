@@ -212,8 +212,9 @@ def test_an_upload_waits_for_a_recording_and_can_be_cancelled(storage, tmp_path)
     storage.setUploadTarget(UploadTargetRequest(name="NAS", kind="folder", path=str(tmp_path / "nas")))
     storage.recording = True
     storage.startUpload(UploadRequest(target="NAS", paths=[RUN]))
-    time.sleep(0.1)
-    status = storage.getUploadStatus()
+    while (status := storage.getUploadStatus())["state"] != "waiting":
+        assert status["state"] == "running", status
+        time.sleep(0.01)
     assert (status["state"], status["reason"], status["bytesDone"]) == ("waiting", "a recording is running", 0)
     with pytest.raises(HTTPException) as e:
         storage.startUpload(UploadRequest(target="NAS", paths=[RUN]))

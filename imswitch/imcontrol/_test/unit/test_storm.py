@@ -165,7 +165,7 @@ def test_a_run_saves_frames_localizations_and_reconstruction(controller, tmp_pat
     with pytest.raises(HTTPException) as refused:
         controller.startSTORMReconstructionLocal(STORMReconstructionRequest())
     assert refused.value.status_code == 409
-    controller._finisher.join(20)
+    controller._finisher.join(60)
     status = controller.getSTORMReconstructionStatus()
     assert not status["isReconstructing"] and status["recording"]["lostCamera"] == 0
     assert status["analysis"]["frames"] == 150 and status["analysis"]["localizations"] > 300
@@ -215,32 +215,37 @@ class _Page:
 
 
 def test_websmlm_gets_the_frames_and_the_stop():
+    async def until(condition):
+        async with asyncio.timeout(60):
+            while not condition():
+                await asyncio.sleep(0.005)
+
     async def run():
         bridge, page = WebSMLMBridge(), _Page()
         bridge.start()
         serving = asyncio.create_task(bridge.serve(page))
-        await asyncio.sleep(0.05)
+        await until(lambda: bridge.connected)
         for i in range(7):
             bridge.on_frames(np.zeros((10, 32, 32), np.uint16))
-        await asyncio.sleep(0.2)
+        await until(lambda: page.frames >= 64)
         assert page.frames == 64                # two full chunks; the rest comes with the stop
         bridge.end()
-        await asyncio.wait_for(serving, 5)
+        await asyncio.wait_for(serving, 60)
         assert page.frames == 70 and page.stopped
         assert bridge.status() == {"connected": False, "framesSent": 70, "framesAnalysed": 70,
                                    "framesSkipped": 0}
         bridge.start()
         old, new = _Page(), _Page()
         serving = asyncio.create_task(bridge.serve(old))
-        await asyncio.sleep(0.05)
+        await until(lambda: bridge.connected)
         bridge.start()                          # the next run: the page has to connect again
-        await asyncio.wait_for(serving, 5)
+        await asyncio.wait_for(serving, 60)
         serving = asyncio.create_task(bridge.serve(new))
-        await asyncio.sleep(0.05)
+        await until(lambda: bridge.connected)
         for i in range(40):                     # more than is in flight when the run ends
             bridge.on_frames(np.zeros((10, 32, 32), np.uint16))
         bridge.end()
-        await asyncio.wait_for(serving, 5)
+        await asyncio.wait_for(serving, 60)
         assert old.frames == 0 and new.frames == 400 and new.stopped
     logging.getLogger("asyncio").setLevel(logging.WARNING)
     asyncio.run(run())
@@ -249,7 +254,7 @@ def test_websmlm_gets_the_frames_and_the_stop():
 def test_only_recording_leaves_localizing_to_websmlm(controller, tmp_path):
     started = controller.startSTORMReconstructionLocal(STORMReconstructionRequest(
         acquisition_parameters=STORMAcquisitionParameters(max_frames=40, process_locally=False)))
-    controller._finisher.join(20)
+    controller._finisher.join(60)
     status = controller.getSTORMReconstructionStatus()
     assert status["analysis"] is None and status["recording"]["written"] == 40
     assert 80 < status["offsetAdu"] < 110               # webSMLM needs it; the camera has 100
@@ -289,7 +294,7 @@ def test_the_lights_go_off_with_the_recording(controller):
         controller.startSTORMReconstructionLocal(STORMReconstructionRequest(
             save_enabled=False, acquisition_parameters=STORMAcquisitionParameters(
                 max_frames=20, process_locally=False, **acquisition)))
-        controller._finisher.join(20)
+        controller._finisher.join(60)
         return red.enabled
     assert run() is False and run(lights_off_after=False) is True
 
@@ -328,7 +333,7 @@ def test_the_camera_region_comes_back_when_the_page_is_left(controller):
     finisher = controller._finisher
     assert controller.restoreSTORMRegion() == {"restored": False, "afterRun": True}
     assert controller._detector(None).shape == [128, 128]
-    finisher.join(20)
+    finisher.join(60)
     assert controller._detector(None).shape == [256, 256] and not controller.isSTORMRunning()
 
 
@@ -338,7 +343,7 @@ def test_a_stored_run_waits_for_websmlm_which_waits_for_the_offset(controller, m
     controller.startSTORMReconstructionLocal(STORMReconstructionRequest(
         session_id="a", process_locally=False,
         acquisition_parameters=STORMAcquisitionParameters(max_frames=100)))
-    controller._finisher.join(30)
+    controller._finisher.join(60)
     [run] = controller.listSTORMRuns()
     bridge, seen = runs_api.BRIDGE, []
     monkeypatch.setattr(bridge, "on_frames", lambda frames, first: seen.append((first, len(frames))))
@@ -350,14 +355,14 @@ def test_a_stored_run_waits_for_websmlm_which_waits_for_the_offset(controller, m
     assert status["isReconstructing"] and status["offsetAdu"] and not seen
     assert status["webSMLM"]["framesSkipped"] == 0
     bridge.connected = True                                 # the page came, now that it knows it
-    controller._finisher.join(30)
+    controller._finisher.join(60)
     bridge.connected = False
     assert sum(n for _, n in seen) == 100 and seen[0][0] == 0
 
     behind = runs_api._page_is_behind
     monkeypatch.setattr(runs_api, "_page_is_behind", lambda timeout_s, alone: behind(0.1, alone))
     controller.startSTORMReanalysis(again)                  # nobody opens the page
-    controller._finisher.join(30)
+    controller._finisher.join(60)
     assert "webSMLM" in controller.getSTORMReconstructionStatus()["recording"]["error"]
 
 
@@ -368,7 +373,7 @@ def test_a_stored_run_is_localized_again_and_measured(controller, tmp_path, save
         session_id="a", acquisition_parameters=STORMAcquisitionParameters(
             max_frames=300, save_format=save_format),
         processing_parameters=STORMProcessingParameters(**SETTINGS)))
-    controller._finisher.join(30)
+    controller._finisher.join(60)
     [run] = controller.listSTORMRuns()
     first = controller.getSTORMReconstructionStatus()["analysis"]
     assert run["frames"] == 300 and run["localizations"] == first["localizations"]

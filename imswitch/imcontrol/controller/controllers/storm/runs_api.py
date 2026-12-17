@@ -33,6 +33,9 @@ class RunsApiMixin:
     def _data_folder() -> Path:
         return Path(dirtools.UserFileDirs.getValidatedDataPath()).resolve()
 
+    def _below_data(self, path: Path) -> str:
+        return f"/{Path(path).resolve().relative_to(self._data_folder()).as_posix()}"
+
     def _stored(self, path: str) -> Path:
         """An existing path inside the data folder, given absolute or relative to it."""
         base = self._data_folder()
@@ -55,22 +58,28 @@ class RunsApiMixin:
     @APIExport(runInThreadpool=True)
     def listSTORMRuns(self, limit: int = 30) -> List[Dict[str, Any]]:
         """The newest runs below ``<data>/STORMController``: ``name``, ``folder`` (below the data
-        folder), ``stack`` (raw frames, or None), ``frames``, ``localizations``, ``quality`` (the
-        numbers of ``analyseSTORMRun``, or None) and ``picture`` (below the data folder)."""
-        base, runs = self._data_folder(), []
-        folders = [f for f in (base / "STORMController").glob("*") if f.is_dir()]
+        folder), ``stack`` (raw frames, or None) and ``frames``; from its newest localization,
+        also when that was done again later: ``table`` (below the data folder, or None),
+        ``localizations``, ``quality`` (the numbers of ``analyseSTORMRun``, or None) and
+        ``picture`` (below the data folder)."""
+        runs = []
+        folders = [f for f in (self._data_folder() / "STORMController").glob("*") if f.is_dir()]
         for folder in sorted(folders, key=lambda f: f.name, reverse=True)[:max(1, limit)]:
-            run = _read_json(folder / f"{folder.name}_storm.json")
-            stack = self._stack_of(folder)
-            picture = folder / f"{folder.name}_quality.png"
-            runs.append({
-                "name": folder.name, "folder": f"/{folder.relative_to(base).as_posix()}",
-                "stack": stack.name if stack else None,
-                "frames": run.get("recording", {}).get("written"),
-                "localizations": run.get("analysis", {}).get("localizations"),
-                "quality": _read_json(folder / f"{folder.name}_quality.json") or None,
-                "picture": f"/{picture.relative_to(base).as_posix()}" if picture.exists()
-                else None})
+            run, stack = _read_json(folder / f"{folder.name}_storm.json"), self._stack_of(folder)
+            last = next((f for f in [*sorted(folder.glob("analysis_*"), reverse=True), folder]
+                         if (f / f"{f.name}_locs.csv").exists()), None)
+            found: Dict[str, Any] = {"table": None, "localizations": None, "quality": None,
+                                     "picture": None}
+            if last is not None:
+                picture = last / f"{last.name}_quality.png"
+                found = {"table": self._below_data(last / f"{last.name}_locs.csv"),
+                         "localizations": _read_json(last / f"{last.name}_storm.json")
+                         .get("analysis", {}).get("localizations"),
+                         "quality": _read_json(last / f"{last.name}_quality.json") or None,
+                         "picture": self._below_data(picture) if picture.exists() else None}
+            runs.append({"name": folder.name, "folder": self._below_data(folder),
+                         "stack": stack.name if stack else None,
+                         "frames": run.get("recording", {}).get("written"), **found})
         return runs
 
     # ------------------------------------------------------------------ again
@@ -153,9 +162,8 @@ class RunsApiMixin:
             self._save_corrected_picture(beside("_corrected.ome.tiff"), result["corrected"])
             beside("_quality.png").write_bytes(smlm_report.figure(name, result))
             beside("_quality.json").write_text(json.dumps(result["numbers"], indent=1), "utf-8")
-            picture = beside("_quality.png").relative_to(self._data_folder())
             report.update(state="done", numbers=result["numbers"],
-                          picture=f"/{picture.as_posix()}")
+                          picture=self._below_data(beside("_quality.png")))
         except Exception as e:
             self._logger.error("STORM report failed", exc_info=True)
             report.update(state="error", error=f"{type(e).__name__}: {e}")

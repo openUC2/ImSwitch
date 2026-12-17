@@ -192,7 +192,9 @@ class STORMReconController(SetupApiMixin, RunsApiMixin, ImConWidgetController):
         if live is not None:
             live.stop()
             if folder is not None and live.reconstruction is not None:
-                self._save_analysis(source, live, folder, focus)
+                self._save_analysis(live, folder)
+        if folder is not None:
+            self._save_summary(source, live, folder, focus)
         if self._restore_region:
             self._finisher = None       # the run is over, its region may go
             try:
@@ -200,19 +202,14 @@ class STORMReconController(SetupApiMixin, RunsApiMixin, ImConWidgetController):
             except Exception as e:
                 self._logger.warning(f"The camera region was not given back: {e}")
 
-    def _save_analysis(self, source, live: LiveLocalization, folder: Path,
-                       focus: Optional[FocusKeeper]) -> None:
+    def _save_analysis(self, live: LiveLocalization, folder: Path) -> None:
         try:
             stats = {k: v for k, v in live.stats().items() if k != "history"}
-            pixel_um = live.reconstruction.super_resolution_pixel_nm / 1000
             image = np.minimum(live.reconstruction.image, 65535).astype(np.uint16)
             path = folder / f"{folder.name}_reconstruction.ome.tiff"
-            save_image(str(path), image, axes="YX", pixel_size_um=pixel_um,
+            save_image(str(path), image, axes="YX",
+                       pixel_size_um=live.reconstruction.super_resolution_pixel_nm / 1000,
                        annotations={"storm": {**live.settings.model_dump(), **stats}})
-            (folder / f"{folder.name}_storm.json").write_text(json.dumps(
-                {"settings": live.settings.model_dump(), "pixel_size_nm": live.pixel_nm,
-                 "recording": source.status(), "analysis": stats,
-                 "focus": focus.status() if focus else None}, indent=1))
             if live.reconstruction.drift is not None:
                 save_trace(folder / f"{folder.name}_drift.csv",
                            np.array(live.reconstruction.drift.trace))
@@ -220,6 +217,19 @@ class STORMReconController(SetupApiMixin, RunsApiMixin, ImConWidgetController):
         except Exception as e:
             live.error = f"The reconstruction was not saved: {e}"
             self._logger.error(live.error, exc_info=True)
+
+    def _save_summary(self, source, live: Optional[LiveLocalization], folder: Path,
+                      focus: Optional[FocusKeeper]) -> None:
+        summary: Dict[str, Any] = {"settings": self._settings.model_dump(),
+                                   "recording": source.status()}
+        if live is not None:
+            summary.update(settings=live.settings.model_dump(), pixel_size_nm=live.pixel_nm,
+                           analysis={k: v for k, v in live.stats().items() if k != "history"},
+                           focus=focus.status() if focus else None)
+        try:
+            (folder / f"{folder.name}_storm.json").write_text(json.dumps(summary, indent=1))
+        except OSError as e:
+            self._logger.error(f"The summary of the run was not saved: {e}")
 
     @APIExport(runInThreadpool=True)
     def stopSTORMReconstructionLocal(self) -> Dict[str, Any]:
@@ -312,8 +322,7 @@ class STORMReconController(SetupApiMixin, RunsApiMixin, ImConWidgetController):
             "isReconstructing": running, "acquisition_active": running,
             "session_id": self._session,
             "data_directory": str(self._folder) if self._folder else None,
-            "data_folder": f"/{self._folder.parent.name}/{self._folder.name}"
-                           if self._folder else None,
+            "data_folder": self._below_data(self._folder) if self._folder else None,
             "offsetAdu": self._live.stats()["offsetAdu"] if self._live else self._offset,
             "last_reconstruction_path": self._reconstruction_path,
             "recording": self._burst.status() if self._burst else None,

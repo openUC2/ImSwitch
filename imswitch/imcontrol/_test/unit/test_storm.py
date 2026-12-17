@@ -355,7 +355,9 @@ def test_a_stored_run_is_localized_again_and_measured(controller, tmp_path, save
         controller.startSTORMReanalysis(STORMReanalysisRequest(path=str(tmp_path.parent)))
     assert outside.value.status_code == 404
 
-    controller.analyseSTORMRun(run["folder"])
+    [run] = controller.listSTORMRuns()
+    assert run["table"].startswith(f"{run['folder']}/analysis_")    # the newest localization
+    controller.analyseSTORMRun(run["table"])
     controller._reporter.join(60)
     report = controller.getSTORMRunAnalysis()
     assert report["state"] == "done", report
@@ -363,6 +365,6 @@ def test_a_stored_run_is_localized_again_and_measured(controller, tmp_path, save
     assert (tmp_path / report["picture"].lstrip("/")).exists()
     [run] = controller.listSTORMRuns()
     assert run["quality"]["findings"] and run["picture"] == report["picture"]
-    folder = tmp_path / run["folder"].lstrip("/")
-    assert {p.name.replace(run["name"], "") for p in folder.glob("*_*") if p.is_file()} >= {
+    folder = (tmp_path / run["table"].lstrip("/")).parent
+    assert {p.name.replace(folder.name, "") for p in folder.glob("*_*") if p.is_file()} >= {
         "_corrected.csv", "_corrected.ome.tiff", "_drift.csv", "_quality.json"}

@@ -95,7 +95,7 @@ export default function Recordings({ running, onAgain, errorText }) {
         </Paper>
       )}
       <TableContainer component={Paper} variant="outlined" sx={{ maxHeight: "65vh" }}>
-        <Table size="small" stickyHeader>
+        <Table size="small" stickyHeader sx={{ "& .MuiTableCell-root": { px: 1 } }}>
           <TableHead>
             <TableRow>
               <TableCell>Recording</TableCell>
@@ -120,7 +120,7 @@ export default function Recordings({ running, onAgain, errorText }) {
             )}
             {runs.map((run) => (
               <TableRow key={run.name} hover selected={run.name === shown}>
-                <TableCell sx={{ wordBreak: "break-all" }}>{run.name}</TableCell>
+                <TableCell sx={{ wordBreak: "break-all", minWidth: "11rem" }}>{run.name}</TableCell>
                 <TableCell align="right">{number(run.frames, 0)}</TableCell>
                 <TableCell align="right">{number(run.localizations, 0)}</TableCell>
                 <TableCell align="right">{number(run.quality?.drift, 0)}</TableCell>

@@ -64,7 +64,7 @@ export default function Analysis({ info, offsetInUse, onChange, onTest, testDisa
         {field("super_resolution_pixel_size_nm", "Image pixel (nm)")}
         {automatic("pixel_size_nm", "Camera pixel (nm)", info.pixelSizeNm)}
         {field("electrons_per_adu", "Gain (e⁻/ADU)")}
-        {automatic("offset_adu", "Camera offset (ADU)", offsetInUse)}
+        {automatic("offset_adu", "Offset (ADU)", offsetInUse)}
       </Box>
       <Box sx={{ mt: 1, display: "flex", flexDirection: "column" }}>
         {option("correct_drift", "Correct the drift")}

@@ -301,7 +301,7 @@ export default function STORMController() {
                 )}
                 {status?.focus && (
                   <Typography variant="caption" component="div" color="text.secondary">
-                    {`Focus: ${status.focus.message || "waits for the first blinks."} Moved ${number(status.focus.movedUm, 2)} µm.`}
+                    {`Focus: ${status.focus.message || "waits for the first blinks."} ${number(status.focus.movedUm, 2)} µm since the start.`}
                   </Typography>
                 )}
                 {status?.data_directory && (

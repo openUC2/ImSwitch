@@ -7,6 +7,7 @@
 import { useCallback, useMemo } from "react";
 import { useDispatch, useSelector, useStore } from "react-redux";
 import * as liveStream from "../state/slices/LiveStreamSlice";
+import { setIsStreamRunning } from "../state/slices/LiveViewSlice";
 import { selectedLiveDetector } from "../utils/liveDetector";
 import { autoLevels } from "../utils/levels";
 import setDetectorStreamParameters from "../backendapi/apiLiveViewControllerSetDetectorStreamParameters";
@@ -98,6 +99,20 @@ export function useLiveLevels() {
   }, [histogram, actions, raw]);
 
   return { low, high, follow, histogram, raw, auto, ...actions };
+}
+
+/** Start the live view of the selected camera, also with an exposure that is long for it. */
+export function useStartLive() {
+  const dispatch = useDispatch();
+  const store = useStore();
+  return useCallback(async () => {
+    const state = store.getState();
+    const result = await startLiveView(
+      selectedLiveDetector(state) || null, state.liveStreamState.imageFormat || "jpeg", null, true,
+    );
+    if (result?.status === "error") throw new Error(result.message);
+    dispatch(setIsStreamRunning(true));
+  }, [dispatch, store]);
 }
 
 /** JPEG ↔ raw without stopping the camera. */

@@ -6,7 +6,6 @@ import {
   Box,
   Chip,
   Typography,
-  CircularProgress,
   LinearProgress,
   Stack,
 } from "@mui/material";
@@ -15,6 +14,7 @@ import {
   Gamepad,
   GamepadOutlined,
   FiberManualRecord,
+  PlayArrow,
   Videocam,
   ZoomIn,
   ZoomOut,
@@ -36,7 +36,8 @@ import { useSelector, useDispatch } from "react-redux";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
 import * as liveViewSlice from "../state/slices/LiveViewSlice.js";
 import { getUIPreferences } from "../state/slices/UIPreferencesSlice.js";
-import { useDetailWindow } from "../hooks/useLiveStream";
+import { useDetailWindow, useStartLive } from "../hooks/useLiveStream";
+import getLiveViewActive from "../backendapi/apiViewControllerGetLiveViewActive";
 import { useUmPerCameraPixel } from "../utils/liveScale";
 import { SNAP_PREVIEW_EVENT } from "../utils/snapPreview.js";
 import { apiRecordingControllerCancelSnap } from "../backendapi/apiRecordingControllerSnapJob";
@@ -84,6 +85,13 @@ const LiveViewControlWrapper = ({
   const umPerCameraPixel = useUmPerCameraPixel();
   const { liveFocusSlider } = useSelector(getUIPreferences);
   const { view, cropped, move: moveDetail, close: closeDetail } = useDetailWindow();
+  const startLive = useStartLive();
+  // also on pages other than Live View: is there a stream, or did the server restart?
+  useEffect(() => {
+    getLiveViewActive()
+      .then((active) => dispatch(liveViewSlice.setIsStreamRunning(Boolean(active))))
+      .catch(() => {});
+  }, [dispatch]);
   const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
   const liveViewState = useSelector(liveViewSlice.getLiveViewState);
   const transformFrameRef = useRef(null);
@@ -335,12 +343,10 @@ const LiveViewControlWrapper = ({
           >
             {t("Stream not active")}
           </Typography>
-          <CircularProgress
-            size={24}
-            sx={{
-              color: "text.disabled",
-            }}
-          />
+          <Button variant="outlined" startIcon={<PlayArrow />}
+            onClick={() => startLive().catch((e) => console.error("The live view did not start:", e))}>
+            {t("Start")}
+          </Button>
         </Box>
       );
     }

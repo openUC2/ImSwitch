@@ -76,8 +76,12 @@
                 "valueRangeMin": 0,
                 "valueRangeMax": 32768
             }
-        }
-    },
+        }, 
+        "Overviewstrip": {
+                "analogChannel": null, 
+                "digitalLine": null,
+                "managerName": "ESP32LEDMatrixManager",
+                "managerProperties": {"rs232device": "ESP32", "ledNodeId": 31, "Nx": 41, "Ny": 1}}},
     "positioners": {
         "ESP32Stage": {
             "analogChannel": null,
@@ -414,7 +418,8 @@
                 "spacing_scale": 0.9996617804956869,
                 "timestamp": "2026-12-01T14:17:35"
             }
-        }
+        }, 
+        "overviewLight": {"name": "Overview strip", "value": 255}
     },
     "uc2Config": null,
     "ism": null,
@@ -974,6 +979,7 @@
     "defaultLEDPresetForScan": null,
     "laserPresets": {},
     "defaultLaserPresetForScan": null,
+    
     "availableWidgets": [
         "Settings",
         "View",

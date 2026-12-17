@@ -431,7 +431,7 @@ const LiveViewControlWrapper = ({
           onMove={(x, y) => moveDetail(
             (x + view.width / 2) / view.sensorWidth, (y + view.height / 2) / view.sensorHeight,
           )}
-          sx={{ right: 8, bottom: 56 }}
+          sx={{ right: liveFocusSlider && quickBar ? 120 : 8, bottom: 56 }}
         />
       )}
 

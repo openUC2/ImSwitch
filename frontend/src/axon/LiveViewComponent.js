@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Box, Typography } from "@mui/material";
+import ScaleBar from "../components/ScaleBar";
 import * as liveViewSlice from "../state/slices/LiveStreamSlice.js";
 import { sharpnessGrid } from "../utils/sharpnessMap";
 import { useUmPerCameraPixel } from "../utils/liveScale";
@@ -324,26 +325,8 @@ const LiveViewComponent = ({
     [onDoubleClick],
   );
 
-  // Scale bar. adaptivePixelSize is µm per *canvas* pixel; the canvas is drawn
-  // scaled to fit its box, so the bar works in screen (CSS) pixels: a round
-  // length (1-2-5 steps) about 100 px long. Multiplying a fixed 50 px by the
-  // canvas pixel size labelled the bar 2-4x too short.
   const adaptivePixelSize = getAdaptivePixelSize();
   const canvasEl = canvasRef.current;
-  const shownWidth = canvasEl ? canvasEl.getBoundingClientRect().width : 0;
-  const umPerScreenPx =
-    adaptivePixelSize && canvasEl && canvasEl.width > 0 && shownWidth > 0
-      ? (adaptivePixelSize * canvasEl.width) / shownWidth
-      : null;
-  let scaleBarPx = 0;
-  let scaleBarMicrons = null;
-  if (umPerScreenPx) {
-    const target = 100 * umPerScreenPx;
-    const decade = Math.pow(10, Math.floor(Math.log10(target)));
-    const nice = [1, 2, 5, 10].map((m) => m * decade).filter((v) => v <= target).pop() || decade;
-    scaleBarPx = nice / umPerScreenPx;
-    scaleBarMicrons = nice >= 1000 ? `${nice / 1000} mm` : `${nice} µm`;
-  }
 
   return (
     <Box
@@ -388,30 +371,7 @@ const LiveViewComponent = ({
       {/* External overlay content (e.g., ROI overlays) */}
       {overlayContent}
 
-      {/* Scale bar */}
-      {scaleBarMicrons && (
-        <Box
-          sx={{
-            position: "absolute",
-            bottom: 50,
-            transform: "translateX(-10%)",
-            color: "#fff",
-            display: "flex",
-            alignItems: "center",
-            zIndex: 4,
-          }}
-        >
-          <Box
-            sx={{
-              width: `${scaleBarPx}px`,
-              height: "10px",
-              backgroundColor: "white",
-              mr: 2,
-            }}
-          />
-          <Typography variant="body2">{scaleBarMicrons}</Typography>
-        </Box>
-      )}
+      <ScaleBar um={adaptivePixelSize && adaptivePixelSize * canvasEl.width} px={canvasEl?.offsetWidth} />
     </Box>
   );
 };

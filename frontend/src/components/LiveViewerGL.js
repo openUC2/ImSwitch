@@ -1,9 +1,11 @@
 import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useDispatch, useSelector } from "react-redux";
-import { Box, Slider, Typography, Paper } from "@mui/material";
+import { Box, Typography } from "@mui/material";
+import ScaleBar from "./ScaleBar";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
 import { processUC2FPacket, processUC2FPacketWithMetadata, checkFeatureSupport } from "../stream/uc2f.js";
 import { followLevels, histogramOf } from "../utils/levels";
+import { useUmPerCameraPixel } from "../utils/liveScale";
 
 const HISTOGRAM_MS = 250; // how often the histogram is counted, and the levels follow
 
@@ -22,6 +24,7 @@ const HISTOGRAM_MS = 250; // how often the histogram is counted, and the levels 
 const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, overlayContent, enableViewportControls = true }) => {
   const dispatch = useDispatch();
   const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
+  const umPerCameraPixel = useUmPerCameraPixel();
   
   const canvasRef = useRef(null);
   const containerRef = useRef(null);
@@ -879,6 +882,8 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
   }, [imageSize, containerSize]);
 
   const displayDimensions = getDisplayDimensions();
+  // camera pixels across the image: raw frames may be sent in a coarser step, or only in part
+  const umAcross = umPerCameraPixel && (liveStreamState.view?.width || imageSize.width) * umPerCameraPixel;
 
   return (
     <Box ref={containerRef} sx={{ 
@@ -934,6 +939,8 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
         </Box>
       )}
       
+      <ScaleBar um={umAcross} px={imageSize.width ? displayDimensions.width : 0} />
+
       {enableViewportControls && (
         <Box 
           sx={{ 

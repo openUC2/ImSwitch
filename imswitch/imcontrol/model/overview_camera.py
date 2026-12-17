@@ -440,11 +440,121 @@ def _largest_rectangle(grid: np.ndarray) -> Tuple[int, int, int, int]:
     return out
 
 
-def capture_positions(model: CameraModel, area: Dict[str, float], stage_now: Sequence[float],
-                      overlap: float = 0.15, usable: Optional[np.ndarray] = None) -> List[Tuple[float, float]]:
-    """Stage positions at which every point of ``area`` (minX, maxX, minY, maxY in µm) falls
-    on a usable pixel at least once; ``[stage_now]`` when one frame shows it all."""
-    return ovs.tile(area, usable_box(model, usable), stage_now, overlap)
+def capture_positions(model: CameraModel, areas, stage_now: Sequence[float], usable: Optional[np.ndarray] = None,
+                      limits: Optional[Sequence[float]] = None, rim_px: int = 12, cell_um: float = 2000.0,
+                      step_um: float = 4000.0) -> Tuple[List[Tuple[float, float]], float]:
+    """The fewest stage positions (a good guess at them) at which every point of ``areas``
+    falls on a usable pixel at least once, in driving order, and the share of the areas
+    they show: 1.0 unless the travel ``limits`` (x0, x1, y0, y1; user frame) or the
+    background keep some of it out of reach.
+
+    ``areas``: rectangles (minX .. maxY, stage µm), e.g. the slides. The usable pixels
+    count in their true shape, whatever stands in front of the background. ``rim_px``
+    from their edge is left for blending. ``[stage_now]`` when one frame shows it all."""
+    areas = [areas] if isinstance(areas, dict) else list(areas)
+    w, h = model.size
+    mask = np.ones((h, w), np.uint8) if usable is None else np.asarray(usable, np.uint8)
+    if rim_px:
+        kernel = np.ones((2 * rim_px + 1, 2 * rim_px + 1), np.uint8)
+        mask = cv2.erode(cv2.copyMakeBorder(mask, 1, 1, 1, 1, cv2.BORDER_CONSTANT, value=0), kernel,
+                         borderType=cv2.BORDER_CONSTANT, borderValue=0)[1:-1, 1:-1]
+    if not mask.any():
+        raise ValueError("No usable overview pixels.")
+
+    # points to see, a cell apart, the rectangles' edges included
+    def ticks(lo, hi):
+        return np.linspace(lo, hi, max(2, int(np.ceil((hi - lo) / cell_um)) + 1))
+    points = np.vstack([np.stack(np.meshgrid(ticks(r["minX"], r["maxX"]), ticks(r["minY"], r["maxY"])),
+                                 -1).reshape(-1, 2) for r in areas])
+
+    def seen(stage):
+        px = np.round(model.to_pixel(points - np.asarray(stage, np.float64))).astype(int)
+        inside = (px[:, 0] >= 0) & (px[:, 0] < w) & (px[:, 1] >= 0) & (px[:, 1] < h)
+        out = np.zeros(len(points), bool)
+        out[inside] = mask[px[inside, 1], px[inside, 0]] > 0
+        return out
+
+    if seen(stage_now).all():
+        return [(float(stage_now[0]), float(stage_now[1]))], 1.0
+    outline = footprint(model, mask)
+    lo, hi = points.min(axis=0) - outline.max(axis=0), points.max(axis=0) - outline.min(axis=0)
+    if limits is not None:
+        lo = np.maximum(lo, [limits[0], limits[2]])
+        hi = np.minimum(hi, [limits[1], limits[3]])
+    if np.any(hi < lo):
+        raise ValueError("The stage cannot bring these slides into the overview camera's view.")
+    xs, ys = (np.linspace(lo[i], hi[i], max(2, int(np.ceil((hi[i] - lo[i]) / step_um)) + 1)) for i in (0, 1))
+    stages = np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
+    sees = np.stack([seen(s) for s in stages])
+    reachable = sees.any(axis=0)
+    if not reachable.any():
+        raise ValueError("The stage cannot bring these slides onto the lit background.")
+    chosen = _fewest(sees[:, reachable])
+    return _shortest_way(stages[chosen], stage_now), float(reachable.mean())
+
+
+def _fewest(sees: np.ndarray) -> List[int]:
+    """Rows of ``sees`` (candidates x points, bool) that together see every point, few of
+    them: greedily with several first picks, then one left out where the rest can be
+    rearranged to do without it. Exact minimum is not guaranteed (set cover)."""
+    weight = sees.astype(np.float32)
+
+    def greedy(start):
+        picks, open_ = list(start), ~np.any(sees[list(start)], axis=0) if len(start) else np.ones(sees.shape[1], bool)
+        while open_.any():
+            gain = weight @ open_.astype(np.float32)
+            picks.append(int(np.argmax(gain)))
+            open_ &= ~sees[picks[-1]]
+        for i in sorted(picks, key=lambda i: int(sees[i].sum())):          # later picks may cover an early one
+            rest = [j for j in picks if j != i]
+            if rest and sees[rest].any(axis=0).all():
+                picks = rest
+        return picks
+
+    # points seen from few places leave little choice: start from the places that see them
+    hardest = np.argsort(sees.sum(axis=0), kind="stable")[:1]
+    size = sees.sum(axis=1)
+    first = [i for p in hardest for i in np.flatnonzero(sees[:, p])]
+    first = sorted(set(first), key=lambda i: -size[i])[:60] + list(np.argsort(-size)[:20])
+    best = min((greedy([i]) for i in first), key=len)
+    improved = True
+    while improved and len(best) > 1:
+        improved = False
+        for a in range(len(best)):
+            for b in range(a):
+                again = greedy([best[i] for i in range(len(best)) if i not in (a, b)])
+                if len(again) < len(best):
+                    best, improved = again, True
+                    break
+            if improved:
+                break
+    return best
+
+
+def _shortest_way(stages: np.ndarray, start: Sequence[float]) -> List[Tuple[float, float]]:
+    """The positions in an order that drives little from ``start`` and back; X and Y run at
+    the same time, so a move costs its longer axis."""
+    def cost(a, b):
+        return float(np.max(np.abs(np.asarray(a) - np.asarray(b))))
+
+    def length(way):
+        stops = [start, *(stages[i] for i in way), start]
+        return sum(cost(a, b) for a, b in zip(stops, stops[1:]))
+
+    left, way, here = list(range(len(stages))), [], start
+    while left:
+        way.append(min(left, key=lambda i: cost(here, stages[i])))
+        left.remove(way[-1])
+        here = stages[way[-1]]
+    improved = True
+    while improved:                                     # 2-opt
+        improved = False
+        for i in range(len(way) - 1):
+            for j in range(i + 1, len(way)):
+                other = way[:i] + way[i:j + 1][::-1] + way[j + 1:]
+                if length(other) < length(way) - 1e-6:
+                    way, improved = other, True
+    return [(float(stages[i][0]), float(stages[i][1])) for i in way]
 
 
 def stitch(shots: Sequence[Tuple[np.ndarray, Sequence[float]]], model: CameraModel, upp: float = 50.0,

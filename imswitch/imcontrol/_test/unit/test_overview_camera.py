@@ -6,6 +6,7 @@ cv2 = pytest.importorskip("cv2")
 pytest.importorskip("scipy")
 
 from imswitch.imcontrol.model import overview_camera as oc  # noqa: E402
+from imswitch.imcontrol.model import overview_stitch as ovs  # noqa: E402
 
 UPP = 50.0
 SIZE = (1280, 800)
@@ -97,7 +98,8 @@ def test_capture_positions_use_only_usable_pixels():
     usable = np.ones(SIZE[::-1], bool)
     usable[int(0.55 * SIZE[1]):, :] = False                  # the diffuser in front of the lower part
     area = {"minX": 10000.0, "maxX": 60000.0, "minY": 20000.0, "maxY": 60000.0}
-    positions = oc.capture_positions(model, area, (0.0, 0.0), overlap=0.1, usable=usable)
+    positions, share = oc.capture_positions(model, area, (0.0, 0.0), usable)
+    assert share == 1.0
     xs, ys = np.meshgrid(np.linspace(area["minX"], area["maxX"], 30), np.linspace(area["minY"], area["maxY"], 30))
     points = np.c_[xs.ravel(), ys.ravel()]
     seen = np.zeros(len(points), bool)
@@ -108,6 +110,39 @@ def test_capture_positions_use_only_usable_pixels():
         c = np.clip(np.round(px[:, 0]).astype(int), 0, SIZE[0] - 1)
         seen |= inside & usable[r, c]
     assert seen.all()
+
+
+def _slides(*slots):
+    return [{"minX": 2900.0 + 30000 * (k - 1), "maxX": 33900.0 + 30000 * (k - 1), "minY": 1600.0, "maxY": 79600.0}
+            for k in slots]
+
+
+def test_the_shape_of_the_white_saves_positions():
+    """Two objectives in front of the white: counted in their true shape they cost a few more
+    positions; the largest rectangle beside them costs three times as many."""
+    model = oc.CameraModel([[0.0155, 0.0, 600.0], [0.0, 0.0137, 380.0], [0.0, -2.6e-6, 1.0]], SIZE)
+    usable = np.ones(SIZE[::-1], np.uint8)
+    for centre in ((587, 347), (1005, 385)):
+        cv2.circle(usable, centre, 165, 0, -1)
+    limits = (1500.0, 127200.0, -5700.0, 81500.0)
+    tray = {"minX": 2900.0, "maxX": 123900.0, "minY": 1600.0, "maxY": 79600.0}
+    clear, _ = oc.capture_positions(model, _slides(1, 2, 3, 4), (60000.0, 40000.0), None, limits)
+    few, share = oc.capture_positions(model, _slides(1, 2, 3, 4), (60000.0, 40000.0), usable > 0, limits)
+    boxes = ovs.tile(tray, oc.usable_box(model, usable > 0), (60000.0, 40000.0))
+    assert len(clear) <= 4 and len(few) <= 8 and share == 1.0 and len(boxes) > len(few) + 4
+    assert all(limits[0] <= x <= limits[1] and limits[2] <= y <= limits[3] for x, y in few)
+
+
+def test_what_the_stage_cannot_reach_is_said_and_the_rest_is_taken():
+    model = oc.CameraModel([[0.0155, 0.0, 640.0], [0.0, 0.0137, 400.0], [0.0, 0.0, 1.0]], SIZE)
+    usable = np.zeros(SIZE[::-1], bool)
+    usable[400:] = True                                       # shows only what lies above the axis in Y
+    positions, share = oc.capture_positions(model, _slides(2), (48000.0, 40000.0), usable,
+                                            (1500.0, 127200.0, 20000.0, 81500.0))
+    assert 0.6 < share < 0.85 and min(y for _, y in positions) >= 20000.0
+    with pytest.raises(ValueError, match="stage cannot bring"):
+        oc.capture_positions(model, _slides(2), (48000.0, 40000.0), usable, (1500.0, 127200.0, 81000.0, 81500.0))
+    assert oc.capture_positions(model, _slides(2), (48400.0, 40000.0))[1] == 1.0
 
 
 def _tray(bounds):
@@ -136,7 +171,7 @@ def test_stitch_through_the_model_leaves_the_blocked_pixels_out():
     usable = np.ones((400, 640), bool)
     usable[220:, :] = False
     area = {"minX": 60000.0, "maxX": 110000.0, "minY": 60000.0, "maxY": 100000.0}
-    positions = oc.capture_positions(model, area, (0.0, 0.0), overlap=0.2, usable=usable)
+    positions, _ = oc.capture_positions(model, area, (0.0, 0.0), usable, rim_px=25)
     assert len(positions) > 1
     shots = [(_render(model, tray, p, blocked=~usable), p) for p in positions]
     picture, bounds = oc.stitch(shots, model, upp=UPP, bounds=area, usable=usable)

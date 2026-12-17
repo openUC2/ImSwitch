@@ -3,6 +3,7 @@
 The fake overview camera renders a synthetic tray as seen with the stage where it
 stands, so calibration, capture positions, stage moves and stitching run end to end.
 """
+import base64
 from types import SimpleNamespace
 
 import cv2
@@ -107,7 +108,7 @@ def test_clicked_points_calibrate_and_the_tray_is_stitched_where_it_lies(scanner
     assert _calibrate(c)["rmsUm"] < 1.0
     assert np.allclose(c._mapping()["M"], M, atol=1e-6)
     out = c.captureTrayOverview(TrayCapture(slots=[1]))
-    assert out["shots"] == 3 and out["skipped"] == 0         # 78 mm of slot 1 in 30 mm views
+    assert out["shots"] == 3 and out["shown"] == 1.0         # 78 mm of slot 1 in 30 mm views
     assert (stage.x, stage.y) == START and len(stage.moves) == 4   # 3 shots, then back
     b = stage_map.bounds
     assert b == {"minX": 2900.0, "maxX": 33900.0, "minY": 1600.0, "maxY": 79600.0}
@@ -115,6 +116,35 @@ def test_clicked_points_calibrate_and_the_tray_is_stitched_where_it_lies(scanner
     h, w = stage_map.picture.shape
     truth = _tray()[r0:r0 + h, c0:c0 + w].astype(float)
     assert np.abs(stage_map.picture[2:-2, 2:-2] - truth[2:-2, 2:-2]).mean() < 3
+
+
+def test_the_tray_picture_is_kept_and_cut_into_its_slides(scanner):
+    c, _, stage_map = scanner
+    assert c.getTrayOverview() == {"available": False} and c.traySlidePictures() == {}
+    _calibrate(c)
+    taken = c.captureTrayOverview(TrayCapture(slots=[1, 2]))
+    again = c.getTrayOverview()                              # from disk: also after a restart
+    assert again["available"] and again["bounds"] == taken["bounds"] and again["slots"] == [1, 2]
+    slides = c.traySlidePictures()
+    assert list(slides) == ["1", "2"]
+    b = slides["2"]["stageBounds"]
+    assert (b["minX"], b["maxX"], b["minY"], b["maxY"]) == (32900.0, 63900.0, 1600.0, 79600.0)
+    cut = cv2.imdecode(np.frombuffer(base64.b64decode(slides["2"]["imageBase64"]), np.uint8), 1)[..., 0]
+    whole = stage_map.picture[:, -cut.shape[1]:]
+    assert cut.shape == (1560, 620) and np.abs(cut.astype(float) - whole).mean() < 4
+
+
+def test_the_plate_map_shows_the_newest_picture_of_each_slide():
+    from imswitch.imcontrol.controller.controllers.experiment_controller.overview_api import OverviewRegistrationMixin
+    by_hand = {"1": {"updatedAt": "2026-12-17T12:00:00.5"}, "2": {"updatedAt": "2026-12-17T08:00:00.5"}}
+    tray = {k: {"updatedAt": "2026-12-17T10:00:00", "source": "tray overview"} for k in "123"}
+    c = object.__new__(type("Experiment", (OverviewRegistrationMixin,), {}))
+    c._overview_camera_name, c._logger = "ObservationCamera", SimpleNamespace(warning=print)
+    c._overview_registration = SimpleNamespace(get_overlay_data=lambda cam, layout: {"slides": dict(by_hand)})
+    c._master = SimpleNamespace(getController=lambda name: SimpleNamespace(traySlidePictures=lambda: tray))
+    slides = c.getOverviewOverlayData()["slides"]
+    assert slides["1"] == by_hand["1"] and slides["2"] == tray["2"] and slides["3"] == tray["3"]
+    assert c.getOverviewOverlayData(layout_name="96 wells")["slides"] == by_hand
 
 
 def test_the_newer_calibration_wins(scanner):
@@ -218,7 +248,7 @@ def _run(c, stage, **request):
 def test_the_stage_calibrates_the_camera_and_the_tray_comes_out_even(lit):
     c, stage, camera, stage_map = lit
     out = _run(c, stage, exposureMs=10.0, speed=60000.0)
-    assert out["rmsUm"] < 60 and out["frames"] == 63 and out["anchored"] is False
+    assert out["rmsUm"] < 60 and out["frames"] == 30 and out["anchored"] is False
     assert (stage.x, stage.y) == START and stage.zs == [] and camera.exposure == 20.0
     # a detail known to the stage sets the pixel under the objective
     model = c._mapping()["model"]
@@ -232,7 +262,7 @@ def test_the_stage_calibrates_the_camera_and_the_tray_comes_out_even(lit):
     stage.z = 8000.0                                    # in focus: Z goes up for it and back
     camera.used.clear()
     taken = c.captureTrayOverview(TrayCapture(slots=[2]))
-    assert taken["skipped"] == 0 and taken["source"] == "stage motion"
+    assert taken["shown"] == 1.0 and taken["source"] == "stage motion" and taken["anchored"]
     assert stage.zs == [0.0, 8000.0] and camera.used == {(10.0, 0.0)} and camera.exposure == 20.0
     b, picture = stage_map.bounds, stage_map.picture[..., 0].astype(float)
     r0, c0 = int((b["minY"] - T0) / UPP), int((b["minX"] - T0) / UPP)

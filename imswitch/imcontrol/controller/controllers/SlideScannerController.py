@@ -46,12 +46,14 @@ class OverviewCalibration(BaseModel):
 
 
 class StageCalibration(BaseModel):
-    columns: int = Field(9, ge=3, le=30, description="Stage positions along X")
-    rows: int = Field(7, ge=3, le=30, description="Stage positions along Y")
+    # 5 x 4 gave the same model as 17 x 12 on the FRAME (2026-12-17), 4 x 4 too few matches
+    columns: int = Field(6, ge=3, le=30, description="Stage positions along X")
+    rows: int = Field(5, ge=3, le=30, description="Stage positions along Y")
     exposureMs: Optional[float] = Field(None, gt=0, description="Overview camera exposure, also for "
                                                                 "the captures; None: as it is set")
     speed: Optional[float] = Field(None, gt=0, description="XY speed (the stage's unit), also for "
-                                                           "the captures; None: the stage's own")
+                                                           "the captures; None: the setup's "
+                                                           "experiment.scanSpeedXY, else the stage's own")
 
 
 class OverviewAnchor(BaseModel):
@@ -69,7 +71,6 @@ class OverviewLight(BaseModel):
 
 class TrayCapture(BaseModel):
     slots: List[int] = Field(default_factory=lambda: [1, 2, 3, 4])
-    overlap: float = Field(0.15, ge=0.0, lt=0.9)
 
 
 def _jpeg(img: np.ndarray, quality: int = 85) -> str:
@@ -269,7 +270,8 @@ class SlideScannerController(ImConWidgetController):
     @APIExport()
     def getSlideScannerInfo(self) -> Dict:
         """Tray slots (stage µm), objectives with their field, the lights a scan can use, and
-        the overview camera: its name, whether and how it is calibrated, its light (see
+        the overview camera: its name, whether and how it is calibrated, anchored: the pixel
+        under the objective is known too (see anchorOverviewCamera), its light (see
         setOverviewLight; overviewLights: the ones to choose from) and lightChanged: its white
         reference was taken in another light."""
         def lights(names):
@@ -290,6 +292,7 @@ class SlideScannerController(ImConWidgetController):
                 "light": light,
                 "lightChanged": bool(mapping and mapping.get("white") and mapping.get("light") != light),
                 "calibrated": mapping is not None,
+                "anchored": bool(mapping and mapping.get("anchored", True)),
                 **({k: mapping.get(k) for k in ("source", "timestamp", "rmsUm", "rmsPx", "nPoints")}
                    if mapping else {}),
             },
@@ -400,69 +403,134 @@ class SlideScannerController(ImConWidgetController):
     @APIExport(requestType="POST")
     def captureTrayOverview(self, request: TrayCapture) -> Dict:
         """A picture of the chosen slots from the overview camera, stitched in stage µm and
-        made the StageMap's prescan, so detectTissue finds the sections on it.
+        made the StageMap's prescan, so detectTissue finds the sections on it. Kept on disk
+        for getTrayOverview and the plate map (getOverviewOverlayData).
 
-        Moves the stage only when one snapshot does not show all of it, and back after."""
+        Takes as few snapshots as show all of it (overview_camera.capture_positions) and
+        drives back after."""
         mapping = self._mapping()
         if mapping is None:
             raise HTTPException(status_code=409, detail="The overview camera is not calibrated.")
         self._getReady("the tray overview")
         cam, stage, stage_map = self._overviewCamera(), self._stage(), self._ctrl("StageMap")
         slots = [s for s in slide_scan.SLOTS if s["slot"] in request.slots] or slide_scan.SLOTS
-        m = self.MARGIN_UM
-        area = {"minX": min(s["x"] - s["width"] / 2 for s in slots) - m,
-                "maxX": max(s["x"] + s["width"] / 2 for s in slots) + m,
-                "minY": min(s["y"] - s["height"] / 2 for s in slots) - m,
-                "maxY": max(s["y"] + s["height"] / 2 for s in slots) + m}
+        slides = [self._slideArea(s) for s in slots]
+        area = {"minX": min(a["minX"] for a in slides), "maxX": max(a["maxX"] for a in slides),
+                "minY": min(a["minY"] for a in slides), "maxY": max(a["maxY"] for a in slides)}
+        began = time.time()
         self._capturing = True
         try:
-            shots, skipped, model, usable, white = self._shoot(cam, stage, mapping, area, request.overlap)
+            shots, share, model, usable, white = self._shoot(cam, stage, mapping, slides)
         finally:
             self._capturing = False
-        if not shots:
-            raise HTTPException(status_code=409, detail="Every overview position lies outside "
-                                "the stage travel.")
         try:
             picture, bounds = oc.stitch(shots, model, self.UPP, area, usable, white)
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
         if stage_map is not None:
             stage_map.setPrescanPicture(picture, bounds, self.UPP)
-        self._logger.info(f"Tray overview from {len(shots)} snapshot(s), {skipped} skipped")
-        return {"success": True, "shots": len(shots), "skipped": skipped, "bounds": bounds,
-                "umPerPx": self.UPP, "image": _jpeg(picture), "source": mapping["source"]}
+        seconds = round(time.time() - began, 1)
+        self._storeOverview(picture, {
+            "bounds": bounds, "umPerPx": self.UPP, "slots": [s["slot"] for s in slots],
+            "timestamp": datetime.now().isoformat(timespec="seconds"), "shots": len(shots),
+            "seconds": seconds, "shown": round(share, 3), "source": mapping["source"],
+            "anchored": mapping.get("anchored", True)})
+        self._logger.info(f"Tray overview from {len(shots)} snapshot(s) in {seconds} s, "
+                          f"{100 * share:.0f} % of the slides on usable background")
+        return {"success": True, **self._storedOverview(), "image": _jpeg(picture)}
 
-    def _shoot(self, cam, stage, mapping, area, overlap):
-        """Snapshots [(frame, stage XY)] covering ``area``, the number of positions outside
-        the travel, and the model, usable pixels and white reference to stitch them with.
+    @APIExport()
+    def getTrayOverview(self) -> Dict:
+        """The last tray overview, also after a restart: {"available", "image" (base64 JPEG),
+        "bounds" (stage µm), "umPerPx", "slots", "timestamp", "shots", "seconds", "shown" (share
+        of the slides seen), "anchored"}."""
+        stored = self._storedOverview()
+        picture = self._overviewPicture() if stored else None
+        if picture is None:
+            return {"available": False}
+        return {"available": True, **stored, "image": _jpeg(picture)}
+
+    def traySlidePictures(self) -> Dict:
+        """The last tray overview cut into its slides, in the form of the plate map's overview
+        layer (ExperimentController.getOverviewOverlayData): {slot: {...}}."""
+        stored = self._storedOverview()
+        picture = self._overviewPicture() if stored else None
+        if picture is None:
+            return {}
+        out, b, upp = {}, stored["bounds"], stored["umPerPx"]
+        for s in slide_scan.SLOTS:
+            if s["slot"] not in stored["slots"]:
+                continue
+            a = self._slideArea(s)
+            c0, r0 = (max(0, int(round((a[k] - b[k]) / upp))) for k in ("minX", "minY"))
+            c1, r1 = (int(round((a[k] - b[m]) / upp)) for k, m in (("maxX", "minX"), ("maxY", "minY")))
+            cut = picture[r0:r1, c0:c1]
+            if not cut.size:
+                continue
+            x, y = b["minX"] + c0 * upp, b["minY"] + r0 * upp
+            w, h = cut.shape[1] * upp, cut.shape[0] * upp
+            out[str(s["slot"])] = {
+                "slotId": str(s["slot"]), "slotName": f"Slide {s['slot']}", "imageBase64": _jpeg(cut),
+                "imageMimeType": "image/jpeg", "updatedAt": stored["timestamp"], "source": "tray overview",
+                "stageBounds": {"minX": x, "maxX": x + w, "minY": y, "maxY": y + h, "width": w, "height": h}}
+        return out
+
+    def _overviewFile(self, ending: str) -> str:
+        return os.path.join(os.path.dirname(self._calibrationFile()), "tray_overview." + ending)
+
+    def _storeOverview(self, picture, info: Dict):
+        os.makedirs(os.path.dirname(self._overviewFile("json")), exist_ok=True)
+        cv2.imwrite(self._overviewFile("png"), picture[..., ::-1] if picture.ndim == 3 else picture)
+        with open(self._overviewFile("json"), "w") as f:
+            json.dump(info, f, indent=1)
+
+    def _storedOverview(self) -> Dict:
+        try:
+            with open(self._overviewFile("json")) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _overviewPicture(self) -> Optional[np.ndarray]:
+        picture = cv2.imread(self._overviewFile("png"), cv2.IMREAD_COLOR)
+        return None if picture is None else picture[..., ::-1]
+
+    def _slideArea(self, slot: Dict) -> Dict:
+        """A slot with the margin the slides' ends and the holder's edge need. Neighbouring
+        slots are 3 mm apart."""
+        m = self.MARGIN_UM
+        return {"minX": slot["x"] - slot["width"] / 2 - m, "maxX": slot["x"] + slot["width"] / 2 + m,
+                "minY": slot["y"] - slot["height"] / 2 - m, "maxY": slot["y"] + slot["height"] / 2 + m}
+
+    def _shoot(self, cam, stage, mapping, slides):
+        """Snapshots [(frame, stage XY)] that show ``slides``, the share of them on usable
+        background, and the model, usable pixels and white reference to stitch them with.
         Light, Z, exposure and stage go back to where they were."""
         start = here = self._xy(stage)
-        shots, skipped = [], 0
+        shots = []
         usable, white = self._references(mapping)
         with self._overviewLit(cam), self._overviewSettings(cam, stage, mapping):
             frame = self._grab(cam)
             model = self._model(mapping, frame)
             try:
-                positions = oc.capture_positions(model, area, start, overlap, usable)
+                positions, share = oc.capture_positions(model, slides, start, usable, self._travel(stage))
             except ValueError as e:
                 raise HTTPException(status_code=409, detail=str(e))
             try:
                 for target in positions:
                     if target != here:
-                        try:
-                            here = self._moveXY(stage, target, mapping.get("speed"))
-                        except StageLimitError:
-                            skipped += 1     # outside the travel: that part stays black
-                            continue
+                        here = self._moveXY(stage, target, mapping.get("speed"))
                         frame = self._grab(cam)
                     shots.append((frame, here))
+            except StageLimitError as e:
+                raise HTTPException(status_code=409, detail=str(e))
             finally:
                 if here != start:
                     try:
                         self._moveXY(stage, start, mapping.get("speed"))
                     except Exception as e:
                         self._logger.warning(f"Could not return the stage after the overview: {e}")
-        return shots, skipped, model, usable, white
+        return shots, share, model, usable, white
 
     # -- stage, camera settings and references of the overview ---------------------------------
     @staticmethod
@@ -586,6 +654,7 @@ class SlideScannerController(ImConWidgetController):
         old = self._mapping()
         start, z = self._xy(stage), float(stage.getPosition().get("Z", 0.0))
         exposure = request.exposureMs
+        speed = request.speed or getattr(getattr(self._master, "experimentManager", None), "scanSpeedXY", None)
         motion, frames, stages = oc.StageMotion(), [], []
         x0, x1, y0, y1 = self._travel(stage)
         try:
@@ -597,7 +666,7 @@ class SlideScannerController(ImConWidgetController):
                     for x in (xs if j % 2 == 0 else xs[::-1]):
                         if state.get("stop"):
                             raise RuntimeError("Stopped.")
-                        here = self._moveXY(stage, (float(x), float(y)), request.speed)
+                        here = self._moveXY(stage, (float(x), float(y)), speed)
                         frame = self._grab(cam)
                         motion.add(frame, here)
                         frames.append(frame)
@@ -605,7 +674,7 @@ class SlideScannerController(ImConWidgetController):
                         state["done"] += 1
         finally:
             try:
-                self._moveXY(stage, start, request.speed)
+                self._moveXY(stage, start, speed)
             except Exception as e:
                 self._logger.warning(f"Could not return the stage after the calibration: {e}")
         state["step"] = "fit"
@@ -629,7 +698,7 @@ class SlideScannerController(ImConWidgetController):
         record = {"camera": self._overviewCameraName(), "source": "stage motion",
                   "timestamp": datetime.now().isoformat(timespec="seconds"),
                   "width": model.size[0], "height": model.size[1], "z": z, "exposureMs": exposure,
-                  "light": self._overviewLight(), "speed": request.speed,
+                  "light": self._overviewLight(), "speed": speed,
                   "anchored": old is not None and old.get("anchored", True),
                   "white": "overview_white.png", "usable": "overview_usable.png", **report,
                   "nPoints": report["nInliers"]}
@@ -644,7 +713,8 @@ class SlideScannerController(ImConWidgetController):
         self._storeCalibration({**record, "model": model.to_dict(), "M": (M / M[2, 2]).tolist()})
 
     def _travel(self, stage):
-        """(x0, x1, y0, y1) the grid spans: the stage's travel limits, else the tray. User frame, µm."""
+        """(x0, x1, y0, y1) the overview may drive to: the stage's travel limits, else the
+        tray. User frame, µm."""
         slots, edge = slide_scan.SLOTS, 500.0
         span = [min(s["x"] - s["width"] / 2 for s in slots), max(s["x"] + s["width"] / 2 for s in slots),
                 min(s["y"] - s["height"] / 2 for s in slots), max(s["y"] + s["height"] / 2 for s in slots)]

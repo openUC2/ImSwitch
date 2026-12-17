@@ -13,7 +13,7 @@ import threading
 from imswitch.imcommon.model import APIExport
 
 from imswitch.imcontrol.model.overview_registration import OverviewRegistrationService, PixelPoint, StagePoint
-from imswitch.imcontrol.model import configfiletools
+from imswitch.imcontrol.model import configfiletools, slide_scan
 
 
 def _bgr(frame):
@@ -425,10 +425,23 @@ class OverviewRegistrationMixin:
             layout_name: Layout name
 
         Returns:
-            Per-slide overlay images and stage bounds for canvas rendering.
+            Per-slide overlay images and stage bounds for canvas rendering. A slide of the
+            4-slide tray comes from the slide scanner's tray overview (captureTrayOverview)
+            unless it was registered by hand later.
         """
         cam_name = camera_name or self._overview_camera_name or "overviewcamera"
-        return self._overview_registration.get_overlay_data(cam_name, layout_name)
+        data = self._overview_registration.get_overlay_data(cam_name, layout_name)
+        if layout_name == slide_scan.TRAY_NAME:
+            try:
+                scanner = self._master.getController("SlideScanner")
+                tray = scanner.traySlidePictures() if scanner is not None else {}
+            except Exception as e:
+                self._logger.warning(f"No tray overview for the plate map: {e}")
+                tray = {}
+            for slot, slide in tray.items():
+                if slide["updatedAt"] >= (data["slides"].get(slot, {}).get("updatedAt") or ""):
+                    data["slides"][slot] = slide
+        return data
 
     # ------------------------------------------------------------------
     # Autonomous overview scan + registration config endpoints

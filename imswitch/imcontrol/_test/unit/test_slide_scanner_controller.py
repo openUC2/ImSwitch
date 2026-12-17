@@ -150,17 +150,14 @@ def test_the_tray_picture_follows_another_stage_offset(scanner):
     assert slide["minY"] >= after["minY"] - 50
 
 
-def test_the_plate_map_shows_the_newest_picture_of_each_slide():
+def test_the_plate_map_shows_the_tray_overview():
     from imswitch.imcontrol.controller.controllers.experiment_controller.overview_api import OverviewRegistrationMixin
-    by_hand = {"1": {"updatedAt": "2026-12-17T12:00:00.5"}, "2": {"updatedAt": "2026-12-17T08:00:00.5"}}
     tray = {k: {"updatedAt": "2026-12-17T10:00:00", "source": "tray overview"} for k in "123"}
     c = object.__new__(type("Experiment", (OverviewRegistrationMixin,), {}))
-    c._overview_camera_name, c._logger = "ObservationCamera", SimpleNamespace(warning=print)
-    c._overview_registration = SimpleNamespace(get_overlay_data=lambda cam, layout: {"slides": dict(by_hand)})
+    c._logger = SimpleNamespace(warning=print)
     c._master = SimpleNamespace(getController=lambda name: SimpleNamespace(traySlidePictures=lambda: tray))
-    slides = c.getOverviewOverlayData()["slides"]
-    assert slides["1"] == by_hand["1"] and slides["2"] == tray["2"] and slides["3"] == tray["3"]
-    assert c.getOverviewOverlayData(layout_name="96 wells")["slides"] == by_hand
+    assert c.getOverviewOverlayData()["slides"] == tray
+    assert c.getOverviewOverlayData(layout_name="96 wells")["slides"] == {}
 
 
 def test_the_newer_calibration_wins(scanner):

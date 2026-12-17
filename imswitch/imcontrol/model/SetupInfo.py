@@ -1296,8 +1296,8 @@ class SetupInfo:
     optical configuration, and UC2-specific metadata. """
 
     overviewRegistration: Optional[Dict[str, Any]] = field(default_factory=lambda: None)
-    """ Overview-camera slide registration config (per camera/layout, including
-    stage XYZ positions and homographies). Persisted by ExperimentController. """
+    """ Not used any more: the per-slide registration of the overview camera, replaced by the
+    Slide Scanner's tray overview. Kept so that setup files that still have it load. """
 
     frameCalibration: Optional[Dict[str, Any]] = field(default_factory=lambda: None)
     """ One-button FRAME calibration: {"settings": {...}, "result": {...}}

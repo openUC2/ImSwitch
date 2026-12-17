@@ -435,9 +435,9 @@ calibration result, not to these entries.
 
 ### 5.9 The older paths
 
-- The WellPlate app's per-slide registration (`overview_api.py`,
-  `OverviewRegistrationWizard.js`, `OverviewScanTab.js`) stays until 5.3 and 5.4 work on
-  the FRAME. Then decide (§8).
+- The WellPlate app's per-slide registration (clicked corners per slide, its snapshots and the
+  "autonomous overview scan" of the registered slots) was removed on 2026-12-17. The plate
+  map's overview layer (`getOverviewOverlayData`) now shows only the tray overview.
 - The FRAME calibration's `axes` step stays as it is.
 
 ## 6. Session plan on the Pi
@@ -741,7 +741,7 @@ For the user:
 4. **Lights:** the overview light for A and for B (after M1), and whether the module's LEDs
    stay.
 5. **White sections:** where (after M2), the material (matte), and how they are fixed.
-6. **The WellPlate app's per-slide registration:** retire it once the new path works?
+6. **The WellPlate app's per-slide registration:** removed (2026-12-17).
 7. **Dark background:** if tissue detection stays unreliable, accept "the overview shows,
    the user draws"?
 8. **Hardware:** the straight-down camera and an 8 MP module (Appendix A), and the

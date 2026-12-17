@@ -133,7 +133,7 @@ ImSwitch already covers the category.
 | Category (tasks) | Representative tasks | ImSwitch today |
 |---|---|---|
 | Well Plates (29) | Define Plate, Select Wells, Loop over Wells, Move to Well / Well Center / Previous-Next, Label Well Plate, Align Well Plate Holder, Detect Plate Automatically, Plate Loader, Loop over Plates, Find Well by Analysis | `labware_api.py` (`getLabwareList`, `selectWellsByPattern`, `applyWellSelectionToExperiment`), `WellSelectorCanvas`; no loader, no labels |
-| Sample Holder (9) | Define Slide, Define Stage Area, Align Slide Holder, Slide Loader, Loop over Slides | `overview_api.py` slide slots + `registerOverviewSlide`; `ScanArea` |
+| Sample Holder (9) | Define Slide, Define Stage Area, Align Slide Holder, Slide Loader, Loop over Slides | `slide_scan.SLOTS`, SlideScannerController (tray overview); `ScanArea` |
 | Time Series (6) | Time Lapse, Redefine Time Lapse, Time Sequence, Repeat N times, Keep Object In View, Python Loop | `wait_for_next_timepoint`, `FOVLockController` (drift) |
 | Stage XY Points (22) | Generate Points, Predefined Points, Loop over Points, Move to Point, Offset Point Set, Add/Remove Point, Reorder Point Set, Get/Move to XY Position, Set XY Speed/Accuracy, Move to Loading/Acquisition Position | `Point`, `pointList`, `CoordinateCalculator.js`, `movePositioner`, `moveToSampleLoadingPosition`, `setPositionerSpeed` |
 | Large Images (16) | Scan Large Image (+ in Slide/Well/Area / in Region / by Continuous Movement), Draw/Edit Regions, Region List, Loop over Regions, Move to Region Center, Store Region Overview | `scanAreas`, `StageMapController` prescan + strobe sweep, Ashlar stitching, `snapOverviewImage` |
@@ -288,7 +288,7 @@ These are the functions an Aufgaben engine should wrap unchanged. All are method
 | `set_led_status` | `hardware_api.py:186` | | status LED |
 | `_read_i2c_snapshot` / `_start_i2c_logging` | `hardware_api.py:607/671` | | sensor sidecar |
 | labware | `EC/labware_api.py:72-146` | `getLabwareList`, `getLabwareDefinition`, `selectWellsByPattern`, `applyWellSelectionToExperiment` | returns ready `Point` dicts |
-| overview | `EC/overview_api.py` | `snapOverviewImage`, `registerOverviewSlide`, `runAutonomousOverviewScan` | own loop (538-599) |
+| overview | `SlideScannerController.py` | `captureTrayOverview` (the old slot registration and autonomous scan were removed 2026-12-17) | own loop |
 | stitching | `EC/stitching_api.py` | `runAshlarStitching`, `stopAshlarStitching` | |
 
 Normal mode (`EC/experiment_normal_mode.py`) chains these in a fixed order inside

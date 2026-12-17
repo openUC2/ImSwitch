@@ -555,14 +555,10 @@ Focus maps (tilt/curvature compensation over a large scan):
 - `getFocusMap(group_id)`, `getFocusMapPreview(group_id, resolution)`, `clearFocusMap`,
   `interruptFocusMap`, `saveFocusMaps(path)`, `loadFocusMaps(path)`
 
-Overview / slide registration and stitching:
+Overview camera and stitching (the tray overview itself is in SlideScannerController):
 
-- `snapOverviewImage(slot_id, camera_name)`, `recaptureSlot`, `refreshOverviewSlideImage`
-- `registerOverviewSlide(registration_data)`, `getOverviewRegistrationStatus`,
-  `getOverviewOverlayData`, `getOverviewOverlayImage`
-- `runAutonomousOverviewScan(camera_name, layout_name, settle_time_s, …)`
-- `getKnownCalibrationLayouts`, `getKnownCalibrationPoint`,
-  `getOverviewRegistrationConfig` / `…ConfigData` / `updateOverviewRegistrationConfig`
+- `snapOverviewImage()`: one overview frame, lights untouched
+- `getOverviewOverlayData(camera_name, layout_name)`: the tray overview's slides for the plate map
 - `runAshlarStitching(pixelSize, maximumShift, alignChannel, experimentDir)` /
   `stopAshlarStitching`
 

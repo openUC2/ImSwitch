@@ -329,7 +329,7 @@ before trusting this column**, since "gates" here means "the key must be in
 | `microscopeStand` | `MicroscopeStandInfo?` | `null` | — | **Not a gate at all** — content is read only by `SetupInfo.getMicroscopeStandName()` to display a name string; presence/absence hides nothing. | Cosmetic display name only. |
 | `storage` | `StorageInfo?` | `null` | — | n/a | Runtime-persisted active data path; not normally hand-authored. |
 | `instrument` | `InstrumentInfo?` | `null` | — | n/a | OME metadata (name, tube lens, filters, UC2 frame provenance). |
-| `overviewRegistration` | `Dict?` | `null` | — | n/a | Persisted overview-camera slide registration; not hand-authored. |
+| `overviewRegistration` | `Dict?` | `null` | — | n/a | Not used any more (old per-slide registration of the overview camera); kept so old setups load. |
 | `pulseStreamer` | `PulseStreamerInfo` | `PulseStreamerInfo()` | — | Bucket (d): fully dead, no manager/controller reads it. | Always present (not Optional) but has zero effect today. |
 
 ### 3.2 `ViewSetupInfo`-only keys (view/UI layer, same JSON file)

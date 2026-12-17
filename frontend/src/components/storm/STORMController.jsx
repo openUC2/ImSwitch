@@ -183,7 +183,7 @@ export default function STORMController() {
   }
 
   const possibleFps = info?.exposureMs ? 1000 / info.exposureMs : null;
-  const slow = running && recording?.received > 100 && possibleFps && recording.fps < 0.8 * possibleFps;
+  const slow = running && !recording?.replay && recording?.received > 100 && possibleFps && recording.fps < 0.8 * possibleFps;
   // the disk: what runs now, else what the settings would give
   const frameBytes = (running && recording?.frameBytes)
     || (info?.region ? info.region.shape[0] * info.region.shape[1] * (bitDepth <= 8 ? 1 : 2) : 0);
@@ -336,7 +336,7 @@ export default function STORMController() {
         <Grid item xs={12} md={7} lg={8} xl={9}>
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <SystemLoad system={status?.system}
-              bytesPerSecond={running && status?.data_folder ? frameBytes * fps : 0} />
+              bytesPerSecond={running && status?.data_folder && !recording?.replay ? frameBytes * fps : 0} />
             {localizesHere && (
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                 <Tile label="Per frame" value={number(analysis?.locsPerFrame)} unit="localizations"

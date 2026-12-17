@@ -19,8 +19,8 @@ const setInput = (page, id, value) => {
 };
 
 // running: a run delivers frames; optics: {pixelNm, gain, offset, sigma}; bridge: status().webSMLM;
-// ownLocsPerFrame: ImSwitch's own count next to webSMLM's
-export default function WebSMLMPanel({ running, optics, bridge, ownLocsPerFrame }) {
+// ownLocsPerFrame: ImSwitch's own count next to webSMLM's; recorded: the frames are saved
+export default function WebSMLMPanel({ running, optics, bridge, ownLocsPerFrame, recorded }) {
   const { ip, apiPort } = useSelector(getConnectionSettingsState);
   const frame = useRef(null);
   const [loaded, setLoaded] = useState(false);
@@ -80,7 +80,8 @@ export default function WebSMLMPanel({ running, optics, bridge, ownLocsPerFrame 
       {bridge?.framesSkipped > 0 && (
         <Alert severity="info" sx={{ mb: 1 }}>
           {`This browser analysed ${bridge.framesAnalysed.toLocaleString("en")} frames and skipped `
-            + `${bridge.framesSkipped.toLocaleString("en")} to keep up. The recording has all of them.`}
+            + `${bridge.framesSkipped.toLocaleString("en")} to keep up.`
+            + (recorded ? " The recording has all of them: localize it again in Recordings." : "")}
         </Alert>
       )}
       <Box

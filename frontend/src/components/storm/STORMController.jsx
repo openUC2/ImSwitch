@@ -67,6 +67,11 @@ const engineInUse = (chosen, running, here) => {
 export default function STORMController() {
   const { ip, apiPort } = useSelector(getConnectionSettingsState);
   const { binning, exposure, region: cameraRegion, bitDepth } = useSelector(getDetectorParameters);
+  // the lights of this page; false while they are not known
+  const dark = useSelector(({ laserState }) => {
+    const lights = Object.values(laserState.lasers);
+    return lights.length > 0 && !lights.some((l) => l.enabled && l.power > 0);
+  });
   const [run, setRun] = useStoredState("imswitch-storm-run", DEFAULTS);
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState(null);
@@ -289,10 +294,13 @@ export default function STORMController() {
                 variant="contained" size="large" disabled={busy} color={running ? "error" : "primary"}
                 startIcon={running ? <Stop /> : <FiberManualRecord />} onClick={running ? end : start}
               >
-                {running ? (busy ? "Writing the last frames…" : "Stop")
+                {running ? (busy ? save ? "Writing the last frames…" : "Finishing…" : "Stop")
                   : !save ? "Localize (preview)" : localizesHere ? "Record and localize" : "Record"}
               </Button>
               <Box>
+                {dark && !recording?.replay && (
+                  <Typography variant="caption" component="div" color="warning.main">No light is on.</Typography>
+                )}
                 <RecordingStatusLine status={recording} />
                 {slow && (
                   <Typography variant="caption" component="div" color="warning.main">
@@ -402,7 +410,7 @@ export default function STORMController() {
             {webSMLM && (
               <Box sx={shownView === "websmlm" ? {} : { visibility: "hidden", height: 0, overflow: "hidden" }}>
                 <WebSMLMPanel running={running} optics={optics} bridge={status?.webSMLM}
-                  ownLocsPerFrame={analysis?.locsPerFrame} />
+                  ownLocsPerFrame={analysis?.locsPerFrame} recorded={Boolean(status?.data_directory)} />
               </Box>
             )}
           </Box>

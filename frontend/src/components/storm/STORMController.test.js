@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 import "@testing-library/jest-dom";
@@ -56,7 +56,7 @@ const open = async (status = IDLE) => {
   store.dispatch(setLaserState({ laserName: "640", power: 120, enabled: true }));
   const view = render(<Provider store={store}><STORMController /></Provider>);
   await screen.findByText(/^Reads /);
-  return view;
+  return { ...view, store };
 };
 const click = async (name) => fireEvent.click(await screen.findByRole("button", { name }));
 const acquisition = () => api.apiSTORMStart.mock.calls[0][0].acquisition_parameters;
@@ -164,4 +164,11 @@ test("the load says how long the disk lasts", () => {
     ["CPU 97 %", true], ["Memory 40 %", false], ["Disk 12 GB free, full in 10 min", true],
   ]);
   expect(loadItems(null)).toEqual([]);
+});
+
+test("says when a run would stay dark", async () => {
+  const { store } = await open();
+  expect(screen.queryByText("No light is on.")).not.toBeInTheDocument();
+  act(() => { store.dispatch(setLaserState({ laserName: "640", enabled: false })); });
+  expect(screen.getByText("No light is on.")).toBeInTheDocument();
 });

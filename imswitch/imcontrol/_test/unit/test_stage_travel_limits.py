@@ -177,3 +177,15 @@ def test_the_transport_position_is_kept_in_motor_positions():
     assert xy[1]["isabs"] and xy[2]["isabs"]
     # typed values are motor positions too
     assert stage.setTransportPositions({"X": 500.0})["X"] == 500.0
+
+
+def test_the_smallest_step_of_every_motor_is_known():
+    from imswitch.imcontrol.controller.controllers.PositionerController import PositionerController
+    stage, _, _ = stage_with_signal(stepsizeX=-0.3125, stepsizeZ=0.05)
+    other = SimpleNamespace(axes=["X"])                 # says nothing about its steps
+    devices = {"stage": stage, "other": other}
+    controller = SimpleNamespace(_master=SimpleNamespace(positionersManager=SimpleNamespace(
+        execOnAll=lambda f: {name: f(p) for name, p in devices.items()})))
+    steps = PositionerController.getPositionerMotorSteps(controller)
+    assert steps["stage"]["X"] == 0.3125 and steps["stage"]["Z"] == 0.05
+    assert steps["other"] == {}

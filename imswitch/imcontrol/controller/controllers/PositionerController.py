@@ -369,6 +369,17 @@ class PositionerController(ImConWidgetController):
             lambda p: p.getTravelLimitsUser() if hasattr(p, 'getTravelLimitsUser') else {})
 
     @APIExport()
+    def getPositionerMotorSteps(self) -> Dict[str, Dict[str, float]]:
+        """The smallest move of every axis in µm, one step of its motor: {positioner: {axis: µm}}.
+        An axis is missing where the positioner does not say (then treat 1 µm as the smallest).
+        Moves nothing."""
+        def steps(positioner):
+            sizes = getattr(positioner, 'stepSizes', None) or {}
+            return {axis: round(abs(float(size)), 6) for axis, size in sizes.items()
+                    if axis in positioner.axes and size}
+        return self._master.positionersManager.execOnAll(steps)
+
+    @APIExport()
     def getStageMotionLock(self) -> Dict[str, Any]:
         """Whether manual stage moves (jog pad, move buttons, HTTP move endpoints) are refused
         now because a run drives the stage: {"locked": bool, "reasons": [lower-case text]}.

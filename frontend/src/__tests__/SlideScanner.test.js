@@ -63,6 +63,8 @@ const mockScanner = {
   apiSlideScannerGetInfo: jest.fn(), apiSlideScannerPlan: jest.fn(), apiSlideScannerStart: jest.fn(),
   apiSlideScannerCaptureTray: jest.fn(), apiSlideScannerSnapOverview: jest.fn(),
   apiSlideScannerCalibrateOverview: jest.fn(), apiSlideScannerSetOverviewLight: jest.fn(),
+  apiSlideScannerCalibrateWithStage: jest.fn(), apiSlideScannerStopCalibration: jest.fn(),
+  apiSlideScannerCalibrationState: jest.fn(() => Promise.resolve({ running: false })),
 };
 const mockStageMap = {
   apiStageMapStartPrescan: jest.fn(), apiStageMapStopPrescan: jest.fn(),

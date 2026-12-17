@@ -1,6 +1,6 @@
 // src/backendapi/apiSlideScannerController.js
 // API wrappers for the SlideScannerController: tray overview from the overview
-// camera, scan plan and start. The Slide Scanner app is their only user.
+// camera, scan plan and start. Used by the Slide Scanner app and the WellPlate app's Overview tab.
 
 import createAxiosInstance from "./createAxiosInstance";
 
@@ -23,8 +23,12 @@ export const apiSlideScannerSetOverviewLight = (light) => post("setOverviewLight
 // {pixels: [[u, v]], stage: [[x, y]], stageX, stageY, width, height}
 export const apiSlideScannerCalibrateOverview = (calibration) =>
   post("calibrateOverviewCamera", calibration);
-export const apiSlideScannerCaptureTray = (slots, overlap = 0.15) =>
-  post("captureTrayOverview", { slots, overlap });
+export const apiSlideScannerCaptureTray = (slots) => post("captureTrayOverview", { slots });
+// {columns, rows, exposureMs, speed}, all optional; runs in the background
+export const apiSlideScannerCalibrateWithStage = (request) =>
+  post("calibrateOverviewWithStage", request);
+export const apiSlideScannerCalibrationState = () => get("getOverviewCalibrationState");
+export const apiSlideScannerStopCalibration = () => get("stopOverviewCalibration");
 // {slides: [{slot, name, blank, sections: [{id, tiles | bounds, focusPoints}]}], profile}
 export const apiSlideScannerPlan = (request) => post("planSlideScan", request);
 export const apiSlideScannerStart = (request) => post("startSlideScan", request);

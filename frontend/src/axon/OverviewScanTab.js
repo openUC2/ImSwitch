@@ -26,6 +26,7 @@ import SaveIcon from "@mui/icons-material/Save";
 import DeleteIcon from "@mui/icons-material/Delete";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
 
+import TrayOverviewPanel from "./TrayOverviewPanel";
 import * as overviewRegSlice from "../state/slices/OverviewRegistrationSlice.js";
 
 import apiGetOverviewOverlayData from "../backendapi/apiGetOverviewOverlayData.js";
@@ -235,6 +236,8 @@ const OverviewScanTab = () => {
   return (
     <Box sx={{ p: 2 }}>
       <Stack spacing={2}>
+        <TrayOverviewPanel />
+
         {/* Overlay controls */}
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="subtitle1" sx={{ mb: 1 }}>

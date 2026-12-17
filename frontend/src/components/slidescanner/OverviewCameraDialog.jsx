@@ -1,6 +1,7 @@
-// Calibrate the overview camera: one snapshot, then click the slot corners the
-// tray map points at (skip those the camera does not see). Four or more points
-// fix the camera; from then on every snapshot is placed in stage µm.
+// Calibrate the overview camera. With the stage: it carries the loaded slides through the
+// view, which also gives the lens distortion and the white reference. By hand: one snapshot,
+// then click the slot corners the tray map points at (skip those the camera does not see);
+// four or more points fix the camera. Every snapshot is then placed in stage µm.
 import React, { useCallback, useEffect, useState } from "react";
 import { Box } from "@mui/material";
 
@@ -9,9 +10,10 @@ import {
   apiSlideScannerSnapOverview,
 } from "../../backendapi/apiSlideScannerController";
 import { useT } from "../../i18n";
-import { Btn, C, Label, Note, SANS } from "./bench";
+import { Btn, C, Label, Meter, Note, SANS } from "./bench";
 import TrayMap from "./TrayMap";
 import { calibrationTargets, errorText } from "./slideScanner";
+import useStageCalibration from "./useStageCalibration";
 
 const OverviewCameraDialog = ({ info, onClose }) => {
   const t = useT();
@@ -33,6 +35,13 @@ const OverviewCameraDialog = ({ info, onClose }) => {
   useEffect(() => {
     take();
   }, [take]);
+
+  const stage = useStageCalibration((s) => {
+    if (s.error) return; // shown below
+    setMessage({ tone: "", text: t("Calibrated with the stage: {rms} µm rms.", { rms: Math.round(s.result.rmsUm) }) });
+    setTimeout(() => onClose(true), 1500);
+  });
+  const run = stage.state;
 
   const index = answers.length;
   const target = targets[index];
@@ -136,11 +145,26 @@ const OverviewCameraDialog = ({ info, onClose }) => {
             )}
           </Box>
           <Box sx={{ borderLeft: `1px solid ${C.line}`, p: 2, display: "flex", flexDirection: "column", gap: 1.5, minHeight: 0 }}>
-            <Box sx={{ height: 190 }}>
+            <Box>
+              <Label>{t("With the stage (recommended)")}</Label>
+              <Note sx={{ my: 0.5 }}>
+                {t("The stage carries the loaded slides through the view over its whole X/Y range; Z stays. Also measures the light.")}
+              </Note>
+              <Btn small primary={!run.running} onClick={run.running ? stage.stop : stage.start}>
+                {run.running ? t("Stop") : t("Calibrate with the stage")}
+              </Btn>
+              {run.running && (
+                <Box sx={{ mt: 1 }}>
+                  <Meter value={run.total ? run.done / run.total : 0} />
+                </Box>
+              )}
+              {run.error && <Note tone="error">{run.error}</Note>}
+            </Box>
+            <Box sx={{ height: 150 }}>
               <TrayMap slots={info.tray.slots} target={target} labels />
             </Box>
             <Box>
-              <Label>{t("Click in the picture")}</Label>
+              <Label>{t("Or click in the picture")}</Label>
               <Box sx={{ fontSize: 14, fontWeight: 500, mt: 0.5 }}>
                 {target ? t(target.label) : t("All corners done.")}
               </Box>
@@ -166,7 +190,7 @@ const OverviewCameraDialog = ({ info, onClose }) => {
 
         <Box sx={{ px: 2, py: 1.25, borderTop: `1px solid ${C.line}`, display: "flex", gap: 1, justifyContent: "flex-end" }}>
           <Btn onClick={() => onClose(false)}>{t("Cancel")}</Btn>
-          <Btn primary disabled={points.length < 4 || saving} onClick={save}>
+          <Btn primary disabled={points.length < 4 || saving || run.running} onClick={save}>
             {t("Save calibration")}
           </Btn>
         </Box>

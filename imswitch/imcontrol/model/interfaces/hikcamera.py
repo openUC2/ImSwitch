@@ -1629,13 +1629,15 @@ class CameraHIK:
                 self.__logger.info(line)
 
     KEEP_UP_EVERY = 40      # frames between two looks at whether the host keeps up
+    LATE_MS = 100.0         # pictures this late (the camera's clock against the host's) mean a queue
 
     def _keepUp(self, s):
         """Free-running camera faster than the callback: cap it below what gets through.
 
         The surplus waits in the camera's memory, and every picture comes late: 0.6 s at
         60 fps against 14 (FRAME, 2026-12-17), which put a prescan's frames 15 mm off. On
-        frames dropped the cap goes to 70 % of what got through (a queue drains only as fast
+        frames dropped, or pictures more than LATE_MS late (a camera only a little faster than
+        the host fills its memory slowly, without dropping any), the cap goes to 70 % of what got through (a queue drains only as fast
         as the cap is below that), later up to 85 % of it; what got through is remembered,
         so the next start begins capped (start_live). A trigger takes the cap off
         (setTriggerSource), and so does setting the frame rate. ``frame_rate`` keeps what the
@@ -1648,12 +1650,13 @@ class CameraHIK:
         if s["frames"] <= self.KEEP_UP_EVERY or s["callback_ms_avg"] <= 0:
             return                                  # the first frames are slower
         through = s["fps_callback"] or 1000.0 / s["callback_ms_avg"]
-        if missed > 0.1 * self.KEEP_UP_EVERY:
+        late = s.get("cam_lag_ms_now")
+        if missed > 0.1 * self.KEEP_UP_EVERY or (late is not None and late > self.LATE_MS):
             limit = self._autoRate or float(s.get("resulting_fps") or through)
             self._hostRate = min(through, limit) if self._hostRate is None else min(self._hostRate, through, limit)
             rate = max(2.0, 0.7 * self._hostRate)
         elif self._autoRate is not None and self._hostRate and self._autoRate < 0.8 * self._hostRate \
-                and (s.get("cam_lag_ms_now") is None or s["cam_lag_ms_now"] < 50):
+                and (late is None or late < 0.5 * self.LATE_MS):
             rate = 0.85 * self._hostRate
         else:
             return

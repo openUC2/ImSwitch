@@ -77,6 +77,13 @@ def test_a_cap_that_was_still_too_high_comes_down_for_good(cam):
     assert max(cam.rates[2:]) < 36
 
 
+def test_a_queue_that_grows_slowly_without_drops_is_seen_by_its_lag(cam):
+    look(cam, 80, 0, 11.5, 57.8, lag=40)         # 58.9 fps offered, 57.8 taken: no drops
+    assert cam.rates == []
+    look(cam, 120, 0, 11.5, 57.8, lag=180)
+    assert len(cam.rates) == 1 and 40.0 < cam.rates[0] < 41.5
+
+
 def test_a_triggered_camera_is_left_alone(cam):
     cam.trigger_source = "External trigger"
     look(cam, 80, 160, 70.0, 14.2)

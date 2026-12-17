@@ -75,6 +75,7 @@ import { useDispatch, useSelector } from "react-redux";
 import * as connectionSettingsSlice from "./state/slices/ConnectionSettingsSlice.js";
 import * as vizarrViewerSlice from "./state/slices/VizarrViewerSlice.js";
 import { OPEN_FILE_MANAGER_EVENT } from "./utils/openInFileManager.js";
+import { OPEN_MOTOR_SETTINGS_EVENT, openMotorSettings } from "./utils/openMotorSettings.js";
 import {
   clearNotification,
   getNotificationState,
@@ -114,7 +115,8 @@ import IconButton from "@mui/material/IconButton";
 import CloseIcon from "@mui/icons-material/Close";
 import { ThemeProvider } from "@mui/material/styles";
 
-function ReduxNotificationBridge() {
+/** offerSettings: toasts of refused moves lead to the limit (there is no settings page in the kiosk). */
+function ReduxNotificationBridge({ offerSettings = false }) {
   const notification = useSelector(getNotificationState);
   const dispatch = useDispatch();
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
@@ -140,14 +142,28 @@ function ReduxNotificationBridge() {
           item.autoHideDuration ?? (item.type === "error" ? 10000 : 6000),
         anchorOrigin: { vertical: "top", horizontal: "center" },
         action: (snackbarKey) => (
-          <IconButton
-            size="small"
-            aria-label="close notification"
-            color="inherit"
-            onClick={() => closeSnackbar(snackbarKey)}
-          >
-            <CloseIcon fontSize="small" />
-          </IconButton>
+          <>
+            {offerSettings && item.limitAxis && (
+              <Button
+                size="small"
+                color="inherit"
+                onClick={() => {
+                  openMotorSettings(item.limitAxis);
+                  closeSnackbar(snackbarKey);
+                }}
+              >
+                Change limit
+              </Button>
+            )}
+            <IconButton
+              size="small"
+              aria-label="close notification"
+              color="inherit"
+              onClick={() => closeSnackbar(snackbarKey)}
+            >
+              <CloseIcon fontSize="small" />
+            </IconButton>
+          </>
         ),
         onExited: () => {
           enqueuedIdsRef.current.delete(item.id);
@@ -156,7 +172,7 @@ function ReduxNotificationBridge() {
         },
       });
     });
-  }, [notification.notifications, enqueueSnackbar, closeSnackbar, dispatch]);
+  }, [notification.notifications, enqueueSnackbar, closeSnackbar, dispatch, offerSettings]);
 
   useEffect(() => {
     const activeIds = new Set(
@@ -255,6 +271,7 @@ function App() {
   const [storageRefreshKey, setStorageRefreshKey] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [files, setFiles] = useState([]);
+  const [motorLimitsAxis, setMotorLimitsAxis] = useState(null); // Motor Settings opens at its limits
   const [homingDialogOpen, setHomingDialogOpen] = useState(false);
   const [homingDialogBusy, setHomingDialogBusy] = useState(false);
   const [napariCommandDialog, setNapariCommandDialog] = useState({ open: false, command: "" });
@@ -523,8 +540,19 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // "Change limit" in the toast of a refused move
+  useEffect(() => {
+    const onOpen = (e) => {
+      setMotorLimitsAxis(e.detail?.axis || null);
+      setSelectedPlugin("MotorSettings");
+    };
+    window.addEventListener(OPEN_MOTOR_SETTINGS_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_MOTOR_SETTINGS_EVENT, onOpen);
+  }, []);
+
   // Helper: handle menu click, close drawer on mobile
   const handlePluginChange = (plugin) => {
+    setMotorLimitsAxis(null);
     setSelectedPlugin(plugin);
     if (navOverlay) setSidebarVisible(false);
   };
@@ -647,7 +675,7 @@ function App() {
     <PWAProvider>
       <ThemeProvider theme={appTheme}>
         <SnackbarProvider maxSnack={6} dense>
-          <ReduxNotificationBridge />
+          <ReduxNotificationBridge offerSettings />
           <WebSocketHandler />
           <TouchKeypadHost />
           <OnboardingTour selectedPlugin={selectedPlugin} />
@@ -834,7 +862,7 @@ function App() {
                 <SystemPage page={selectedPlugin} onNavigate={handlePluginChange} />
               )}
               {selectedPlugin === "MotorSettings" && (
-                <MotorSettingsController />
+                <MotorSettingsController key={motorLimitsAxis} limitsAxis={motorLimitsAxis} />
               )}
               {selectedPlugin === "LaserSettings" && (
                 <LaserSettingsController />

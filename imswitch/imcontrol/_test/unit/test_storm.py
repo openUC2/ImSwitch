@@ -332,6 +332,35 @@ def test_the_camera_region_comes_back_when_the_page_is_left(controller):
     assert controller._detector(None).shape == [256, 256] and not controller.isSTORMRunning()
 
 
+def test_a_stored_run_waits_for_websmlm_which_waits_for_the_offset(controller, monkeypatch):
+    from imswitch.imcontrol.controller.controllers.storm import runs_api
+    from imswitch.imcontrol.model.storm_models import STORMReanalysisRequest
+    controller.startSTORMReconstructionLocal(STORMReconstructionRequest(
+        session_id="a", process_locally=False,
+        acquisition_parameters=STORMAcquisitionParameters(max_frames=100)))
+    controller._finisher.join(30)
+    [run] = controller.listSTORMRuns()
+    bridge, seen = runs_api.BRIDGE, []
+    monkeypatch.setattr(bridge, "on_frames", lambda frames, first: seen.append((first, len(frames))))
+    monkeypatch.setattr(bridge, "frames_skipped", 7)        # of the run before
+    again = STORMReanalysisRequest(path=run["folder"], process_locally=False, websmlm=True)
+
+    controller.startSTORMReanalysis(again)
+    status = controller.getSTORMReconstructionStatus()
+    assert status["isReconstructing"] and status["offsetAdu"] and not seen
+    assert status["webSMLM"]["framesSkipped"] == 0
+    bridge.connected = True                                 # the page came, now that it knows it
+    controller._finisher.join(30)
+    bridge.connected = False
+    assert sum(n for _, n in seen) == 100 and seen[0][0] == 0
+
+    behind = runs_api._page_is_behind
+    monkeypatch.setattr(runs_api, "_page_is_behind", lambda timeout_s, alone: behind(0.1, alone))
+    controller.startSTORMReanalysis(again)                  # nobody opens the page
+    controller._finisher.join(30)
+    assert "webSMLM" in controller.getSTORMReconstructionStatus()["recording"]["error"]
+
+
 @pytest.mark.parametrize("save_format", ["tiff", "omezarr"])
 def test_a_stored_run_is_localized_again_and_measured(controller, tmp_path, save_format):
     from imswitch.imcontrol.model.storm_models import STORMReanalysisRequest

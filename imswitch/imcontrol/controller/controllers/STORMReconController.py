@@ -127,11 +127,12 @@ class STORMReconController(SetupApiMixin, RunsApiMixin, ImConWidgetController):
 
     def _launch(self, source, live: Optional[LiveLocalization], folder: Optional[Path],
                 session: str, focus: Optional[FocusKeeper] = None,
-                lights_off: bool = False) -> None:
-        """Start ``source`` (a BurstRecorder or a StackReplay) and the thread that finishes."""
+                lights_off: bool = False, offset: Optional[float] = None) -> None:
+        """Start ``source`` (a BurstRecorder or a StackReplay) and the thread that finishes.
+        ``offset``: that of the camera where it is known before the first frame."""
         self._burst, self._live, self._focus = source, live, focus
         self._folder, self._session = folder, session
-        self._reconstruction_path = self._offset = None
+        self._reconstruction_path, self._offset = None, offset
         BRIDGE.start()
         try:
             source.start()
@@ -318,15 +319,17 @@ class STORMReconController(SetupApiMixin, RunsApiMixin, ImConWidgetController):
         ``webSMLM`` (the connected page) and ``system`` (load of the computer, data disk).
         ``data_folder`` is the run's folder below the data folder, for the File Manager."""
         running = self.isSTORMRunning()
+        analysis = self._live.stats() if self._live else None
+        offset = analysis["offsetAdu"] if analysis else None
         return {
             "isReconstructing": running, "acquisition_active": running,
             "session_id": self._session,
             "data_directory": str(self._folder) if self._folder else None,
             "data_folder": self._below_data(self._folder) if self._folder else None,
-            "offsetAdu": self._live.stats()["offsetAdu"] if self._live else self._offset,
+            "offsetAdu": self._offset if offset is None else offset,
             "last_reconstruction_path": self._reconstruction_path,
             "recording": self._burst.status() if self._burst else None,
-            "analysis": self._live.stats() if self._live else None,
+            "analysis": analysis,
             "focus": self._focus.status() if self._focus else None,
             "webSMLM": BRIDGE.status(),
             "system": system_load(self._folder or dirtools.UserFileDirs.getValidatedDataPath()),

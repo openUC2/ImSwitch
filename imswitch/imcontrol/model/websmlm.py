@@ -38,6 +38,7 @@ class WebSMLMBridge:
             self._connection += 1
             self._pending = []
             self._ready.clear()
+            self.frames_sent = self.frames_acked = self.frames_skipped = 0
             self.connected = False
             self.running = True
 

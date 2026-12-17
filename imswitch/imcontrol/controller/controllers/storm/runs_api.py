@@ -13,7 +13,7 @@ from imswitch.imcommon.model import APIExport, dirtools
 from imswitch.imcontrol.controller.busy import busy_reasons
 from imswitch.imcontrol.model import smlm_report
 from imswitch.imcontrol.model.aufgaben.storage import save_image
-from imswitch.imcontrol.model.smlm import MAX_CANVAS, LiveLocalization
+from imswitch.imcontrol.model.smlm import MAX_CANVAS, LiveLocalization, estimate_offset
 from imswitch.imcontrol.model.smlm_replay import StackReplay
 from imswitch.imcontrol.model.storm_models import STORMReanalysisRequest
 from imswitch.imcontrol.model.websmlm import BRIDGE
@@ -103,6 +103,10 @@ class RunsApiMixin:
             waits = []
             replay = StackReplay(stack, self._on_frames,
                                  lambda: not any(wait() for wait in waits))
+            # webSMLM connects when the offset is known, and the first frames wait for it
+            offset = self._settings.offset_adu
+            if offset is None:
+                offset = estimate_offset(replay.stack.read(0, 1)[0])
             pixel_nm = float(self._settings.pixel_size_nm or replay.stack.pixel_nm
                              or self._pixel_nm(self._detector(None)))
             folder = live = None
@@ -113,8 +117,9 @@ class RunsApiMixin:
                                         folder / f"{folder.name}_locs.csv")
                 waits.append(lambda: live.full)
             if request.websmlm:
-                waits.append(_page_is_behind(timeout_s=60))
-            self._launch(replay, live, folder, f"{stack.name.split('.')[0]} (again)")
+                waits.append(_page_is_behind(timeout_s=60, alone=live is None))
+            self._launch(replay, live, folder, f"{stack.name.split('.')[0]} (again)",
+                         offset=offset)
             return {"success": True, "session_id": self._session, "frames": replay.n_frames,
                     "data_directory": str(folder) if folder else None}
 
@@ -184,10 +189,20 @@ class RunsApiMixin:
                    pixel_size_um=pixel / 1000)
 
 
-def _page_is_behind(timeout_s: float):
-    """``() -> bool``: webSMLM has enough to do, or may still connect."""
+def _page_is_behind(timeout_s: float, alone: bool):
+    """``() -> bool``: webSMLM has enough to do, or may still connect. When nothing else
+    localizes (``alone``) its absence is an error: the frames would be read for nobody."""
     deadline = time.monotonic() + timeout_s
-    return lambda: BRIDGE.full if BRIDGE.connected else time.monotonic() < deadline
+
+    def behind() -> bool:
+        if BRIDGE.connected:
+            return BRIDGE.full
+        if time.monotonic() < deadline:
+            return True
+        if alone:
+            raise ConnectionError("webSMLM is not connected: keep its page open")
+        return False
+    return behind
 
 
 def _read_json(path: Path) -> Dict[str, Any]:

@@ -14,7 +14,7 @@ import math
 import threading
 import time
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, List, Literal, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -360,6 +360,47 @@ def render_detections(frame: np.ndarray, found: np.ndarray, sigma: float,
     return picture
 
 
+def suggest_settings(frames: Sequence[np.ndarray], settings: LocalizationSettings,
+                     pixel_nm: float) -> LocalizationSettings:
+    """``settings`` with the PSF width measured on clear spots of a few test frames.
+
+    Returns them unchanged when there are fewer than ten spots to measure.
+    """
+    sigma = settings.psf_sigma_px
+    for _ in range(6):
+        trial = settings.model_copy(update={
+            "psf_sigma_px": sigma, "threshold": max(settings.threshold, 6.0), "fit": "mle",
+            "remove_static": False, "max_precision_nm": 1000.0})
+        found = Localizer(trial).localize(frames, 0, pixel_nm)
+        if len(found) < 10:
+            return settings
+        bright = found[found[:, PHOTONS] >= np.median(found[:, PHOTONS])]
+        last, sigma = sigma, float(np.clip(np.median(bright[:, SIGMA]), 0.6, 4.0))
+        if abs(sigma - last) < 0.02 * last:
+            break
+    return settings.model_copy(update={"psf_sigma_px": round(sigma, 2)})
+
+
+def judge_frames(frames: Sequence[np.ndarray], found: np.ndarray, sigma_px: float) -> List[str]:
+    """What is wrong with a few test frames, in words; empty when they look fine."""
+    notes, per_frame = [], len(found) / len(frames)
+    top = max(int(f.max()) for f in frames)
+    if top and not top & (top + 1) and np.mean([(f == top).sum() for f in frames]) >= 5:
+        notes.append("The brightest pixels are saturated: less light, gain or exposure.")
+    height, width = frames[0].shape[:2]
+    if per_frame < 1:
+        notes.append("Hardly any blink found: check focus and light, or lower the threshold.")
+        return notes
+    if per_frame * np.pi * (4 * sigma_px) ** 2 > 0.25 * height * width:
+        notes.append("The blinks are so dense that many overlap: more laser power and less "
+                     "activation light make them sparser.")
+    photons = float(np.median(found[:, PHOTONS]))
+    if photons < 300:
+        notes.append(f"Only {photons:.0f} photons per blink: a longer exposure or more laser "
+                     "power makes them more precise.")
+    return notes
+
+
 def estimate_offset(frame: np.ndarray) -> float:
     """Camera value without light, guessed from the darkest pixels (a little low in the dark)."""
     return float(np.percentile(frame, 0.1))
@@ -378,6 +419,7 @@ class LiveLocalization:
     def __init__(self, settings: LocalizationSettings, pixel_nm: float,
                  csv_path: Optional[Path] = None):
         self.settings, self.pixel_nm = settings, pixel_nm
+        self.on_found: Optional[Callable[[np.ndarray], None]] = None    # gets every block
         self.reconstruction: Optional[LiveReconstruction] = None
         self.last: Optional[Tuple[np.ndarray, np.ndarray]] = None   # frame, its localizations
         self.skipped = 0
@@ -402,6 +444,11 @@ class LiveLocalization:
             self._waiting.append((frames, first_index))
             self._bytes += sum(f.nbytes for f in frames)
             self._wake.notify()
+
+    @property
+    def full(self) -> bool:
+        """True while ``on_frames`` would skip frames."""
+        return self._bytes > self.MAX_WAITING
 
     def set_settings(self, settings: LocalizationSettings) -> None:
         """From the next block on; the reconstruction keeps its pixel size."""
@@ -447,6 +494,8 @@ class LiveLocalization:
                                                      self.settings)
         self.reconstruction.add(frames, found)
         self.last = frames[-1], found[found[:, FRAME] == first + len(frames) - 1]
+        if self.on_found is not None:
+            self.on_found(found)
         if self._csv:
             self._csv.writelines(csv_lines(found, self.pixel_nm))
         spent = 1000 * (time.perf_counter() - started) / len(frames)

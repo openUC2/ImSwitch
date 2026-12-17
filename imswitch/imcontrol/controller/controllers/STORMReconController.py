@@ -19,17 +19,24 @@ from imswitch.imcommon.model import APIExport, dirtools, initLogger
 from imswitch.imcontrol.model.aufgaben.storage import save_image
 from imswitch.imcontrol.model.io.burst import BurstRecorder
 from imswitch.imcontrol.model.smlm import LiveLocalization, estimate_offset, render_detections
+from imswitch.imcontrol.model.smlm_focus import FocusKeeper, WidthMeter
+from imswitch.imcontrol.model.smlm_report import save_trace
 from imswitch.imcontrol.model.storm_models import (
     STORMAcquisitionParameters, STORMProcessingParameters, STORMProcessingRequest,
     STORMReconstructionRequest)
+from imswitch.imcontrol.model.system_load import system_load
 from imswitch.imcontrol.model.websmlm import BRIDGE
 
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
+from ..lights import set_light
+from .storm.runs_api import RunsApiMixin
+from .storm.setup_api import SetupApiMixin
 
 
-class STORMReconController(ImConWidgetController):
-    """Linked to the STORM page."""
+class STORMReconController(SetupApiMixin, RunsApiMixin, ImConWidgetController):
+    """Linked to the STORM page. Camera region and test frames are in storm/setup_api.py,
+    stored runs in storm/runs_api.py."""
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -43,6 +50,9 @@ class STORMReconController(ImConWidgetController):
         self._folder: Optional[Path] = None
         self._reconstruction_path: Optional[str] = None
         self._offset: Optional[float] = None    # for webSMLM when nothing is localized here
+        self._focus: Optional[FocusKeeper] = None
+        self._init_setup()
+        self._init_runs()
 
     # ------------------------------------------------------------------ run
     @APIExport(requestType="POST")
@@ -50,10 +60,13 @@ class STORMReconController(ImConWidgetController):
         """Record every frame of the camera and localize the molecules meanwhile.
 
         Returns at once; ends after ``max_frames``, ``duration_s`` or with
-        ``stopSTORMReconstructionLocal``. Moves nothing and switches no light. Files go to
+        ``stopSTORMReconstructionLocal``. Switches no light on; when the recording ends all
+        lights go off unless ``lights_off_after`` is false. Moves nothing, except Z by at most
+        ``focus.limit_um`` µm when ``focus`` is given. Files go to
         ``<data>/STORMController/<date>_<session>/``: the raw frames, ``*_frames.csv`` (camera
-        frame numbers and times), ``*_locs.csv`` (nm, photons; ThunderSTORM columns) and
-        ``*_reconstruction.ome.tiff``. 409 while something else uses the microscope.
+        frame numbers and times), ``*_locs.csv`` (nm, photons; ThunderSTORM columns, as
+        measured), ``*_drift.csv`` (nm, to subtract) and ``*_reconstruction.ome.tiff`` (drift
+        taken out). 409 while something else uses the microscope.
         """
         with self._start_lock:
             others = busy_reasons(self._master, self._logger, camera=True)
@@ -85,40 +98,77 @@ class STORMReconController(ImConWidgetController):
     def _start(self, detector, acq, session: Optional[str], save: bool) -> Dict[str, Any]:
         stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
         session = re.sub(r"[^\w.-]+", "_", session or "storm").strip("._") or "storm"
-        self._session = f"{stamp}_{session}"
-        self._folder = self._live = self._reconstruction_path = self._offset = None
-        path = csv = None
+        session = f"{stamp}_{session}"
+        if acq.focus is not None and not acq.process_locally:
+            raise HTTPException(status_code=400, detail="Following the focus needs the "
+                                "localizations: let this computer localize.")
+        path = csv = folder = live = None
         if save:
-            self._folder = (Path(dirtools.UserFileDirs.getValidatedDataPath())
-                            / "STORMController" / self._session)
-            self._folder.mkdir(parents=True)
+            folder = (Path(dirtools.UserFileDirs.getValidatedDataPath())
+                      / "STORMController" / session)
+            folder.mkdir(parents=True)
             suffix = "zarr" if acq.save_format == "omezarr" else "tiff"
-            path = self._folder / f"{self._session}.ome.{suffix}"
-            csv = self._folder / f"{self._session}_locs.csv"
+            path = folder / f"{session}.ome.{suffix}"
+            csv = folder / f"{session}_locs.csv"
         pixel_nm = self._pixel_nm(detector)
         if acq.process_locally:
-            self._live = LiveLocalization(self._settings, pixel_nm, csv)
-        self._burst = BurstRecorder(
+            live = LiveLocalization(self._settings, pixel_nm, csv)
+        burst = BurstRecorder(
             detector, path, n_frames=acq.max_frames if acq.max_frames > 0 else None,
             duration_s=acq.duration_s, on_frames=self._on_frames, pixel_size_um=pixel_nm / 1000,
             exposure_ms=self._exposure_ms(detector), annotations={
-                "storm": {"session": self._session, **self._settings.model_dump()}})
+                "storm": {"session": session, **self._settings.model_dump()}})
+        focus = self._focus_keeper(acq.focus, burst, live) if acq.focus else None
+        self._launch(burst, live, folder, session, focus, acq.lights_off_after)
+        self._logger.info(f"STORM run {session} started, saving to {folder}")
+        return {"success": True, "session_id": session,
+                "data_directory": str(folder) if folder else None,
+                "message": "STORM acquisition started"}
+
+    def _launch(self, source, live: Optional[LiveLocalization], folder: Optional[Path],
+                session: str, focus: Optional[FocusKeeper] = None,
+                lights_off: bool = False) -> None:
+        """Start ``source`` (a BurstRecorder or a StackReplay) and the thread that finishes."""
+        self._burst, self._live, self._focus = source, live, focus
+        self._folder, self._session = folder, session
+        self._reconstruction_path = self._offset = None
         BRIDGE.start()
         try:
-            self._burst.start()
+            source.start()
         except Exception as e:
             BRIDGE.end()
-            if self._live:
-                self._live.stop()
+            if live:
+                live.stop()
+            if lights_off:
+                self._lights_off()
             raise HTTPException(status_code=500, detail=f"The camera did not start: {e}") from e
+        if focus is not None:
+            focus.start()
         self._finisher = threading.Thread(
-            target=self._finish, args=(self._burst, self._live, self._folder), daemon=True,
+            target=self._finish, args=(source, live, folder, focus, lights_off), daemon=True,
             name="STORMFinish")
         self._finisher.start()
-        self._logger.info(f"STORM run {self._session} started, saving to {self._folder}")
-        return {"success": True, "session_id": self._session,
-                "data_directory": str(self._folder) if self._folder else None,
-                "message": "STORM acquisition started"}
+
+    def _focus_keeper(self, check, burst: BurstRecorder, live: LiveLocalization) -> FocusKeeper:
+        manager = self._master.positionersManager
+        stage = next((manager[name] for name in manager.getAllDeviceNames()
+                      if "Z" in manager[name].axes), None)
+        if stage is None:
+            raise HTTPException(status_code=400, detail="There is no Z axis to focus with.")
+        meter = WidthMeter(lambda: burst.received - 1)
+        live.on_found = meter.on_found
+        return FocusKeeper(
+            lambda um: stage.move(value=um, axis="Z", is_absolute=False, is_blocking=True),
+            meter, check.every_s, check.step_um, check.limit_um,
+            away=-getattr(stage, "zTowardSign", 1))
+
+    def _lights_off(self) -> None:
+        for name, light in getattr(self._master, "lasersManager", ()):
+            try:
+                if getattr(light, "enabled", True):
+                    set_light(self._master, name, enabled=False)
+            except Exception as e:
+                self._logger.error(f"Could not switch {name} off after the STORM run: {e}")
 
     def _on_frames(self, frames, first_index: int) -> None:
         if self._live is not None:
@@ -129,16 +179,29 @@ class STORMReconController(ImConWidgetController):
                 self._offset = estimate_offset(frames[0])
         BRIDGE.on_frames(frames, first_index)
 
-    def _finish(self, burst: BurstRecorder, live: Optional[LiveLocalization],
-                folder: Optional[Path]) -> None:
-        """When the recording ended, by itself or by a stop: finish the analysis, save it."""
-        burst.wait()
+    def _finish(self, source, live: Optional[LiveLocalization], folder: Optional[Path],
+                focus: Optional[FocusKeeper], lights_off: bool) -> None:
+        """When the recording ended, by itself or by a stop: lights off, finish the analysis,
+        save it, and give the camera region back if the page was left meanwhile."""
+        source.wait()
+        if lights_off:
+            self._lights_off()
         BRIDGE.end()
-        if live is None:
-            return
-        live.stop()
-        if folder is None or live.reconstruction is None:
-            return
+        if focus is not None:
+            focus.stop()
+        if live is not None:
+            live.stop()
+            if folder is not None and live.reconstruction is not None:
+                self._save_analysis(source, live, folder, focus)
+        if self._restore_region:
+            self._finisher = None       # the run is over, its region may go
+            try:
+                self.restoreSTORMRegion()
+            except Exception as e:
+                self._logger.warning(f"The camera region was not given back: {e}")
+
+    def _save_analysis(self, source, live: LiveLocalization, folder: Path,
+                       focus: Optional[FocusKeeper]) -> None:
         try:
             stats = {k: v for k, v in live.stats().items() if k != "history"}
             pixel_um = live.reconstruction.super_resolution_pixel_nm / 1000
@@ -148,7 +211,11 @@ class STORMReconController(ImConWidgetController):
                        annotations={"storm": {**live.settings.model_dump(), **stats}})
             (folder / f"{folder.name}_storm.json").write_text(json.dumps(
                 {"settings": live.settings.model_dump(), "pixel_size_nm": live.pixel_nm,
-                 "recording": burst.status(), "analysis": stats}, indent=1))
+                 "recording": source.status(), "analysis": stats,
+                 "focus": focus.status() if focus else None}, indent=1))
+            if live.reconstruction.drift is not None:
+                save_trace(folder / f"{folder.name}_drift.csv",
+                           np.array(live.reconstruction.drift.trace))
             self._reconstruction_path = str(path)
         except Exception as e:
             live.error = f"The reconstruction was not saved: {e}"
@@ -159,9 +226,10 @@ class STORMReconController(ImConWidgetController):
         """Stop the run; returns when every recorded frame is written and analysed."""
         if not self.isSTORMRunning():
             return {"success": False, "error": "No acquisition active"}
-        self._burst.stop()
-        self._finisher.join()
-        status = self._burst.status()
+        burst, finisher = self._burst, self._finisher
+        burst.stop()
+        finisher.join()
+        status = burst.status()
         return {"success": status["error"] is None, "session_id": self._session,
                 "final_reconstruction_path": self._reconstruction_path,
                 "data_directory": str(self._folder) if self._folder else None,
@@ -236,7 +304,8 @@ class STORMReconController(ImConWidgetController):
     def getSTORMReconstructionStatus(self) -> Dict[str, Any]:
         """The running or last run: ``recording`` (frames, fps, lost frames), ``analysis``
         (localizations, medians of the latest ones, skipped frames, one line of history per
-        second; None when only webSMLM localizes) and ``webSMLM`` (the connected page).
+        second; None when only webSMLM localizes), ``focus`` (how far Z followed it, µm),
+        ``webSMLM`` (the connected page) and ``system`` (load of the computer, data disk).
         ``data_folder`` is the run's folder below the data folder, for the File Manager."""
         running = self.isSTORMRunning()
         return {
@@ -249,7 +318,9 @@ class STORMReconController(ImConWidgetController):
             "last_reconstruction_path": self._reconstruction_path,
             "recording": self._burst.status() if self._burst else None,
             "analysis": self._live.stats() if self._live else None,
+            "focus": self._focus.status() if self._focus else None,
             "webSMLM": BRIDGE.status(),
+            "system": system_load(self._folder or dirtools.UserFileDirs.getValidatedDataPath()),
         }
 
     @APIExport()

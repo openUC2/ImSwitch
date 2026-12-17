@@ -1,6 +1,7 @@
 """The focus keeper finds the narrowest blinks, within its limit, and returns when in doubt."""
 import threading
 import time
+import types
 
 import numpy as np
 import pytest
@@ -24,7 +25,7 @@ class _Stage:
         self._slack = slack
         self.path.append(self.z)
 
-    def width(self):
+    def measure(self):
         if not self.molecules:
             return None
         return float(1.1 * np.sqrt(1 + (self.z / 0.6) ** 2) * self._random.normal(1, 0.003))
@@ -33,7 +34,7 @@ class _Stage:
 @pytest.mark.parametrize("start", [0.25, -0.25, 0.7, -0.9])
 def test_it_finds_the_focus_from_both_sides(start):
     stage = _Stage(start)
-    keeper = FocusKeeper(stage.move, stage.width)
+    keeper = FocusKeeper(stage.move, stage)
     for _ in range(5):
         assert keeper.check()
     assert abs(stage.z) < 0.1 and abs(keeper.moved + start) < 0.35
@@ -42,7 +43,7 @@ def test_it_finds_the_focus_from_both_sides(start):
 
 def test_it_follows_a_drift_and_rests_in_focus():
     stage = _Stage()
-    keeper = FocusKeeper(stage.move, stage.width)
+    keeper = FocusKeeper(stage.move, stage)
     for _ in range(40):
         stage.z += 0.05
         assert keeper.check()
@@ -56,11 +57,11 @@ def test_it_follows_a_drift_and_rests_in_focus():
 def test_it_goes_back_without_molecules_and_stops_at_the_limit():
     stage = _Stage(0.5, backlash=0)
     widths = iter([1.5, 1.4, None, None])
-    keeper = FocusKeeper(stage.move, lambda: next(widths))
+    keeper = FocusKeeper(stage.move, types.SimpleNamespace(measure=lambda: next(widths)))
     assert keeper.check() and stage.z == pytest.approx(0.5) and "Too few" in keeper.message
 
     stage = _Stage(5.0, backlash=0)
-    keeper = FocusKeeper(stage.move, stage.width, limit_um=1.0)
+    keeper = FocusKeeper(stage.move, stage, limit_um=1.0)
     while keeper.check():
         pass
     assert abs(keeper.moved) <= 1.0 and stage.z == pytest.approx(5.0 + keeper.moved, abs=1e-6)

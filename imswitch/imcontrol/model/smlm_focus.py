@@ -60,7 +60,8 @@ class FocusKeeper:
 
     Args:
         move: ``move(um)`` moves Z by this much (relative) and returns when it stands.
-        measure: Median width now, or None (``WidthMeter.measure``).
+        meter: A ``WidthMeter``, or anything with ``measure()`` (median width now, or None) and
+            ``stop()`` (ends a measurement).
         step_um: How far to look to both sides. About half the depth of focus.
         away: -1 when negative Z leads away from the sample, +1 when positive Z does; the
             backlash is taken up on this side.
@@ -68,10 +69,9 @@ class FocusKeeper:
 
     GROWN = 1.03            # looks for the focus when the width grew by this factor
 
-    def __init__(self, move: Callable[[float], None], measure: Callable[[], Optional[float]],
-                 every_s: float = 60.0, step_um: float = 0.3, limit_um: float = 3.0,
-                 away: int = -1):
-        self._move, self._measure = move, measure
+    def __init__(self, move: Callable[[float], None], meter, every_s: float = 60.0,
+                 step_um: float = 0.3, limit_um: float = 3.0, away: int = -1):
+        self._move, self._meter, self._measure = move, meter, meter.measure
         self.every_s, self.step, self.limit, self.away = every_s, step_um, limit_um, away
         self.moved = 0.0                        # µm since the start
         self.best: Optional[float] = None       # narrowest median width so far
@@ -87,6 +87,7 @@ class FocusKeeper:
 
     def stop(self) -> None:
         self._stop.set()
+        self._meter.stop()
         if self._thread is not None:
             self._thread.join()
 

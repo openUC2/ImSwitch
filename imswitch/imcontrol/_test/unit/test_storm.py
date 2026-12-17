@@ -90,7 +90,24 @@ def test_a_slow_analysis_skips_and_counts(monkeypatch):
     assert live.skipped >= 3 and live.skipped + live.reconstruction.frames == 5
 
 
+class _Light:
+    valueRangeMax = 100
+
+    def __init__(self):
+        self.enabled, self.power, self.log = False, 0, []
+
+    def setValue(self, value):
+        self.power = value
+        self.log.append(value)
+
+    def setEnabled(self, on):
+        self.enabled = on
+        self.log.append(on)
+
+
 class _Movie(_Camera):
+    shape, fullShape, frameStart = [256, 256], [256, 256], [0, 0]
+
     def __init__(self, frames):
         super().__init__(fps=200)
         self.frames = frames
@@ -113,9 +130,23 @@ def controller(tmp_path, monkeypatch):
         def getAllDeviceNames(self):
             return list(self)
 
+    class Lights(dict):
+        def getAllDeviceNames(self):
+            return list(self.keys())
+
+        def __iter__(self):
+            return iter(self.items())
+
+    class Settings:
+        def setDetectorROI(self, name, start=None, size=None, fullFrame=False):
+            camera.frameStart = [0, 0] if fullFrame else list(start)
+            camera.shape = list(camera.fullShape if fullFrame else size)
+            return {"status": "ok"}
+
     class Master:
         detectorsManager = Detectors(cam=camera)
-        controllers = {}
+        lasersManager = Lights(red=_Light(), uv=_Light())
+        controllers = {"Settings": Settings()}
 
         def getController(self, name):
             return self.controllers.get(name)
@@ -248,3 +279,90 @@ def test_the_live_reconstruction_follows_the_drift():
     assert drift["xNm"] == pytest.approx(215, abs=40) and drift["yNm"] == pytest.approx(-145, abs=40)
     assert totals[True] == pytest.approx(totals[False], rel=0.005)
     assert sharpness[True] > 1.25 * sharpness[False]
+
+
+def test_the_lights_go_off_with_the_recording(controller):
+    red = controller._master.lasersManager["red"]
+
+    def run(**acquisition):
+        red.setEnabled(True)
+        controller.startSTORMReconstructionLocal(STORMReconstructionRequest(
+            save_enabled=False, acquisition_parameters=STORMAcquisitionParameters(
+                max_frames=20, process_locally=False, **acquisition)))
+        controller._finisher.join(20)
+        return red.enabled
+    assert run() is False and run(lights_off_after=False) is True
+
+
+def test_test_frames_light_up_once_and_are_fitted_again(controller):
+    from imswitch.imcontrol.model.storm_models import STORMProcessingRequest, STORMTestRequest
+    processing = STORMProcessingRequest(processing_parameters=STORMProcessingParameters(**SETTINGS))
+    with pytest.raises(HTTPException) as nothing:
+        controller.fitSTORMTestFrames(processing)
+    assert nothing.value.status_code == 404
+    with pytest.raises(HTTPException):
+        controller.snapSTORMTestFrames(STORMTestRequest(lights={"red": 101}))
+
+    controller._settings = STORMProcessingParameters(electrons_per_adu=0.5, psf_sigma_px=1.8)
+    red = controller._master.lasersManager["red"]
+    result = controller.snapSTORMTestFrames(STORMTestRequest(lights={"red": 50}, frames=20))
+    assert red.log == [50, True, False, 0] and not controller._master.lasersManager["uv"].log
+    assert result["parameters"]["psf_sigma_px"] == pytest.approx(1.05, abs=0.08)
+    assert result["frames"] == 20 and result["perFrame"] > 3 and result["notes"] == []
+    assert result["picture"].startswith("data:image/jpeg;base64,")
+    strict = processing.model_copy(deep=True)
+    strict.processing_parameters.threshold = 40
+    again = controller.fitSTORMTestFrames(strict, frame=99)
+    assert again["perFrame"] < result["perFrame"] and again["frame"] == 19 and len(red.log) == 4
+
+
+def test_the_camera_region_comes_back_when_the_page_is_left(controller):
+    assert controller.setSTORMRegion(128, 64)["frameStart"] == [64, 96]
+    assert controller.setSTORMRegion(100, 100, x=250, y=3)["frameStart"] == [156, 3]
+    assert controller.restoreSTORMRegion()["region"]["shape"] == [256, 256]
+    assert controller.restoreSTORMRegion()["restored"] is False     # nothing left to give back
+
+    controller.setSTORMRegion(128, 128)
+    controller.startSTORMReconstructionLocal(STORMReconstructionRequest(
+        save_enabled=False, acquisition_parameters=STORMAcquisitionParameters(max_frames=100)))
+    finisher = controller._finisher
+    assert controller.restoreSTORMRegion() == {"restored": False, "afterRun": True}
+    assert controller._detector(None).shape == [128, 128]
+    finisher.join(20)
+    assert controller._detector(None).shape == [256, 256] and not controller.isSTORMRunning()
+
+
+@pytest.mark.parametrize("save_format", ["tiff", "omezarr"])
+def test_a_stored_run_is_localized_again_and_measured(controller, tmp_path, save_format):
+    from imswitch.imcontrol.model.storm_models import STORMReanalysisRequest
+    controller.startSTORMReconstructionLocal(STORMReconstructionRequest(
+        session_id="a", acquisition_parameters=STORMAcquisitionParameters(
+            max_frames=300, save_format=save_format),
+        processing_parameters=STORMProcessingParameters(**SETTINGS)))
+    controller._finisher.join(30)
+    [run] = controller.listSTORMRuns()
+    first = controller.getSTORMReconstructionStatus()["analysis"]
+    assert run["frames"] == 300 and run["localizations"] == first["localizations"]
+    assert run["stack"] and run["quality"] is None
+
+    controller.startSTORMReanalysis(STORMReanalysisRequest(path=run["folder"]))
+    controller._finisher.join(60)
+    status = controller.getSTORMReconstructionStatus()
+    assert status["recording"]["error"] is None and status["analysis"]["skipped"] == 0
+    assert status["analysis"]["localizations"] == first["localizations"]
+    assert status["analysis"]["frames"] == 300 and "analysis_" in status["data_folder"]
+    with pytest.raises(HTTPException) as outside:
+        controller.startSTORMReanalysis(STORMReanalysisRequest(path=str(tmp_path.parent)))
+    assert outside.value.status_code == 404
+
+    controller.analyseSTORMRun(run["folder"])
+    controller._reporter.join(60)
+    report = controller.getSTORMRunAnalysis()
+    assert report["state"] == "done", report
+    assert report["numbers"]["localizations"] == first["localizations"]
+    assert (tmp_path / report["picture"].lstrip("/")).exists()
+    [run] = controller.listSTORMRuns()
+    assert run["quality"]["findings"] and run["picture"] == report["picture"]
+    folder = tmp_path / run["folder"].lstrip("/")
+    assert {p.name.replace(run["name"], "") for p in folder.glob("*_*") if p.is_file()} >= {
+        "_corrected.csv", "_corrected.ome.tiff", "_drift.csv", "_quality.json"}

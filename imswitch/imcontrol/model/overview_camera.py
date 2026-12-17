@@ -346,6 +346,17 @@ def _main_white(mask: np.ndarray, level: np.ndarray, share: float = 0.15) -> np.
     return np.isin(labels, 1 + np.flatnonzero(keep)).astype(np.uint8)
 
 
+def _fill_gaps(mask: np.ndarray, bright: np.ndarray, most: float = 0.03) -> np.ndarray:
+    """``mask`` with its small gaps (up to ``most`` of the picture) closed where they are ``bright``."""
+    _, label, stats, _ = cv2.connectedComponentsWithStats((mask == 0).astype(np.uint8))
+    out = mask.copy()
+    for i in range(1, len(stats)):
+        gap = label == i
+        if stats[i, cv2.CC_STAT_AREA] <= most * mask.size and bright[gap].mean() > 0.6:
+            out[gap] = 1
+    return out
+
+
 def white_reference(frames: Sequence[np.ndarray], stages: Sequence[Sequence[float]], model: CameraModel,
                     area: Dict[str, float]) -> Tuple[np.ndarray, np.ndarray]:
     """The lit white background as the camera sees it through clear glass, and the pixels
@@ -354,12 +365,15 @@ def white_reference(frames: Sequence[np.ndarray], stages: Sequence[Sequence[floa
     From frames of a sweep over loaded slides: per pixel a high percentile over the frames
     in which it looks into ``area`` (minX .. maxY, stage µm), where most is clear glass.
     Usable is the white sheet: the largest bright area and what matches it in brightness,
-    without seams and without bright metal such as an objective's barrel."""
+    without seams and without bright metal such as an objective's barrel. A sweep of 30
+    frames leaves labels and tape in front of some pixels most of the time: such gaps in the
+    sheet are closed where two frames show it bright (what stands in front of the sheet
+    itself is dark in all), with the white level of the pixels around them."""
     w, h = model.size
     cols, rows = np.meshgrid(np.arange(w), np.arange(h))
     o = model.to_offset(np.c_[cols.ravel(), rows.ravel()]).reshape(h, w, 2).astype(np.float32)
     S = np.asarray(stages, np.float32).reshape(-1, 2)
-    white = np.zeros((h, w, 3), np.float32)
+    white, best = np.zeros((h, w, 3), np.float32), np.zeros((h, w), np.float32)
     for r in range(0, h, 20):                       # in stripes: the Pi has little memory
         x = S[:, 0, None, None] + o[None, r:r + 20, :, 0]
         y = S[:, 1, None, None] + o[None, r:r + 20, :, 1]
@@ -371,14 +385,26 @@ def white_reference(frames: Sequence[np.ndarray], stages: Sequence[Sequence[floa
         i = np.clip(np.round(0.8 * (n - 1)), 0, None).astype(int)
         level = np.take_along_axis(stack, np.broadcast_to(i[None, ..., None], (1,) + stack.shape[1:]), 0)[0]
         white[r:r + 20] = np.where((n >= 4)[..., None], level, 0)
-    green = cv2.medianBlur(np.clip(white[..., 1], 0, 255).astype(np.uint8), 9).astype(np.float32)
+        second = np.clip(n - 2, 0, None)                # not the brightest: an edge may flash once
+        best[r:r + 20] = np.where(n >= 4, np.take_along_axis(stack[..., 1], second[None], 0)[0], 0)
+    def median(values):
+        return cv2.medianBlur(np.clip(values, 0, 255).astype(np.uint8), 9).astype(np.float32)
+
+    green = median(white[..., 1])
     around = cv2.morphologyEx(green, cv2.MORPH_CLOSE, np.ones((61, 61), np.uint8))
-    mask = ((green > 0.5 * np.percentile(green, 90)) & (green > 0.85 * around)).astype(np.uint8)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8))
-    mask = cv2.erode(mask, np.ones((13, 13), np.uint8), borderValue=0)
-    mask = _main_white(mask, green)
-    share = np.maximum(cv2.blur(mask.astype(np.float32), (41, 41)), 1e-3)
-    smooth = np.dstack([cv2.blur(white[..., c] * mask, (41, 41)) / share for c in range(3)])
+    clear = ((green > 0.5 * np.percentile(green, 90)) & (green > 0.85 * around)).astype(np.uint8)
+    clear = cv2.morphologyEx(clear, cv2.MORPH_OPEN, np.ones((25, 25), np.uint8))
+    clear = _main_white(cv2.erode(clear, np.ones((13, 13), np.uint8), borderValue=1), green)
+    mask = _fill_gaps(clear, median(best) > 0.85 * around)
+    mask[:6], mask[-6:], mask[:, :6], mask[:, -6:] = 0, 0, 0, 0
+    smooth, known = np.zeros_like(white), np.zeros((h, w), bool)
+    for size in (41, 121, 361):                      # the closest clear pixels that there are
+        share = cv2.blur(clear.astype(np.float32), (size, size))
+        new = ~known & (share > 0.05)
+        for c in range(3):
+            smooth[..., c][new] = (cv2.blur(white[..., c] * clear, (size, size)) / np.maximum(share, 1e-3))[new]
+        known |= new
+    mask[~known] = 0
     return np.where(mask[..., None] > 0, smooth, white).astype(np.float32), mask.astype(bool)
 
 
@@ -483,14 +509,20 @@ def capture_positions(model: CameraModel, areas, stage_now: Sequence[float], usa
         hi = np.minimum(hi, [limits[1], limits[3]])
     if np.any(hi < lo):
         raise ValueError("The stage cannot bring these slides into the overview camera's view.")
-    xs, ys = (np.linspace(lo[i], hi[i], max(2, int(np.ceil((hi[i] - lo[i]) / step_um)) + 1)) for i in (0, 1))
-    stages = np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
-    sees = np.stack([seen(s) for s in stages])
-    reachable = sees.any(axis=0)
-    if not reachable.any():
+    found, share = None, 0.0
+    for step in (step_um, 0.75 * step_um):         # another grid sometimes does with one less
+        xs, ys = (np.linspace(lo[i], hi[i], max(2, int(np.ceil((hi[i] - lo[i]) / step)) + 1)) for i in (0, 1))
+        stages = np.stack(np.meshgrid(xs, ys), -1).reshape(-1, 2)
+        sees = np.stack([seen(s) for s in stages])
+        reachable = sees.any(axis=0)
+        if not reachable.any():
+            continue
+        chosen = stages[_fewest(sees[:, reachable])]
+        if found is None or (-reachable.mean(), len(chosen)) < (-share, len(found)):
+            found, share = chosen, float(reachable.mean())
+    if found is None:
         raise ValueError("The stage cannot bring these slides onto the lit background.")
-    chosen = _fewest(sees[:, reachable])
-    return _shortest_way(stages[chosen], stage_now), float(reachable.mean())
+    return _shortest_way(found, stage_now), share
 
 
 def _fewest(sees: np.ndarray) -> List[int]:
@@ -557,6 +589,47 @@ def _shortest_way(stages: np.ndarray, start: Sequence[float]) -> List[Tuple[floa
     return [(float(stages[i][0]), float(stages[i][1])) for i in way]
 
 
+def light_on_white(img: np.ndarray, white: np.ndarray, usable: np.ndarray, step: int = 4, columns: int = 9,
+                   reach: int = 90) -> np.ndarray:
+    """How bright the white background is in this frame against its reference: (h, w, 3), 1.0
+    where nothing changed. The slide holder shades the sheet differently at every stage
+    position, its edges as bands along the picture's rows. So: per row and for ``columns``
+    places along it, the level that clear glass reaches within ``reach`` px of ``step``;
+    labels (yellower than the sheet), tape and stained tissue do not count as glass, and
+    places without any take the level of those around them."""
+    h, w = usable.shape
+    size = (w // step, h // step)
+    ratio = cv2.resize(np.atleast_3d(img)[..., :3], size, interpolation=cv2.INTER_AREA).astype(np.float32) / \
+        np.maximum(cv2.resize(white, size, interpolation=cv2.INTER_AREA), 8.0)
+    seen = cv2.resize(np.asarray(usable, np.uint8), size, interpolation=cv2.INTER_NEAREST) > 0
+    glass = seen & (ratio.min(axis=2) > 0.5) & (ratio.max(axis=2) < 1.6) & (ratio[..., 2] > 0.93 * ratio[..., 0])
+    rows = np.flatnonzero(seen.any(axis=1))
+    if not len(rows):
+        return np.ones((h, w, 3), np.float32)
+    level = np.zeros((len(rows), columns, 3), np.float32)
+    known = np.zeros((len(rows), columns), np.float32)
+    for k, c in enumerate(np.linspace(0, size[0] - 1, columns).astype(int)):
+        span = slice(max(0, c - reach), c + reach + 1)
+        for i, r in enumerate(rows):
+            here = slice(max(rows[0], r - 1), r + 2)
+            g = glass[here, span]
+            if g.sum() > 0.08 * g.size:
+                level[i, k], known[i, k] = np.quantile(ratio[here, span][g], 0.75, axis=0), 1.0
+    if known.mean() < 0.05:
+        return np.ones((h, w, 3), np.float32)
+    out, left = np.ones_like(level), np.ones(known.shape, bool)
+    for along, across in ((1.0, 0.4), (3.0, 1.0), (10.0, 4.0), (80.0, 20.0)):     # rows, places
+        weight = cv2.GaussianBlur(known, (0, 0), sigmaX=across, sigmaY=along)
+        new = left & (weight > (0.3 if along < 80 else 1e-6))
+        out[new] = cv2.GaussianBlur(level * known[..., None], (0, 0), sigmaX=across, sigmaY=along)[new] / \
+            weight[new][:, None]
+        left &= ~new
+    full = np.empty((size[1], columns, 3), np.float32)
+    full[rows[0]:rows[-1] + 1] = out[np.searchsorted(rows, np.arange(rows[0], rows[-1] + 1))]
+    full[:rows[0]], full[rows[-1] + 1:] = out[0], out[-1]
+    return np.clip(cv2.resize(full, (w, h), interpolation=cv2.INTER_LINEAR), 0.5, 1.5)
+
+
 def stitch(shots: Sequence[Tuple[np.ndarray, Sequence[float]]], model: CameraModel, upp: float = 50.0,
            bounds: Optional[Dict[str, float]] = None,
            usable: Optional[np.ndarray] = None,
@@ -565,7 +638,8 @@ def stitch(shots: Sequence[Tuple[np.ndarray, Sequence[float]]], model: CameraMod
     canvas pixel looked up through the full model (one interpolation). Only ``usable``
     pixels count; parts no frame shows stay black. Pixel (row, col) covers stage
     ``minX + col*upp``, ``minY + row*upp``, as in overview_stitch.stitch. With ``white``
-    (``white_reference``) every frame is divided by it: clear glass comes out at WHITE."""
+    (``white_reference``) every frame is divided by it, and with ``usable`` also by the light
+    that its own clear glass shows (``light_on_white``): clear glass comes out at WHITE."""
     if not shots:
         raise ValueError("No snapshots to stitch.")
     outline = footprint(model, usable)
@@ -580,6 +654,8 @@ def stitch(shots: Sequence[Tuple[np.ndarray, Sequence[float]]], model: CameraMod
         if white is None:
             return img
         out = np.atleast_3d(img)[..., :3].astype(np.float32) * (WHITE / np.maximum(white, 8.0))
+        if usable is not None:
+            out /= light_on_white(img, white, usable)
         return np.clip(out, 0, 255).astype(np.uint8)
 
     def warp(i, frame, weight):

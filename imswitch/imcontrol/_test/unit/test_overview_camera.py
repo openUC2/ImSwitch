@@ -196,3 +196,60 @@ def test_masks_from_a_sweep():
     assert m["blocked"][45:, 10:70].all() and not m["usable"][45:, 10:70].any()
     assert m["glare"][7:13, 32:43].all() and not m["usable"][7:13, 32:43].any()
     assert m["usable"][20:35, 5:75].all()
+
+
+# -- the white background ------------------------------------------------------------------------
+def _lit_frames(shade=None):
+    """A sweep of 5 x 5 frames over slides with a white sheet behind the lower half of the
+    picture and an objective in front of its edge: (frames, stages, model). The slides carry a
+    tape (black), a label (yellowish) and a section; ``shade(y_px, stage)`` darkens the sheet."""
+    w, h = 640, 400
+    model = oc.CameraModel(np.array([[1 / 130.0, 0, 319.5], [0, 1 / 130.0, 199.5], [0, 0, 1]]), (w, h))
+    cols, rows = np.meshgrid(np.arange(w), np.arange(h))
+    o = model.to_offset(np.c_[cols.ravel(), rows.ravel()]).reshape(h, w, 2)
+    sheet = np.where(rows >= 200, 190.0, 12.0)
+    sheet[np.hypot(cols - 420, rows - 190) < 45] = 25.0
+    frames, stages = [], []
+    for sy in np.linspace(5000, 75000, 5):
+        for sx in np.linspace(5000, 115000, 5):
+            x, y = o[..., 0] + sx, o[..., 1] + sy
+            img = sheet * (1.0 if shade is None else np.where(rows >= 200, shade(rows, sy), 1.0))
+            img = np.where((abs(x - 45000) < 9000) & (abs(y - 25000) < 9000), 8.0, img)             # tape
+            img = np.where(((x - 80000) / 7000) ** 2 + ((y - 40000) / 3000) ** 2 < 1, img * 0.7, img)
+            img = np.repeat(np.clip(img, 0, 255).astype(np.uint8)[..., None], 3, axis=2)
+            img[(abs(x - 18000) < 11000) & (abs(y - 15000) < 10000)] = 180, 175, 140                # label
+            frames.append(img)
+            stages.append((sx, sy))
+    return frames, stages, model
+
+
+AREA = {"minX": 0.0, "maxX": 125000.0, "minY": 0.0, "maxY": 82000.0}
+
+
+def test_what_lies_on_the_slides_leaves_no_holes_in_the_white():
+    frames, stages, model = _lit_frames()
+    white, usable = oc.white_reference(frames, stages, model, AREA)
+    assert usable[212:390, 10:355].all() and usable[250:390, 10:630].all()
+    assert abs(white[usable] - 190).max() < 8                   # under the gaps too
+    assert not usable[:195].any()                               # the bright label passed there
+    assert not usable[200:228, 395:445].any()                   # the objective stands there
+
+
+def test_shadows_of_the_holder_are_taken_out_and_the_section_stays():
+    def shade(rows, sy):
+        return np.where(abs(rows - (250 + sy / 1000)) < 12, 0.75, 1.0) * (1 - 0.1 * sy / 75000)
+    clear, stages, model = _lit_frames()
+    white, usable = oc.white_reference(clear, stages, model, AREA)
+    frames, _, _ = _lit_frames(shade)
+    for frame, stage in zip(frames, stages):
+        if stage[1] > 60000:          # only black beyond the slides' end in reality: skip
+            continue
+        light = oc.light_on_white(frame, white, usable)[..., 1]
+        glass = usable & (frame[..., 1] > 120) & (clear[stages.index(stage)][..., 1] > 185)
+        level = frame[..., 1][glass] / white[..., 1][glass] / light[glass]
+        assert np.percentile(abs(level - 1), 90) < 0.06
+    near = stages.index((87500.0, 40000.0))
+    light = oc.light_on_white(frames[near], white, usable)
+    x, y = model.to_pixel([[80000 - 87500, 42000 - 40000]])[0].astype(int)
+    if usable[y, x]:
+        assert frames[near][y, x, 1] / white[y, x, 1] / light[y, x, 1] < 0.8

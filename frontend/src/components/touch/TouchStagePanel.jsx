@@ -15,9 +15,11 @@ import KeyboardArrowRightRoundedIcon from "@mui/icons-material/KeyboardArrowRigh
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import * as positionSlice from "../../state/slices/PositionSlice.js";
 import useStageJog from "../../hooks/useStageJog";
+import useMotorSteps, { MOTOR_STEP } from "../../hooks/useMotorSteps";
 import apiPositionerControllerStopAllAxes from "../../backendapi/apiPositionerControllerStopAllAxes";
 
-const XY_STEPS = [10, 100, 1000];
+// µm; one step of the motor comes on top as the smallest
+const XY_STEPS = [1, 10, 100, 1000];
 const Z_STEPS = [1, 10, 100];
 const STORAGE_KEY = "imswitch-touch-stage-steps";
 // Same constant-velocity speed as the on-stream pad (PositionControllerComponent).
@@ -27,8 +29,8 @@ const readSteps = () => {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
     return {
-      xy: XY_STEPS.includes(saved.xy) ? saved.xy : 100,
-      z: Z_STEPS.includes(saved.z) ? saved.z : 10,
+      xy: [MOTOR_STEP, ...XY_STEPS].includes(saved.xy) ? saved.xy : 100,
+      z: [MOTOR_STEP, ...Z_STEPS].includes(saved.z) ? saved.z : 10,
     };
   } catch {
     return { xy: 100, z: 10 };
@@ -36,7 +38,7 @@ const readSteps = () => {
 };
 
 const fmt = (v) =>
-  Number.isFinite(Number(v)) ? Number(v).toFixed(1) : "—";
+  Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "—";
 
 function StepSelector({ label, values, value, onChange }) {
   return (
@@ -63,8 +65,8 @@ function StepSelector({ label, values, value, onChange }) {
         }}
       >
         {values.map((v) => (
-          <ToggleButton key={v} value={v}>
-            {v}
+          <ToggleButton key={v.value} value={v.value}>
+            {v.label}
           </ToggleButton>
         ))}
       </ToggleButtonGroup>
@@ -76,6 +78,7 @@ export default function TouchStagePanel({ buttonSize = 60, showA = false }) {
   const position = useSelector(positionSlice.getPositionState);
   const [steps, setSteps] = useState(readSteps);
   const { jogHandlers } = useStageJog({ holdDelayMs: 700 });
+  const { stepOf, choicesFor } = useMotorSteps();
 
   useEffect(() => {
     try {
@@ -97,8 +100,8 @@ export default function TouchStagePanel({ buttonSize = 60, showA = false }) {
       {...jogHandlers(
         axis,
         axis === "Z"
-          ? { dist: sign * steps.z, mode: "repeat" }
-          : { dist: sign * steps.xy, speed: sign * CONTINUOUS_SPEED, mode: "continuous" },
+          ? { dist: sign * stepOf("Z", steps.z), mode: "repeat" }
+          : { dist: sign * stepOf(axis, steps.xy), speed: sign * CONTINUOUS_SPEED, mode: "continuous" },
       )}
       sx={{
         minWidth: 0,
@@ -193,13 +196,13 @@ export default function TouchStagePanel({ buttonSize = 60, showA = false }) {
 
       <StepSelector
         label="XY µm"
-        values={XY_STEPS}
+        values={choicesFor("X", XY_STEPS)}
         value={steps.xy}
         onChange={(xy) => setSteps((s) => ({ ...s, xy }))}
       />
       <StepSelector
         label="Z µm"
-        values={Z_STEPS}
+        values={choicesFor("Z", Z_STEPS)}
         value={steps.z}
         onChange={(z) => setSteps((s) => ({ ...s, z }))}
       />

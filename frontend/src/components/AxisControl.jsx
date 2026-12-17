@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import useMotorSteps, { formatUm } from "../hooks/useMotorSteps";
 import {
   Card,
   CardContent,
@@ -79,13 +80,18 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
   }, [hostIP, hostPort]);
 
   // Quick step sizes options
-  const stepOptions = [
-    { value: 1, label: "1µm", color: "info" },
-    { value: 10, label: "10µm", color: "primary" },
-    { value: 100, label: "100µm", color: "secondary" },
-    { value: 1000, label: "1000µm", color: "success" },
-    { value: 10000, label: "10000µm", color: "warning" },
-  ];
+  const { motorSteps } = useMotorSteps();
+  const stepOptions = (axis) => {
+    const smallest = motorSteps[axis]; // one step of the motor
+    return [
+      ...(smallest ? [{ value: smallest, label: `${formatUm(smallest)}µm`, color: "info" }] : []),
+      { value: 1, label: "1µm", color: "info" },
+      { value: 10, label: "10µm", color: "primary" },
+      { value: 100, label: "100µm", color: "secondary" },
+      { value: 1000, label: "1000µm", color: "success" },
+      { value: 10000, label: "10000µm", color: "warning" },
+    ].filter(({ value }, i) => i === 0 || !smallest || value > 1.5 * smallest);
+  };
 
   // Update step size for a specific axis (persisted in Redux)
   const setStepSize = (axis, value) => {
@@ -263,7 +269,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                           "&:hover": { color: "warning.light" },
                         }}
                       >
-                        {(position || 0).toFixed(1)}
+                        {(position || 0).toFixed(2)}
                       </Typography>
                       <Edit
                         fontSize="small"
@@ -377,7 +383,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                     spacing={0.5}
                     sx={{ flexWrap: "wrap", gap: 0.5 }}
                   >
-                    {stepOptions.map((option) => (
+                    {stepOptions(axis).map((option) => (
                       <Chip
                         key={option.value}
                         label={option.label}
@@ -406,7 +412,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                     type="number"
                     value={stepSizes[axis]}
                     onChange={(e) => setStepSize(axis, Number(e.target.value))}
-                    inputProps={{ min: 0, "data-keypad-presets": "1,10,100,1000" }}
+                    inputProps={{ min: 0, step: "any", "data-keypad-presets": "1,10,100,1000" }}
                     sx={{ width: "100%", mt: 0.5 }}
                     InputProps={{
                       style: { fontSize: "0.75rem", height: 32 },

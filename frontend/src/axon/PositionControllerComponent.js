@@ -12,9 +12,13 @@ import {
 import apiPositionerControllerMovePositioner from "../backendapi/apiPositionerControllerMovePositioner.js";
 import apiPositionerControllerMovePositionerForever from "../backendapi/apiPositionerControllerMovePositionerForever.js";
 import useStageJog from "../hooks/useStageJog.js";
+import useMotorSteps, { MOTOR_STEP } from "../hooks/useMotorSteps.js";
 
-const validXYStepSizes = [10, 100, 1000];
-const validZStepSizes = [50, 100, 500];
+// µm; one step of the motor comes on top as the smallest (hooks/useMotorSteps.js)
+const XY_SIZES = [1, 10, 100, 1000];
+const Z_SIZES = [1, 10, 100, 500];
+const validXYStepSizes = [MOTOR_STEP, ...XY_SIZES];
+const validZStepSizes = [MOTOR_STEP, ...Z_SIZES];
 const STORAGE_KEY = "imswitch-stage-control-step-sizes";
 
 //##################################################################################
@@ -44,16 +48,12 @@ const PositionControllerComponent = () => {
     }
   });
 
-  const continuousMoveSpeed = 5000; // Speed for continuous movement
+  const { stepOf, choicesFor } = useMotorSteps();
+  const stepX = stepOf("X", xyStepSize);
+  const stepY = stepOf("Y", xyStepSize);
+  const stepZ = stepOf("Z", zStepSize);
 
-  useEffect(() => {
-    if (!validXYStepSizes.includes(xyStepSize)) {
-      setXYStepSize(100);
-    }
-    if (!validZStepSizes.includes(zStepSize)) {
-      setZStepSize(100);
-    }
-  }, [xyStepSize, zStepSize]);
+  const continuousMoveSpeed = 5000; // Speed for continuous movement
 
   useEffect(() => {
     try {
@@ -82,11 +82,8 @@ const PositionControllerComponent = () => {
       dist,
       isAbsolute: false,
     })
-      .then((positionerResponse) => {
-        console.log(`Move ${axis} by ${dist} successful:`, positionerResponse);
-      })
       .catch((error) => {
-        console.log(`Move ${axis} by ${dist} error:`, error);
+        console.error(`Move ${axis} by ${dist} error:`, error);
       });
   };
 
@@ -98,14 +95,8 @@ const PositionControllerComponent = () => {
       speed,
       is_stop,
     })
-      .then((positionerResponse) => {
-        console.log(
-          `Move forever ${axis} speed ${speed} stop=${is_stop}:`,
-          positionerResponse,
-        );
-      })
       .catch((error) => {
-        console.log(`Move forever ${axis} error:`, error);
+        console.error(`Move forever ${axis} error:`, error);
       });
   };
 
@@ -188,34 +179,34 @@ const PositionControllerComponent = () => {
       return;
     }
 
-    // Keyboard steps use the same selectors as the on-screen buttons.
+    // Keyboard steps use the same selectors and directions as the on-screen buttons.
     let axis = null;
-    let dist = xyStepSize;
+    let dist = 0;
 
     switch (event.key) {
       case "ArrowLeft":
         axis = "X";
-        dist = -xyStepSize;
+        dist = -stepX;
         break;
       case "ArrowRight":
         axis = "X";
-        dist = xyStepSize;
+        dist = stepX;
         break;
       case "ArrowUp":
         axis = "Y";
-        dist = xyStepSize;
+        dist = -stepY;
         break;
       case "ArrowDown":
         axis = "Y";
-        dist = -xyStepSize;
+        dist = stepY;
         break;
       case "PageUp":
         axis = "Z";
-        dist = zStepSize;
+        dist = stepZ;
         break;
       case "PageDown":
         axis = "Z";
-        dist = -zStepSize;
+        dist = -stepZ;
         break;
       default:
         keyPressedRef.current[event.key] = false;
@@ -298,11 +289,12 @@ const PositionControllerComponent = () => {
             sx={{ height: 24 }}
             aria-label="XY step size"
           >
-            {validXYStepSizes.map((value) => (
+            {choicesFor("X", XY_SIZES).map(({ value, label }) => (
               <Button
                 key={value}
                 variant={xyStepSize === value ? "contained" : "outlined"}
                 onClick={() => setXYStepSize(value)}
+                title={value === MOTOR_STEP ? `One motor step, ${label} µm` : `${label} µm`}
                 sx={{
                   minWidth: 0,
                   px: 0.75,
@@ -311,7 +303,7 @@ const PositionControllerComponent = () => {
                   lineHeight: 1,
                 }}
               >
-                {value}
+                {label}
               </Button>
             ))}
           </ButtonGroup>
@@ -326,11 +318,12 @@ const PositionControllerComponent = () => {
             sx={{ height: 24 }}
             aria-label="Z step size"
           >
-            {validZStepSizes.map((value) => (
+            {choicesFor("Z", Z_SIZES).map(({ value, label }) => (
               <Button
                 key={value}
                 variant={zStepSize === value ? "contained" : "outlined"}
                 onClick={() => setZStepSize(value)}
+                title={value === MOTOR_STEP ? `One motor step, ${label} µm` : `${label} µm`}
                 sx={{
                   minWidth: 0,
                   px: 0.75,
@@ -339,7 +332,7 @@ const PositionControllerComponent = () => {
                   lineHeight: 1,
                 }}
               >
-                {value}
+                {label}
               </Button>
             ))}
           </ButtonGroup>
@@ -360,7 +353,7 @@ const PositionControllerComponent = () => {
         <Button
           variant="contained"
           {...jogHandlers("Z", {
-            dist: -zStepSize,
+            dist: -stepZ,
             speed: -continuousMoveSpeed,
           })}
           sx={buttonStyle}
@@ -370,7 +363,7 @@ const PositionControllerComponent = () => {
         <Button
           variant="contained"
           {...jogHandlers("Y", {
-            dist: -xyStepSize,
+            dist: -stepY,
             speed: -continuousMoveSpeed,
           })}
           sx={buttonStyle}
@@ -380,7 +373,7 @@ const PositionControllerComponent = () => {
         <Button
           variant="contained"
           {...jogHandlers("Z", {
-            dist: zStepSize,
+            dist: stepZ,
             speed: continuousMoveSpeed,
           })}
           sx={buttonStyle}
@@ -390,7 +383,7 @@ const PositionControllerComponent = () => {
         <Button
           variant="contained"
           {...jogHandlers("X", {
-            dist: -xyStepSize,
+            dist: -stepX,
             speed: -continuousMoveSpeed,
           })}
           sx={buttonStyle}
@@ -400,7 +393,7 @@ const PositionControllerComponent = () => {
         <Button
           variant="contained"
           {...jogHandlers("Y", {
-            dist: xyStepSize,
+            dist: stepY,
             speed: continuousMoveSpeed,
           })}
           sx={buttonStyle}
@@ -410,7 +403,7 @@ const PositionControllerComponent = () => {
         <Button
           variant="contained"
           {...jogHandlers("X", {
-            dist: xyStepSize,
+            dist: stepX,
             speed: continuousMoveSpeed,
           })}
           sx={buttonStyle}

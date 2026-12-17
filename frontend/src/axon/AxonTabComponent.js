@@ -11,7 +11,6 @@ import FocusLockMiniController from "../components/FocusLockMiniController";
 import Frame3DViewerPanel from "./Frame3DViewerPanel.jsx";
 import PictureInPicture, { PiPToggleButton } from "./PictureInPicture";
 import OverviewScanTab from "./OverviewScanTab";
-import OverviewRegistrationWizard from "./OverviewRegistrationWizard.js";
 import DetectorToggle from "./DetectorToggle";
 import WellPlateWorkspace from "./wellplate2/WellPlateWorkspace";
 import createAxiosInstance from "../backendapi/createAxiosInstance";
@@ -192,10 +191,6 @@ const AxonTabComponent = () => {
           </div>
         </div>
       )}
-
-      {/* Overview Registration Wizard — mounted here so it's always available
-          regardless of which viewport is active */}
-      <OverviewRegistrationWizard />
     </div>
   );
 };

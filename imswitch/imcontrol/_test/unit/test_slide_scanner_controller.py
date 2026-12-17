@@ -134,6 +134,22 @@ def test_the_tray_picture_is_kept_and_cut_into_its_slides(scanner):
     assert cut.shape == (1520, 580) and np.abs(cut.astype(float) - whole).mean() < 4
 
 
+def test_the_tray_picture_follows_another_stage_offset(scanner):
+    """FRAME, 2026-12-17: taken with one setup, shown with another whose Y offset was 5 mm
+    different, and the plate map had the slides 5 mm away from the lens."""
+    c, stage, _ = scanner
+    offset = {"X": -1026.9, "Y": 6184.4}
+    stage.getStageOffsetAxis = lambda axis: offset[axis]
+    _calibrate(c)
+    before = c.captureTrayOverview(TrayCapture(slots=[1]))["bounds"]
+    offset.update(X=-725.4, Y=1155.8)                      # user position = device - offset
+    after = c.getTrayOverview()["bounds"]
+    assert after["minX"] - before["minX"] == pytest.approx(-301.5)
+    assert after["maxY"] - before["maxY"] == pytest.approx(5028.6)
+    slide = c.traySlidePictures()["1"]["stageBounds"]
+    assert slide["minY"] >= after["minY"] - 50
+
+
 def test_the_plate_map_shows_the_newest_picture_of_each_slide():
     from imswitch.imcontrol.controller.controllers.experiment_controller.overview_api import OverviewRegistrationMixin
     by_hand = {"1": {"updatedAt": "2026-12-17T12:00:00.5"}, "2": {"updatedAt": "2026-12-17T08:00:00.5"}}

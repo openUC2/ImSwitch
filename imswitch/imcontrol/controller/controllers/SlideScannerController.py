@@ -438,6 +438,7 @@ class SlideScannerController(ImConWidgetController):
             "bounds": bounds, "umPerPx": self.UPP, "slots": [s["slot"] for s in slots],
             "timestamp": datetime.now().isoformat(timespec="seconds"), "shots": len(shots),
             "seconds": seconds, "shown": round(share, 3), "source": mapping["source"],
+            "stageOffset": self._stageOffset(stage),
             "anchored": mapping.get("anchored", True)})
         self._logger.info(f"Tray overview from {len(shots)} snapshot(s) in {seconds} s, "
                           f"{100 * share:.0f} % of the slides on usable background")
@@ -467,7 +468,7 @@ class SlideScannerController(ImConWidgetController):
                 continue
             a = self._slideArea(s)
             c0, r0 = (max(0, int(round((a[k] - b[k]) / upp))) for k in ("minX", "minY"))
-            c1, r1 = (int(round((a[k] - b[m]) / upp)) for k, m in (("maxX", "minX"), ("maxY", "minY")))
+            c1, r1 = (max(0, int(round((a[k] - b[m]) / upp))) for k, m in (("maxX", "minX"), ("maxY", "minY")))
             cut = picture[r0:r1, c0:c1]
             if not cut.size:
                 continue
@@ -488,12 +489,28 @@ class SlideScannerController(ImConWidgetController):
         with open(self._overviewFile("json"), "w") as f:
             json.dump(info, f, indent=1)
 
+    @staticmethod
+    def _stageOffset(stage) -> Optional[List[float]]:
+        """[X, Y] offset between the stage's device and user frame."""
+        if not hasattr(stage, "getStageOffsetAxis"):
+            return None
+        return [float(stage.getStageOffsetAxis(axis)) for axis in ("X", "Y")]
+
     def _storedOverview(self) -> Dict:
+        """The last overview's record, its bounds in today's user frame: with another stage
+        offset (a new calibration, another setup) the same slides have other coordinates."""
         try:
             with open(self._overviewFile("json")) as f:
-                return json.load(f)
+                stored = json.load(f)
         except (OSError, ValueError):
             return {}
+        then, now = stored.get("stageOffset"), self._stageOffset(self._stage())
+        if then and now:
+            dx, dy = then[0] - now[0], then[1] - now[1]
+            b = stored["bounds"]
+            stored["bounds"] = {"minX": b["minX"] + dx, "maxX": b["maxX"] + dx,
+                                "minY": b["minY"] + dy, "maxY": b["maxY"] + dy}
+        return stored
 
     def _overviewPicture(self) -> Optional[np.ndarray]:
         picture = cv2.imread(self._overviewFile("png"), cv2.IMREAD_COLOR)

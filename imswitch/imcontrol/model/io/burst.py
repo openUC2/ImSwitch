@@ -139,6 +139,8 @@ class BurstRecorder:
             "seconds": seconds,
             "queuedFrames": len(self._queue),
             "queueFill": self._queued_bytes / self._queue_limit,
+            "frameBytes": int(np.prod(self._shape[0])) * self._shape[1].itemsize
+            if self._shape else None,
             "lossless": self.lossless, "error": self.error,
         }
 

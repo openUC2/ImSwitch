@@ -536,12 +536,27 @@ class ESP32StageManager(PositionerManager):
         except TypeError:
             return 1. * self._motor.get_position(axis=axis)
 
+    def _twoAxesAlike(self, positions):
+        """Two axes at the same step count, not 0: hardly ever true, but what it looks like
+        when the board reports one axis' position as another's."""
+        ids = [self.axisIds[ax] for ax in self._axes]
+        size = getattr(self._motor, "stepSize", None)
+        steps = [round(float(positions[i] / size[i])) if size is not None and size[i] else positions[i]
+                 for i in ids if np.isfinite(positions[i])]
+        steps = [abs(s) for s in steps if s]
+        return len(set(steps)) < len(steps)
+
     def getPosition(self):
         """User positions read from the board. An axis the reply did not carry (lost reply,
         or a position push of another motor that shared the qid - it read as 0, FRAME
-        calibration 2026-11-12) is read once more, then taken from the last known position."""
+        calibration 2026-11-12) is read once more, then taken from the last known position.
+        A reply with two axes alike is asked for again: about 3 % of a FRAME's replies gave
+        the turret's position as X or Y (2026-12-17)."""
         try:
-            allPositions = self._readDevicePositions()
+            for _ in range(3):
+                allPositions = self._readDevicePositions()
+                if not self._twoAxesAlike(allPositions):
+                    break
             missing = [ax for ax in self._axes if np.isnan(allPositions[self.axisIds[ax]])]
             if missing:
                 again = self._readDevicePositions()

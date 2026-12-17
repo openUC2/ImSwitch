@@ -47,9 +47,10 @@ def cam():
 
 def look(cam, frames, gaps, callback_ms, fps, lag=None, camera_fps=60.0):
     s = {"frames": frames, "frame_gaps": gaps, "callback_ms_avg": callback_ms, "fps_callback": fps,
-         "_gaps_before": getattr(cam, "before", 0), "cam_lag_ms_now": lag, "resulting_fps": camera_fps}
+         "_gaps_before": getattr(cam, "before", 0), "_late_before": getattr(cam, "late", None),
+         "cam_lag_ms_now": lag, "resulting_fps": camera_fps}
     cam._keepUp(s)
-    cam.before = s["_gaps_before"]
+    cam.before, cam.late = s["_gaps_before"], s["_late_before"]
     time.sleep(0.05)
 
 
@@ -60,6 +61,7 @@ def test_a_camera_the_host_cannot_follow_is_capped_and_settles(cam):
     assert len(cam.rates) == 1 and 9.8 < cam.rates[0] < 10.0      # 70 %: the queue drains
     assert cam.frame_rate == -1                  # what the user asked for stays
     look(cam, 120, 160, 70.0, 9.9, lag=400)      # still draining: wait
+    look(cam, 140, 160, 70.0, 9.9, lag=300)
     assert len(cam.rates) == 1
     look(cam, 160, 160, 70.0, 9.9, lag=10)       # drained: up to 85 %
     assert len(cam.rates) == 2 and 12.0 < cam.rates[1] < 12.1

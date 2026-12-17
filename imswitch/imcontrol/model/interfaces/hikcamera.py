@@ -1636,7 +1636,7 @@ class CameraHIK:
 
         The surplus waits in the camera's memory, and every picture comes late: 0.6 s at
         60 fps against 14 (FRAME, 2026-12-17), which put a prescan's frames 15 mm off. On
-        frames dropped, or pictures more than LATE_MS late (a camera only a little faster than
+        frames dropped, or pictures more than LATE_MS late and getting later (a camera only a little faster than
         the host fills its memory slowly, without dropping any), the cap goes to 70 % of what got through (a queue drains only as fast
         as the cap is below that), later up to 85 % of it; what got through is remembered,
         so the next start begins capped (start_live). A trigger takes the cap off
@@ -1650,8 +1650,10 @@ class CameraHIK:
         if s["frames"] <= self.KEEP_UP_EVERY or s["callback_ms_avg"] <= 0:
             return                                  # the first frames are slower
         through = s["fps_callback"] or 1000.0 / s["callback_ms_avg"]
-        late = s.get("cam_lag_ms_now")
-        if missed > 0.1 * self.KEEP_UP_EVERY or (late is not None and late > self.LATE_MS):
+        late, before = s.get("cam_lag_ms_now"), s.get("_late_before")
+        s["_late_before"] = late
+        growing = late is not None and before is not None and late > self.LATE_MS and late > before + 20
+        if missed > 0.1 * self.KEEP_UP_EVERY or growing:
             limit = self._autoRate or float(s.get("resulting_fps") or through)
             self._hostRate = min(through, limit) if self._hostRate is None else min(self._hostRate, through, limit)
             rate = max(2.0, 0.7 * self._hostRate)

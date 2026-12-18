@@ -166,6 +166,15 @@ test("the load says how long the disk lasts", () => {
   expect(loadItems(null)).toEqual([]);
 });
 
+test("asks for a USB 3 drive when the recordings go to the SD card or USB 2", () => {
+  const base = { cpuPercent: 10, memoryPercent: 40, memoryFreeMB: 4096, diskFreeGB: 100 };
+  const warning = (diskKind) => loadItems({ ...base, diskKind }).find(([label]) => label.startsWith("Recording to"));
+  expect(warning("sdcard")).toEqual(["Recording to the SD card", expect.stringContaining("USB 3"), true]);
+  expect(warning("usb2")[0]).toBe("Recording to USB 2");
+  expect(warning("usb3")).toBeUndefined();
+  expect(warning(null)).toBeUndefined();
+});
+
 test("says when a run would stay dark", async () => {
   const { store } = await open();
   expect(screen.queryByText("No light is on.")).not.toBeInTheDocument();

@@ -345,6 +345,8 @@ class LedPanelController(ImConWidgetController):
                     "enabled": bool(self._config and self._config.enabled),
                     "auto": self._presenter.follow,
                     "node": self._presenter.config.node,
+                    "brightness": self._presenter.config.brightness,
+                    "advert": self._presenter.config.advert,
                     "connected": self._connected,
                     "lastError": self._lastError,
                     "source": cur[0] if cur else None,
@@ -380,8 +382,9 @@ class LedPanelController(ImConWidgetController):
     @APIExport(runOnUIThread=False)
     def getLedPanelStatus(self) -> Dict[str, Any]:
         """What ImSwitch shows on the LED panel: configured, enabled, auto (follows what runs),
-        node (CAN node, null: the board on the USB port is the panel), connected (the last
-        command was answered; null before the first), lastError, source (alarm, manual, sila,
+        node (CAN node, null: the board on the USB port is the panel), brightness and advert (as
+        in the setup; advert null: the panel's own), connected (the last command was answered;
+        null before the first), lastError, source (alarm, manual, sila,
         aufgaben, experiment, line; null: the advert or the mode set over the API), display (the
         object ImSwitch wants on the panel), messageLeftS. Sends nothing."""
         return self._status()

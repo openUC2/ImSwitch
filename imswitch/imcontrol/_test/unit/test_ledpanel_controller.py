@@ -96,7 +96,9 @@ def test_first_flush_sends_the_settings_then_the_screen(make):
                        "advert": {"url": "openuc2.com"}}
     assert cmds[1] == {"mode": "advert"}
     assert c._flush() and len(panel(c).commands) == 2           # nothing changed
-    assert c.getLedPanelStatus()["connected"] is True
+    st = c.getLedPanelStatus()
+    assert st["connected"] is True and st["brightness"] == 128
+    assert st["advert"] == {"url": "openuc2.com"}
 
 
 def test_experiment_steps_reach_the_panel(make):

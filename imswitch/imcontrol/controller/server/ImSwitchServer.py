@@ -19,7 +19,7 @@ import uvicorn
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from typing import Optional
-from fastapi import Request
+from fastapi import Request, WebSocket
 from fastapi.middleware.httpsredirect import HTTPSRedirectMiddleware
 import imswitch
 from functools import wraps
@@ -102,6 +102,15 @@ except:print("Could not mount /imcontrol ui static files since directory is miss
 app.mount("/images", StaticFiles(directory=images_dir), name="images") # serve images for GUI
 # provide data path via static files
 app.mount("/data", _DataStaticFiles(directory=dirtools.UserFileDirs.getValidatedDataPath()), name="data")  # serve user data files
+
+
+@app.websocket("/ws/websmlm")
+async def websmlm_stream(websocket: WebSocket):
+    """Frames of the running STORM acquisition for the webSMLM page (model/websmlm.py)."""
+    from imswitch.imcontrol.model.websmlm import BRIDGE
+    await BRIDGE.serve(websocket)
+
+
 # manifests for the react app
 _ui_manifests = []
 

@@ -66,8 +66,10 @@ def test_circle_goes_through_the_axis_scale():
     out = mgr.start_circle(r=300, cx=2148, freq_hz=200, trigger_every=10)
     assert out["status"] == "started"
     kw = galvo.calls[-1][1]
-    assert (kw["cx"], kw["cy"]) == (2158, 2048)           # 2048 + 1.1 * 100
-    assert kw["rx"] == pytest.approx(330) and kw["ry"] == pytest.approx(270)
+    # sent in 16-bit units (fractions of a count survive for 16-bit DAC boards)
+    assert kw["bits"] == 16
+    assert (kw["cx"], kw["cy"]) == (2158 * 16, 2048 * 16)    # 2048 + 1.1 * 100
+    assert kw["rx"] == pytest.approx(330 * 16) and kw["ry"] == pytest.approx(270 * 16)
     assert kw["freq_hz"] == 200 and kw["trigger_every"] == 10
     assert out["circle"]["rx"] == 300                      # state keeps nominal counts
     assert mgr.get_circle_state() == {"circling": True, "circle": out["circle"]}

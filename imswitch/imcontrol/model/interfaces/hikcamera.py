@@ -26,6 +26,7 @@ except Exception as e:
 # so a slow consumer (e.g. a busy autofocus/calibration loop holding the GIL)
 # cannot accumulate a FIFO backlog of stale frames in the SDK queue.
 MV_GrabStrategy_LatestImagesOnly = 1
+MV_GrabStrategy_OneByOne = 0
 
 # Pixel format constants — 8-bit
 PixelType_Gvsp_Mono8 = 17301505
@@ -144,6 +145,9 @@ class CameraHIK:
     # Serial checksums of the cameras this process has open, so a detector
     # whose configured checksum matches nothing does not take a sibling's camera.
     _claimedChecksums = set()
+
+    # tap(frame, frame_number, timestamp): gets every frame (see setFrameTap)
+    frame_tap = None
 
     def __init__(self,cameraNo=None, exposure_time = None, gain = 0, frame_rate=30, blacklevel=100, isRGB=False, binning=1, flipImage=(False, False)):
         super().__init__()
@@ -472,6 +476,9 @@ class CameraHIK:
             self.arrival_buffer.append(time.time() if arrival is None else float(arrival))
         self.frameNumber = fid
         self.timestamp   = ts
+        tap = self.frame_tap
+        if tap is not None:
+            tap(frame, fid, ts)
         if self.DEBUG:
             print("frame received:", fid, "timestamp:", ts, "mean:", np.mean(frame), "from camera name: ", self.mParameters.get("model_name", "Unknown"))
 
@@ -635,7 +642,7 @@ class CameraHIK:
                 frame = flip_frame(frame, self.flipImage)
 
             # on mac we want to print the current pixel
-            if platform == "darwin":
+            if platform == "darwin" and self.frame_tap is None:
                 self.__logger.debug(f"Frame {fid} received with pixel format 0x{pix:x}, shape {frame.shape}")
 
             # pass to user callback
@@ -765,15 +772,23 @@ class CameraHIK:
         # legal moment it might be accepted, so try once and record the verdict.
         # Deterministic in-sync grabs for autofocus/calibration use software
         # trigger regardless (see snapSoftwareTrigger).
+        # With a frame tap it is the other way round: every frame counts, so the
+        # SDK queues all of them, deep enough to ride out a stall of the host.
         try:
+            tapped = self.frame_tap is not None
+            nodes = self._burstNodes() if tapped else 2
+            strategy = MV_GrabStrategy_OneByOne if tapped else MV_GrabStrategy_LatestImagesOnly
             if hasattr(self.camera, "MV_CC_SetImageNodeNum"):
-                ret = self.camera.MV_CC_SetImageNodeNum(2)
+                ret = self.camera.MV_CC_SetImageNodeNum(nodes)
+                if ret != 0 and nodes > 30:   # some SDK versions take 30 at most
+                    nodes = 30
+                    ret = self.camera.MV_CC_SetImageNodeNum(nodes)
                 self._nodeNumRet = f"0x{ret:x}"
-                self.__logger.info(f"MV_CC_SetImageNodeNum(2) -> 0x{ret:x}")
+                self.__logger.info(f"MV_CC_SetImageNodeNum({nodes}) -> 0x{ret:x}")
             if hasattr(self.camera, "MV_CC_SetGrabStrategy"):
-                ret = self.camera.MV_CC_SetGrabStrategy(MV_GrabStrategy_LatestImagesOnly)
+                ret = self.camera.MV_CC_SetGrabStrategy(strategy)
                 self._grabStrategyRet = f"0x{ret:x}"
-                self.__logger.info(f"MV_CC_SetGrabStrategy(LatestImagesOnly) -> 0x{ret:x}"
+                self.__logger.info(f"MV_CC_SetGrabStrategy({strategy}) -> 0x{ret:x}"
                                    + ("" if ret == 0 else " (rejected; FIFO capped by node num only)"))
         except Exception as e:
             self.__logger.debug(f"Set node num / grab strategy failed: {e}")
@@ -1140,6 +1155,19 @@ class CameraHIK:
             return latest_frame, latest_frame_id
         return latest_frame
 
+    def setFrameTap(self, tap):
+        """Hand every frame to ``tap(frame, frame_number, timestamp)``; None ends it.
+
+        Runs on the SDK's delivery thread with an array of its own: queue it and
+        return. Call while not grabbing: the next start_live sizes the SDK queue.
+        """
+        self.frame_tap = tap
+
+    def _burstNodes(self, budget_bytes: int = 256 * 2**20) -> int:
+        """SDK image nodes for a lossless burst: about 256 MB of frames, 4 to 400."""
+        payload = self._read_int_safe("PayloadSize") or self.SensorWidth * self.SensorHeight * 2
+        return int(min(400, max(4, budget_bytes // max(1, payload))))
+
     def flushBuffer(self):
         # Clear BOTH the SDK's internal frame queue AND our Python ring buffer.
         # The SDK grabs OneByOne (FIFO): if our callback can't keep up — e.g. a
@@ -1149,7 +1177,9 @@ class CameraHIK:
         # MV_CC_ClearImageBuffer discards that backlog in place. We also drop the
         # last-frame fallback so the next grab waits for a genuinely new frame.
         try:
-            if self.camera is not None and hasattr(self.camera, "MV_CC_ClearImageBuffer"):
+            # During a burst the SDK queue holds frames the tap still has to get.
+            if self.camera is not None and self.frame_tap is None \
+                    and hasattr(self.camera, "MV_CC_ClearImageBuffer"):
                 self.camera.MV_CC_ClearImageBuffer()
         except Exception as e:
             self.__logger.debug(f"MV_CC_ClearImageBuffer failed: {e}")

@@ -333,6 +333,61 @@ export const apiSnapGalvoCameraBackground = async (hostIP, hostPort, scannerName
   return response.json();
 };
 
+// ========================
+// TIRF: ring illumination through the objective's back focal plane
+// ========================
+
+// GET with query parameters; lists and objects go as JSON text, empty values are left out
+const tirfCall = async (hostIP, hostPort, endpoint, params = {}) => {
+  const query = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value === null || value === undefined || value === '') return;
+    query.append(key, typeof value === 'object' ? JSON.stringify(value) : String(value));
+  });
+  const qs = query.toString();
+  const response = await fetch(`${getApiBase(hostIP, hostPort)}/${endpoint}${qs ? `?${qs}` : ''}`);
+  return response.json();
+};
+
+/** TIRF settings, derived numbers (counts per NA and their source, critical and rim
+ *  radius in counts), cameras and what the illumination does now. */
+export const apiGetTirfConfig = (hostIP, hostPort, scannerName = null) =>
+  tirfCall(hostIP, hostPort, 'getTirfConfig', { scannerName });
+
+/** Change and save TIRF settings; `config` is an object (null clears a calibration). */
+export const apiSetTirfConfig = (hostIP, hostPort, scannerName, config) =>
+  tirfCall(hostIP, hostPort, 'setTirfConfig', { scannerName, config });
+
+/** Ring at an illumination NA, or x radius `r` in counts, or penetration depth `depth_nm`
+ *  (give one). Optional cx, cy, freq_hz, points, trigger_every. */
+export const apiStartTirfRing = (hostIP, hostPort, scannerName, ring = {}) =>
+  tirfCall(hostIP, hostPort, 'startTirfRing', { scannerName, ...ring });
+
+/** Hold the beam still: at { x, y } counts, or { na, azimuth_deg } from the ring centre. */
+export const apiSetTirfSpot = (hostIP, hostPort, scannerName, spot = {}) =>
+  tirfCall(hostIP, hostPort, 'setTirfSpot', { scannerName, ...spot });
+
+/** End the ring or spot. */
+export const apiStopTirf = (hostIP, hostPort, scannerName) =>
+  tirfCall(hostIP, hostPort, 'stopTirf', { scannerName });
+
+/** Intensity numbers of a camera's latest frame, and with findSpot the laser spot
+ *  (sensor pixels). roi = [x0, y0, x1, y1] in sensor pixels. */
+export const apiGetTirfFrameStats = (hostIP, hostPort, detectorName, findSpot = false, roi = null) =>
+  tirfCall(hostIP, hostPort, 'getTirfFrameStats', { detectorName, findSpot, roi });
+
+/** Fit and save the pupil rim from >= 3 clicked points [{x, y}] (sensor pixels). */
+export const apiSetTirfPupil = (hostIP, hostPort, scannerName, points, detectorName = null) =>
+  tirfCall(hostIP, hostPort, 'setTirfPupil', { scannerName, points, detectorName });
+
+/** Fit and save the galvo -> BFP camera mapping from [{gx, gy, px, py}]. */
+export const apiSetTirfBfpCalibration = (hostIP, hostPort, scannerName, pairs, detectorName = null) =>
+  tirfCall(hostIP, hostPort, 'setTirfBfpCalibration', { scannerName, pairs, detectorName });
+
+/** Critical radius of a radius sweep; with save it becomes the "sweep" calibration. */
+export const apiAnalyzeTirfSweep = (hostIP, hostPort, scannerName, radii, signal, save = false) =>
+  tirfCall(hostIP, hostPort, 'analyzeTirfSweep', { scannerName, radii, signal, save });
+
 export default {
   apiGetGalvoScannerNames,
   apiGetGalvoScannerConfig,
@@ -360,4 +415,13 @@ export default {
   apiGetCalibrationPoints,
   apiGetGalvoCameraCalibration,
   apiSnapGalvoCameraBackground,
+  apiGetTirfConfig,
+  apiSetTirfConfig,
+  apiStartTirfRing,
+  apiSetTirfSpot,
+  apiStopTirf,
+  apiGetTirfFrameStats,
+  apiSetTirfPupil,
+  apiSetTirfBfpCalibration,
+  apiAnalyzeTirfSweep,
 };

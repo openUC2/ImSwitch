@@ -251,6 +251,30 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         return {"status": "parked", "x": self._park_x, "y": self._park_y,
                 "hardware_response": result}
 
+    def goto(self, x: float, y: float, timeout: int = 1) -> Dict[str, Any]:
+        """
+        Hold the beam at (x, y) nominal DAC counts (axis scale applied), e.g. a static spot
+        in the back focal plane for TIRF alignment. The firmware's goto stops any running
+        scan first. Returns {"status": "moved", ...} only once the board acknowledged it.
+        """
+        if self._galvo is None:
+            return {"error": "Galvo not initialized"}
+        if not (0 <= x <= 4095 and 0 <= y <= 4095):
+            return {"error": f"({x}, {y}) is outside 0..4095"}
+        try:
+            result = self._galvo.set_position(*self.to_board(x, y), timeout=timeout)
+        except Exception as e:
+            self.__logger.error(f"Failed to move galvo: {e}")
+            return {"error": str(e)}
+        err = self._nack(result)
+        if err:
+            self.__logger.error(f"Move to ({x}, {y}) not acknowledged: {err}")
+            return {"error": f"Move not acknowledged: {err}"}
+        self._is_scanning = False
+        self._arb_scan_running = False
+        self._circle = None
+        return {"status": "moved", "x": x, "y": y, "hardware_response": result}
+
     def get_status(self, timeout: int = 1) -> Dict[str, Any]:
         """
         Get the current galvo scanner status.
@@ -394,21 +418,27 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         ry2 = r2 if ry2 is None else ry2
         if not rx and not ry:
             return {"error": "give r (or rx and ry) > 0"}
-        bcx, bcy = self.to_board(cx, cy)
         nominal = dict(cx=cx, cy=cy, rx=rx or 0, ry=ry or 0, rx2=rx2 or 0, ry2=ry2 or 0,
                        points=points, period_us=period_us, freq_hz=freq_hz, turns=turns,
                        trigger_every=trigger_every, phase_deg=phase_deg,
                        line_trigger=line_trigger, laser_gate=laser_gate,
                        trig_width_us=trig_width_us)
+
+        # Sent in 16-bit units so fractions of a count survive: one 12-bit count is about
+        # 0.005 NA at 100x, coarse for the TIRF band (NA 1.33..1.49). A 16-bit DAC board uses
+        # them; a 12-bit board rounds. Same axis scale as to_board(), without its rounding.
+        def fine(v, s):
+            return max(0.0, min(4095.0, 2048 + s * (v - 2048))) * 16
+        sx, sy = self._scale_x, self._scale_y
         try:
             result = self._galvo.set_circle(
-                cx=bcx, cy=bcy,
-                rx=(rx or 0) * self._scale_x, ry=(ry or 0) * self._scale_y,
-                rx2=(rx2 or 0) * self._scale_x, ry2=(ry2 or 0) * self._scale_y,
+                cx=fine(cx, sx), cy=fine(cy, sy),
+                rx=(rx or 0) * sx * 16, ry=(ry or 0) * sy * 16,
+                rx2=(rx2 or 0) * sx * 16, ry2=(ry2 or 0) * sy * 16,
                 points=points, period_us=period_us, freq_hz=freq_hz, turns=turns,
                 trigger_every=trigger_every, phase_deg=phase_deg,
                 line_trigger=line_trigger, laser_gate=laser_gate,
-                trig_width_us=trig_width_us, timeout=timeout)
+                trig_width_us=trig_width_us, bits=16, timeout=timeout)
         except ValueError as e:                 # rejected by UC2-REST before sending
             return {"error": str(e)}
         except Exception as e:

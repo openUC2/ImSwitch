@@ -50,6 +50,11 @@ class StreamParams:
     # JPEG/MJPEG parameters
     jpeg_quality: int = 80
 
+    # 8-bit protocols (JPEG, MJPEG, WebRTC) with a 16-bit camera. False: a fixed shift, so
+    # brightness is comparable but anything below some 100 counts is nearly black. True: the
+    # darkest to the brightest pixels fill the 8 bits, for dim samples (SMLM).
+    auto_contrast: bool = False
+
     # WebRTC parameters
     stun_servers: list = field(default_factory=list)  # Empty by default - works without internet!
     turn_servers: list = field(default_factory=list)
@@ -79,6 +84,7 @@ class StreamParams:
             "throttle_ms": self.throttle_ms,
             "crop_size": self.crop_size,
             "jpeg_quality": self.jpeg_quality,
+            "auto_contrast": self.auto_contrast,
             "stun_servers": self.stun_servers,
             "turn_servers": self.turn_servers,
             "max_width": self.max_width,
@@ -224,6 +230,19 @@ class StreamWorker(Worker):
         # cast and the image "wraps"; we ratchet this up from the observed data
         # max so deeper cameras scale correctly (never down, to avoid flicker).
         self._u16_shift = 4
+        self._window: Optional[np.ndarray] = None   # auto_contrast: (low, high), smoothed
+
+    def _auto_contrast_lut(self, src: np.ndarray) -> np.ndarray:
+        """uint16 → uint8 table that spreads the values in ``src`` over 0..255."""
+        step = max(1, int((src.size / 100_000) ** 0.5))
+        window = np.percentile(src[::step, ::step], (0.5, 99.95))
+        if self._window is None or abs(window - self._window).max() > 2 * np.ptp(self._window):
+            self._window = window       # first frame, or the light changed: no slow fade
+        else:
+            self._window += 0.2 * (window - self._window)
+        low, high = self._window
+        scaled = (np.arange(65536, dtype=np.float32) - low) * (255 / max(high - low, 8))
+        return np.clip(scaled, 0, 255).astype(np.uint8)
 
     def _u16_to_u8_no_alloc(self, src: np.ndarray) -> np.ndarray:
         """Convert ``src`` (uint16) → uint8 via ``>> 4`` without allocating.
@@ -244,6 +263,8 @@ class StreamWorker(Worker):
                 or self._u8_buf.shape != src.shape):
             self._u8_buf = np.empty(src.shape, dtype=np.uint8)
             self._u16_tmp = np.empty(src.shape, dtype=np.uint16)
+        if self._params.auto_contrast:
+            return np.take(self._auto_contrast_lut(src), src, out=self._u8_buf, mode='clip')
         # Pick a right-shift that maps the data into 0..255 without wrapping.
         # >>4 is correct for a 12-bit sensor; for >12-bit data the uint8 cast
         # would otherwise overflow (modulo-256 "wrapping"). Derive the minimum
@@ -1510,7 +1531,7 @@ class LiveViewController(LiveUpdatedController):
             For binary:
                 {'compression_algorithm': 'lz4', 'compression_level': 0, 'subsampling_factor': 4, 'throttle_ms': 50}
             For jpeg:
-                {'jpeg_quality': 80, 'subsampling_factor': 4, 'throttle_ms': 50}
+                {'jpeg_quality': 80, 'subsampling_factor': 4, 'throttle_ms': 50, 'auto_contrast': True}
             For mjpeg:
                 {'jpeg_quality': 80, 'subsampling_factor': 4, 'throttle_ms': 50}
             For webrtc:

@@ -14,6 +14,7 @@ from imswitch.imcontrol.model.managers.WorkflowManager import WorkflowContext
 from imswitch.imcommon.model import dirtools, APIExport
 
 from imswitch.imcontrol.model.io import OMEWriter, OMEWriterConfig, OMEFileStorePaths
+from imswitch.imcontrol.model.io.burst import BurstRecorder
 
 
 class FrameSavingMixin:
@@ -538,6 +539,42 @@ class FrameSavingMixin:
         else:
             self._logger.warning("No OME writer available for frame writing")
             return None
+
+    def record_burst(self, context: WorkflowContext, metadata: Dict[str, Any], path: str,
+                     n_frames: Optional[int], duration_s: Optional[float], channel: str,
+                     intensity: float, step_id: int):
+        """Every frame of the free-running camera into ``path`` until the limits or a stop.
+
+        Blocks the workflow; ``getExperimentStatus().burst`` follows it. Raises when the
+        recording failed, which ends the run.
+        """
+        detector = self.mDetector
+        if "software" in str(getattr(detector, "getCurrentTriggerType", lambda: "")()).lower():
+            detector.setTriggerSource("continuous")     # a burst is free-running
+        position = self.mStage.getPosition()
+        burst = self._burst = BurstRecorder(
+            detector, path, n_frames=n_frames, duration_s=duration_s, channel=channel,
+            pixel_size_um=float(self.detectorPixelSize[-1]),
+            exposure_ms=self._getExposureTimeSec() * 1000,
+            annotations={"stage_um": {axis: float(position.get(axis, 0)) for axis in "XYZ"},
+                         "illumination": {"channel": channel, "intensity": intensity},
+                         "camera": self._cameraSnapshot()}).start()
+        last_report = 0.0
+        while not burst.wait(0.1):
+            if context.should_stop:
+                break
+            if time.time() - last_report > 1:
+                last_report = time.time()
+                s = burst.status()
+                lost = s["lostCamera"] + s["lostDisk"]
+                context.emit_event("progress", {
+                    "status": "started", "step_id": step_id,
+                    "name": f"Burst: {s['received']} frames, {s['fps']:.0f} fps"
+                            + (f", {lost} lost" if lost else "")})
+        status = burst.stop()
+        self._logger.info(f"Burst finished: {status}")
+        if status["error"]:
+            raise RuntimeError(f"Burst: {status['error']}")
 
     def schedule_tile_ome_writer(self, context: WorkflowContext, metadata: Dict[str, Any], tile_index: int):
         """Hand a scan area's writer to the background writer (BackgroundFinalizer).

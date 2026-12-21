@@ -575,6 +575,10 @@ class GalvoScannerManager(ABC):
         """Circle (ring TIRF) scan; scanners whose firmware has one override this."""
         return {"error": f"{type(self).__name__} has no circle scan"}
 
+    def goto(self, x: float, y: float, timeout: int = 1) -> Dict[str, Any]:
+        """Hold the beam at (x, y) nominal counts; scanners that can override this."""
+        return {"error": f"{type(self).__name__} cannot hold the beam at a position"}
+
     def stop_circle(self, timeout: int = 1) -> Dict[str, Any]:
         """Stop a circle scan."""
         return self.stop_scan(timeout=timeout)

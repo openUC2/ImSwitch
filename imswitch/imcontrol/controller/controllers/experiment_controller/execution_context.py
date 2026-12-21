@@ -78,6 +78,8 @@ class ExecutionContext:
     # No light set in the experiment: the operator lit the sample by hand,
     # and the run must not switch any light (the sentinel power is 1).
     illumination_passthrough: bool = False
+    # scan_plan.burst_limits: one gapless recording instead of time points.
+    burst: Optional[Dict[str, Any]] = None
 
     @property
     def initial_z_position(self) -> float:
@@ -85,7 +87,7 @@ class ExecutionContext:
 
     @property
     def n_times(self) -> int:
-        return self.experiment.parameterValue.numberOfImages
+        return 1 if self.burst else self.experiment.parameterValue.numberOfImages
 
     @property
     def t_period(self) -> float:
@@ -122,6 +124,7 @@ class ExecutionContext:
             "m_file_name": self.file_name,
             "t": self.timepoint_index,
             "n_times": self.n_times,
+            "burst": self.burst,
             "is_auto_focus": p.autoFocus,
             "autofocus_min": p.autoFocusMin,
             "autofocus_max": p.autoFocusMax,

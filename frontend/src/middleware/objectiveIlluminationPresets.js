@@ -90,7 +90,6 @@ export const restoreObjectiveIllumination = async ({
   hostPort,
   dispatch,
   laserSlice,
-  stormSlice,
   detectorParametersSlice,
 }) => {
   if (objectiveSlot === null || objectiveSlot === undefined) {
@@ -113,9 +112,6 @@ export const restoreObjectiveIllumination = async ({
       );
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
-      }
-      if (stormSlice?.setExposureTime) {
-        dispatch(stormSlice.setExposureTime(Number(detector.exposure)));
       }
       if (detectorParametersSlice?.updateParameter) {
         dispatch(

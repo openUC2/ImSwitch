@@ -26,9 +26,10 @@ import galvoReducer, {
 import GalvoScanPreview from '../components/GalvoScanPreview';
 import { flimWebUiUrl } from '../components/FlimLabsPanel';
 
-// The raster tab pulls in the Arbitrary Points tab (live view) and the FLIM
-// panel; neither is under test here.
+// The raster tab pulls in the Arbitrary Points and TIRF tabs (live view) and the
+// FLIM panel; none of them is under test here.
 jest.mock('../components/GalvoArbitraryPointsTab', () => () => <div data-testid="arb-tab" />);
+jest.mock('../components/GalvoTirfTab', () => () => <div data-testid="tirf-tab" />);
 jest.mock('../components/FlimLabsPanel', () => {
   const actual = jest.requireActual('../components/FlimLabsPanel');
   const Mock = () => <div data-testid="flim-panel" />;
@@ -334,6 +335,14 @@ describe('GalvoScannerController raster tab', () => {
     // The wizard (on the other tab) finishes -> back to the raster tab
     act(() => { store.dispatch(setCalibrationComplete()); });
     expect(store.getState().galvoScannerState.activeTab).toBe(0);
+  });
+
+  test('the TIRF tab (value 3, whether or not FLIM is shown) opens the TIRF panel', async () => {
+    const store = await mountController();
+    fireEvent.click(screen.getByRole('tab', { name: /TIRF/ }));
+    expect(store.getState().galvoScannerState.activeTab).toBe(3);
+    expect(screen.getByTestId('tirf-tab')).toBeInTheDocument();
+    expect(screen.queryByTestId('arb-tab')).toBeNull();
   });
 
   test('cancelling the wizard stays on the Arbitrary Points tab', async () => {

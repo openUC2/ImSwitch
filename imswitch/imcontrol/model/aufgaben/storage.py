@@ -83,6 +83,7 @@ class ImageSpec:
     channel_colors: Sequence[str] = ()      # hex RRGGBB; default from the names
     name: str = "image"
     chunks_yx: Optional[Tuple[int, int]] = None   # default: up to 1024 x 1024
+    chunk_t: int = 1                        # time points per chunk (fast camera streams)
     exposure_ms: List[Optional[float]] = field(default_factory=list)   # per channel
     bit_depth: Optional[int] = None         # camera bits; sets the display window
     display_end: Sequence[float] = ()       # per channel: end of the display window (float data)
@@ -236,9 +237,13 @@ def ome_xml(spec: ImageSpec, rgb: bool = False) -> str:
         return {"position_x": ox, "position_x_unit": "µm", "position_y": oy,
                 "position_y_unit": "µm", **z}
 
+    n_planes = t * len(channels) * z
+    # A fast camera stream has 10^5 planes: describe the first time point, TimeIncrement
+    # gives the rest (one entry each would be tens of MB of XML).
     planes = [Plane(the_t=ti, the_c=ci, the_z=zi, delta_t=ti * spec.t_step_s, delta_t_unit="s",
                     exposure_time=exposures[ci], exposure_time_unit="ms", **where(zi))
-              for ti in range(t) for ci in range(len(channels)) for zi in range(z)]
+              for ti in range(t if n_planes <= 10_000 else 1)
+              for ci in range(len(channels)) for zi in range(z)]
     px = spec.pixel_size_um
     sizes = {} if px is None else {
         "physical_size_x": px, "physical_size_x_unit": "µm", "physical_size_y": px,
@@ -253,7 +258,7 @@ def ome_xml(spec: ImageSpec, rgb: bool = False) -> str:
         channels=[Channel(name=name.removesuffix("_rgb_r") if rgb else name,
                           samples_per_pixel=samples, **({} if rgb else {"color": f"#{color}"}))
                   for name, color in channels],
-        planes=planes, tiff_data_blocks=[TiffData(plane_count=len(planes))])
+        planes=planes, tiff_data_blocks=[TiffData(plane_count=n_planes)])
     o, extra, refs = _objective(spec), {}, {}
     if o:     # Instrument / Objective, linked from the Image
         objective = Objective(id="Objective:0", model=str(o["name"]) if "name" in o else None,
@@ -440,7 +445,7 @@ class NgffImage:
         self.t_written = 0          # time points that received data
         _, _, _, y, x = spec.shape
         self.chunks_yx = spec.chunks_yx or (min(y, 1024), min(x, 1024))
-        self.array = self._create("0", spec.shape, (1, 1, 1) + tuple(self.chunks_yx))
+        self.array = self._create("0", spec.shape, (spec.chunk_t, 1, 1) + tuple(self.chunks_yx))
         self._write_attrs()
 
     @classmethod
@@ -546,6 +551,98 @@ class NgffImage:
         if _is_rgb(self.spec):
             return _write_ome_tiff(path, [_RgbLevel(level) for level in levels], self.spec, rgb=True)
         return _write_ome_tiff(path, levels, self.spec)
+
+
+class StackWriter:
+    """A fast camera stream appended along T in blocks of frames (one channel, one plane).
+
+    ``*.tif(f)``: an uncompressed OME-TIFF with all frames in one run, as fast as the disk.
+    ``*.zarr``: OME-Zarr with CHUNK_BYTES of frames per chunk; compressing them takes several
+    times longer. No pyramid in either. ``spec.shape`` and ``spec.dtype`` come from the frames.
+    A TIFF gets its page table in ``close``; until then the frames lie one after the other
+    at byte ``data_offset`` (np.memmap reads them should the process die).
+    """
+
+    CHUNK_BYTES = 8 * 2 ** 20
+
+    def __init__(self, path, spec: ImageSpec):
+        self.path, self.spec = Path(path), spec
+        self.frames = 0
+        self.data_offset: Optional[int] = None
+        self._tiff = self.path.suffix.lower() in (".tif", ".tiff")
+        if not self._tiff and self.path.suffix.lower() != ".zarr":
+            raise ValueError(f"{self.path.name}: use .tif/.tiff (OME-TIFF) or .zarr (OME-Zarr)")
+        self._out = None            # TiffWriter or NgffImage
+        self._rgb = False
+        self._held: List[np.ndarray] = []     # frames of a zarr chunk that is not full yet
+
+    def _open(self, frame: np.ndarray) -> None:
+        self._rgb = frame.ndim == 3
+        y, x = frame.shape[:2]
+        spec = self.spec
+        spec.dtype = str(frame.dtype)
+        spec.shape = (1, 3 if self._rgb else 1, 1, y, x)
+        if self._rgb:
+            name = (list(spec.channel_names) or ["C0"])[0]
+            spec.channel_names = [f"{name}_rgb_{s}" for s in "rgb"]
+            spec.channel_colors = ()
+            spec.exposure_ms = list(spec.exposure_ms) * 3
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if self._tiff:
+            self._out = tifffile.TiffWriter(self.path, bigtiff=True, ome=False)
+            return
+        spec.chunk_t = max(1, min(64, self.CHUNK_BYTES // max(1, frame.nbytes)))
+        spec.shape = (max(1024, spec.chunk_t),) + spec.shape[1:]
+        self._out = NgffImage.create(self.path, spec)
+
+    def append(self, frames: Sequence[np.ndarray]) -> None:
+        """Frames (y, x), or (y, x, 3) from a colour camera, all of one shape and dtype."""
+        if not len(frames):
+            return
+        if self._out is None:
+            self._open(frames[0])
+        if self._tiff:
+            for frame in frames:     # one by one: tifffile continues a run of equal shapes only
+                where = self._out.write(frame, contiguous=True, metadata=None, returnoffset=True,
+                                        description="ImSwitch",
+                                        photometric="rgb" if self._rgb else "minisblack")
+                if self.data_offset is None:
+                    self.data_offset = int(where[0])
+                self.frames += 1
+            return
+        self._held.extend(frames)
+        whole = len(self._held) // self.spec.chunk_t * self.spec.chunk_t
+        self._write_zarr(whole)
+
+    def _write_zarr(self, n: int) -> None:
+        if not n:
+            return
+        block, self._held = np.stack(self._held[:n]), self._held[n:]
+        array, t0 = self._out.array, self.frames
+        if t0 + n > array.shape[0]:       # grow in doubling steps; finalize trims the rest
+            array.resize((max(t0 + n, 2 * array.shape[0]),) + tuple(array.shape[1:]))
+        array[t0:t0 + n, :, 0] = np.moveaxis(block, -1, 1) if self._rgb else block[:, None]
+        self.frames = self._out.t_written = t0 + n
+
+    def close(self, t_step_s: Optional[float] = None,
+              annotations: Optional[Dict[str, Any]] = None) -> Optional[Path]:
+        """Write what is left and the metadata. Returns the path, None when no frame came."""
+        if self._out is None:
+            return None
+        if t_step_s:
+            self.spec.t_step_s = float(t_step_s)
+        self.spec.annotations = {**self.spec.annotations, **(annotations or {})}
+        if not self._tiff:
+            self._write_zarr(len(self._held))
+            self._out.finalize(max_levels=1)
+            return self.path
+        try:
+            self.spec.shape = (self.frames,) + tuple(self.spec.shape[1:])
+            self._out.overwrite_description(ome_xml(self.spec, rgb=self._rgb).encode("utf-8"))
+        finally:
+            self._out.close()
+        return self.path
+
 
 # --------------------------------------------------------------------------- #
 # Plates

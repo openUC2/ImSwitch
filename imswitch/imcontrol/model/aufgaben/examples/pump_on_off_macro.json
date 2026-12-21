@@ -1,0 +1,19 @@
+{
+  "schema": "aufgaben.job/1",
+  "name": "Pump on/off",
+  "description": "Macro that switches a pump on, where it keeps running after the macro ended, or off. Negative rates pump backwards. Set the hidden 'pump' parameter to your pump's name in the setup.",
+  "parameters": {
+    "state": {"type": "choice", "choices": ["on", "off"], "default": "off", "title": "Pump"},
+    "rate_ul_min": {"type": "number", "default": 500, "unit": "µL/min", "title": "Rate"},
+    "pump": {"type": "string", "default": "pump", "title": "Pump name", "ui": "hidden"}
+  },
+  "tasks": [
+    {"id": "if_on", "task": "condition", "label": "On", "params": {"expr": "param.state == 'on'"},
+     "body": [{"id": "start", "task": "pump_run", "label": "Start pump",
+               "params": {"pump": "${param.pump}", "rate_ul_min": "${param.rate_ul_min}"}}]},
+    {"id": "if_off", "task": "condition", "label": "Off", "params": {"expr": "param.state == 'off'"},
+     "body": [{"id": "stop", "task": "pump_stop", "label": "Stop pump",
+               "params": {"pump": "${param.pump}"}}]}
+  ],
+  "metadata": {"macro": true}
+}

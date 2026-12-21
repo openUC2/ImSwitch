@@ -339,6 +339,16 @@ class AufgabenController(ImConWidgetController):
         return self.getAufgabenStatus()
 
     @APIExport()
+    def stopPumps(self) -> dict:
+        """Stop every pump of the setup now, whoever started it. Never refused: a macro may have
+        left a pump on, and no macro can start while an experiment runs."""
+        try:
+            self._host.stop_pumps()
+        except RuntimeError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
+        return {"stopped": self._host.devices("pump")}
+
+    @APIExport()
     def getAufgabenStatus(self) -> dict:
         """State, current node, loop path, frames, pending question, variables."""
         return self._run.status() if self._run else {"state": "idle"}

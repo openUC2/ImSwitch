@@ -17,10 +17,12 @@ import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import * as parameterRangeSlice from "../../state/slices/ParameterRangeSlice";
 import * as objectiveSlice from "../../state/slices/ObjectiveSlice";
 import * as wellSelectorSlice from "../../state/slices/WellSelectorSlice";
+import { getDetectorParameters } from "../../state/slices/DetectorParametersSlice";
 import { getStorageState } from "../../state/slices/StorageSlice";
 import apiExperimentControllerGetFocusMapSummary from "../../backendapi/apiExperimentControllerGetFocusMapSummary";
 import { DIMENSIONS, Z_FOCUS_MODES } from "../../state/slices/ExperimentUISlice";
 import * as coordinateCalculator from "../CoordinateCalculator";
+import { burstOf } from "./burst";
 
 const formatSize = (megabytes) =>
   megabytes < 1024
@@ -101,6 +103,7 @@ export const checkFitsOnDrive = (dataSizeMB, device) => {
  */
 export const computeSummary = ({
   experimentState, experimentUI, parameterRange, objectiveState, wellSelectorState,
+  cameraExposureMs = null,
 }) => {
     const dimensions = experimentUI.dimensions;
     const params = experimentState.parameterValue;
@@ -140,10 +143,14 @@ export const computeSummary = ({
     
     // Timepoints
     const timeEnabled = dimensions[DIMENSIONS.TIME]?.enabled;
-    const timepoints = timeEnabled ? (params.numberOfImages || 1) : 1;
+    const exposureOfBurst = (params.exposureTimes || [])[channelEnabled.indexOf(true)]
+      || cameraExposureMs || 100;
+    const burst = totalPositions <= 1 && zPlanes === 1 && enabledChannels === 1
+      ? burstOf(params, timeEnabled, exposureOfBurst) : null;
+    const timepoints = burst ? burst.frames : timeEnabled ? (params.numberOfImages || 1) : 1;
     
     // Calculate estimates
-    const avgExposureMs = Array.isArray(params.exposureTimes)
+    const avgExposureMs = Array.isArray(params.exposureTimes) && params.exposureTimes.length
       ? params.exposureTimes.reduce((a, b) => a + (b ?? 100), 0) / params.exposureTimes.length
       : params.exposureTimes || 100;
     
@@ -154,7 +161,7 @@ export const computeSummary = ({
     const acquisitionsPerPosition = enabledChannels * zPlanes;
     const timePerPositionMs = acquisitionsPerPosition * (avgExposureMs + 50) + moveTimePerPositionMs;
     const singleCycleTimeMs = totalPositions * timePerPositionMs;
-    const totalTimeMs = timepoints > 1
+    const totalTimeMs = burst ? 1000 * burst.seconds : timepoints > 1
       ? singleCycleTimeMs + (timepoints - 1) * Math.max(singleCycleTimeMs, timeLapseIntervalS * 1000)
       : singleCycleTimeMs;
     
@@ -191,9 +198,9 @@ export const computeSummary = ({
       positions: totalPositions,
       channels: enabledChannels,
       zPlanes,
-      timepoints,
-      duration: durationStr,
-      dataSize: dataSizeStr,
+      timepoints: timepoints ?? "until stopped",
+      duration: burst?.stop === "manual" ? "until stopped" : durationStr,
+      dataSize: burst?.stop === "manual" ? `${formatSize((60000 / exposureOfBurst) * imageSizeMB)} per min` : dataSizeStr,
       dataSizeMB: totalDataMB,
       totalImages,
   };
@@ -252,6 +259,7 @@ const ExperimentSummary = () => {
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   const wellSelectorState = useSelector(wellSelectorSlice.getWellSelectorState);
   const storageState = useSelector(getStorageState);
+  const cameraExposureMs = Number(useSelector(getDetectorParameters).exposure) || null;
 
   // Which focus map each region would actually run on. Refreshed on the same
   // cadence as the rest of the bar so it reflects the latest fit.
@@ -273,8 +281,9 @@ const ExperimentSummary = () => {
   const summaryData = useMemo(
     () => computeSummary({
       experimentState, experimentUI, parameterRange, objectiveState, wellSelectorState,
+      cameraExposureMs,
     }),
-    [experimentState, experimentUI, parameterRange, objectiveState, wellSelectorState],
+    [experimentState, experimentUI, parameterRange, objectiveState, wellSelectorState, cameraExposureMs],
   );
 
   const storage = useMemo(
@@ -411,7 +420,7 @@ const ExperimentSummary = () => {
       {/* Total images chip */}
       <Chip
         size="small"
-        label={`${summaryData.totalImages} images`}
+        label={summaryData.timepoints === "until stopped" ? "all frames" : `${summaryData.totalImages} images`}
         sx={{
           ml: "auto",
           fontSize: "0.7rem",

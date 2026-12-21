@@ -30,6 +30,12 @@ import HistogramOverlay from "../components/HistogramOverlay";
 import DisplayRangeControl from "../components/DisplayRangeControl";
 import AlignmentOverlay from "../components/AlignmentOverlay";
 import apiPositionerControllerMovePositionerXYZ from "../backendapi/apiPositionerControllerMovePositionerXYZ";
+import {
+  apiSlideScannerGetInfo,
+  apiSlideScannerOverviewPixelToStage,
+} from "../backendapi/apiSlideScannerController";
+import { errorText } from "../components/slidescanner/slideScanner";
+import { setNotification } from "../state/slices/NotificationSlice";
 import { useSelector, useDispatch } from "react-redux";
 import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
@@ -226,6 +232,46 @@ const LiveViewControlWrapper = ({
     });
   }, []);
 
+  // The overview camera is fixed to the stand and looks at the whole tray: a
+  // pixel of it is not "an offset in the objective's field". Its calibration
+  // (SlideScannerController) knows which stage position puts the clicked place
+  // under the objective. Its name is asked once; null: none in this setup.
+  const overviewNameRef = useRef(undefined);
+  const overviewCameraName = async () => {
+    if (overviewNameRef.current === undefined) {
+      try {
+        const info = await apiSlideScannerGetInfo();
+        overviewNameRef.current = info?.overviewCamera?.name || null;
+      } catch (e) {
+        overviewNameRef.current = null; // no slide scanner in this setup
+      }
+    }
+    return overviewNameRef.current;
+  };
+
+  const moveToOverviewPixel = async (pixelX, pixelY, imageWidth, imageHeight) => {
+    try {
+      const target = await apiSlideScannerOverviewPixelToStage(pixelX, pixelY, imageWidth, imageHeight);
+      if (target.warning) {
+        dispatch(setNotification({ message: target.warning, type: "warning", autoHideDuration: 6000 }));
+      }
+      await apiPositionerControllerMovePositionerXYZ({
+        x: target.x,
+        y: target.y,
+        isAbsolute: true,
+        isBlocking: false,
+      });
+    } catch (error) {
+      dispatch(
+        setNotification({
+          message: errorText(error, "Could not move to the place in the overview picture."),
+          type: "error",
+          autoHideDuration: 8000,
+        }),
+      );
+    }
+  };
+
   // Handle double-click for stage movement
   const handleImageDoubleClick = async (
     pixelX,
@@ -234,6 +280,12 @@ const LiveViewControlWrapper = ({
     imageHeight,
   ) => {
     if (!enableStageMovement) return;
+
+    const shown = liveViewState.detectors?.[liveViewState.activeTab];
+    if (shown && shown === (await overviewCameraName())) {
+      await moveToOverviewPixel(pixelX, pixelY, imageWidth, imageHeight);
+      return;
+    }
 
     try {
       // FOV (microns) for the full frame; derive FOV-Y from the aspect ratio

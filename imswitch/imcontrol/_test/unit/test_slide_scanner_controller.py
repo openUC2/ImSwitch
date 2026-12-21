@@ -434,3 +434,50 @@ def test_the_anchor_needs_a_stage_calibration(scanner):
     with pytest.raises(HTTPException) as e:
         c.anchorOverviewCamera(OverviewAnchor(pictureX=0, pictureY=0, stageX=100, stageY=0))
     assert e.value.status_code == 409
+
+
+def test_a_click_in_the_live_overview_gives_the_stage_position_under_the_objective(scanner):
+    c, stage, _ = scanner
+    _calibrate(c)                                       # 100 µm/px, pixel (200, 150) under the objective
+    out = c.overviewPixelToStage(x=300, y=150)
+    assert out == pytest.approx({"x": START[0] + 10000, "y": START[1]}) and stage.moves == []
+    half = c.overviewPixelToStage(x=150, y=125, width=200, height=150)   # a stream at half size
+    assert half == pytest.approx({"x": START[0] + 10000, "y": START[1] + 10000})
+    with pytest.raises(HTTPException) as e:             # 4:3 stream of a 16:10 camera
+        c.overviewPixelToStage(x=10, y=10, width=200, height=200)
+    assert e.value.status_code == 409
+
+
+def test_a_click_in_the_live_overview_warns_away_from_the_calibrated_z(lit):
+    c, stage, _, _ = lit
+    _run(c, stage)                                      # at Z 0, not anchored
+    assert "not anchored" in c.overviewPixelToStage(x=320, y=200)["warning"]
+    stage.z = 8917.0
+    assert "Z stands 8.9 mm" in c.overviewPixelToStage(x=320, y=200)["warning"]
+
+
+def test_a_camera_at_another_size_says_what_to_set(lit):
+    c, stage, camera, _ = lit
+    _run(c, stage)
+    grab = camera.getLatestFrame
+    camera.getLatestFrame = lambda returnFrameNumber=False: (
+        (grab()[0][:300, :400], camera.n) if returnFrameNumber else grab()[:300, :400])
+    problems = c._overviewProblems(c._mapping())
+    assert len(problems) == 1 and problems[0].startswith("The overview camera sends 400 x 300 px")
+    assert f"captureWidth {SIZE[0]} and captureHeight {SIZE[1]}" in problems[0]
+    with pytest.raises(HTTPException) as e:
+        c.captureTrayOverview(TrayCapture(slots=[1]))
+    assert e.value.status_code == 409 and "captureWidth" in e.value.detail
+
+
+def test_without_a_known_z_direction_the_overview_says_why_it_does_not_move_z(lit):
+    c, stage, _, _ = lit
+    _run(c, stage)                                      # calibrated at Z 0
+    stage.z, stage.zTowardSampleKnown = 8917.0, False
+    problems = c._overviewProblems(c._mapping())
+    assert len(problems) == 1 and "zTowardSample" in problems[0] and "move Z to 0 µm" in problems[0]
+    with pytest.raises(HTTPException) as e:
+        c.captureTrayOverview(TrayCapture(slots=[1]))
+    assert e.value.detail == problems[0] and stage.zs == []
+    stage.zTowardSampleKnown = True                     # away from the objective: it goes there itself
+    assert c._overviewProblems(c._mapping()) == []

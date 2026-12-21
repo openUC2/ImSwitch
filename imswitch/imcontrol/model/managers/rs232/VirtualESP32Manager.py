@@ -314,6 +314,7 @@ class _LedPanel:
         self.screen = {"mode": "advert", "title": "", "status": "", "detail": "",
                        "progress": -1, "level": "info", "steps": [], "step": -1,
                        "brightness": 255, "idle": 300, "interleave": 0, "flip": 0, "on": 1,
+                       "name": "",
                        "advert": {"text": ["openUC2 FRAME", "Open-source modular microscopy"],
                                   "url": "openuc2.com",
                                   "scenes": ["logo", "cubes", "scope", "ticker"]}}

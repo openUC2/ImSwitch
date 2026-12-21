@@ -193,6 +193,23 @@
     "valves": {},
     "processing": null,
     "aufgaben": null,
+    "ledPanel": {
+        "node": 32,
+        "autostart": true,
+        "brightness": 255,
+        "advert": {
+            "text": [
+                "openUC2 FRAME",
+                "Open-source modular microscopy"
+            ],
+            "url": "openuc2.com",
+            "scenes": [
+                "cubes",
+                "scope",
+                "ticker"
+            ]
+        }
+    },
     "digitalIO": null,
     "rs232devices": {
         "ESP32": {
@@ -868,9 +885,13 @@
             "illuminationValue": 500,
             "maxGain": true,
             "autoExposure": true,
+            "minExposureMs": 2.0,
             "overviewIlluminationValue": 60,
             "overviewExposureMs": 10.0,
             "homeTurret": true,
+            "measureTravel": true,
+            "travelMaxUm": 200000,
+            "travelMarginUm": 500,
             "secondObjective": true,
             "searchRadiusUm": 4000,
             "searchRadius2Um": 2000,
@@ -883,9 +904,15 @@
             "approachUm": 100,
             "zRetreatUm": 500,
             "zTowardsSample": 0,
+            "askZDirection": "always",
+            "zProbeUm": 500,
+            "setFocusGuard": true,
+            "focusCeilingMarginUm": 300,
             "settleS": 0.2,
             "placementCheck": true,
             "maxRotationDeg": 0.3,
+            "measureTilt": false,
+            "tiltSearchUm": 1000,
             "measureBacklash": true,
             "applyBacklash": false,
             "manualFocusFallback": false
@@ -1037,7 +1064,8 @@
         "Arkitekt",
         "StageCenterCalibration",
         "SiLa2",
-        "Deconvolution"
+        "Deconvolution",
+        "LedPanel"
     ],
     "hypha": null,
     "HistoScan": null,

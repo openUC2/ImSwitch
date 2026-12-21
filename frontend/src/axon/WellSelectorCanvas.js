@@ -390,7 +390,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     if (!scanPictureHasBox) {
       scanPictureRef.current.bitmap?.close?.();
       scanPictureRef.current = { bitmap: null, bbox: null, rev: scanPictureRev };
-      requestAnimationFrame(() => renderCanvas());
+      requestAnimationFrame(() => renderCanvasRef.current?.());
       return;
     }
     if (f.busy) return;
@@ -403,7 +403,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           const bitmap = bbox ? await createImageBitmap(blob) : null;
           scanPictureRef.current.bitmap?.close?.();
           scanPictureRef.current = { bitmap, bbox, rev };
-          requestAnimationFrame(() => renderCanvas());
+          requestAnimationFrame(() => renderCanvasRef.current?.());
         }
       } catch (e) {
         scanPictureRef.current.rev = f.wanted; // e.g. 404 before a scan: wait for the next one
@@ -574,15 +574,14 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
 
     //------------ create canvas
 
+    // Gone (an image decoded after the map closed) or hidden (the plate map
+    // stays mounted under another viewport tab, its box 0 px wide): nothing to
+    // draw, and every µm would map to 0 px. The ResizeObserver repaints it
+    // when it is shown again.
     const canvas = canvasRef.current;
+    const clientWidth = canvas?.parentElement?.clientWidth || 0;
+    if (!canvas || clientWidth <= 0 || !(experimentState.wellLayout?.width > 0)) return;
     const ctx = canvas.getContext("2d");
-
-    //ctx.save();
-
-    // Get the parent element's width
-    const offsetWidth = canvas.parentElement.offsetWidth;
-    const clientWidth = canvas.parentElement.clientWidth;
-    //console.log("Parent width:", offsetWidth, clientWidth);
 
     //set canvas dimensions
     const aspectRatio =
@@ -697,6 +696,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         getRasterWidthAsPx() * (1 - (experimentState.parameterValue.overlapWidth || 0));
       const rasterHeightOverlapedPx =
         getRasterHeightAsPx() * (1 - (experimentState.parameterValue.overlapHeight || 0));
+      // No field yet (objective status not in) or an overlap of 100 %: no
+      // tiles to lay out; the rasters below refuse a step of 0.
+      const rasterOk = rasterWidthOverlapedPx > 0 && rasterHeightOverlapedPx > 0;
 
       //center square
       const pointCenterXpx = calcPhy2Px(itPoint.x); // - Math.min(squareWidth, getRasterWidthAsPx()) / 2;
@@ -724,7 +726,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         }));
 
       // n x n fields around a well's centre (plateLayout.wellPoint)
-      } else if (itPoint.fieldGrid) {
+      } else if (rasterOk && itPoint.fieldGrid) {
         neighborPointList = fieldGridPositions(
           itPoint,
           calcPx2Phy(rasterWidthOverlapedPx),
@@ -743,7 +745,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           iY: pos.iY
         }));
         
-      } else if (itPoint.wellMode === "pattern") {
+      } else if (rasterOk && itPoint.wellMode === "pattern") {
         // Generate pattern within wells
         const intersectingWells = wsUtils.findWellsAtPosition(itPoint, experimentState.wellLayout);
         let patternPositions = [];
@@ -772,7 +774,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           iY: pos.iY
         }));
         
-      } else if (itPoint.shape == Shape.CIRCLE) {
+      } else if (rasterOk && itPoint.shape == Shape.CIRCLE) {
         //calc neighbors
         const rasterCenterPx = {
           x: calcPhy2Px(itPoint.x),
@@ -786,7 +788,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           calcPhy2Px(itPoint.circleRadiusX),
           calcPhy2Px(itPoint.circleRadiusY)
         );
-      } else if (itPoint.shape == Shape.RECTANGLE) {
+      } else if (rasterOk && itPoint.shape == Shape.RECTANGLE) {
         //calc neighbors
         const rasterCenterPx = {
           x: calcPhy2Px(itPoint.x),
@@ -950,9 +952,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     //------------ draw mode area select
 
     if (wellSelectorState.mode == Mode.AREA_SELECT) {
-      if (mouseDownFlag) {
-        // Use area select overlap settings from wellSelectorState
-        const areaOverlap = wellSelectorState.areaSelectOverlap || 0;
+      // Use area select overlap settings from wellSelectorState
+      const areaOverlap = wellSelectorState.areaSelectOverlap || 0;
+      if (mouseDownFlag && getRasterWidthAsPx() > 0 && getRasterHeightAsPx() > 0 && areaOverlap < 1) {
         
         // Define the square's position and size
         const rasterWidthOverlaped =
@@ -1213,7 +1215,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         img.onload = () => {
           overlayImagesRef.current[imgKey] = img;
           // Trigger re-render by requesting animation frame
-          requestAnimationFrame(() => renderCanvas());
+          requestAnimationFrame(() => renderCanvasRef.current?.());
         };
         return; // Skip this slide until image is loaded
       }
@@ -1267,7 +1269,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         img.src = `data:image/jpeg;base64,${tile.image}`;
         img.onload = () => {
           stageMapTileImagesRef.current[tile.id] = img;
-          requestAnimationFrame(() => renderCanvas());
+          requestAnimationFrame(() => renderCanvasRef.current?.());
         };
         return; // Skip this tile until its preview is decoded
       }

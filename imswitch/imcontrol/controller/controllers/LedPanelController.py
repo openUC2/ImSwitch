@@ -26,6 +26,7 @@ from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.controller.basecontrollers import ImConWidgetController
 from imswitch.imcontrol.model import ledpanel as lp
+from .uc2config.display_api import resolve_device_name
 
 POLL_S = 1.0          # experiment and SiLA state are read this often
 REFRESH_S = 60.0      # everything is sent again this often (a panel that restarted catches up)
@@ -53,6 +54,8 @@ class LedPanelController(ImConWidgetController):
         except (TypeError, ValueError) as e:
             self._logger.error(f"ledPanel block of the setup ignored: {e}")
         cfg = self._config or lp.LedPanelConfig(enabled=False, autostart=False)
+        if cfg.name is None:    # the machine's name, as the status OLED shows it
+            cfg.name = resolve_device_name()
         self._presenter = lp.PanelPresenter(cfg)
         self._lock = threading.RLock()     # state; taken inside _ioLock, never around it
         self._ioLock = threading.Lock()    # one command to the board at a time
@@ -347,6 +350,7 @@ class LedPanelController(ImConWidgetController):
                     "node": self._presenter.config.node,
                     "brightness": self._presenter.config.brightness,
                     "advert": self._presenter.config.advert,
+                    "name": self._presenter.config.name,
                     "connected": self._connected,
                     "lastError": self._lastError,
                     "source": cur[0] if cur else None,

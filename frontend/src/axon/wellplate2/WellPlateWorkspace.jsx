@@ -119,7 +119,7 @@ const TOUR_STEPS = [
     target: '[data-tour-wp="tab-overview"]',
     title: "Overview",
     intro:
-      "Stitched overview overlay + registration. Opening it switches to the <b>overview camera</b>.",
+      "The <b>overview camera</b> live, and its calibration. <b>New overview</b> on the Plate Map takes the picture of slides 1-4.",
   },
   {
     target: '[data-tour-wp="tab-3d-twin"]',
@@ -319,7 +319,7 @@ const WellPlateWorkspace = ({ headerAction = null }) => {
       key: "overview",
       label: "Overview",
       icon: <MapIcon />,
-      help: "Stitched overview overlay, registration wizard and autonomous scan. Switches to the overview camera.",
+      help: "The overview camera live (double-click to go there) and its calibration. \"New overview\" on the Plate Map takes the picture of the slides.",
       render: () => <OverviewScanTab />,
     },
     {

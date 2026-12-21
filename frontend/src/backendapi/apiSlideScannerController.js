@@ -18,6 +18,10 @@ const post = async (path, body) => {
 
 export const apiSlideScannerGetInfo = () => get("getSlideScannerInfo");
 export const apiSlideScannerSnapOverview = () => get("snapOverviewCamera");
+// The stage position that puts what the overview camera shows at pixel (x, y) of a picture of
+// width x height px under the objective: {x, y, warning?}. Moves nothing.
+export const apiSlideScannerOverviewPixelToStage = (x, y, width, height) =>
+  get("overviewPixelToStage", { x, y, width, height });
 // {name, value}: on, alone, while overview pictures are taken; name "": the lights stay as they are
 export const apiSlideScannerSetOverviewLight = (light) => post("setOverviewLight", light);
 // {pixels: [[u, v]], stage: [[x, y]], stageX, stageY, width, height}

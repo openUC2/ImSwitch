@@ -70,6 +70,7 @@ curl -s "http://localhost:8001/imswitch/api/LedPanelController/showLedPanelMessa
 | `retryS` | 30 | wait after the panel did not answer (300 s when the setup has no UC2 board) |
 | `sources` | all on | what not to follow, e.g. `{"experiment": false}`; names below |
 | `advert` | null | `text` (up to 4 lines of 47 characters, shown as running text), `url` (31), `scenes` (`logo`, `cubes`, `scope`, `ticker`, in the order given); null keeps what the panel has |
+| `name` | null | under the logo, up to 31 characters; null: the machine's name, as on the status OLED's title line (`$UC2_DEVICE_NAME`, else the host name, which is the Wi-Fi hotspot's name on openUC2 OS); `""`: none. Needs panel firmware that knows `name` (uc2-esp32 `feat/ledpanel-name`); older firmware ignores it |
 
 ## What it shows
 
@@ -103,7 +104,7 @@ Under `/imswitch/api/LedPanelController/`:
 
 | Endpoint | Does |
 | --- | --- |
-| `getLedPanelStatus` | what ImSwitch shows: `configured`, `enabled`, `auto`, `node`, `brightness`, `advert`, `connected` (the last command was answered; null before the first), `lastError`, `source`, `display` (the object it sends), `messageLeftS`. Sends nothing |
+| `getLedPanelStatus` | what ImSwitch shows: `configured`, `enabled`, `auto`, `node`, `brightness`, `advert`, `name`, `connected` (the last command was answered; null before the first), `lastError`, `source`, `display` (the object it sends), `messageLeftS`. Sends nothing |
 | `getLedPanelState` | the panel's own state, read from it: `present`, `mode`, `brightness`, `limited` (the current limit dimmed the last frame), `idleFallback`, `lastRejected`, `updates`; `{}` without an answer |
 | `setLedPanelAuto(enabled)` | follow what runs, or show the advert only |
 | `setLedPanelMode(mode)` | `auto`, `advert`, `status`, `workflow`, `test`, `off` |

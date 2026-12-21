@@ -3,11 +3,14 @@ import { useDispatch, useSelector } from "react-redux";
 import { Box, Button, FormControlLabel, Paper, Slider, Stack, Switch, Typography } from "@mui/material";
 import RefreshIcon from "@mui/icons-material/Refresh";
 
-import TrayOverviewPanel from "./TrayOverviewPanel";
+import OverviewCalibrationPanel from "./OverviewCalibrationPanel";
+import DetectorToggle from "./DetectorToggle";
+import LiveViewControlWrapper from "./LiveViewControlWrapper";
 import * as overviewRegSlice from "../state/slices/OverviewRegistrationSlice.js";
 import apiGetOverviewOverlayData from "../backendapi/apiGetOverviewOverlayData.js";
 
-/** The WellPlate app's Overview tab: the tray overview, and its layer on the plate map. */
+/** The WellPlate app's Overview tab: the overview camera live (the workspace switches to it),
+ *  its calibration, and its layer on the plate map. "New overview" sits on the plate map. */
 const OverviewScanTab = () => {
   const dispatch = useDispatch();
   const state = useSelector(overviewRegSlice.getOverviewRegistrationState);
@@ -28,7 +31,14 @@ const OverviewScanTab = () => {
   return (
     <Box sx={{ p: 2 }}>
       <Stack spacing={2}>
-        <TrayOverviewPanel />
+        <Box>
+          <DetectorToggle />
+          <LiveViewControlWrapper />
+          <Typography variant="caption" color="text.secondary">
+            Double-click in the overview camera's picture: the stage brings that place under the objective.
+          </Typography>
+        </Box>
+        <OverviewCalibrationPanel />
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="subtitle1" sx={{ mb: 1 }}>
             On the plate map

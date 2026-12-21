@@ -36,6 +36,7 @@ import {
 } from "./plateLayout.js";
 import StrobeSettingsButton from "../components/StrobeSettingsButton.jsx";
 import FindSampleButton from "../components/FindSampleButton.jsx";
+import TrayOverviewButton from "./TrayOverviewButton.js";
 import useDeviceProfile from "../hooks/useDeviceProfile";
 
 import {
@@ -898,6 +899,8 @@ const WellSelectorComponent = () => {
               )}
           </Select>
         </FormControl>
+
+        <TrayOverviewButton disabled={prescanRunning} />
 
         <Button
           size="small"

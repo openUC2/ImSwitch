@@ -98,6 +98,7 @@ class SlideScannerController(ImConWidgetController):
     STANDSTILL_S = 1.5  # no change of the reading for this long: the stage has stopped
     EXPOSURE_S = 0.5    # until a webcam's frames have a new exposure
     Z_TOLERANCE_UM = 50.0  # an overview this far off its calibrated Z is still the same picture
+    Z_WARN_UM = 200.0   # Z this far from the calibration's: a double-click in the live overview lands off
     AUTO_EXPOSURE_S = 2.0  # a webcam that sets its own exposure has followed the new light by then
 
     def __init__(self, *args, **kwargs):
@@ -284,6 +285,7 @@ class SlideScannerController(ImConWidgetController):
 
         mapping, light = self._mapping(), self._overviewLight()
         det = getattr(self._ctrl("Experiment"), "mDetector", None)
+        problems = self._overviewProblems(mapping) if mapping is not None else []
         return {
             "tray": {"name": slide_scan.TRAY_NAME, "slots": slide_scan.SLOTS},
             "camera": getattr(det, "name", None),   # the camera that scans
@@ -297,10 +299,65 @@ class SlideScannerController(ImConWidgetController):
                 "lightChanged": bool(mapping and mapping.get("white") and mapping.get("light") != light),
                 "calibrated": mapping is not None,
                 "anchored": bool(mapping and mapping.get("anchored", True)),
-                **({k: mapping.get(k) for k in ("source", "timestamp", "rmsUm", "rmsPx", "nPoints")}
+                **({k: mapping.get(k) for k in ("source", "timestamp", "rmsUm", "rmsPx", "nPoints", "z")}
                    if mapping else {}),
+                "size": self._calibratedSize(mapping) if mapping else None,
+                "problems": problems,
             },
         }
+
+    @staticmethod
+    def _calibratedSize(mapping) -> Optional[List[int]]:
+        """[w, h] of the frames a calibration was taken with; None when it does not say."""
+        model = mapping.get("model")
+        if model is not None:
+            return [int(model.size[0]), int(model.size[1])]
+        if mapping.get("width") and mapping.get("height"):
+            return [int(mapping["width"]), int(mapping["height"])]
+        return None
+
+    def _overviewProblems(self, mapping) -> List[str]:
+        """What keeps an overview from being taken now, as the capture would say it; reads the
+        camera's last frame and the stage, moves nothing."""
+        problems, model = [], mapping.get("model")
+        try:
+            frame = self._overviewCamera().getLatestFrame()
+            if model is not None and frame is not None and getattr(frame, "size", 0):
+                problems.append(self._sizeProblem(model.size, (frame.shape[1], frame.shape[0])))
+            problems.append(self._zProblem(self._stage(), mapping.get("z")))
+        except Exception as e:      # a camera or stage that cannot answer: the capture says why
+            self._logger.debug(f"Overview readiness not checked: {e}")
+        return [p for p in problems if p]
+
+    @staticmethod
+    def _sizeProblem(calibrated, size) -> Optional[str]:
+        """Why frames of ``size`` (w, h) do not fit a calibration taken at ``calibrated``."""
+        if not calibrated or tuple(size) == tuple(calibrated):
+            return None
+        return (f"The overview camera sends {size[0]} x {size[1]} px, its calibration was taken at "
+                f"{calibrated[0]} x {calibrated[1]} px. A webcam that the setup does not give a size "
+                f"opens at 640 x 480: set captureWidth {calibrated[0]} and captureHeight "
+                f"{calibrated[1]} in the overview camera's managerProperties and restart ImSwitch, "
+                "or calibrate again at this size.")
+
+    def _zProblem(self, stage, z_cal) -> Optional[str]:
+        """Why an overview cannot move Z to the Z of its calibration by itself (None: it can,
+        or Z is there). It only moves Z away from the objective, so it must know which way
+        that is."""
+        if z_cal is None:
+            return None
+        z = float(stage.getPosition().get("Z", 0.0))
+        if abs(z - z_cal) <= self.Z_TOLERANCE_UM:
+            return None
+        here = f"The overview camera was calibrated with Z at {z_cal:.0f} µm, the stage stands at {z:.0f} µm"
+        if not getattr(stage, "zTowardSampleKnown", False):
+            return (f"{here}. The overview moves Z there by itself only away from the objective, and "
+                    "this setup does not say which way that is (the stage's zTowardSample, which the "
+                    f"FRAME calibration measures): move Z to {z_cal:.0f} µm first.")
+        if (z_cal - z) * stage.zTowardSign > 0:
+            return (f"{here}: getting there moves the objective towards the sample, which the overview "
+                    f"does not do by itself. Move Z to {z_cal:.0f} µm first.")
+        return None
 
     @APIExport(requestType="POST")
     def setOverviewLight(self, light: OverviewLight) -> Dict:
@@ -382,6 +439,45 @@ class SlideScannerController(ImConWidgetController):
             w, h = frame.shape[1], frame.shape[0]
             corners = self._model(mapping, frame).to_offset([[0, 0], [w, 0], [w, h], [0, h]])
             out["corners"] = (corners + [x, y]).tolist()
+        return out
+
+    @APIExport()
+    def overviewPixelToStage(self, x: float, y: float, width: int = 0, height: int = 0) -> Dict:
+        """The stage position that puts what the overview camera shows at pixel (x, y) under
+        the objective, e.g. for a double-click in its live view. (x, y) count in a picture of
+        width x height px (a scaled stream); 0: the camera's own size. Moves nothing. Returns
+        {"x", "y"} (stage µm) and "warning" when the result may be off: Z stands away from the
+        calibration's (the slides are seen at another height), or the camera is not anchored."""
+        mapping = self._mapping()
+        if mapping is None:
+            raise HTTPException(status_code=409, detail="The overview camera is not calibrated: calibrate it "
+                                "in the WellPlate app's Overview tab.")
+        stage, frame = self._stage(), self._overviewCamera().getLatestFrame()
+        if frame is not None and getattr(frame, "size", 0):
+            model = self._model(mapping, frame)
+        elif mapping.get("model") is not None:
+            model = mapping["model"]
+        else:
+            raise HTTPException(status_code=503, detail="The overview camera sends no frames.")
+        w, h = model.size
+        if width > 0 and height > 0 and abs(width / height - w / h) > 0.02:
+            raise HTTPException(status_code=409, detail=f"The picture is {width} x {height} px, the overview "
+                                f"camera's calibration {w} x {h} px: other proportions.")
+        sx, sy = (w / width if width > 0 else 1.0), (h / height if height > 0 else 1.0)
+        offset = model.to_offset([[x * sx, y * sy]])[0]
+        here = stage.getPosition()
+        out = {"x": float(here.get("X", 0.0)) + float(offset[0]),
+               "y": float(here.get("Y", 0.0)) + float(offset[1])}
+        warnings = []
+        z, z_cal = float(here.get("Z", 0.0)), mapping.get("z")
+        if z_cal is not None and abs(z - z_cal) > self.Z_WARN_UM:
+            warnings.append(f"Z stands {abs(z - z_cal) / 1000:.1f} mm from where the overview camera was "
+                            f"calibrated (Z {z_cal:.0f} µm): it sees the slides at another height, so the "
+                            "stage may stop some mm off.")
+        if not mapping.get("anchored", True):
+            warnings.append("The overview camera's place is not anchored: the stage may stop some mm off.")
+        if warnings:
+            out["warning"] = " ".join(warnings)
         return out
 
     @APIExport(requestType="POST")
@@ -585,11 +681,9 @@ class SlideScannerController(ImConWidgetController):
         only ever moves away from the objective here; the way back ends where it started."""
         z, z_cal = float(stage.getPosition().get("Z", 0.0)), mapping.get("z")
         exposure, moved, before = mapping.get("exposureMs"), False, None
-        if z_cal is not None and abs(z - z_cal) > self.Z_TOLERANCE_UM:
-            toward = stage.zTowardSign if getattr(stage, "zTowardSampleKnown", False) else 0
-            if not toward or (z_cal - z) * toward > 0:
-                raise HTTPException(status_code=409, detail=f"The overview camera is calibrated at Z = {z_cal:.0f} "
-                                    f"µm, the stage stands at {z:.0f} µm: move Z there first.")
+        problem = self._zProblem(stage, z_cal)
+        if problem:
+            raise HTTPException(status_code=409, detail=problem)
         try:
             if z_cal is not None and abs(z - z_cal) > self.Z_TOLERANCE_UM:
                 moved = True
@@ -613,9 +707,9 @@ class SlideScannerController(ImConWidgetController):
     def _model(mapping, frame) -> oc.CameraModel:
         size = (frame.shape[1], frame.shape[0])
         model = mapping.get("model") or oc.CameraModel.from_pixel_to_offset(mapping["M"], size)
-        if model.size != size:
-            raise HTTPException(status_code=409, detail=f"The overview camera sends {size[0]} x {size[1]} px, "
-                                f"calibrated were {model.size[0]} x {model.size[1]}: calibrate it again.")
+        problem = SlideScannerController._sizeProblem(model.size, size)
+        if problem:
+            raise HTTPException(status_code=409, detail=problem)
         return model
 
     def _references(self, mapping):

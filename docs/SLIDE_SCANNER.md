@@ -65,10 +65,20 @@ the true shape of the lit area (`overview_camera.capture_positions`): one pictur
 90 x 59 mm at the slides, so the four slides need 4 positions with white everywhere, 6 or 7
 with only the two objectives in front of it.
 
-The picture is also on the WellPlate app's plate map: tab *Overview*, *Slides from above*,
-*Take overview*. There it is the layer *Overview camera image*, slide by slide
-(`ExperimentController/getOverviewOverlayData`); a slide registered by hand later replaces its
-part.
+The picture is also on the WellPlate app's plate map: *New overview* in the plate map's
+toolbar takes slides 1-4. There it is the layer *Overview camera image*, slide by slide
+(`ExperimentController/getOverviewOverlayData`). The tab *Overview* shows the overview camera
+live (a double-click brings the place under the objective, `overviewPixelToStage`) and
+calibrates it with the stage; it names what keeps an overview from being taken now
+(`overviewCamera.problems`), as the capture would refuse it:
+
+- **Size.** The camera sends frames of another size than the calibration was taken with.
+  A webcam without `captureWidth` / `captureHeight` in its managerProperties opens at
+  640 x 480; the FRAME's calibration is at 1280 x 800.
+- **Z.** The calibration's Z (stored with it) is where every overview is taken. The capture
+  moves Z there only away from the objective, so it needs the stage's `zTowardSample`
+  (measured by the FRAME calibration). Without it, or when the way there leads towards the
+  sample, Z must be moved there first.
 
 So snapshots at several stage positions stitch into one tray picture
 (`model/overview_camera.py`, 50 µm/px, feathered overlaps). `captureTrayOverview`
@@ -104,9 +114,10 @@ plan, and the checks still open on the FRAME: [OVERVIEW_CAMERA.md](OVERVIEW_CAME
 
 | Endpoint (`SlideScannerController/…`) | |
 |---|---|
-| `getSlideScannerInfo` | slots, objectives with their field, lights, overview camera state and its light |
+| `getSlideScannerInfo` | slots, objectives with their field, lights, overview camera state and its light; `overviewCamera.size` and `.z` of its calibration, `.problems`: why an overview would be refused now |
 | `setOverviewLight` (POST) | `{name, value}`: the light for overview pictures, saved in the setup; empty name: lights stay as set by hand |
 | `snapOverviewCamera` | base64 JPEG, stage position, corners in stage µm once calibrated |
+| `overviewPixelToStage` | `x, y, width, height`: the stage position that puts what pixel (x, y) of a width x height picture shows under the objective, `warning` when Z stands away from the calibration's (the slides are seen at another height) or it is not anchored; moves nothing |
 | `calibrateOverviewCamera` (POST) | `{pixels, stage, stageX, stageY, width, height}` |
 | `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`, 6 x 5 positions by default; without `exposureMs` the longest that does not saturate the white; moves X and Y over the whole travel, in the background |
 | `getOverviewCalibrationState` / `stopOverviewCalibration` | `{running, step, done, total, result, error}` |

@@ -837,6 +837,7 @@ Present only when the setup enables them. Discover with `getAvailableControllers
 | `ReadNoiseCalibrationController` | Camera noise characterisation |
 | `TriggerAcquisitionController` | Hardware/software trigger acquisition |
 | `MMCoreController` | Micro-Manager device layer |
+| `LedPanelController` | The FRAME's 64 x 32 LED status panel (CAN node 32, setup block `ledPanel`, `docs/LED_PANEL.md`): follows the running experiment, Aufgaben job and SiLA command, shows the E-stop, else an advert. `getLedPanelStatus` (sends nothing), `getLedPanelState` (read from the panel), `setLedPanelAuto`, `setLedPanelMode` (auto, advert, status, workflow, test, off), `showLedPanelMessage(status, title, detail, level, progress, holdS)` / `clearLedPanelMessage`, `sendLedPanelCommand` (POST, a raw display object). It lights the room, not the sample; `setLedPanelBrightness` and `setLedPanelAdvert` (POST) write the setup file: **ask first** on a real instrument |
 | `ArkitektController`, `SiLa2Controller` | External integrations |
 
 `ArkitektController` (`docs/ARKITEKT.md`): `getArkitektStatus`, `bindArkitekt(url)` (device-code

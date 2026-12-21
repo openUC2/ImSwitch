@@ -68,6 +68,8 @@
 - **Galvo scanners** (for laser scanning)
 - **SLM / DMD displays** (patterns on a display conjugate to the sample; micro 3D printing
   from STL with the DMD in the "DMD 3D Print" app; `docs/SLM.md`)
+- **LED status panel** (64 x 32 RGB on the FRAME's side, CAN node 32): the running experiment,
+  job or SiLA command and the E-stop, else an advert; System > LED panel (`docs/LED_PANEL.md`)
 - **Temperature control**
 - **Flow control** (microfluidics): pumps (UC2 stepper, virtual) and valves (board outputs,
   servo, serial, virtual) as setup blocks; named digital lines (`digitalIO`)

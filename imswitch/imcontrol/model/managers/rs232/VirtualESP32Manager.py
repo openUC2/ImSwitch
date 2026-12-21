@@ -24,7 +24,12 @@ Simulated:
   confirm their commands, any other node does not answer. Nothing lights up in
   the simulated pictures; ``_esp32.leds.shown`` has the last command per node.
 
-Not modelled: the rest of the CAN bus, PTZ, galvo. Their getters return empty results; their
+- the LED panel display on CAN node 32 (uc2-esp32 DOCS/LED_PANEL_DISPLAY.md):
+  ``post_json("/display_act", {"node": 32, "display": {...}})`` answers like the
+  CAN master and keeps what the panel would show; ``/display_get`` gives its
+  state word fields.
+
+Not modelled: CAN, PTZ, galvo. Their getters return empty results; their
 setters raise NotImplementedError, which the callers log.
 
 Setup JSON::
@@ -295,6 +300,56 @@ class _Display:
 
     def set_flip(self, flip=True):
         self.state["flip"] = int(bool(flip))
+
+
+class _LedPanel:
+    """The LED panel display node (64 x 32 HUB75 panel) behind the CAN master, as the master
+    forwards to it: the display object as compact JSON (at most 1000 bytes), the state word."""
+
+    NODE = 32
+    MODES = ("off", "advert", "status", "workflow", "test")
+    JSON_MAX = 1000
+
+    def __init__(self):
+        self.screen = {"mode": "advert", "title": "", "status": "", "detail": "",
+                       "progress": -1, "level": "info", "steps": [], "step": -1,
+                       "brightness": 255, "idle": 300, "interleave": 0, "flip": 0, "on": 1,
+                       "advert": {"text": ["openUC2 FRAME", "Open-source modular microscopy"],
+                                  "url": "openuc2.com",
+                                  "scenes": ["logo", "cubes", "scope", "ticker"]}}
+        self.updates = 0
+        self.commands = []          # every display object received, for tests
+
+    def act(self, display):
+        text = json.dumps(display, separators=(",", ":"))
+        if len(text) > self.JSON_MAX:
+            return {"node": self.NODE, "error": "display object longer than 1000 bytes as JSON",
+                    "length": len(text)}
+        if not isinstance(display, dict):
+            return {"node": self.NODE, "error": "display must be an object"}
+        self.commands.append(dict(display))
+        for key, value in display.items():
+            if key == "mode" and value not in self.MODES:
+                continue
+            if key == "advert" and isinstance(value, dict):
+                self.screen["advert"] = {**self.screen["advert"], **value}
+            elif key == "clear":
+                self.screen.update(title="", status="", detail="", progress=-1, steps=[], step=-1)
+            elif key in self.screen:
+                self.screen[key] = value
+        if any(k in display for k in ("title", "status", "detail", "progress", "level",
+                                      "steps", "step", "mode")):
+            self.updates += 1
+        return {"node": self.NODE, "success": 1}
+
+    def get(self):
+        mode = self.MODES.index(self.screen["mode"]) if self.screen["mode"] in self.MODES else 1
+        state = (mode & 0xFF) | (int(self.screen["brightness"]) & 0xFF) << 8 | 1 << 16 \
+            | (self.updates & 0xFF) << 24
+        return {"node": self.NODE, "display": {
+            "present": 1, "type": "ledpanel", "mode": self.screen["mode"],
+            "brightness": int(self.screen["brightness"]), "limited": 0, "idleFallback": 0,
+            "lastRejected": 0, "updates": self.updates & 0xFF, "state": state}}
 
 
 class _State:
@@ -586,6 +641,25 @@ class VirtualUC2Client:
         self.config = _NotModelled("config store")
         self.can = None
         self.is_connected = True
+        self.ledpanel = _LedPanel()
+        self._qid = 0
+
+    def post_json(self, path, payload, getReturn=True, nResponses=1, timeout=1, accept=None):
+        """Raw JSON commands: the LED panel node (/display_act, /display_get with "node": 32).
+        Anything else answers an error, like a firmware without that module."""
+        self._qid = self._qid % 254 + 1
+        payload = dict(payload or {})
+        node = payload.get("node")
+        if path == "/display_act" and node == _LedPanel.NODE:
+            reply = self.ledpanel.act(payload.get("display"))
+        elif path == "/display_get" and node == _LedPanel.NODE:
+            reply = self.ledpanel.get()
+        elif path in ("/display_act", "/display_get") and node is not None:
+            reply = {"node": node, "error": "display node not on the bus (no answer to 0x2A01)"}
+        else:
+            reply = {"error": f"the virtual ESP32 does not simulate {path!r} here"}
+        reply["qid"] = self._qid
+        return [reply] if getReturn else None
 
     def get_led(self, node, Nx=8, Ny=8):
         return LedMatrix(self.leds, node=node, Nx=Nx, Ny=Ny)

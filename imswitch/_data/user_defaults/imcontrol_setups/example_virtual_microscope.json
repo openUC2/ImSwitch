@@ -147,6 +147,16 @@
     },
     "processing": null,
     "aufgaben": null,
+    "ledPanel": {
+        "node": 32,
+        "autostart": true,
+        "brightness": 255,
+        "advert": {
+            "text": ["openUC2 FRAME", "Open-source modular microscopy"],
+            "url": "openuc2.com",
+            "scenes": ["logo", "cubes", "scope", "ticker"]
+        }
+    },
     "digitalIO": null,
     "rs232devices": {
         "VirtualMicroscope": {

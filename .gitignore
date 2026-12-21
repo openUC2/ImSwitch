@@ -111,3 +111,8 @@ imswitch/imcontrol/model/interfaces/toupcamsdk/lib/mac/libtoupcam.dylib
 imswitch/_data/user_defaults/imcontrol_setups/FRAME_6_ANDOR (MacBook Pro (7)s in Konflikt stehende Kopie 2026-10-23).json
 .arkitekt/rekuest_journal.db-wal
 .arkitekt/rekuest_journal.db-shm
+
+# The Tucsen SDK writes its camera parameter file into the working directory, on Linux with a
+# backslash in its name: such a file makes the repository impossible to check out on Windows
+*Libra*_PID*_*.xml
+*PID[0-9a-e]*_RBLL*.xml

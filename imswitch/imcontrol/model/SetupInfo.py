@@ -1176,6 +1176,14 @@ class SetupInfo:
     """ Aufgaben options. ``{"allowScripts": true}`` offers the python_script and
     external_process steps (unsandboxed code; a run with them must be confirmed). """
 
+    ledPanel: Optional[Dict[str, Any]] = field(default_factory=lambda: None)
+    """ LED panel display of a FRAME (64 x 32 RGB panel, CAN node 32; docs/LED_PANEL.md). Its
+    presence loads LedPanelController, which shows the running experiment, job or SiLA command
+    and else the advert. Keys: ``node`` (32; null when the panel board itself is the USB board),
+    ``autostart`` (true), ``brightness`` (0-255), ``idleS`` (300), ``interleaveS`` (0),
+    ``flip``, ``lingerS`` (30), ``sources`` ({"experiment": false, ...}), ``advert``
+    ({"text": [...], "url": "...", "scenes": ["logo", "cubes", "scope", "ticker"]}). """
+
     digitalIO: Optional[DigitalIOInfo] = field(default_factory=lambda: None)
     """ Names for the board's digital outputs and inputs; without it jobs use the
     raw lines "1".."3". """

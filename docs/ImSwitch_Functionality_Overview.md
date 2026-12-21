@@ -98,7 +98,11 @@
   - Inline holography
 - **SIM** (Structured Illumination Microscopy)
 - **DPC** (Differential Phase Contrast)
-- **STORM reconstruction**
+- **SMLM / STORM** (`docs/STORM_INLOOP_ANALYSIS.md`)
+  - records every camera frame and localizes meanwhile: growing super-resolved image, localizations
+    per frame, precision, photons, PSF width
+  - cross-check with webSMLM (bundled) in the same page
+  - virtual microscope with blinking dyes (`example_virtual_smlm.json`)
 - **Composite imaging** (multi-modal combinations)
   - ExperimentController where we provide a protocol for multi dimensional acquisitions (xyz, multi channel, autofocus )
 - **Spectrometer** (grating spectrometer on a camera, e.g. the openUC2 openRAMAN block;
@@ -124,6 +128,8 @@
 ### Recording Capabilities
 - **Snap single images**
 - **Video/time-lapse recording**
+  - every frame at the camera's full rate to OME-TIFF or OME-Zarr (HIK, Toupcam, Tucsen), lost frames
+    counted; from Live View or as a time series with period 0
 - **Multi-dimensional acquisition (through experimentcontroller):**
   - Time series
   - Z-stacks

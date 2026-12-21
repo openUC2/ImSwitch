@@ -26,6 +26,8 @@ from imswitch.imcontrol.model.interfaces.toupcamcamera import (  # noqa: E402
     TEMPERATURE_SHUTDOWN_C as _SHUTDOWN_C,
 )
 
+E_NOTIMPL = 0x80004001 - 2**32  # signed, as ctypes hands it over
+
 
 class FakeHcam:
     """Records put_Option writes and serves get_Option from the same store."""
@@ -35,6 +37,7 @@ class FakeHcam:
             toupcam.TOUPCAM_OPTION_HEAT_MAX: 5,
             toupcam.TOUPCAM_OPTION_HEAT: 0,
             toupcam.TOUPCAM_OPTION_LOW_NOISE: 0,
+            toupcam.TOUPCAM_OPTION_LOW_POWERCONSUMPTION: 0,
             toupcam.TOUPCAM_OPTION_CG: 0,
             toupcam.TOUPCAM_OPTION_BLACKLEVEL: 0,
             toupcam.TOUPCAM_OPTION_BLACKLEVEL_AUTOADJUST: 1,
@@ -47,13 +50,13 @@ class FakeHcam:
 
     def put_Option(self, option, value):
         if option in self.unsupported:
-            raise toupcam.HRESULTException(0x80004001)  # E_NOTIMPL
+            raise toupcam.HRESULTException(E_NOTIMPL)
         self.writes.append((option, value))
         self.options[option] = value
 
     def get_Option(self, option):
         if option in self.unsupported:
-            raise toupcam.HRESULTException(0x80004001)
+            raise toupcam.HRESULTException(E_NOTIMPL)
         return self.options[option]
 
 
@@ -76,7 +79,8 @@ class _SilentLogger:
 
 
 def _make_camera(hcam=None, *, bits=16, maxBitDepth=14, heat=True,
-                 lowNoise=True, cg=True, cghdr=False, blacklevel=True):
+                 lowNoise=True, lowPower=True, cg=True, cghdr=False,
+                 blacklevel=True):
     cam = object.__new__(CameraToupcam)
     cam.hcam = hcam if hcam is not None else FakeHcam()
     cam._CameraToupcam__logger = _SilentLogger()
@@ -87,6 +91,7 @@ def _make_camera(hcam=None, *, bits=16, maxBitDepth=14, heat=True,
     cam._maxBitDepth = maxBitDepth
     cam._hasHeat = heat
     cam._hasLowNoise = lowNoise
+    cam._hasLowPower = lowPower
     cam._hasCG = cg
     cam._hasCGHDR = cghdr
     cam._hasBlacklevel = blacklevel
@@ -122,6 +127,7 @@ def _make_camera(hcam=None, *, bits=16, maxBitDepth=14, heat=True,
     cam.blacklevel = 0
     cam.heat = None
     cam.lowNoise = None
+    cam.lowPower = None
     cam.conversionGain = None
     cam.blacklevelAutoAdjust = None
     return cam
@@ -205,6 +211,117 @@ class TestLowNoiseConfiguration:
         assert hcam.options[toupcam.TOUPCAM_OPTION_CG] == 1
         assert hcam.options[toupcam.TOUPCAM_OPTION_LOW_NOISE] == 1
         assert hcam.options[toupcam.TOUPCAM_OPTION_HEAT] == 5
+        # Not requested, so the camera keeps its own default.
+        assert toupcam.TOUPCAM_OPTION_LOW_POWERCONSUMPTION not in dict(hcam.writes)
+
+        cam.lowPower = True
+        cam._reapply_settings()
+
+        assert hcam.options[toupcam.TOUPCAM_OPTION_LOW_POWERCONSUMPTION] == 1
+
+
+LOW_POWER = toupcam.TOUPCAM_OPTION_LOW_POWERCONSUMPTION
+
+
+class StickyHcam(FakeHcam):
+    """Accepts every write of the given options but keeps its own value."""
+
+    def __init__(self, sticky, **kwargs):
+        super().__init__(**kwargs)
+        self.sticky = set(sticky)
+
+    def put_Option(self, option, value):
+        if option in self.sticky:
+            self.writes.append((option, value))
+            return
+        super().put_Option(option, value)
+
+
+class TestLowPower:
+    def test_on_and_off_by_parameter_name(self):
+        hcam = FakeHcam()
+        cam = _make_camera(hcam)
+
+        cam.setPropertyValue("low_power", True)
+        assert hcam.options[LOW_POWER] == 1
+        assert cam.getPropertyValue("low_power") is True and cam.lowPower is True
+
+        cam.setPropertyValue("low_power", False)
+        assert hcam.options[LOW_POWER] == 0
+        assert cam.getPropertyValue("low_power") is False and cam.lowPower is False
+
+    def test_support_is_found_by_reading_the_option(self):
+        # The SDK has no capability flag for this mode.
+        assert _make_camera(FakeHcam())._probeLowPower() is True
+        assert _make_camera(FakeHcam(unsupported={LOW_POWER}))._probeLowPower() is False
+
+    def test_unsupported_is_skipped_not_written(self):
+        hcam = FakeHcam(unsupported={LOW_POWER})
+        cam = _make_camera(hcam, lowPower=False)
+
+        cam.set_low_power(True)
+
+        assert hcam.writes == []
+        assert cam.get_low_power() is None and cam.lowPower is None
+
+    def test_a_write_the_camera_ignores_is_reported(self):
+        cam = _make_camera(StickyHcam({LOW_POWER}))
+
+        cam.set_low_power(True)
+
+        assert cam.get_low_power() is False and cam.lowPower is None
+        assert any("reads back" in w for w in cam._CameraToupcam__logger.warnings)
+
+    def test_exposure_threshold_is_reported_but_never_written(self):
+        expotime = toupcam.TOUPCAM_OPTION_LOW_POWER_EXPOTIME
+        hcam = FakeHcam({expotime: 5000})
+        cam = _make_camera(hcam)
+
+        cam.set_low_power(True)
+        cam._logLowNoiseState()
+
+        assert cam.get_low_power_expotime() == 5000
+        assert "lowPower=True, lowPowerExpotime=5000" in cam._CameraToupcam__logger.infos[-1]
+        assert expotime not in dict(hcam.writes)
+        assert _make_camera(FakeHcam(unsupported={expotime})).get_low_power_expotime() is None
+
+
+class TestSwitchReadBack:
+    """What ImSwitch shows for an on/off setting has to come from the camera."""
+
+    @staticmethod
+    def _manager(cam, **values):
+        from imswitch.imcontrol.model.managers.detectors.DetectorManager import (
+            DetectorBooleanParameter,
+        )
+        from imswitch.imcontrol.model.managers.detectors.ToupCamManager import (
+            ToupCamManager,
+        )
+        mgr = object.__new__(ToupCamManager)
+        mgr._camera = cam
+        mgr._DetectorManager__parameters = {
+            name: DetectorBooleanParameter(group="Low noise", value=value, editable=True)
+            for name, value in values.items()}
+        return mgr
+
+    def test_accepted_value_is_shown(self):
+        mgr = self._manager(_make_camera(), low_power=False)
+
+        mgr.setParameter("low_power", True)
+        assert mgr.refreshParameters()["low_power"].value is True
+        mgr.setParameter("low_power", False)
+        assert mgr.refreshParameters()["low_power"].value is False
+
+    @pytest.mark.parametrize("name, option", [
+        ("low_power", LOW_POWER),
+        ("low_noise", toupcam.TOUPCAM_OPTION_LOW_NOISE),
+    ])
+    def test_ignored_value_does_not_stay_on(self, name, option):
+        mgr = self._manager(_make_camera(StickyHcam({option})), **{name: False})
+
+        mgr.setParameter(name, True)
+
+        assert mgr.refreshParameters()[name].value is False
 
 
 class TestBlackLevel:
@@ -261,17 +378,9 @@ class TestBlackLevel:
         assert hcam.options[toupcam.TOUPCAM_OPTION_BLACKLEVEL] == 100
 
     def test_read_back_mismatch_is_reported(self):
-        class StickyHcam(FakeHcam):
-            def put_Option(self, option, value):
-                # Camera accepts the write but keeps its own value -- exactly
-                # the silent failure this read-back exists to catch.
-                if option == toupcam.TOUPCAM_OPTION_BLACKLEVEL:
-                    self.writes.append((option, value))
-                    return
-                super().put_Option(option, value)
-
-        hcam = StickyHcam()
-        cam = _make_camera(hcam)
+        # Camera accepts the write but keeps its own value -- exactly the silent
+        # failure this read-back exists to catch.
+        cam = _make_camera(StickyHcam({toupcam.TOUPCAM_OPTION_BLACKLEVEL}))
 
         cam.set_blacklevel(100)
 

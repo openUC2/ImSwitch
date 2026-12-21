@@ -290,6 +290,13 @@ class ParameterValue(BaseModel):
     )
     performanceTPreMs: float = Field(90.0, description="Pre-exposure settle time in milliseconds")
     performanceTPostMs: float = Field(50.0, description="Post-exposure/acquisition time in milliseconds")
+    # Period 0 at one position, one plane and one channel is a burst: every frame
+    # the camera delivers, at its full rate, in one file (model/io/burst.py).
+    burstStop: Literal["frames", "duration", "manual"] = Field(
+        "frames",
+        description="When a burst ends: after numberOfImages frames, after burstDurationS, or "
+                    "only with stopExperiment. The last two are refused when the run is no burst.")
+    burstDurationS: float = Field(10.0, gt=0, description="Length of a 'duration' burst (s).")
     ome_write_tiff: bool = Field(False, description="Whether to write OME-TIFF files")
     ome_write_zarr: bool = Field(True, description="Whether to write OME-Zarr files")
     ome_write_stitched_tiff: bool = Field(False, description="Whether to write stitched OME-TIFF files")

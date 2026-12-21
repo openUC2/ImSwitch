@@ -155,6 +155,14 @@ class ExperimentNormalMode(ExperimentModeBase):
         t_post_s = kwargs.get('t_post_s', 0.05)  # Post-exposure time in seconds
         # New parameters for multi-timepoint support
         n_times = kwargs.get('n_times', 1)  # Total number of time points
+        # One gapless recording instead of time points (scan_plan.burst_limits)
+        burst = kwargs.get('burst')
+        if burst:
+            # Any TIFF format ticked means TIFF: it writes about ten times faster than Zarr.
+            as_zarr = self.controller._ome_write_zarr and not (
+                self.controller._ome_write_tiff or self.controller._ome_write_individual_tiffs)
+            burst = {**burst, "path": os.path.join(
+                dir_path, f"{m_file_name}.ome.{'zarr' if as_zarr else 'tiff'}")}
         # Illumination mode: keep illumination on for entire acquisition?
         keep_illumination_on = kwargs.get('keep_illumination_on', False)
         # Passthrough (no light in the experiment): the sentinel power 1 must
@@ -174,7 +182,7 @@ class ExperimentNormalMode(ExperimentModeBase):
         if shared_file_writers is not None:
             file_writers = shared_file_writers
             self._logger.debug(f"Reusing {len(file_writers)} shared file writers from previous timepoint")
-        else:
+        elif not burst:     # a burst writes its own file
             file_writers = self._setup_ome_writers(
                 snake_tiles, region_meta, t, exp_name, dir_path, m_file_name,
                 z_positions, illumination_intensities, isRGB=isRGB,
@@ -234,6 +242,7 @@ class ExperimentNormalMode(ExperimentModeBase):
                 autofocus_every_n_fovs=autofocus_every_n_fovs,
                 autofocus_period_rounds=autofocus_period_rounds,
                 autofocus_apply_global_offset=autofocus_apply_global_offset,
+                burst=burst,
             )
 
         # Add finalization steps
@@ -265,6 +274,7 @@ class ExperimentNormalMode(ExperimentModeBase):
                 "directory": dir_path,
                 "filename": m_file_name,
                 "total_timepoints": n_times,
+                "burst": burst,
                 "tile_count": len(snake_tiles),
                 "step_count": step_id,
                 "snake_tiles": snake_tiles,
@@ -446,7 +456,8 @@ class ExperimentNormalMode(ExperimentModeBase):
                                   illumination_params: Optional[Dict[str, Dict[str, Any]]] = None,
                                   autofocus_every_n_fovs: int = 1,
                                   autofocus_period_rounds: int = 1,
-                                  autofocus_apply_global_offset: bool = True) -> int:
+                                  autofocus_apply_global_offset: bool = True,
+                                  burst: Optional[Dict[str, Any]] = None) -> int:
         """
         Create workflow steps for a single tile.
 
@@ -692,6 +703,16 @@ class ExperimentNormalMode(ExperimentModeBase):
                             step_id += 1
 
                         workflow_steps.append(WorkflowStep(
+                            name="Acquire burst",
+                            step_id=step_id,
+                            main_func=self.controller.dummy_main_func,
+                            main_params={},
+                            pre_funcs=[self.controller.set_exposure_time_gain],
+                            pre_params={"exposure_time": exposure_time, "gain": gain},
+                            post_funcs=[self.controller.record_burst],
+                            post_params={**burst, "channel": illu_source,
+                                         "intensity": illu_intensity, "step_id": step_id},
+                        ) if burst else WorkflowStep(
                             name="Acquire frame",
                             step_id=step_id,
                             main_func=self.controller.acquire_frame,
@@ -897,6 +918,8 @@ class ExperimentNormalMode(ExperimentModeBase):
         # stitched image once the area's queued frames are written, while the
         # next area is imaged. Each timepoint has its own writers, addressed in
         # the flat list via writer_offset.
+        if burst:
+            return step_id
         actual_writer_index = writer_offset + position_center_index
         workflow_steps.append(WorkflowStep(
             name=f"Queue area {position_center_index} for the stitched-image writer (timepoint {t})",

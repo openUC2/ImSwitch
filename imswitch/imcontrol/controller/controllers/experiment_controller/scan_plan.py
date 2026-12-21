@@ -6,7 +6,7 @@ the result to an execution mode.  Keeping this side-effect free is what makes it
 testable: see ``_test/unit/test_scan_plan.py``.
 """
 from dataclasses import dataclass, field
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
@@ -104,6 +104,36 @@ def writer_flags(p: ParameterValue, snake_tiles: List[List[Dict[str, Any]]]) -> 
         "pyramid": bool(p.ome_pyramid),
     }
 
+
+
+def burst_limits(p: ParameterValue, snake_tiles: List[List[Dict[str, Any]]], z: List[float],
+                 plan: "ChannelPlan") -> Optional[Dict[str, Any]]:
+    """``{n_frames, duration_s}`` (None = no limit) when the run is one burst, else None.
+
+    A burst takes every frame of the free-running camera instead of one triggered frame per
+    time point. Raises ValueError when the request can only be a burst but the scan is not one.
+    """
+    asked = p.burstStop != "frames"
+    if not asked and (p.timeLapsePeriod > 0 or p.numberOfImages <= 1):
+        return None
+    active = [kind for kind, power in zip(plan.kinds, plan.intensities) if power > 0]
+    blockers = [reason for blocked, reason in (
+        (p.timeLapsePeriod > 0, "a period above 0"),
+        (sum(len(tiles) for tiles in snake_tiles) != 1, "more than one position"),
+        (len(z) != 1, "a Z stack"),
+        (len(active) > 1, "more than one channel"),
+        (any(kind != "default" for kind in active), "an LED-matrix pattern"),
+        (plan.performance_mode, "performance mode"),
+        (p.busPowerDarkness, "bus power off during exposures"),
+        (p.keepIlluminationOn == "off", "light switched for every frame"),
+    ) if blocked]
+    if blockers:
+        if asked:
+            raise ValueError("Recording for a duration or until stopped needs period 0 at one "
+                             f"position, plane and channel; this scan has {', '.join(blockers)}")
+        return None
+    return {"n_frames": p.numberOfImages if p.burstStop == "frames" else None,
+            "duration_s": p.burstDurationS if p.burstStop == "duration" else None}
 
 
 # ── Regions ─────────────────────────────────────────────────────────────────

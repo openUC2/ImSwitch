@@ -1163,7 +1163,8 @@ class SetupInfo:
 
     pumps: Dict[str, PeripheralInfo] = field(default_factory=dict)
     """ Pumps by name: ``LaserPumpManager`` (speed as a PWM value on a laser channel),
-    ``PositionerPumpManager`` (a stepper axis of a positioner), ``VirtualPumpManager``.
+    ``PositionerPumpManager`` (a stepper axis of a positioner), ``DCMotorPumpManager`` (the
+    openUC2 XIAO microscopy board on its own USB port), ``VirtualPumpManager``.
     Volumes in µL, rates in µL/min; Aufgaben jobs drive them with pump_volume / pump_run. """
 
     valves: Dict[str, PeripheralInfo] = field(default_factory=dict)

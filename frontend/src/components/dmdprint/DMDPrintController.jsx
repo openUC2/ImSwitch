@@ -3,10 +3,11 @@
 // field in 3D (moved, turned and laid flat there; sliced in ImSwitch) and the live camera
 // with the layer where its light falls. The part is an STL, a text or test squares drawn here
 // (drawnParts.js), or layers sliced elsewhere; larger than the DMD field, it is printed in
-// tiles. The print bar stays on top. What is set here is kept in the browser.
+// tiles. In a vat with a film as its floor the part hangs from above and Z lifts it after every
+// layer. The print bar stays on top. What is set here is kept in the browser.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Box, Button, Dialog, DialogContent, DialogTitle, FormControl, FormControlLabel, Grid, IconButton,
+  Alert, Box, Button, Collapse, Dialog, DialogContent, DialogTitle, FormControl, FormControlLabel, Grid, IconButton,
   InputLabel, LinearProgress, MenuItem, Paper, Select, Slider, Stack, Step, StepButton, StepContent,
   Stepper, Switch, TextField, ToggleButton, ToggleButtonGroup, Tooltip, Typography,
 } from "@mui/material";
@@ -15,6 +16,7 @@ import PauseIcon from "@mui/icons-material/Pause";
 import StopIcon from "@mui/icons-material/Stop";
 import DeleteIcon from "@mui/icons-material/Delete";
 import CloseIcon from "@mui/icons-material/Close";
+import VerticalAlignTopIcon from "@mui/icons-material/VerticalAlignTop";
 import Rotate90DegreesCcwIcon from "@mui/icons-material/Rotate90DegreesCcw";
 import LiveViewControlWrapper from "../../axon/LiveViewControlWrapper";
 import apiPositionerControllerGetPositions from "../../backendapi/apiPositionerControllerGetPositions";
@@ -43,7 +45,15 @@ const DEFAULTS = {
   unitUm: 1000, ...PLACE, pixelSizeUm: 0, area: null,
   tiles: false, overlapUm: 20, layerUm: 1, zDirection: 1, exposureMs: 50, baseLayers: 0,
   baseExposureMs: 100, waitMs: 500, pwm: "", returnZ: false,
+  lift: false, liftUm: 1000, liftSpeedUmS: 500, returnSpeedUmS: 1000, approachUm: 200, approachSpeedUmS: 20,
+  restMs: 500, baseWaitMs: 15000, endLiftUm: 5000,
+  other: { layerUm: 50, baseLayers: 3, waitMs: 2000, zDirection: -1 },  // LAYERS of the mode that is off: the vat
 };
+const VAT = ["liftUm", "liftSpeedUmS", "returnSpeedUmS", "approachUm", "approachSpeedUmS", "restMs", "baseWaitMs", "endLiftUm"];
+/** Glass slide <-> vat: each keeps its own layer settings. */
+const LAYERS = ["layerUm", "baseLayers", "waitMs", "zDirection", "exposureMs", "baseExposureMs"];
+const switchMode = (p) => ({ ...p, ...p.other, lift: !p.lift, other: Object.fromEntries(LAYERS.map((key) => [key, p[key]])) });
+const VAT_RULES = "While the vat is in: no homing, no change of the objective, and X and Y stay within ±7 mm.";
 const TOOLS = {
   "": "Drag to orbit, right-drag to pan, scroll to zoom.",
   move: "Drag the arrows, or click on the camera image: the part's centre goes there.",
@@ -93,6 +103,7 @@ const DMDPrintController = () => {
   const [tryLayers, setTryLayers] = useState(1);
   const [zTry, setZTry] = useState(null);  // {from, now}: Z before and after the steps tried out
   const [nonce, setNonce] = useState(0);  // a new plan: new layer images
+  const [advanced, setAdvanced] = useState(false);
   const [imageSize, setImageSize] = useState({ width: 0, height: 0 });
 
   const edit = useCallback((patch) => setP((old) => ({ ...old, ...patch })), [setP]);
@@ -118,9 +129,10 @@ const DMDPrintController = () => {
     if (!r || adopted.current === "own" || adopted.current === job.t_start) return;
     adopted.current = job.t_start;
     const known = Object.keys(DEFAULTS).filter((key) => key in r).map((key) => [key, r[key] ?? ""]);
-    edit({ ...Object.fromEntries(known), source: r.sequence ? "sequence" : "model" });
+    setP((old) => ({ ...(Boolean(r.lift) === old.lift ? old : switchMode(old)), ...Object.fromEntries(known),
+      source: r.sequence ? "sequence" : "model" }));
     setZStartUm(r.zStartUm ?? "");
-  }, [job, edit, setZStartUm]);
+  }, [job, setP, setZStartUm]);
 
   const pixelSizeUm = num(p.pixelSizeUm) || 0;
   const calibration = status?.calibrated ? status.calibration?.time : "";
@@ -141,10 +153,11 @@ const DMDPrintController = () => {
     model: isFile ? p.model : drawable && drawn === p.source ? DRAWN[drawn] : "", sequence: isModel ? "" : p.sequence,
     unitUm: isFile ? num(p.unitUm) : 1000, scale: isFile ? num(p.scale) : 1, mirror: p.mirror, tiltXDeg: num(p.tiltXDeg) || 0,
     tiltYDeg: num(p.tiltYDeg) || 0, rotationDeg: num(p.rotationDeg) || 0, offsetXUm: num(p.offsetXUm) || 0,
-    offsetYUm: num(p.offsetYUm) || 0, pixelSizeUm, area: p.area || null, tiles: p.tiles,
+    offsetYUm: num(p.offsetYUm) || 0, pixelSizeUm, area: p.area || null, tiles: p.tiles && !p.lift,
     overlapUm: num(p.overlapUm) || 0, layerUm: isTest ? 1 : num(p.layerUm), zStartUm: num(zStartUm),
     zDirection: Number(p.zDirection), exposureMs: num(p.exposureMs), baseLayers: isTest ? 0 : num(p.baseLayers) || 0,
-    baseExposureMs: num(p.baseExposureMs), waitMs: num(p.waitMs) || 0, pwm: num(p.pwm), returnZ: p.returnZ,
+    baseExposureMs: num(p.baseExposureMs), waitMs: num(p.waitMs) || 0, pwm: num(p.pwm), returnZ: p.returnZ && !p.lift,
+    lift: p.lift, ...(p.lift ? { ...Object.fromEntries(VAT.map((key) => [key, num(p[key]) || 0])), testGapUm: isTest ? num(p.layerUm) : 0 } : {}),
   }), [p, pixelSizeUm, zStartUm, drawn, drawable, isModel, isFile, isTest]);
   const ready = Boolean(body.model || body.sequence);
   const planned = useCallback((r) => {
@@ -210,16 +223,24 @@ const DMDPrintController = () => {
       + "into the beam. Something that shows the light, such as a fluorescent slide, has to be in focus.")) return;
     edit({ area: (await apiSLMMeasureArea()).area });
   });
+  const toggleVat = () => {
+    setP(switchMode);
+    setZStartUm("");  // the focus on the glass is not where the film is
+  };
   const start = () => act(async () => {
     if (drawable) await draw();  // what was typed last
     const r = await api.apiPrintPlan(body);  // as it is now: what is asked is what is printed
     planned(r);
     const z = (v) => v.toFixed(2);
     const aside = inTiles(r);
-    if (!window.confirm(`Print ${r.name}, ${r.layers} layers of ${r.layer_um} µm${aside ? ` in ${nTiles(r)}` : ""}? `
+    const notes = r.warnings.map((w) => `\n\nNote: ${w}.`).join("");
+    if (!window.confirm(r.lift ? `Print ${r.name}, ${r.layers} layers of ${r.layer_um} µm, in the vat? `
+      + `${r.axis} moves from ${z(r.z_now)} to the first layer at ${z(r.z_first)} µm, ${body.testGapUm ? "stays there for all of them"
+        : `lifts the part by ${body.liftUm} µm after every layer (the last one is at ${z(r.z_end)})`} and ends at its highest, ${z(r.z_top)} µm. `
+      + `The DMD's UV light exposes every layer.\n\n${VAT_RULES}${notes}` : `Print ${r.name}, ${r.layers} layers of ${r.layer_um} µm${aside ? ` in ${nTiles(r)}` : ""}? `
       + `${r.axis} moves from ${z(r.z_now ?? r.z_start)} to the zero layer at ${z(r.z_start)}, then to ${z(r.z_end)} µm`
       + `${p.returnZ ? " and back to the zero layer" : ""}.${aside ? ` X and Y move for the tiles, ${r.axis} starts again for each.` : ""} `
-      + `The DMD's UV light exposes every layer.${r.warnings.map((w) => `\n\nNote: ${w}.`).join("")}`)) return;
+      + `The DMD's UV light exposes every layer.${notes}`)) return;
     adopted.current = "own";  // the status may show it before this returns
     let s;
     try {
@@ -366,8 +387,10 @@ const DMDPrintController = () => {
           )}
           {isTest && (
             <Typography variant="body2">
-              Six squares, lit for {TEST_LAYERS.join(", ")} layers of 1 µm: {TEST_LAYERS.map((n) => n * body.exposureMs).join(", ")} ms
-              of light. Print and wash them. The first one that stands firm with sharp edges shows how much light a spot needs in all.
+              Six squares, lit for {TEST_LAYERS.join(", ")} {p.lift ? "pictures" : "layers of 1 µm"}: {TEST_LAYERS.map((n) => n * body.exposureMs).join(", ")} ms
+              of light. {p.lift ? `All at one height, ${p.layerUm} µm (the layer dz) above the film, with one lift at the end. Wash them. The first
+              one that is firm with sharp edges shows the exposure of one layer: use that time as it is, not divided by the layers.`
+                : "Print and wash them. The first one that stands firm with sharp edges shows how much light a spot needs in all."}
             </Typography>
           )}
           {!isModel && (
@@ -424,14 +447,16 @@ const DMDPrintController = () => {
                 {numField("offsetYUm", "Centre y µm", 92)}
                 <Button size="small" variant="outlined" disabled={job.running} onClick={() => edit(centre)}>Centre on {p.area ? "print area" : "DMD"}</Button>
               </Stack>
-              <Stack {...row}>
-                <Tooltip describeChild title="A part larger than the print area: the stage moves X and Y from tile to tile, each is printed from the first layer to the last">
-                  <FormControlLabel label="Print in tiles"
-                    control={<Switch size="small" checked={p.tiles} onChange={(e) => edit({ tiles: e.target.checked })} disabled={job.running} />} />
-                </Tooltip>
-                {p.tiles && numField("overlapUm", "Overlap µm", 96)}
-                {p.tiles && plan?.fits && <Typography variant="body2">{inTiles(plan) ? nTiles(plan) : "fits without"}</Typography>}
-              </Stack>
+              {!p.lift && (
+                <Stack {...row}>
+                  <Tooltip describeChild title="A part larger than the print area: the stage moves X and Y from tile to tile, each is printed from the first layer to the last">
+                    <FormControlLabel label="Print in tiles"
+                      control={<Switch size="small" checked={p.tiles} onChange={(e) => edit({ tiles: e.target.checked })} disabled={job.running} />} />
+                  </Tooltip>
+                  {p.tiles && numField("overlapUm", "Overlap µm", 96)}
+                  {p.tiles && plan?.fits && <Typography variant="body2">{inTiles(plan) ? nTiles(plan) : "fits without"}</Typography>}
+                </Stack>
+              )}
             </>
           )}
         </>
@@ -443,20 +468,46 @@ const DMDPrintController = () => {
       summary: shown && `${shown.layers} × ${shown.layer_um} µm, ${p.exposureMs} ms each`,
       content: (
         <>
+          <FormControlLabel label="Vat with film (lift between layers)"
+            control={<Switch size="small" checked={p.lift} onChange={toggleVat} disabled={job.running} />} />
+          {p.lift && <Alert severity="warning">{VAT_RULES}</Alert>}
           <Stack {...row}>
-            {numField("layerUm", "Layer dz µm", 110, { disabled: job.running || isTest })}
+            {numField("layerUm", "Layer dz µm", 110, { disabled: job.running || (isTest && !p.lift) })}
             {numField("exposureMs", "Exposure ms", 120)}
             {numField("baseLayers", "Base layers", 110, { disabled: job.running || isTest })}
             {numField("baseExposureMs", "Base exposure ms", 140)}
             {numField("waitMs", "Wait after Z ms", 130)}
             {numField("pwm", "LED PWM", 100, { placeholder: "keep", InputLabelProps: { shrink: true } })}
           </Stack>
-          <Typography variant="body2" color="text.secondary">
+          {p.lift && (
+            <>
+              <Stack {...row}>
+                {numField("baseWaitMs", "Base wait ms", 130)}
+                {numField("restMs", "Rest before lift ms", 150)}
+                {numField("liftUm", "Lift µm", 100)}
+                {numField("endLiftUm", "Last lift µm", 110)}
+              </Stack>
+              <Button size="small" sx={{ alignSelf: "flex-start" }} onClick={() => setAdvanced(!advanced)}>{advanced ? "Hide advanced" : "Advanced"}</Button>
+              <Collapse in={advanced} unmountOnExit>
+                <Stack {...row} sx={{ pt: 1 }}>
+                  {numField("liftSpeedUmS", "Lift µm/s", 100)}
+                  {numField("returnSpeedUmS", "Down µm/s", 100)}
+                  {numField("approachUm", "Slow stretch µm", 130)}
+                  {numField("approachSpeedUmS", "Slow µm/s", 100)}
+                </Stack>
+              </Collapse>
+            </>
+          )}
+          {p.lift ? <Typography variant="body2" color="text.secondary">
+            A layer hardens in the gap between the film and the part, so each one needs its full exposure. To find it, print the
+            test squares (Part, Test). The base layers wait longer: the whole coverslip is close to the film and the resin takes
+            time to flow out, for a thinner layer much longer.
+          </Typography> : <Typography variant="body2" color="text.secondary">
             The light of every layer passes through the whole drop, so it adds up{shown ? `: up to ${(shown.exposure_s / tiles.length).toFixed(2)} s
             at a spot that is lit in all layers` : ""}. Too much light closes gaps and leaves a skin around the part; with too little
             the part washes off. A start for clear resin under a 4x lens: 50 ms, no base layers. To find the right amount, print the
             test squares (Part, Test).
-          </Typography>
+          </Typography>}
         </>
       ),
     },
@@ -467,7 +518,8 @@ const DMDPrintController = () => {
       content: (
         <>
           <Typography variant="body2" color="text.secondary">
-            Focus on the surface the part grows on; a layer on the DMD helps to see it. Then take that Z.
+            {p.lift ? "Home Z first: that moves the printing plate all the way up. Then lower it slowly until it is in focus and just touches the film, and take that Z. The print goes from there back towards home."
+              : "Focus on the surface the part grows on; a layer on the DMD helps to see it. Then take that Z."}
           </Typography>
           <Stack {...row}>
             <Button size="small" variant="outlined" disabled={!plan || job.running} onClick={() => act(() => api.apiPrintShowLayer(layer))}>
@@ -502,8 +554,10 @@ const DMDPrintController = () => {
             <Button size="small" variant="outlined" disabled={job.running || !zTry} onClick={zBack}>Back</Button>
             {zTry && <Typography variant="caption">Z {zTry.now.toFixed(2)} µm, was {zTry.from.toFixed(2)}</Typography>}
           </Stack>
-          <FormControlLabel label="Back to the zero layer after the print"
-            control={<Switch size="small" checked={p.returnZ} onChange={(e) => edit({ returnZ: e.target.checked })} disabled={job.running} />} />
+          {!p.lift && (
+            <FormControlLabel label="Back to the zero layer after the print"
+              control={<Switch size="small" checked={p.returnZ} onChange={(e) => edit({ returnZ: e.target.checked })} disabled={job.running} />} />
+          )}
         </>
       ),
     },
@@ -515,14 +569,19 @@ const DMDPrintController = () => {
       <Paper elevation={4} sx={{ p: 1.5, mb: 1, position: "sticky", top: 0, zIndex: 5 }}>
         <Stack {...row} spacing={1.5}>
           {!job.running && <Button variant="contained" color="secondary" startIcon={<PlayArrowIcon />} disabled={!plan || !ready || Boolean(planError)} onClick={start}>Print</Button>}
-          {job.running && !job.paused && <Tooltip describeChild title="After the layer that is being exposed"><Button variant="outlined" startIcon={<PauseIcon />} onClick={() => call(api.apiPrintPause)}>Pause</Button></Tooltip>}
+          {!job.running && job.request?.lift && (job.stopped || job.error) && (
+            <Tooltip describeChild title={`The part may stick to the film: lifts it slowly, by ${job.request.liftUm} µm`}>
+              <span><Button variant="outlined" startIcon={<VerticalAlignTopIcon />} disabled={Boolean(job.lifting)} onClick={() => call(api.apiPrintLiftPart)}>Lift the part</Button></span>
+            </Tooltip>
+          )}
+          {job.running && !job.paused && !job.request?.testGapUm && <Tooltip describeChild title={job.request?.lift ? "After this layer, with the part lifted off the film" : "After the layer that is being exposed"}><Button variant="outlined" startIcon={<PauseIcon />} onClick={() => call(api.apiPrintPause)}>Pause</Button></Tooltip>}
           {job.running && job.paused && <Button variant="outlined" startIcon={<PlayArrowIcon />} onClick={() => call(api.apiPrintResume)}>Resume</Button>}
           {job.running && <Tooltip describeChild title="Light off at once"><Button variant="contained" color="error" startIcon={<StopIcon />} onClick={() => call(api.apiPrintStop)}>Stop</Button></Tooltip>}
           <Box sx={{ flex: 1, minWidth: 240 }}>
             {shown && ready && (
               <Typography variant="body2">
                 {job.running && job.plan ? `printing ${job.name}: ` : ""}
-                {shown.layers} layers × {shown.layer_um} µm{inTiles(shown) ? ` in ${nTiles(shown)}` : ""} · {shown.axis} {shown.z_start.toFixed(2)} → {shown.z_end.toFixed(2)} µm
+                {shown.layers} layers × {shown.layer_um} µm{inTiles(shown) ? ` in ${nTiles(shown)}` : ""} · {shown.axis} {(shown.z_first ?? shown.z_start).toFixed(2)} → {shown.z_end.toFixed(2)} µm{shown.lift ? `, lifted up to ${shown.z_top.toFixed(2)}` : ""}
                 · light {shown.exposure_s < 60 ? `${+shown.exposure_s.toFixed(2)} s` : fmtTime(shown.exposure_s)} · about {fmtTime(shown.estimated_s)} in all
               </Typography>
             )}

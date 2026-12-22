@@ -3,8 +3,8 @@
  * takes the suggested scale, the part is turned and moved, the layer lands on the camera
  * image through the display -> camera affine (or is hidden there), a large part is printed in
  * tiles, the print area and the return of Z reach the backend, the parameters outlive the
- * app, a text and the test squares are drawn and sliced like an STL, Z can be tried out, Print
- * asks first, and the registry gates the app on the DMDPrintController. The three.js scene and
+ * app, a text and the test squares are drawn and sliced like an STL, Z can be tried out, a vat
+ * has its own settings and never takes the part back to the film, Print asks first, and the registry gates the app on the DMDPrintController. The three.js scene and
  * the drawn parts are mocked (Jest cannot load three/examples).
  */
 import React from 'react';
@@ -55,7 +55,7 @@ const mockPrint = {
   printModelFileUrl: jest.fn(), apiPrintGetField: jest.fn(), apiPrintPlan: jest.fn(),
   printLayerUrl: jest.fn(), apiPrintStart: jest.fn(), apiPrintPause: jest.fn(),
   apiPrintResume: jest.fn(), apiPrintStop: jest.fn(), apiPrintGetStatus: jest.fn(),
-  apiPrintShowLayer: jest.fn(),
+  apiPrintShowLayer: jest.fn(), apiPrintLiftPart: jest.fn(),
 };
 const mockSlm = { apiSLMListSequences: jest.fn(), apiSLMGetStatus: jest.fn(), apiSLMMeasureArea: jest.fn() };
 beforeEach(() => {
@@ -308,6 +308,58 @@ test('the test squares: 1 µm layers without base layers, on the print area', as
   await waitFor(() => expect(mockPrint.apiPrintUploadModel).toHaveBeenLastCalledWith('test_squares', 'squares 32,16'));
   await waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining({ model: 'test_squares', layerUm: 1, baseLayers: 0, exposureMs: 40 })));
 });
+
+test('a vat: its own layer settings, no tiles or way back, and a part that can be lifted after a stop', async () => {
+  const confirm = jest.spyOn(window, 'confirm');
+  const planned = (body) => waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining(body)));
+  window.localStorage.setItem('dmdPrint.params', JSON.stringify({ tiles: true, returnZ: true, layerUm: 4 }));  // from before the vat
+  window.sessionStorage.setItem('dmdPrint.zStartUm', '"50"');
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  await planned({ tiles: true, returnZ: true, lift: false, zStartUm: 50, zDirection: 1 });
+  expect(mockPrint.apiPrintPlan.mock.lastCall[0]).not.toHaveProperty('liftUm');
+  mockPrint.apiPrintPlan.mockResolvedValue({ ...plan, layer_um: 50, lift: true, z_now: 0, z_start: 0, z_first: -50, z_end: -150, z_top: -5150 });
+  fireEvent.click(screen.getByText('Layers and exposure'));
+  fireEvent.click(screen.getByLabelText('Vat with film (lift between layers)'));
+  // the focus on the glass is forgotten: it is not where the film is
+  await planned({ lift: true, tiles: false, returnZ: false, zStartUm: null, zDirection: -1, layerUm: 50, baseLayers: 3, waitMs: 2000,
+    liftUm: 1000, liftSpeedUmS: 500, returnSpeedUmS: 1000, approachUm: 200, approachSpeedUmS: 20, restMs: 500, baseWaitMs: 15000, endLiftUm: 5000, testGapUm: 0 });
+  expect(screen.getByText(/no homing, no change of the objective/)).toBeInTheDocument();
+  expect(screen.queryByLabelText('Lift µm/s')).toBeNull();
+  fireEvent.click(screen.getByText('Advanced'));
+  fireEvent.change(screen.getByLabelText('Lift µm/s'), { target: { value: '300' } });
+  await planned({ liftSpeedUmS: 300 });
+  fireEvent.click(screen.getByText('Part'));
+  expect(screen.queryByLabelText('Print in tiles')).toBeNull();
+  fireEvent.click(screen.getByText('Zero layer'));
+  expect(screen.queryByLabelText('Back to the zero layer after the print')).toBeNull();
+  await screen.findByText(/Z -50.00 → -150.00 µm, lifted up to -5150.00/);
+
+  // it starts at the zero layer that was planned, not at the first layer
+  const request = { model: 'cube', lift: true, liftUm: 1000, testGapUm: 0 };
+  const stopped = { running: false, finished: true, stopped: true, done: 1, total: 3, z: -100, t_start: 1, request };
+  mockPrint.apiPrintStart.mockResolvedValue(stopped);
+  mockPrint.apiPrintGetStatus.mockResolvedValue(stopped);
+  confirm.mockReturnValueOnce(true);
+  fireEvent.click(screen.getByText('Print'));
+  await waitFor(() => expect(mockPrint.apiPrintStart).toHaveBeenCalledWith(expect.objectContaining({ lift: true, zStartUm: 0 })));
+  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/in the vat\? Z moves from 0.00 to the first layer at -50.00 µm, lifts the part by 1000 µm after every layer .* its highest, -5150.00 µm/));
+  mockPrint.apiPrintLiftPart.mockResolvedValue({ ...stopped, z: -1100 });
+  fireEvent.click(await screen.findByText('Lift the part'));
+  await screen.findByText(/stopped after 1\/3 layers · Z -1100.00 µm/);
+
+  // the test squares: one height, the layer dz above the film
+  fireEvent.click(screen.getByText('Part'));
+  fireEvent.click(screen.getByText('Test'));
+  await planned({ model: 'test_squares', lift: true, layerUm: 1, baseLayers: 0, testGapUm: 50 });
+  expect(screen.getByText(/lit for 1, 2, 4 pictures: 50, 100, 200 ms.*not divided by the layers/)).toBeInTheDocument();
+  // back to the glass slide: its settings are still there
+  fireEvent.click(screen.getByText('STL'));
+  fireEvent.click(screen.getByText('Layers and exposure'));
+  fireEvent.click(screen.getByLabelText('Vat with film (lift between layers)'));
+  await planned({ lift: false, layerUm: 4, baseLayers: 0, waitMs: 500, zDirection: 1, tiles: true, returnZ: true });
+  confirm.mockRestore();
+}, 15000);
 
 test('the step from layer to layer can be tried out, and Z goes back', async () => {
   renderApp();

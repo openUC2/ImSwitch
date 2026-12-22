@@ -238,11 +238,14 @@ class PositionerManager(ABC):
                           "enabled": bool(self.limitEnabled.get(ax))}
         return limits
 
-    def _limitBlocked(self, message, reason="travelLimit"):
+    def _limitBlocked(self, message, reason="travelLimit", axis=None):
+        """Tell the UI that a move was refused (``axis``: whose limit, for its "Change limit"
+        button) and return the error to raise."""
         comm = getattr(self, '_commChannel', None)
         signal = getattr(comm, 'sigStageLimit', None)
         if signal is not None:
-            signal.emit({"positioner": self.name, "message": message, "reason": reason})
+            signal.emit({"positioner": self.name, "message": message, "reason": reason,
+                         "axis": axis})
         return StageLimitError(message, reason)
 
     def checkTravelLimits(self, deviceTargets):
@@ -254,7 +257,8 @@ class PositionerManager(ABC):
                 (float(target_z) - float(ceiling)) * self.zTowardSign > 0:
             raise self._limitBlocked(
                 f"{self.name} Z: move refused, target {target_z:.0f} µm (device frame) is past "
-                f"the focus ceiling {ceiling:.0f} µm", reason="focusCeiling")
+                f"the focus ceiling {ceiling:.0f} µm, a software limit (Motor Settings, Z)",
+                reason="focusCeiling", axis="Z")
         for ax, target in deviceTargets.items():
             if not getattr(self, 'limitEnabled', {}).get(ax):
                 continue
@@ -262,7 +266,7 @@ class PositionerManager(ABC):
             if not lo <= target <= hi:
                 raise self._limitBlocked(
                     f"{self.name} {ax}: move refused, target {target:.0f} µm (device frame) is "
-                    f"outside the travel range [{lo:.0f}, {hi:.0f}] µm")
+                    f"outside the travel range [{lo:.0f}, {hi:.0f}] µm", axis=ax)
 
     def getDevicePositionAxis(self, axis="X"):
         """Raw device position (no offset applied) for the given axis.

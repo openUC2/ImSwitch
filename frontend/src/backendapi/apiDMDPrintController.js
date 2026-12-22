@@ -29,4 +29,5 @@ export const apiPrintStart = (body) => post("startPrint", body);
 export const apiPrintPause = () => get("pausePrint");
 export const apiPrintResume = () => get("resumePrint");
 export const apiPrintStop = () => get("stopPrint");
+export const apiPrintLiftPart = () => get("liftPart");
 export const apiPrintGetStatus = () => get("getPrintStatus");

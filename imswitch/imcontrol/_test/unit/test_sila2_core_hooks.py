@@ -67,6 +67,55 @@ def test_stage_reads_and_sets_its_focus_guard():
                         "zTowardSign": -1}
 
 
+def test_the_focus_ceiling_is_a_motor_setting_of_z():
+    from imswitch.imcontrol.controller.controllers.UC2ConfigController import UC2ConfigController
+    stage, parent, refused = stage_with_signal(zTowardSample="positive", focusCeilingZ=11885.9)
+    props = {"focusCeilingZ": 11885.9}
+    saved = []
+    fake = SimpleNamespace(stages=stage, _setupInfo=SimpleNamespace(
+        positioners={stage._name: SimpleNamespace(managerProperties=props)}))
+    fake.saveMotorSettings = lambda **kw: saved.append(kw)
+    with pytest.raises(StageLimitError, match="11886 µm, a software limit"):
+        stage.move(12732, "Z", is_absolute=True)
+    assert refused[-1]["axis"] == "Z"                     # the toast offers its settings
+    limits = stage.getMotorSettingsForAxis("Z")["limits"]
+    assert (limits["focusCeiling"], limits["zTowardSign"]) == (11885.9, 1)
+    assert "focusCeiling" not in stage.getMotorSettingsForAxis("X")["limits"]
+
+    def put(axis, **limits):
+        return UC2ConfigController.setMotorSettingsForAxis(fake, axis, {"limits": limits})
+    assert put("Z", focusCeiling=13000)["success"] and stage.focusCeilingZ == 13000
+    stage.move(12732, "Z", is_absolute=True)
+    with pytest.raises(StageLimitError):
+        stage.move(13001, "Z", is_absolute=True)
+    put("X", enabled=False)
+    assert saved == [{"includeFocusCeiling": True}, {"includeFocusCeiling": False}]
+    put("Z", focusCeiling=None)                           # none
+    stage.move(20000, "Z", is_absolute=True)
+
+
+def test_the_focus_ceiling_is_saved_only_when_it_was_set(monkeypatch):
+    from imswitch.imcommon.model import initLogger
+    from imswitch.imcontrol.controller.controllers.UC2ConfigController import UC2ConfigController
+    from imswitch.imcontrol.model import configfiletools
+    stage, _, _ = stage_with_signal(zTowardSample="positive", focusCeilingZ=11885.9)
+    props, files = {"focusCeilingZ": 11885.9}, []
+    monkeypatch.setattr(configfiletools, "loadOptions", lambda: (None, None))
+    monkeypatch.setattr(configfiletools, "saveSetupInfo", lambda o, info: files.append(dict(props)))
+    fake = SimpleNamespace(stages=stage, _UC2ConfigController__logger=initLogger("test"),
+                           _setupInfo=SimpleNamespace(positioners={
+                               stage._name: SimpleNamespace(managerProperties=props)}))
+    stage.focusCeilingZ = None                            # lifted by a running FRAME calibration
+    UC2ConfigController.saveMotorSettings(fake)
+    assert files[-1]["focusCeilingZ"] == 11885.9
+    stage.focusCeilingZ = 13000.0
+    UC2ConfigController.saveMotorSettings(fake, includeFocusCeiling=True)
+    assert files[-1]["focusCeilingZ"] == 13000.0
+    stage.focusCeilingZ = None
+    UC2ConfigController.saveMotorSettings(fake, includeFocusCeiling=True)
+    assert "focusCeilingZ" not in files[-1]
+
+
 def test_sila_policy_follows_the_calibrated_stage_unless_overridden():
     pytest.importorskip("sila")
     from imswitch.imcontrol.controller.controllers.sila2.io.config import load_policy

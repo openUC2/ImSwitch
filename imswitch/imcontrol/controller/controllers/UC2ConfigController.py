@@ -1583,8 +1583,14 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
                 "endstopPolarity": 1,
                 "endposRelease": 3000,
                 "timeout": 20000
+            },
+            "limits": {
+                "enabled": true,
+                "focusCeiling": 11886
             }
         }
+        "focusCeiling" (Z only, device frame, µm; null = none): no move goes past it towards the
+        sample. The FRAME calibration sets it as well.
         
         :param axis: Axis name (X, Y, Z, or A)
         :param settings: Dictionary with settings to update
@@ -1596,7 +1602,8 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
             result = self.stages.setMotorSettingsForAxis(axis.upper(), settings)
             # Save to config after successful update
             if result.get('success', False):
-                self.saveMotorSettings()
+                self.saveMotorSettings(
+                    includeFocusCeiling='limits.focusCeiling' in result.get('updated', []))
             return result
         except Exception as e:
             self.__logger.error(f"Error setting motor settings for axis {axis}: {e}")
@@ -1747,7 +1754,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
             self.__logger.error(f"Error applying motor settings to device: {e}")
             return {"error": str(e), "success": False}
 
-    def saveMotorSettings(self, includeTMC: bool = False):
+    def saveMotorSettings(self, includeTMC: bool = False, includeFocusCeiling: bool = False):
         """
         Save current motor settings to the config file.
         
@@ -1756,6 +1763,8 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         
         Args:
             includeTMC: If True, also fetch and save TMC settings from the device
+            includeFocusCeiling: If True, also save the focus ceiling of Z (else it is left as
+                it is in the setup: a FRAME calibration lifts it for its run)
         """
         try:
             if self.stages is None:
@@ -1784,6 +1793,9 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
                 motorSettings[f'homeEndposRelease{ax}'] = homing.get('endposRelease', 1)
                 motorSettings[f'homeTimeout{ax}'] = homing.get('timeout', 20000)
             
+                if includeFocusCeiling and 'focusCeiling' in limits:
+                    motorSettings[f'focusCeiling{ax}'] = limits['focusCeiling']
+
             # Save TMC settings if requested (fetch from device)
             if includeTMC:
                 for ax in axisSettings:

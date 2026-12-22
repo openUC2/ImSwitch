@@ -110,3 +110,14 @@ def test_only_one_window_more_and_never_on_a_flat_curve():
     assert flat.run() is None and flat.moves == []              # no texture: nothing to follow
     found = _FocusPoint([7300.0], edge)
     assert found.run() == 7300.0 and found.moves == []
+
+
+def test_the_panel_two_stage_algorithm_crop_and_offset_reach_the_run():
+    p = ParameterValue(**BASE, autoFocusMin=-60, autoFocusMax=60, autoFocusStepSize=6,
+                       autoFocusTwoStage=True, autoFocusAlgorithm="GLVA", autoFocusCropsize=1024,
+                       autoFocusStaticOffset=1.5)
+    kwargs = p.autofocus_kwargs()
+    assert kwargs["af_two_stage"] is True and kwargs["af_algorithm"] == "GLVA"
+    assert kwargs["af_cropsize"] == 1024 and kwargs["af_static_offset"] == 1.5
+    plain = ParameterValue(**BASE, autoFocusMin=-60, autoFocusMax=60, autoFocusStepSize=6)
+    assert plain.autofocus_kwargs()["af_two_stage"] is False

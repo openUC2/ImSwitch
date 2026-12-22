@@ -33,14 +33,25 @@ class LaserController(ImConWidgetController):
         self._master.lasersManager.execOnAll(lambda l: l.setScanModeActive(False))
         self._master.lasersManager.execOnAll(lambda l: l.setValue(0))
 
+    def _laser(self, laserName):
+        """The manager of ``laserName``; an unknown name is a 404 that lists the lights of
+        this setup (a browser may keep presets of another setup), not a 500."""
+        try:
+            return self._master.lasersManager[laserName]
+        except KeyError:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail=(
+                f"No light named '{laserName}' in this setup; there are: "
+                f"{', '.join(self._master.lasersManager.getAllDeviceNames())}."))
+
     def toggleLaser(self, laserName, enabled):
         """ Enable or disable laser (on/off)."""
-        self._master.lasersManager[laserName].setEnabled(enabled)
+        self._laser(laserName).setEnabled(enabled)
         self.setSharedAttr(laserName, _enabledAttr, enabled)
 
     def valueChanged(self, laserName, magnitude):
         """ Change magnitude. """
-        self._master.lasersManager[laserName].setValue(magnitude)
+        self._laser(laserName).setValue(magnitude)
         self.setSharedAttr(laserName, _valueAttr, magnitude)
 
     def toggleModulation(self, laserName, enabled):

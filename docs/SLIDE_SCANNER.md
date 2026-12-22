@@ -100,10 +100,12 @@ The mapping is the newest of three:
   and exposure. Z only moves away from the objective for it, and returns. What it
   cannot know is the pixel under the objective: it keeps the last one. *Line up with
   the microscope* (`alignOverviewWithMicroscope`) sets it from the microscope's own
-  pictures: it finds the microscope's prescan, else the last scan's picture, on the last
+  pictures: it finds the last scan's picture (every field where the stage took it), else the
+  microscope's prescan (its lines are placed by the camera lag), on the last
   tray picture (normalised correlation at 50 µm/px, within 10 mm), and shifts the mapping
   and that picture by the difference; it refuses when the match is below 0.6 or not
-  clearly better than anywhere 1 mm or more away. On the FRAME (2026-12-21) a 4x scan of
+  clearly better than anywhere 1 mm or more away. Every finished prescan does it by itself
+  (StageMapController, logged; a refusal changes nothing). On the FRAME (2026-12-21) a 4x scan of
   9 x 16 mm with pen marks scored 0.98 against 0.60, and the overview was 2.3 mm off. By
   hand: `anchorOverviewCamera` (a detail's place in the tray picture, and the stage
   position that brings it under the objective). The mapping is stored with the stage
@@ -133,7 +135,7 @@ plan, and the checks still open on the FRAME: [OVERVIEW_CAMERA.md](OVERVIEW_CAME
 | `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`, 6 x 5 positions by default; without `exposureMs` the longest that does not saturate the white; moves X and Y over the whole travel, in the background |
 | `getOverviewCalibrationState` / `stopOverviewCalibration` | `{running, step, done, total, result, error}` |
 | `anchorOverviewCamera` (POST) | `{pictureX, pictureY, stageX, stageY}`: shifts the mapping and the last tray picture |
-| `alignOverviewWithMicroscope` (POST) | shifts the mapping and the last tray picture onto the microscope's prescan, else its last scan: `{shiftX, shiftY, score, reference}`; 409 with the reason when the match is not clear; moves nothing |
+| `alignOverviewWithMicroscope` (POST) | shifts the mapping and the last tray picture onto the microscope's last scan, else its prescan: `{shiftX, shiftY, score, reference}`; 409 with the reason when the match is not clear; moves nothing |
 | `captureTrayOverview` (POST) | `{slots}`; counts as busy for runs and manual moves; also says from how many positions, in what time, and what share of the slides was on lit background (`shown`); slides of the last picture not in `slots` stay |
 | `getTrayOverview` | the last tray picture with its bounds, also after a restart (`<config>/slidescanner/tray_overview.png`) |
 | `planSlideScan` / `startSlideScan` (POST) | `{slides: [{slot, name, blank, sections}], profile}` |

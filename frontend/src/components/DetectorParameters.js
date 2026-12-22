@@ -13,6 +13,7 @@ import {
 } from "@mui/material";
 import * as detectorParametersSlice from "../state/slices/DetectorParametersSlice.js";
 import { normalizeGainValue } from "../constants/cameraGainValues.js";
+import WhiteBalanceButton from "./WhiteBalanceButton";
 
 const AUTO_ONCE_RESET_DELAY_MS = 1500;
 const AUTO_ONCE_UI_HOLD_MS = AUTO_ONCE_RESET_DELAY_MS + 300;
@@ -388,6 +389,8 @@ export default function DetectorParameters({ hostIP, hostPort, refreshKey = 0 })
           </Button>
         </span>
       </Tooltip>
+
+      {detectorParams.isRGB && <WhiteBalanceButton hostIP={hostIP} hostPort={hostPort} />}
 
       <TextField
         label={gainLabel}

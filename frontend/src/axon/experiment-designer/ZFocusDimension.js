@@ -34,6 +34,10 @@ import { DIMENSIONS, Z_FOCUS_MODES } from "../../state/slices/ExperimentUISlice"
 import apiFocusLockControllerGetCurrentFocusValue from "../../backendapi/apiFocusLockControllerGetCurrentFocusValue";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import ZStackPanel from "./ZStackPanel";
+import * as objectiveSlice from "../../state/slices/ObjectiveSlice";
+import { autofocusForObjective, autofocusHint } from "../autofocusDefaults";
+
+const AF_FOLLOW_KEY = "wp2-autofocusFollowsObjective";
 
 /**
  * ZFocusDimension - Z/Focus configuration interface
@@ -60,6 +64,20 @@ const ZFocusDimension = () => {
 
   // Check if focus map is enabled (for mutual-exclusion warning)
   const focusMapEnabled = useSelector(focusMapSlice.isFocusMapEnabled);
+
+  // The autofocus range and step follow the objective in place (its depth of
+  // field) unless switched off; then the fields are the user's.
+  const objective = useSelector(objectiveSlice.getObjectiveState);
+  const [afFollows, setAfFollows] = React.useState(() => localStorage.getItem(AF_FOLLOW_KEY) !== "0");
+  const afSuggestion = autofocusForObjective(objective);
+  useEffect(() => {
+    if (!afFollows || !afSuggestion) return;
+    if (parameterValue.autoFocusRange !== afSuggestion.range)
+      dispatch(experimentSlice.setAutoFocusRange(afSuggestion.range));
+    if (parameterValue.autoFocusResolution !== afSuggestion.step)
+      dispatch(experimentSlice.setAutoFocusResolution(afSuggestion.step));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [afFollows, afSuggestion?.range, afSuggestion?.step]);
 
   // Calculate Z stack info. In "individual" mode the plane count is just the
   // hand-picked slice list; "range" mode derives it from Start/Stop/Step.
@@ -523,11 +541,30 @@ const ZFocusDimension = () => {
                 {/* Scan-specific parameters */}
                 {(parameterValue.autoFocusSoftwareMethod || "scan") === "scan" && (
                   <>
+                    <FormControlLabel
+                      control={
+                        <Switch
+                          size="small"
+                          checked={afFollows}
+                          onChange={(e) => {
+                            setAfFollows(e.target.checked);
+                            localStorage.setItem(AF_FOLLOW_KEY, e.target.checked ? "1" : "0");
+                          }}
+                        />
+                      }
+                      label={
+                        <Typography variant="caption">
+                          Range and step from the objective
+                          {afSuggestion ? ` (${autofocusHint(objective, afSuggestion)})` : ""}
+                        </Typography>
+                      }
+                    />
                     <TextField
                       label="Range (±μm)"
                       type="number"
                       size="small"
                       value={parameterValue.autoFocusRange || 100}
+                      disabled={afFollows && Boolean(afSuggestion)}
                       onChange={(e) => dispatch(experimentSlice.setAutoFocusRange(Number(e.target.value)))}
                       inputProps={{ step: 1, min: 1 }}
                     />
@@ -537,6 +574,7 @@ const ZFocusDimension = () => {
                       type="number"
                       size="small"
                       value={parameterValue.autoFocusResolution || 10}
+                      disabled={afFollows && Boolean(afSuggestion)}
                       onChange={(e) => dispatch(experimentSlice.setAutoFocusResolution(Number(e.target.value)))}
                       inputProps={{ step: 0.1, min: 0.1 }}
                     />

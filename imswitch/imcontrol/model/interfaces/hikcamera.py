@@ -114,6 +114,25 @@ _BAYER_MIRRORED_X = {"RG": "GR", "GR": "RG", "BG": "GB", "GB": "BG"}
 _BAYER_MIRRORED_Y = {"RG": "GB", "GB": "RG", "BG": "GR", "GR": "BG"}
 
 
+class WhiteError(ValueError):
+    """Why the picture cannot give the white (shown to the user)."""
+
+
+def white_of(frame, share=0.05, saturated=250):
+    """Mean (R, G, B) of the brightest ``share`` of the picture: the clear glass or the bare
+    light in view. Raises WhiteError when that is clipped (the white is unknown) or dark."""
+    px = np.asarray(frame)[::4, ::4, :3].reshape(-1, 3).astype(np.float32)
+    level = px.mean(axis=1)
+    bright = px[level >= np.percentile(level, 100 * (1 - share))]
+    if (bright.max(axis=1) >= saturated).mean() > 0.5:
+        raise WhiteError("the brightest part of the picture is clipped: shorten the exposure "
+                         "(or dim the light) first")
+    rgb = bright[bright.max(axis=1) < saturated].mean(axis=0)
+    if rgb.min() < 10:
+        raise WhiteError("the picture is too dark: nothing bright in view")
+    return tuple(float(v) for v in rgb)
+
+
 def flip_frame(frame, flip):
     """``frame`` mirrored by ``flip`` = (Y, X). cv2 instead of np.flip: copying a view that
     numpy turned on both axes takes 60 ms for 6 MP in colour on a Raspberry Pi 5."""
@@ -1003,6 +1022,11 @@ class CameraHIK:
         mode = str(mode).lower()
         if mode not in self._AWB_MODES:
             raise ValueError(f"white balance mode must be one of {list(self._AWB_MODES)}")
+        if mode == "once" and self.isRGB:
+            if self.white_balance_once() is not None:      # WhiteError propagates: the reason
+                return "manual"
+            self.__logger.warning("White balance on the picture failed (no live frame?): "
+                                  "the camera's own Once instead")
         ret = self.camera.MV_CC_SetEnumValue("BalanceWhiteAuto", self._AWB_MODES[mode])
         if ret != 0:
             self.__logger.warning(f"Set BalanceWhiteAuto={mode} failed 0x{ret:x}")
@@ -1018,6 +1042,65 @@ class CameraHIK:
                 self.camera.MV_CC_SetEnumValue("BalanceWhiteAuto", self._AWB_MODES["manual"])
             return "manual"
         return mode
+
+    def _fresh_frame(self, timeout, frames=4, settle=0.3):
+        """A frame exposed after this call: ``frames`` new ones and ``settle`` s later (frames
+        in the camera's and the SDK's buffers still carry the old gains; with 2 the white
+        balance measured one of them and blue overshot from 1.39 to 3.28, FRAME 2026-12-22).
+        In software-trigger mode it triggers them."""
+        with self._bufferLock:
+            last = self.frameid_buffer[-1] if self.frameid_buffer else None
+        start = time.time()
+        deadline, seen = start + timeout, 0
+        triggered = self.trigger_source == MV_TRIGGER_SOURCE_SOFTWARE
+        next_trigger = 0.0
+        while time.time() < deadline:
+            if triggered and time.time() >= next_trigger:
+                self.send_trigger()
+                next_trigger = time.time() + 0.2
+            with self._bufferLock:
+                fid = self.frameid_buffer[-1] if self.frameid_buffer else None
+                frame = self.frame_buffer[-1] if self.frame_buffer else None
+            if fid is not None and fid != last:
+                last, seen = fid, seen + 1
+                if seen >= frames and time.time() - start >= settle:
+                    return frame
+            time.sleep(0.01)
+        return None
+
+    def white_balance_once(self, timeout=3.0):
+        """White balance on what is in view: put clear glass (no tissue, no pen) or the bare
+        light under the objective. The camera's red and blue gains (BalanceRatio) are set so
+        its brightest unsaturated pixels come out grey, white balance manual after; (red,
+        blue) or None without live frames. The camera's own Once does not get there: on the
+        MV-CS060-10UC with the FRAME's LED (2026-12-22) it stopped at red 1.55, blue 1.39
+        where 1.49 and 2.29 made the light grey (blue 22 % short: the yellow tissue scans)."""
+        if self.camera.MV_CC_SetEnumValue("BalanceWhiteAuto", self._AWB_MODES["manual"]) != 0:
+            return None
+        started = not self.is_streaming          # the live view may be off: frames for the measurement
+        if started:
+            self.start_live()
+        try:
+            return self._white_balance_rounds(timeout)
+        finally:
+            if started:
+                self.stop_live()
+
+    def _white_balance_rounds(self, timeout):
+        red, blue = self.get_balance_ratio("red") or 1.0, self.get_balance_ratio("blue") or 1.0
+        for _ in range(3):
+            frame = self._fresh_frame(timeout)
+            if frame is None or frame.ndim != 3:
+                return None
+            r, g, b = white_of(frame)        # WhiteError: the caller says why
+            if max(abs(g / r - 1), abs(g / b - 1)) < 0.02:
+                break
+            red = float(np.clip(red * g / r, 0.25, 3.9))
+            blue = float(np.clip(blue * g / b, 0.25, 3.9))
+            self.set_balance_ratio("red", red)
+            self.set_balance_ratio("blue", blue)
+        self.__logger.info(f"White balance on the picture: red x{red:.3f}, blue x{blue:.3f}")
+        return red, blue
 
     def _balance_selector(self, colour):
         return {"red": 0, "green": 1, "blue": 2}[colour]

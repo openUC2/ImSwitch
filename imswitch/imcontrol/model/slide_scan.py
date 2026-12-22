@@ -75,7 +75,8 @@ class Instrument:
 
 
 def focus_search(magnification: float, range_um: float = 0.0) -> Tuple[float, float]:
-    """(± range, step) in µm of one focus point: 20x ±60 in 6 µm steps, 4x ±150 in 15."""
+    """(± range, step) in µm of one focus point: 20x ±60 in 6 µm steps, 4x ±150 in 15. At 10x
+    and more the plan adds a fine second sweep (autoFocusTwoStage)."""
     high = magnification >= 10
     rng = range_um if range_um > 0 else (60.0 if high else 150.0)
     return rng, max(1.0, rng / 10.0)
@@ -175,6 +176,9 @@ def build_plan(request: PlanRequest, inst: Instrument, stamp: str) -> Dict:
         "timeLapsePeriod": 0.0, "numberOfImages": 1,
         "autoFocus": False, "autoFocusMin": -af_range, "autoFocusMax": af_range,
         "autoFocusStepSize": af_step, "autoFocusRange": af_range, "autoFocusResolution": af_step,
+        # 20x/0.75: depth of field ~1 µm, the 6 µm coarse step alone misses the peak; a
+        # second sweep ±6 µm in 0.6 µm steps around it finds it (AutofocusController)
+        "autoFocusTwoStage": inst.magnification >= 10,
         "zStack": False, "zStackMin": 0.0, "zStackMax": 0.0,
         "speed": 0.0,                       # the instrument's tested scan speed
         "ome_write_zarr": True, "ome_write_stitched_tiff": p.stitchedTiff,

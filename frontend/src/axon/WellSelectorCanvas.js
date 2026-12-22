@@ -1876,14 +1876,13 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     //drag mouse down
     //const canvasRect = canvasRef.current.getBoundingClientRect();
     const newMousePosition = getLocalMousePosition(e);
-    setMouseDownFlag(true);
     setMouseDownPosition(newMousePosition);
     // A finger has no hover, so the last move position is stale on touch.
     setMouseMovePosition(newMousePosition);
 
-    // Allow dragging only if Ctrl is pressed
+    // Ctrl+drag pans the map. Not a press of the active tool: with the flag
+    // set, releasing a pan in the Area or Well tool added an area or wells.
     if (e.ctrlKey) {
-      //handle drag
       setIsCanvasDragging(true);
       dragCanvasStart.current = {
         x: e.clientX - offset.x,
@@ -1891,6 +1890,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       };
       return;
     }
+    setMouseDownFlag(true);
 
     if (wellSelectorState.mode === Mode.BRUSH) {
       startBrushStroke(calcPxPoint2PhyPoint(newMousePosition), e.altKey);

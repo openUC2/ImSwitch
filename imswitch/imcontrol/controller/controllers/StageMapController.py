@@ -1199,6 +1199,25 @@ class StageMapController(ImConWidgetController):
             self._prescanThread = None
             self._emitStatus()
             self._logger.info("Prescan finished")
+            if not self._lastError and not self._shouldStop.is_set():
+                self._lineUpOverview()
+
+    def _lineUpOverview(self):
+        """After a prescan: move the overview camera's picture onto it when they disagree
+        (SlideScannerController.alignOverviewWithMicroscope; it refuses an unclear match).
+        The prescan is the microscope's own picture of the slides."""
+        try:
+            scanner = self._master.getController("SlideScanner")
+        except Exception:
+            return
+        if scanner is None or not hasattr(scanner, "alignOverviewWithMicroscope"):
+            return
+        try:
+            out = scanner.alignOverviewWithMicroscope()
+            self._logger.info(f"Overview lined up with the prescan: moved X {out['shiftX']:+.0f}, "
+                              f"Y {out['shiftY']:+.0f} µm (match {out['score']:.2f})")
+        except Exception as e:
+            self._logger.info(f"Overview not lined up with the prescan: {getattr(e, 'detail', e)}")
 
     # Camera lag of the first prescan after a start (HIK on the FRAME: 42-90 ms);
     # later prescans start from the last one's.
@@ -1957,9 +1976,16 @@ class StageMapController(ImConWidgetController):
 
     def microscopePicture(self, upp: float = 50.0):
         """The microscope's own picture of the slides, to line the overview camera up with:
-        the prescan it took (composed at ``upp`` µm per pixel), else the last scan's
-        picture. (image, bounds in stage µm, covered pixels, "prescan" or "last scan"), or
-        None."""
+        the last scan's picture (every field where the stage took it), else the prescan
+        (composed at ``upp`` µm per pixel; its lines are placed by the camera lag, and a
+        wrong lag combs them: FRAME 2026-12-22, every other line 2 mm off in X). (image,
+        bounds in stage µm, covered pixels, "last scan" or "prescan"), or None."""
+        with self._scanLock:
+            composed = self._scanMosaic.compose(1600)
+        if composed is not None:
+            img, (x0, y0, x1, y1) = composed
+            covered = (img.max(axis=2) if img.ndim == 3 else img) > 0
+            return img, {"minX": x0, "maxX": x1, "minY": y0, "maxY": y1}, covered, "last scan"
         with self._tilesLock:
             prescan = [dict(t) for t in self._tiles if t.get("kind") == "prescan"
                        and t.get("source", "microscope") != "overview" and t.get("preview")]
@@ -1969,16 +1995,10 @@ class StageMapController(ImConWidgetController):
             if img is not None:
                 strips.append(tissue_detection.Strip(img, tile["x"], tile["y"],
                                                      tile["widthUm"], tile["heightUm"]))
-        if strips:
-            composed = tissue_detection.compose(strips, upp=upp)
-            return composed.image, composed.bounds, composed.covered, "prescan"
-        with self._scanLock:
-            composed = self._scanMosaic.compose(1600)
-        if composed is None:
+        if not strips:
             return None
-        img, (x0, y0, x1, y1) = composed
-        covered = (img.max(axis=2) if img.ndim == 3 else img) > 0
-        return img, {"minX": x0, "maxX": x1, "minY": y0, "maxY": y1}, covered, "last scan"
+        composed = tissue_detection.compose(strips, upp=upp)
+        return composed.image, composed.bounds, composed.covered, "prescan"
 
     def _addStrip(self, strip: np.ndarray, minX: float, maxX: float, y: float,
                   pixelSize: float, replaceId: Optional[int] = None,

@@ -914,10 +914,10 @@ class SlideScannerController(ImConWidgetController):
     @APIExport(requestType="POST")
     def alignOverviewWithMicroscope(self) -> Dict:
         """Line the overview camera up with the microscope: find the microscope's own picture
-        of the slides (its prescan, else the last scan) on the last tray overview and shift
+        of the slides (the last scan, else its prescan) on the last tray overview and shift
         the overview's mapping, and that overview, by the difference. Moves nothing; refuses
         when the match is not clear. {"success", "shiftX", "shiftY" (µm, what the overview
-        moved by), "score" (1 = the same picture), "reference" ("prescan" or "last scan")}."""
+        moved by), "score" (1 = the same picture), "reference" ("last scan" or "prescan")}."""
         mapping = self._stageCalibrated()
         stored = self._storedOverview()
         picture = self._overviewPicture() if stored else None

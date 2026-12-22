@@ -690,3 +690,15 @@ def test_an_old_focus_ceiling_does_not_stop_the_new_focus_search():
     stage.focusCeilingZ = 8421.0                           # the save step's new ceiling stays
     ctrl._restoreFocusCeiling()
     assert stage.focusCeilingZ == 8421.0
+
+
+def test_an_objective_the_run_skips_keeps_its_stored_focus_under_the_ceiling():
+    """FRAME, 2026-12-22: a run with the second objective switched off set the ceiling 300 µm
+    past the 4x focus, and the 20x (its focus 14.5 mm further) could not reach its own."""
+    ctrl, *_ = _run_simulated(two_objectives=True, settings={"focusCeilingMarginUm": 300,
+                                                            "secondObjective": False})
+    result = ctrl._status["result"]
+    oc = ctrl._master.getController("Objective")
+    assert list(result["objectives"]) == ["0"]
+    nearest = min(result["objectives"]["0"]["z"], oc._zPositions[1])     # z_in = -1
+    assert abs(result["focusGuard"]["focusCeilingZ"] - (nearest - 300)) < 0.2

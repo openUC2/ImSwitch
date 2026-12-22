@@ -515,6 +515,14 @@ class FrameCalibrationController(ImConWidgetController):
             self._warn("second objective not calibrated: the focus ceiling stays as it was "
                        f"(Z {self._ctx['ceiling0']:.0f} µm, device frame)")
             return None
+        # An objective the run was told to leave out (secondObjective off) keeps its stored
+        # focus, shifted with the first one's (_saveZ): it counts too. Without it the ceiling
+        # sat 300 µm past the 4x focus and refused the 20x's (FRAME, 2026-12-22). A failed one
+        # does not: its focus is not known.
+        if not s["secondObjective"]:
+            oc = self._master.getController("Objective")
+            stored = list(getattr(oc, "_zPositions", None) or [])
+            foci += [float(z) for k, z in enumerate(stored) if k not in self._ctx["obj"] and z is not None]
         stage = self._stageManager()
         off = float(stage.getStageOffsetAxis(axis="Z"))
         nearest = max(foci, key=lambda z: z * sign)

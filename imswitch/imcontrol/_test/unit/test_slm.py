@@ -360,7 +360,7 @@ def printer(tmp_path, monkeypatch, dmd_stub):
     c = object.__new__(DMDPrintController)  # no ImSwitch master needed
     c.moves = []
 
-    def move(value, axis, is_absolute, is_blocking):
+    def move(value, axis, is_absolute, is_blocking, speed=None):
         c.moves.append((axis, value))
         stage.pos[axis] = value
     stage.move = move
@@ -531,3 +531,184 @@ def test_dmd_print_in_tiles_moves_the_stage_and_prints_only_the_active_area(prin
     with pytest.raises(HTTPException, match="travel range"):
         c.startPrint(req)
     assert not moves and not c.isPrintRunning()
+
+
+@pytest.fixture
+def vat(printer):
+    """The printer over a vat: a film just above Z 0 (the zero layer), the way up is Z −. Z has
+    steps of 0.25 µm, moves 100 times as fast as it is told and reads where it is on its way.
+    ``events``: Z moves, waits and exposures in their order."""
+    import time
+    from imswitch.imcontrol._test.unit.test_dmd_print import binary_stl, box
+    from imswitch.imcontrol.controller.controllers.DMDPrintController import DMDPrintRequest
+    c = printer
+    stage = c._master.positionersManager["Stage"]
+    stage.stepSizes, stage.maxSpeed = {"Z": 0.25}, {"Z": 10000}
+    stage.zTowardSampleKnown, stage.zTowardSign = True, 1
+    stage.limits = {"Z": {"enabled": True, "min": -3000.0, "max": 200.0}}
+    stage.getTravelLimitsUser = lambda: stage.limits
+    c.events, c.heights, c.speeds = [], [], []
+    way = {"from": -20.0, "to": -20.0, "t0": 0.0, "um_s": 1.0}
+
+    def z_now():
+        gone = (time.time() - way["t0"]) * way["um_s"]
+        d = way["to"] - way["from"]
+        return way["to"] if gone >= abs(d) else way["from"] + np.sign(d) * gone
+
+    def get_position():
+        z = z_now()
+        c.heights.append(z)
+        return {**stage.pos, "Z": z}
+
+    def move(value, axis, is_absolute, is_blocking, speed=None):
+        c.events.append((axis, value))
+        if axis != "Z":
+            stage.pos[axis] = value
+            return
+        c.speeds.append(speed)
+        way.update({"from": z_now(), "to": value, "t0": time.time(), "um_s": 100 * speed * 0.25})
+    stage.move, stage.getPosition = move, get_position
+    stage.forceStop = lambda axis: way.update({"from": z_now(), "to": z_now()})
+    wait, expose = c._wait, c._expose
+    c._wait = lambda ms: (c.events.append(("wait", ms)), wait(min(ms, 10)))
+    c._expose = lambda frame, ms, i: (c.events.append(("expose", ms)), expose(frame, ms, i))
+    c._slm.save_model("cube", binary_stl(box(0, 0.02, 0, 0.02, 0, 0.15)))  # 150 µm high
+    c.req = DMDPrintRequest(model="cube", pixelSizeUm=1.0, layerUm=50, zStartUm=0, zDirection=-1,
+                            exposureMs=20, baseLayers=1, baseExposureMs=40, waitMs=2000, lift=True)
+    return c
+
+
+def test_vat_print_lifts_between_layers_and_never_returns_to_the_film(vat, dmd_stub):
+    c = vat
+    plan = c.planPrint(c.req)
+    # the zero layer stays what was asked for: the app starts the print with it
+    assert (plan["z_start"], plan["z_first"], plan["z_end"], plan["z_top"]) == (0, -50, -150, -3000)
+    assert not plan["warnings"]
+    # per layer 0.8 s down, 10 s slowly, wait, light, 0.5 s rest, 2 s up
+    assert plan["estimated_s"] == pytest.approx(3 * 13.8 + 15 + 2 * 2 + 0.08 + 3)
+    c.startPrint(c.req)
+    c._thread.join(20)
+    st = c.getPrintStatus()
+    assert not st["error"] and not st["running"] and (st["done"], st["z"]) == (3, -3000)
+
+    def layer(z, wait, ms):
+        return [("Z", z - 200), ("Z", z), ("wait", wait), ("expose", ms), ("wait", 500),
+                ("Z", z - 1000)]
+    assert c.events == [("Z", -1000), *layer(-50, 15000, 40), *layer(-100, 2000, 20),
+                        *layer(-150, 2000, 20), ("Z", -3000)]
+    assert c.speeds[:4] == [2000, 4000, 80, 2000]  # 500, 1000, 20, 500 µm/s in steps of 0.25 µm
+    z = c.heights[c.heights.index(-1000.0):]  # all readings after the first lift
+    assert max(z) == -50  # never lower than the first layer
+    assert dmd_stub.posts[-1] == ("/api/light", {"on": False})
+    with pytest.raises(HTTPException, match="stopped or failed"):
+        c.liftPart()  # it hangs high already
+    # no room up: as far as the limit, but the last lift is never shortened
+    c._master.positionersManager["Stage"].limits["Z"]["min"] = -1100.0
+    plan = c.planPrint(c.req)
+    assert plan["z_top"] == -1150 and "start is refused" in plan["warnings"][0]
+
+
+def test_vat_print_pauses_lifted_and_comes_back_from_above(vat):
+    import time
+    c = vat
+    stage = c._master.positionersManager["Stage"]
+    first = stage.move
+    stage.move = lambda value, axis, **kw: (first(value, axis, **kw),
+                                           value == -50 and c.pausePrint())
+    c.startPrint(c.req)
+    while not c.getPrintStatus().get("paused"):
+        time.sleep(0.01)
+    assert stage.getPosition()["Z"] == -1050 and not c.isPrintDrivingStage()
+    first(-60, "Z", is_absolute=True, is_blocking=False, speed=80000)  # by hand, near the film
+    stage.pos["X"] = 50.0
+    time.sleep(0.05)
+    c.events.clear()
+    c.resumePrint()
+    c._thread.join(20)
+    assert c.events[:4] == [("Z", -1050), ("X", 0.0), ("Z", -300), ("Z", -100)]
+    assert c.getPrintStatus()["done"] == 3
+
+
+def test_vat_print_stops_on_the_way_down_and_lifts_the_part(vat, monkeypatch):
+    import time
+    from imswitch.imcontrol.controller.controllers import DMDPrintController as module
+    c = vat
+    stage = c._master.positionersManager["Stage"]
+    c.startPrint(c.req.model_copy(update={"approachSpeedUmS": 1.0}))  # 2 s for the last stretch
+    while ("Z", -50) not in c.events:
+        time.sleep(0.01)
+    with pytest.raises(HTTPException, match="stopped or failed"):
+        c.liftPart()
+    time.sleep(0.2)
+    c.stopPrint()
+    c._thread.join(5)
+    z = stage.getPosition()["Z"]
+    time.sleep(0.1)
+    assert -250 < z < -60 and stage.getPosition()["Z"] == z  # halted, not at the layer
+    assert c.getPrintStatus()["stopped"] and c.getPrintStatus()["done"] == 0
+    c.liftPart()
+    assert stage.getPosition()["Z"] == pytest.approx(z - 1000) and c.speeds[-1] == 2000
+    assert not c.isPrintDrivingStage()
+    # Z that does not arrive (a tripped sensor, lost steps): the print ends with an error
+    monkeypatch.setattr(module, "STANDSTILL_S", 0.1)
+    stuck, c.events[:] = stage.move, []
+    stage.move = lambda value, axis, **kw: None if value == -50 else stuck(value, axis, **kw)
+    c.startPrint(c.req.model_copy(update={"approachSpeedUmS": 500.0}))
+    c._thread.join(20)
+    assert "did not arrive: it reads -250.0" in c.getPrintStatus()["error"]
+    assert not any(e[0] == "expose" for e in c.events)
+
+
+def test_vat_print_refuses_what_would_press_the_part_through_the_film(vat):
+    c = vat
+    stage = c._master.positionersManager["Stage"]
+    for patch in ({"returnZ": True}, {"tiles": True}):
+        with pytest.raises(HTTPException, match="through the film"):
+            c.planPrint(c.req.model_copy(update=patch))
+    down = c.req.model_copy(update={"zDirection": 1, "zStartUm": -1500})  # towards the objective
+    assert "zTowardSample" in c.planPrint(down)["warnings"][0]
+    with pytest.raises(HTTPException, match="towards the objective"):
+        c.startPrint(down)
+    assert not c.events and not c.isPrintRunning()
+
+
+def test_vat_print_needs_no_z_limits_it_runs_between_the_zero_layer_and_home(vat):
+    c = vat
+    stage = c._master.positionersManager["Stage"]
+    stage.limits = {"Z": {"enabled": False, "min": None, "max": None}}  # as on a new FRAME
+    stage.homeParams = {"Z": {"enabled": True, "direction": -1}}
+    stage.stageOffsetPositions = {"Z": 30.0}  # home (motor 0) is at -30
+    req = c.req.model_copy(update={"zStartUm": 4000})
+    plan = c.planPrint(req)
+    assert (plan["z_first"], plan["z_top"], plan["warnings"]) == (3950, -30, [])
+    c.startPrint(req)
+    c._thread.join(20)
+    assert c.getPrintStatus()["done"] == 3 and not c.getPrintStatus()["error"]
+    z = [v for axis, v in c.events if axis == "Z"]
+    assert max(z) == 3950 and min(z) == z[-1] == -30
+    # no room for the last lift: said, not refused (Z may not have been homed)
+    for z_start, z_top in ((1000, -150), (-500, -5650)):
+        plan = c.planPrint(c.req.model_copy(update={"zStartUm": z_start}))
+        assert plan["z_top"] == z_top
+        assert "past home (-30 µm)" in plan["warnings"][0] and "refused" not in plan["warnings"][0]
+    # homing that goes towards the film is no end for the lift
+    stage.homeParams["Z"]["direction"] = 1
+    plan = c.planPrint(req)
+    assert (plan["z_top"], plan["warnings"]) == (-1150, [])
+
+
+def test_vat_test_squares_stay_at_one_height_with_one_lift_at_the_end(vat):
+    c = vat
+    req = c.req.model_copy(update={"testGapUm": 50.0, "baseLayers": 0, "layerUm": 37.5})
+    plan = c.planPrint(req)
+    assert plan["layers"] == 4 and (plan["z_first"], plan["z_end"], plan["z_top"]) == (-50, -50, -3000)
+    c.startPrint(req)
+    while not any(e[0] == "expose" for e in c.events):
+        pass
+    with pytest.raises(HTTPException, match="stick to the film"):
+        c.pausePrint()
+    c._thread.join(20)
+    assert c.getPrintStatus()["done"] == 4 and not c.getPrintStatus()["error"]
+    assert [e for e in c.events if e[0] == "Z"] == [("Z", v) for v in (-1000, -250, -50, -3000)]
+    assert [e[1] for e in c.events if e[0] == "wait"] == [15000, 0, 0, 0, 500]
+    assert [e for e in c.events if e[0] == "expose"] == [("expose", 20)] * 4

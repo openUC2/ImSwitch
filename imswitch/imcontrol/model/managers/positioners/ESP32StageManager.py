@@ -438,7 +438,7 @@ class ESP32StageManager(PositionerManager):
         here = self._position.get(axis, 0) + self.stageOffsetPositions[axis]
         if (end - here) * speed <= 0:
             self._limitBlocked(f"{self._name} {axis}: at the travel limit {end:.0f} µm (device frame), "
-                               "jog refused")
+                               "jog refused", axis=axis)
             return
         target = {axis: end}
         if self.isCoreXY and axis in ("X", "Y"):     # absolute CoreXY moves need both coordinates
@@ -1300,6 +1300,8 @@ class ESP32StageManager(PositionerManager):
             'homeSteps': hp['steps'],
         }
         limits = {'enabled': self.limitEnabled[axis], 'hardLimitsEnabled': self.hardLimitsEnabled[axis]}
+        if axis == 'Z':  # device frame (µm), None = none; zTowardSign: the way it is approached
+            limits.update(focusCeiling=self.focusCeilingZ, zTowardSign=self.zTowardSign)
 
         return {
             'axis': axis,
@@ -1368,6 +1370,11 @@ class ESP32StageManager(PositionerManager):
                 if 'enabled' in limits:
                     self.limitEnabled[axis] = limits['enabled']
                     result['updated'].append('limits.enabled')
+                if axis == 'Z' and 'focusCeiling' in limits:
+                    ceiling = limits['focusCeiling']
+                    self.focusCeilingZ = None if ceiling is None else float(ceiling)
+                    self.setFocusGuard()  # tells the listeners
+                    result['updated'].append('limits.focusCeiling')
 
                 if 'hardLimitsEnabled' in limits:
                     enabled = bool(limits['hardLimitsEnabled'])

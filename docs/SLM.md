@@ -262,7 +262,8 @@ forgotten when the browser tab closes: an old absolute Z is dangerous.
   DLPC1438 in video frames (16.7 ms steps). A display without a light of its own
   (HDMI) shows the layer for the exposure and black otherwise. A layer with nothing in
   it is skipped. The print ends with the light off, the display blank and Z at the last
-  layer, or with `returnZ` back at the zero layer (not after a stop or an error). Refused
+  layer, or with `returnZ` back at the zero layer (not after a stop or an error). In a vat
+  it goes differently, see [below](#printing-in-a-vat-with-a-film-lift). Refused
   when Z, or X and Y of a tile, leave the travel limits, while anything else drives the
   microscope and while the SLM app plays a sequence; manual stage moves are refused (409)
   and the SLM app's display calls too while it prints.
@@ -278,6 +279,78 @@ layer in Z: it passes through all of the resin, so the layers add up, and the to
 light at a spot decides how high it cures. The test squares (1 to 32 layers of light)
 show how much that should be. The app's buttons Z + and Z − make the step from layer to
 layer by hand (`PositionerController/movePositionerXYZ`), to see which way `zDirection` is.
+
+### Printing in a vat with a film (`lift`)
+
+The resin is in a small vat with a clear FEP film as its floor; the DMD shines through the
+film from below. The part hangs upside down from a coverslip, and Z moves it away from the
+objective. A layer hardens in the gap between the film and the part and sticks to both, so
+after every layer Z lifts the part off the film, lets resin flow in and comes back one layer
+higher. In the app: "Vat with film (lift between layers)" under *Layers and exposure*. It keeps
+its own layer settings, and the zero layer is forgotten when the mode changes. The values
+below are starting points; none has been tried with resin yet (2026-12-15).
+
+The **zero layer** (`zStartUm`) is the Z at which the coverslip touches the film, and
+`zDirection` points away from it (`-1` on a FRAME). Layer i is exposed one layer higher than on
+a glass slide, at `z_i = zStartUm + zDirection·(i + 1)·layerUm`. The plan has `z_start` (zero
+layer), `z_first`, `z_end` (last layer) and `z_top` (where Z ends). "Up" is away from the film:
+
+1. Z to zero layer + `liftUm`.
+2. Per layer (`phase`): down to `z_i` + `approachUm` at `returnSpeedUmS`, the rest at
+   `approachSpeedUmS` (`lowering`); `waitMs`, for base layers `baseWaitMs` (`waiting`); the light
+   pulse (`exposing`); `restMs` in the dark; up to `z_i` + `liftUm` at `liftSpeedUmS` (`lifting`).
+3. Up to `z_top`: `endLiftUm` above the last layer, less if home is nearer, at least `liftUm`.
+   Z never goes back down.
+
+The zero layer is the only position to set. Home Z first (homing moves the plate all the way up),
+then lower the plate until it is in focus at the film and take that Z. The print runs between
+these two: never below its first layer, and up to home (motor position 0) at most. Z limits are
+not needed; if the motor settings have them, they apply as well, the upper one instead of home.
+A part so high that the last lift ends past home gives a warning, not a refusal: ImSwitch
+cannot tell whether Z was homed.
+
+"Move refused ... past the focus ceiling" on the way down to the film is another software limit:
+the FRAME calibration stores the focus nearest the objective plus 300 µm as `focusCeilingZ`,
+measured with a slide, and a printing plate may have to go further. Raise it under *Motor
+Settings*, Z, *Limit Settings* ("Change limit" in the message leads there). It counts at once and
+stays in the setup until the next FRAME calibration; jogging and the gamepad ignore it. Check the
+gap to the objective first, and do not switch objectives then: the switch also moves Z by the
+difference of their focus positions.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `lift` | `false` | this mode; off = the print above, unchanged |
+| `liftUm` | 1000 | lift after each layer |
+| `liftSpeedUmS` | 500 | its speed (peels the layer off) |
+| `returnSpeedUmS` | 1000 | speed on the way down |
+| `approachUm` | 200 | the last stretch down, done slowly |
+| `approachSpeedUmS` | 20 | its speed |
+| `restMs` | 500 | light off, before the lift |
+| `baseWaitMs` | 15000 | wait before the exposure of the first `baseLayers` |
+| `endLiftUm` | 5000 | lift after the last layer |
+| `testGapUm` | 0 | test squares: all layers at this one height above the zero layer, one lift at the end |
+
+The app starts with `layerUm` 50, `baseLayers` 3 and `waitMs` 2000. Close to the film the resin
+has to flow out from under the whole coverslip, which takes much longer for thin layers
+(estimated for 0.3 Pa·s: 2 s at 100 µm, 15 s at 50 µm, 4 min at 20 µm).
+
+* **Exposure**: every layer needs its full exposure, the light of the others does not add to
+  it. The test squares show all 32 pictures at one height, `layerUm` above the film, and lift
+  once: the first firm square gives the exposure of one layer. Do not divide it by the layers.
+* **Refused**, because it would press the part through the film: `returnZ`, `tiles` (400 from
+  `planPrint`), and a `zDirection` that the setup's `zTowardSample` says goes to the objective
+  (409 from `startPrint`, a warning in the plan).
+* **Speeds** are in µm/s and go to the stage in motor steps/s (`stepSizes`), no faster than its
+  `maxSpeed`. Every Z move is checked: the next one waits until the stage reads its target and
+  stands still, and a move that does not arrive (lost steps, a tripped sensor) ends the print
+  with an error, light off.
+* **Pause** holds in the lifted position. Z and X/Y may be moved meanwhile: on resume Z goes up
+  first, then X and Y back, then down as usual. The test squares cannot be paused (409).
+* **Stop** switches the light off and halts Z where it is, also on its way down. The part may
+  still stick to the film: "Lift the part" (`liftPart`, only after a stop or an error) lifts it
+  by `liftUm` at `liftSpeedUmS`, again with every click.
+* **While the vat is in**: no homing, no objective change, X and Y within ±7 mm. ImSwitch shows
+  this but only blocks manual moves during a print.
 
 ## Status and safety
 

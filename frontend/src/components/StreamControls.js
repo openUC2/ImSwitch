@@ -34,6 +34,8 @@ import StreamControlOverlay from "../components/StreamControlOverlay";
 import StreamPresets from "./StreamPresets";
 import DetectorParameters from "./DetectorParameters";
 import CameraSettingsDialog from "./CameraSettingsDialog.jsx";
+import RecordingStatusLine from "./RecordingStatusLine";
+import apiRecordingControllerGetRecordingStatus from "../backendapi/apiRecordingControllerGetRecordingStatus";
 import apiViewControllerGetLiveViewActive from "../backendapi/apiViewControllerGetLiveViewActive";
 import apiPositionerControllerMovePositioner from "../backendapi/apiPositionerControllerMovePositioner";
 import { useSelector, useDispatch } from "react-redux";
@@ -135,8 +137,8 @@ export default function StreamControls({
 
   const recordFormatOptions = [
     { value: 4, label: "MP4 (Default)" },
-    { value: 1, label: "TIFF" },
-    { value: 3, label: "ZARR" },
+    { value: 1, label: "TIFF (every frame)" },
+    { value: 3, label: "ZARR (every frame)" },
   ];
 
   // Get stream stats from Redux (includes fps which indicates active frames)
@@ -238,6 +240,23 @@ export default function StreamControls({
     snapFileName,
     recordFormat,
   ]);
+
+  // TIFF and ZARR take every frame of the camera: show the rate and lost frames, and after the
+  // recording what it ended with.
+  const [cameras, setCameras] = useState({});
+  useEffect(() => {
+    let cancelled = false;
+    const load = () =>
+      apiRecordingControllerGetRecordingStatus()
+        .then((status) => !cancelled && setCameras(status.cameras || {}))
+        .catch(() => {});
+    load();
+    const timer = isRecording ? setInterval(load, 1000) : null;
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isRecording]);
 
   // Ensure defaults are set on component mount
   useEffect(() => {
@@ -760,6 +779,14 @@ export default function StreamControls({
             sx={{ ml: 0.5 }}
           />
         </Box>
+
+        {recordFormat !== 4 && (
+          <Box sx={{ gridColumn: "1 / -1" }}>
+            {Object.entries(cameras).map(([name, status]) => (
+              <RecordingStatusLine key={name} status={status} />
+            ))}
+          </Box>
+        )}
 
         {/* Status line: one place for the long-exposure / stream-off hint and
             the link to the saved files, instead of a standalone button. */}

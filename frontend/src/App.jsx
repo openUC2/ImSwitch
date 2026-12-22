@@ -33,7 +33,7 @@ import MMCoreController from "./components/MMCoreController.jsx";
 
 import FRAMESettingsController from "./components/FRAMESettingsController.js";
 import FrameCalibrationApp from "./components/FrameCalibrationApp.jsx";
-import STORMControllerLocal from "./components/STORMControllerLocal.js";
+import STORMController from "./components/storm/STORMController.jsx";
 import StresstestController from "./components/StresstestController.js";
 import SystemPage, { SYSTEM_PAGE_KEYS } from "./components/SystemPage.jsx";
 import SerialDebugController from "./components/SerialDebugController.jsx";
@@ -831,7 +831,7 @@ function App() {
               {selectedPlugin === "ImJoy" && (
                 <ImJoyView sharedImage={sharedImage} />
               )}
-              {selectedPlugin === "STORMLocal" && <STORMControllerLocal />}
+              {selectedPlugin === "STORMLocal" && <STORMController />}
               {selectedPlugin === "FRAMESettings" && (
                 <FRAMESettingsController />
               )}

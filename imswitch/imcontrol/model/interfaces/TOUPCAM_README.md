@@ -98,11 +98,29 @@ back to `musl` (Alpine) automatically.
   no exposures, no frames, cooler driven. `start_live` switches back to the
   requested trigger mode; frames that arrive within one exposure of that were
   started before it and are dropped. Through the same snap cycle the parked
-  sensor stayed within 1 C. Conversion gain, low-noise mode, pixel
-  format and ROI still restart the stream (the SDK only picks them up between
-  streams), but only when the value actually changes - re-applying the same
-  settings before every run costs nothing. `close()` stops it for real.
+  sensor stayed within 1 C. Conversion gain, low-noise mode, low power mode,
+  pixel format and ROI still restart the stream (the SDK only picks them up
+  between streams), but only when the value actually changes - re-applying the
+  same settings before every run costs nothing. `close()` stops it for real.
   Models without a TEC, or without software trigger, start and stop as before.
+- **Low power mode** (`low_power`; setup key `"lowPower": true`) is the SDK's
+  `TOUPCAM_OPTION_LOW_POWERCONSUMPTION`. **Not tested on a camera yet.** The SDK
+  does not say what it switches off. It may be Sony's low dark current mode,
+  which powers down readout amplifiers during a long integration; on an IMX571
+  it cut the dark current from 0.009 to 0.001 e-/pixel/s at 0 C (arXiv
+  2611.34182).
+  - ImSwitch leaves the camera's own default unless the setup or a script sets
+    it. The SDK has no capability flag for it, so the parameter appears only
+    if the camera answers when the option is read at start-up (`lowPower=` in
+    the start-up log).
+  - A read-back of `true` only says that the SDK took the setting. Whether it
+    helps has to be measured: the dark ladder in
+    `imnotebook/BIOPHOTON/E2_touptek_ptc_calibration.ipynb` runs with the mode
+    off and on.
+  - `low_power_expotime` in the camera status is
+    `TOUPCAM_OPTION_LOW_POWER_EXPOTIME` as the SDK returns it ("Enable if
+    exposure time is greater than the set value", no unit given). ImSwitch only
+    reads it: it may decide at which exposures the mode is active.
 - **Cooling headroom**: with the sensor powered (stream running) the TEC of the
   MTR3CMOS09000KMA runs at its 6.1 V maximum and levels off around -25 C at
   ~21 C room temperature, so a -30 C target is not held during acquisition. A

@@ -68,6 +68,8 @@
 - **Galvo scanners** (for laser scanning)
 - **SLM / DMD displays** (patterns on a display conjugate to the sample; micro 3D printing
   from STL with the DMD in the "DMD 3D Print" app; `docs/SLM.md`)
+- **LED status panel** (64 x 32 RGB on the FRAME's side, CAN node 32): the running experiment,
+  job or SiLA command and the E-stop, else an advert; System > LED panel (`docs/LED_PANEL.md`)
 - **Temperature control**
 - **Flow control** (microfluidics): pumps (UC2 stepper, virtual) and valves (board outputs,
   servo, serial, virtual) as setup blocks; named digital lines (`digitalIO`)
@@ -98,7 +100,11 @@
   - Inline holography
 - **SIM** (Structured Illumination Microscopy)
 - **DPC** (Differential Phase Contrast)
-- **STORM reconstruction**
+- **SMLM / STORM** (`docs/STORM_INLOOP_ANALYSIS.md`)
+  - records every camera frame and localizes meanwhile: growing super-resolved image, localizations
+    per frame, precision, photons, PSF width
+  - cross-check with webSMLM (bundled) in the same page
+  - virtual microscope with blinking dyes (`example_virtual_smlm.json`)
 - **Composite imaging** (multi-modal combinations)
   - ExperimentController where we provide a protocol for multi dimensional acquisitions (xyz, multi channel, autofocus )
 - **Spectrometer** (grating spectrometer on a camera, e.g. the openUC2 openRAMAN block;
@@ -124,6 +130,8 @@
 ### Recording Capabilities
 - **Snap single images**
 - **Video/time-lapse recording**
+  - every frame at the camera's full rate to OME-TIFF or OME-Zarr (HIK, Toupcam, Tucsen), lost frames
+    counted; from Live View or as a time series with period 0
 - **Multi-dimensional acquisition (through experimentcontroller):**
   - Time series
   - Z-stacks

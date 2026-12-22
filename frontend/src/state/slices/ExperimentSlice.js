@@ -38,6 +38,8 @@ const initialExperimentState = {
     differentialPhaseContrast: false,
     timeLapsePeriod: 0.1,
     numberOfImages: 1,
+    burstStop: "frames", // at period 0: "frames" (numberOfImages), "duration" or "manual"
+    burstDurationS: 10,
     autoFocus: false,
     autoFocusMin: 0.0,
     autoFocusMax: 0.0,
@@ -174,6 +176,12 @@ const experimentSlice = createSlice({
     setTimeLapsePeriod: (state, action) => {
       console.log("setTimeLapsePeriod");
       state.parameterValue.timeLapsePeriod = action.payload;
+    },
+    setBurstStop: (state, action) => {
+      state.parameterValue.burstStop = action.payload;
+    },
+    setBurstDurationS: (state, action) => {
+      state.parameterValue.burstDurationS = action.payload;
     },
     setNumberOfImages: (state, action) => {
       console.log("setNumberOfImages");
@@ -694,6 +702,8 @@ export const {
   setDifferentialPhaseContrast,
   setTimeLapsePeriod,
   setNumberOfImages,
+  setBurstStop,
+  setBurstDurationS,
   setAutoFocus,
   setAutoFocusMin,
   setAutoFocusMax,

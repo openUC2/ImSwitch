@@ -1,6 +1,5 @@
 import os
 import cv2
-import math
 import time
 from imswitch import __file__
 import threading
@@ -12,6 +11,7 @@ from skimage.draw import line
 from scipy.signal import convolve2d
 from imswitch.imcommon.model import initLogger
 from .virtual_lightsheet import LightsheetSimulator
+from .virtual_smlm import SMLMSimulator
 
 try:
     import NanoImagingPack as nip
@@ -36,18 +36,6 @@ def _extract_image(image, shape):
     out = np.zeros((height, width), dtype=image.dtype)
     out[: cropped.shape[0], : cropped.shape[1]] = cropped
     return out
-
-# Makes sure code still executes without numba, albeit extremely slow
-try:
-    from numba import njit, prange
-except ModuleNotFoundError:
-    prange = range
-
-    def njit(*args, **kwargs):
-        def wrapper(func):
-            return func
-
-        return wrapper
 
 """
 End-to-end astigmatism autofocus simulation:
@@ -161,7 +149,9 @@ class VirtualMicroscopeManager:
                 "If you want to use the plant, use 'imagePath': 'simplant', 'astigmatism' in your setup.json"
             )
 
-        self._virtualMicroscope = VirtualMicroscopy(self._imagePath, lightsheet=self._settings.get("lightsheet"))
+        self._virtualMicroscope = VirtualMicroscopy(
+            self._imagePath, lightsheet=self._settings.get("lightsheet"),
+            smlm=self._settings.get("smlm"))
         self._positioner = self._virtualMicroscope.positioner
         self._camera = self._virtualMicroscope.camera
         self._illuminator = self._virtualMicroscope.illuminator
@@ -371,8 +361,8 @@ class Illuminator:
 
 
 class VirtualMicroscopy:
-    def __init__(self, filePath="path_to_image.jpeg", lightsheet=None):
-        self.camera = Camera(self, filePath, lightsheet=lightsheet)
+    def __init__(self, filePath="path_to_image.jpeg", lightsheet=None, smlm=None):
+        self.camera = Camera(self, filePath, lightsheet=lightsheet, smlm=smlm)
         self.positioner = Positioner(self)
         self.illuminator = Illuminator(self)
         self.objective = Objective(self)
@@ -389,70 +379,6 @@ class VirtualMicroscopy:
     def stop(self):
         """Stop all operations and clean up"""
         self.camera.stopAcquisition()
-
-
-@njit(parallel=True)
-def FromLoc2Image_MultiThreaded(
-    xc_array: np.ndarray, yc_array: np.ndarray, photon_array: np.ndarray,
-    sigma_array: np.ndarray, image_height: int, image_width: int, pixel_size: float
-):
-    Image = np.zeros((image_height, image_width))
-    for ij in prange(image_height * image_width):
-        j = int(ij / image_width)
-        i = ij - j * image_width
-        for xc, yc, photon, sigma in zip(xc_array, yc_array, photon_array, sigma_array):
-            if (photon > 0) and (sigma > 0):
-                S = sigma * math.sqrt(2)
-                x = i * pixel_size - xc
-                y = j * pixel_size - yc
-                if (x + pixel_size / 2) ** 2 + (y + pixel_size / 2) ** 2 < 16 * sigma**2:
-                    ErfX = math.erf((x + pixel_size) / S) - math.erf(x / S)
-                    ErfY = math.erf((y + pixel_size) / S) - math.erf(y / S)
-                    Image[j][i] += 0.25 * photon * ErfX * ErfY
-    return Image
-
-
-def binary2locs(img: np.ndarray, density: float):
-    all_locs = np.nonzero(img == 1)
-    n_points = int(len(all_locs[0]) * density)
-    selected_idx = np.random.choice(len(all_locs[0]), n_points, replace=False)
-    filtered_locs = all_locs[0][selected_idx], all_locs[1][selected_idx]
-    return filtered_locs
-
-
-def createBranchingTree(width=5000, height=5000, lineWidth=3):
-    np.random.seed(0)
-    image = np.ones((height, width), dtype=np.uint8) * 255
-
-    def draw_vessel(start, end, image):
-        rr, cc = line(start[0], start[1], end[0], end[1])
-        try:
-            image[rr, cc] = 0
-        except:
-            return
-
-    def draw_tree(start, angle, length, depth, image, reducer, max_angle=40):
-        if depth == 0:
-            return
-        end = (int(start[0] + length * np.sin(np.radians(angle))),
-               int(start[1] + length * np.cos(np.radians(angle))))
-        draw_vessel(start, end, image)
-        angle += np.random.uniform(-10, 10)
-        new_length = length * reducer
-        new_depth = depth - 1
-        draw_tree(end, angle - max_angle * np.random.uniform(-1, 1), new_length, new_depth, image, reducer)
-        draw_tree(end, angle + max_angle * np.random.uniform(-1, 1), new_length, new_depth, image, reducer)
-
-    start_point = (height - 1, width // 2)
-    initial_angle = -90
-    initial_length = np.max((width, height)) * 0.15
-    depth = 7
-    reducer = 0.9
-    draw_tree(start_point, initial_angle, initial_length, depth, image, reducer)
-    rectangle = np.ones((lineWidth, lineWidth))
-    from scipy.signal import convolve2d
-    image = convolve2d(image, rectangle, mode="same", boundary="fill", fillvalue=0)
-    return image
 
 
 if __name__ == "__main__":
@@ -665,11 +591,11 @@ class VirtualGalvoScanner:
 
 
 class Camera:
-    def __init__(self, parent, filePath="path_to_image.jpeg", lightsheet=None):
+    def __init__(self, parent, filePath="path_to_image.jpeg", lightsheet=None, smlm=None):
         self._parent = parent
         self.filePath = filePath
 
-        self.lightsheet = None
+        self.lightsheet = self.smlm = None
         if self.filePath == "lightsheet":
             # 3D phantom through a Gaussian light sheet; see virtual_lightsheet.py
             self.lightsheet = LightsheetSimulator(**(lightsheet or {}))
@@ -737,15 +663,9 @@ class Camera:
             self.astimulator = AstigmaticMicroscopeSimulator(W=self.SensorHeight, H=self.SensorWidth, roi_half=256)
 
         elif self.filePath == "smlm":
-            self.SensorHeight = 300  # self._image.shape[1]
-            self.SensorWidth = 400  # self._image.shape[0]
-
-            tmp = createBranchingTree(width=5000, height=5000)
-            tmp_min = np.min(tmp)
-            tmp_max = np.max(tmp)
-            self._image = (
-                1 - ((tmp - tmp_min) / (tmp_max - tmp_min)) > 0
-            )  # generating binary image
+            # blinking dyes on filaments; see virtual_smlm.py
+            self.smlm = SMLMSimulator(**(smlm or {}))
+            self.SensorHeight, self.SensorWidth = self.smlm.height, self.smlm.width
         else:
             self._image = np.mean(cv2.imread(filePath), axis=2)
             self._image /= np.max(self._image)
@@ -754,7 +674,9 @@ class Camera:
 
         self.lock = threading.Lock()
         self.model = "VirtualCamera"
-        self.PixelSize = self.lightsheet.pixelUm if self.lightsheet is not None else 1.0
+        simulator = self.lightsheet or self.smlm
+        self.PixelSize = simulator.pixelUm if simulator is not None else 1.0
+        self.frame_tap = None   # tap(frame, frame_number, timestamp), see setFrameTap
         self.isRGB = False
         self.flipImage = (False, False)
         self.frameNumber = 0
@@ -813,8 +735,15 @@ class Camera:
 
     def _frame_producer_loop(self):
         """Continuous frame production loop running in separate thread"""
+        due = time.monotonic()
         while self.acquisition_active:
             try:
+                if self.smlm is not None:
+                    # free-running like a real camera: one frame per exposure
+                    now = time.monotonic()
+                    due = max(due + self._smlmExposureMs() / 1000, now - 0.5)
+                    if due > now:
+                        time.sleep(due - now)
                 # Update cached parameters from parent (reduces lock contention)
                 self._update_cached_parameters()
                 # Produce frame with cached parameters
@@ -827,6 +756,10 @@ class Camera:
                 )
 
                 self.frameNumber += 1
+                tap = self.frame_tap
+                if tap is not None:
+                    tap(self._apply_binning(frame) if self.binning else frame,
+                        self.frameNumber, time.time())
                 # Try to put frame in queue (non-blocking to avoid backlog)
                 try:
                     self.frame_queue.put((frame, self.frameNumber), block=False)
@@ -838,7 +771,8 @@ class Camera:
                     except:
                         pass
                 # Small sleep to reduce CPU load (adjust based on desired frame rate)
-                time.sleep(0.01)  # ~100 fps max, adjust as needed
+                if self.smlm is None:
+                    time.sleep(0.01)  # ~100 fps max, adjust as needed
             except Exception as e:
                 print(f"Error in frame producer loop: {e}")
                 time.sleep(0.1)  # Back off on error
@@ -847,8 +781,10 @@ class Camera:
         self, x_offset=0, y_offset=0, z_offset=0, light_intensity=1.0, defocusPSF=None
     ):
         """Generate a frame based on the current settings."""
-        if self.filePath == "smlm": # There is likely a better way of handling this
-            frame = self.produce_smlm_frame(x_offset, y_offset, light_intensity).astype(np.uint16)
+        if self.smlm is not None:
+            frame = self.smlm.render(self._parent.positioner.get_position(),
+                                     self._parent.illuminator.get_intensity,
+                                     self._smlmExposureMs())
         elif self.filePath == "astigmatism":
             frame = self.produce_astigmatism_frame(z_offset).astype(np.uint16)
         elif self.lightsheet is not None:
@@ -883,58 +819,17 @@ class Camera:
 
         return frame
 
+    def _smlmExposureMs(self) -> float:
+        """Exposure of a blinking frame in ms: 10 when none is set, 1 at least."""
+        return max(float(self.properties.get("exposure") or 10.0), 1.0)
+
+    def setFrameTap(self, tap):
+        """Hand every produced frame to ``tap(frame, frame_number, timestamp)``; None ends it."""
+        self.frame_tap = tap
+
     def produce_astigmatism_frame(self, z_offset=0):
         #!/usr/bin/env python3
         return self.astimulator.render_frame(z=z_offset)
-
-    def produce_smlm_frame(self, x_offset=0, y_offset=0, light_intensity=5000):
-        """Generate a SMLM frame based on the current settings."""
-        # Removed lock here since we're using cached parameters
-        # add noise
-        image = self._image.copy()
-        # Adjust image based on offsets
-        image = np.roll(
-            np.roll(image, int(x_offset), axis=1), int(y_offset), axis=0
-        )
-        image = np.array(
-            _extract_image(image, (self.SensorHeight, self.SensorWidth))
-        )
-
-        yc_array, xc_array = binary2locs(image, density=0.05)
-        photon_array = np.random.normal(
-            light_intensity * 5, light_intensity * 0.05, size=len(xc_array)
-        )
-
-        wavelenght = 6  # change to get it from microscope settings
-        wavelenght_std = 0.5  # change to get it from microscope settings
-        NA = 1.2  # change to get it from microscope settings
-        sigma = 0.21 * wavelenght / NA  # change to get it from microscope settings
-        sigma_std = (
-            0.21 * wavelenght_std / NA
-        )  # change to get it from microscope settings
-        sigma_array = np.random.normal(sigma, sigma_std, size=len(xc_array))
-
-        ADC_per_photon_conversion = 1.0  # change to get it from microscope settings
-        readout_noise = 50  # change to get it from microscope settings
-        ADC_offset = 100  # change to get it from microscope settings
-
-        out = FromLoc2Image_MultiThreaded(
-            xc_array,
-            yc_array,
-            photon_array,
-            sigma_array,
-            self.SensorHeight,
-            self.SensorWidth,
-            self.PixelSize,
-        )
-        out = (
-            ADC_per_photon_conversion * np.random.poisson(out)
-            + readout_noise
-            * np.random.normal(size=(self.SensorHeight, self.SensorWidth))
-            + ADC_offset
-        )
-        # Removed sleep here - controlled in producer loop
-        return np.array(out)
 
     def getLast(self, returnFrameNumber=False):
         """The newest frame from the producer queue, or one generated now when it
@@ -942,7 +837,10 @@ class Camera:
         position or light from before the caller's last change."""
         if self.acquisition_active:
             try:
-                frame, frame_number = self.frame_queue.get(timeout=0.02)
+                # Blinking frames come at the exposure's pace; making one up in
+                # between would advance the dyes and leave a gap in the numbers.
+                wait = 0.02 if self.smlm is None else 1 + self._smlmExposureMs() / 500
+                frame, frame_number = self.frame_queue.get(timeout=wait)
                 while True:   # newest wins
                     try:
                         frame, frame_number = self.frame_queue.get_nowait()
@@ -1002,99 +900,6 @@ class Camera:
 
     def getPropertyValue(self, propertyName):
         return self.properties.get(propertyName)
-
-
-@njit(parallel=True)
-def FromLoc2Image_MultiThreaded(
-    xc_array: np.ndarray, yc_array: np.ndarray, photon_array: np.ndarray, sigma_array: np.ndarray, image_height: int, image_width: int, pixel_size: float
-):
-    """
-    Generate an image from localized emitters using multi-threading.
-
-    Parameters
-    ----------
-    xc_array : array_like
-        Array of x-coordinates of the emitters.
-    yc_array : array_like
-        Array of y-coordinates of the emitters.
-    photon_array : array_like
-        Array of photon counts for each emitter.
-    sigma_array : array_like
-        Array of standard deviations (sigmas) for each emitter.
-    image_height : int
-        Height of the output image in pixels.
-    image_width : int
-        Width of the output image in pixels.
-    pixel_size : float
-        Size of each pixel in the image.
-
-    Returns
-    -------
-    Image : ndarray
-        2D array representing the generated image.
-
-    Notes
-    -----
-    The function utilizes multi-threading for parallel processing using Numba's
-    `njit` decorator with `parallel=True`. Emitters with non-positive photon
-    counts or non-positive sigma values are ignored. Only emitters within a
-    distance of 4 sigma from the center of the pixel are considered to save
-    computation time.
-
-    The calculation involves error functions (`erf`) to determine the contribution
-    of each emitter to the pixel intensity.
-
-    Originally from: https://colab.research.google.com/github/HenriquesLab/ZeroCostDL4Mic/blob/master/Colab_notebooks/Deep-STORM_2D_ZeroCostDL4Mic.ipynb
-    """
-    Image = np.zeros((image_height, image_width))
-    for ij in prange(image_height * image_width):
-        j = int(ij / image_width)
-        i = ij - j * image_width
-        for xc, yc, photon, sigma in zip(xc_array, yc_array, photon_array, sigma_array):
-            # Don't bother if the emitter has photons <= 0 or if Sigma <= 0
-            if (photon > 0) and (sigma > 0):
-                S = sigma * math.sqrt(2)
-                x = i * pixel_size - xc
-                y = j * pixel_size - yc
-                # Don't bother if the emitter is further than 4 sigma from the centre of the pixel
-                if (x + pixel_size / 2) ** 2 + (
-                    y + pixel_size / 2
-                ) ** 2 < 16 * sigma**2:
-                    ErfX = math.erf((x + pixel_size) / S) - math.erf(x / S)
-                    ErfY = math.erf((y + pixel_size) / S) - math.erf(y / S)
-                    Image[j][i] += 0.25 * photon * ErfX * ErfY
-    return Image
-
-
-def binary2locs(img: np.ndarray, density: float):
-    """
-    Selects a subset of locations from a binary image based on a specified density.
-
-    Parameters
-    ----------
-    img : np.ndarray
-        2D binary image array where 1s indicate points of interest.
-    density : float
-        Proportion of points to randomly select from the points of interest.
-        Should be a value between 0 and 1.
-
-    Returns
-    -------
-    filtered_locs : tuple of np.ndarray
-        Tuple containing two arrays. The first array contains the row indices
-        and the second array contains the column indices of the selected points.
-
-    Notes
-    -----
-    The function identifies all locations in the binary image where the value is 1.
-    It then randomly selects a subset of these locations based on the specified
-    density and returns their coordinates.
-    """
-    all_locs = np.nonzero(img == 1)
-    n_points = int(len(all_locs[0]) * density)
-    selected_idx = np.random.choice(len(all_locs[0]), n_points, replace=False)
-    filtered_locs = all_locs[0][selected_idx], all_locs[1][selected_idx]
-    return filtered_locs
 
 
 def createBranchingTree(width=5000, height=5000, lineWidth=3):

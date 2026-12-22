@@ -8,8 +8,10 @@ _HARDWARE_READABLE_PARAMS = (
     'exposure', 'gain', 'blacklevel', 'exposure_mode', 'frame_rate',
     'frame_number', 'image_width', 'image_height', 'trigger_source',
     'temperature', 'target_temperature', 'fan_speed', 'pixel_format',
-    'conversion_gain', 'low_noise', 'heat', 'blacklevel_autoadjust',
+    'conversion_gain', 'heat',
 )
+# On/off settings, read separately (see refreshParameters).
+_HARDWARE_READABLE_SWITCHES = ('low_noise', 'low_power', 'blacklevel_autoadjust')
 
 
 class ToupCamManager(DetectorManager):
@@ -29,6 +31,9 @@ class ToupCamManager(DetectorManager):
       the larger full well.
     - ``lowNoise`` -- enable the sensor's low-noise readout (default ``True``):
       higher SNR at a lower frame rate.
+    - ``lowPower`` -- the SDK's low power mode, which may lower the dark current
+      of long exposures. Left at the camera default unless set here; not tested
+      on a camera yet (see TOUPCAM_README.md).
     - ``heat`` -- window heater against condensation on a cooled sensor
       (default ``False``; ``True`` = the camera's maximum level, an integer
       picks a level). Off by default because it heats the camera from the
@@ -39,8 +44,8 @@ class ToupCamManager(DetectorManager):
       the camera default unless set here, and turned off automatically whenever
       a manual ``blacklevel`` is written (it would otherwise overwrite it).
 
-    Each of the four is applied only when the camera advertises the matching
-    capability flag, and is re-applied after a USB reconnect.
+    Each of them is applied only when the camera supports it, and is re-applied
+    after a USB reconnect.
     """
 
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
@@ -84,6 +89,7 @@ class ToupCamManager(DetectorManager):
         props = detectorInfo.managerProperties
         conversionGain = props.get('conversionGain', 'HCG')
         lowNoise = props.get('lowNoise', True)
+        lowPower = props.get('lowPower', None)
         # The window heater is off unless the setup asks for it: it fights the
         # cooler, and condensation is only a risk at low target temperatures.
         heat = props.get('heat', False)
@@ -101,7 +107,7 @@ class ToupCamManager(DetectorManager):
             cameraId, isRGB, binning, flipImage,
             heat=heat, lowNoise=lowNoise, conversionGain=conversionGain,
             blacklevelAutoAdjust=blacklevelAutoAdjust,
-            readSaveTemperature=readSaveTemperature)
+            readSaveTemperature=readSaveTemperature, lowPower=lowPower)
 
         for propertyName, propertyValue in cameraProps.items():
             self._camera.setPropertyValue(propertyName, propertyValue)
@@ -203,6 +209,10 @@ class ToupCamManager(DetectorManager):
             parameters['low_noise'] = DetectorBooleanParameter(
                 group='Low noise',
                 value=bool(self._camera.get_low_noise()), editable=True)
+        if getattr(self._camera, '_hasLowPower', False):
+            parameters['low_power'] = DetectorBooleanParameter(
+                group='Low noise',
+                value=bool(self._camera.get_low_power()), editable=True)
         if getattr(self._camera, '_hasHeat', False):
             parameters['heat'] = DetectorNumberParameter(
                 group='Low noise', value=self._camera.get_heat() or 0,
@@ -379,7 +389,15 @@ class ToupCamManager(DetectorManager):
 
     def refreshParameters(self):
         """Re-read the camera-backed parameters (temperature, exposure, ...)."""
-        return self._refreshParametersFromCamera(_HARDWARE_READABLE_PARAMS)
+        self._refreshParametersFromCamera(_HARDWARE_READABLE_PARAMS)
+        # The shared helper skips False, so a switch the camera refused to turn
+        # on would keep showing the requested True.
+        for name in _HARDWARE_READABLE_SWITCHES:
+            if name in self.parameters:
+                value = self._camera.getPropertyValue(name)
+                if value is not None:
+                    self.parameters[name].value = value
+        return self.parameters
 
     def setBinning(self, binning):
         """Apply digital binning on the camera and follow the new frame size."""
@@ -536,7 +554,8 @@ class ToupCamManager(DetectorManager):
 
     def _getToupcamObj(self, cameraId, isRGB=False, binning=1, flipImage=(False, False),
                        heat=False, lowNoise=True, conversionGain="HCG",
-                       blacklevelAutoAdjust=None, readSaveTemperature=False):
+                       blacklevelAutoAdjust=None, readSaveTemperature=False,
+                       lowPower=None):
         try:
             from imswitch.imcontrol.model.interfaces.toupcamcamera import CameraToupcam
             self.__logger.debug(f'Trying to initialize Toupcam camera {cameraId}')
@@ -544,7 +563,8 @@ class ToupCamManager(DetectorManager):
                                    flipImage=flipImage, heat=heat, lowNoise=lowNoise,
                                    conversionGain=conversionGain,
                                    blacklevelAutoAdjust=blacklevelAutoAdjust,
-                                   readSaveTemperature=readSaveTemperature)
+                                   readSaveTemperature=readSaveTemperature,
+                                   lowPower=lowPower)
         except Exception as e:
             self.__logger.error(e)
             self.__logger.warning(f'Failed to initialize CameraToupcam {cameraId}, loading TIS mocker')

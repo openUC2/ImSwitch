@@ -1,5 +1,6 @@
 """The Aufgaben host drives the setup's pumps and valves; a forced abort stops pumps."""
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -66,6 +67,62 @@ def test_forced_abort_stops_the_pumps():
     assert ("stop_pumps",) in sim.calls and ("stop_stage",) in sim.calls
 
 
+def _run_job(sim, tasks, **kw):
+    from imswitch.imcontrol.model.aufgaben.engine import Run
+    return Run(aufgaben.Job.model_validate({"name": "j", "tasks": tasks}), sim, **kw)
+
+
+PUMP_ON = {"id": "on", "task": "pump_run", "params": {"pump": "peristaltic", "rate_ul_min": 50}}
+
+
+@pytest.mark.parametrize("end", ["abort", "finish", "fail", "complete"])
+def test_a_run_that_ends_early_stops_the_pumps_it_started(end):
+    from imswitch.imcontrol.model.aufgaben.simulated import SimulatedMicroscope
+    sim = SimulatedMicroscope()
+    last = {"id": "w", "task": "wait", "params": {"seconds": 0 if end == "complete" else 30}}
+    if end == "fail":
+        last = {"id": "v", "task": "set_valve", "params": {"valve": "inlet", "position": "${1/0}"}}
+    run = _run_job(sim, [PUMP_ON, last], lights_off_at_end=False)
+    run.start()
+    if end in ("abort", "finish"):
+        t0 = time.monotonic()
+        while run.current != "w" and time.monotonic() - t0 < 5:
+            time.sleep(0.01)
+        getattr(run, end)()
+    run.join(5)
+    assert run.state == {"abort": "aborted", "fail": "failed"}.get(end, "finished")
+    assert (("pump_stop", "peristaltic") in sim.calls) == (end != "complete")
+    assert ("stop_pumps",) not in sim.calls         # pumps of others keep running
+
+
+def test_abort_ends_a_running_pump_volume(host):
+    hw, master = host
+    pump = master.pumpsManager["peristaltic"]
+    run = _run_job(hw, [{"id": "p", "task": "pump_volume", "params": {
+        "pump": "peristaltic", "volume_ul": 60000, "rate_ul_min": 1000}}])     # 1 min at speedup 60
+    hw.illumination_off = lambda: None
+    run.start()
+    t0 = time.monotonic()
+    while not pump.running and time.monotonic() - t0 < 5:
+        time.sleep(0.01)
+    run.abort()                                     # the Live View's macro Stop button
+    run.join(5)
+    assert run.state == "aborted" and not pump.running and 0 < pump.pumpedUl < 60000
+
+
+def test_stop_pumps_reaches_every_pump(host):
+    hw, master = host
+    stopped = []
+
+    def unplugged():
+        raise RuntimeError("not connected")
+    master.pumpsManager._subManagers = {"a": SimpleNamespace(stop=unplugged),
+                                        "b": SimpleNamespace(stop=lambda: stopped.append("b"))}
+    with pytest.raises(RuntimeError, match="a: not connected"):
+        hw.stop_pumps()
+    assert stopped == ["b"]
+
+
 def test_serial_commands_ask_first_and_reach_plain_serial_devices():
     from imswitch.imcontrol.model.SetupInfo import RS232Info
     from imswitch.imcontrol.model.managers.RS232sManager import RS232sManager
@@ -120,3 +177,21 @@ def test_laser_channels_that_drive_pumps_or_valves_are_not_light_sources():
                              pumpsManager=PumpsManager(setup.pumps, lasersManager=lasers),
                              valvesManager=ValvesManager(setup.valves, lasersManager=lasers))
     assert ImSwitchMicroscope(master, logger=None).devices("illumination") == ["LED"]
+
+
+def test_stop_pumps_endpoint_works_without_a_run_and_reports_a_silent_pump(host):
+    from fastapi import HTTPException
+    from imswitch.imcontrol.controller.controllers.AufgabenController import AufgabenController
+    hw, master = host
+    controller = AufgabenController.__new__(AufgabenController)
+    controller._host, controller._run = hw, None
+    master.pumpsManager["peristaltic"].run(100)
+    assert controller.stopPumps() == {"stopped": ["peristaltic"]}
+    assert not master.pumpsManager["peristaltic"].running
+
+    def silent():
+        raise RuntimeError("the pump may still run")
+    master.pumpsManager._subManagers = {"p": SimpleNamespace(stop=silent)}
+    with pytest.raises(HTTPException) as refused:
+        controller.stopPumps()
+    assert refused.value.status_code == 502 and "may still run" in refused.value.detail

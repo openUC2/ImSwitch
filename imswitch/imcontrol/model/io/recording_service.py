@@ -631,6 +631,9 @@ class RecordingService(SignalInterface):
         self._streaming_start_time: Optional[float] = None
         self._streaming_detector_names: List[str] = []
         self._streaming_adapter = None  # StreamingDataStoreAdapter
+        self._bursts: Dict[str, Any] = {}   # detector name -> BurstRecorder (every camera frame)
+        self._burst_format: Optional[SaveFormat] = None
+        self._last_burst_status: Dict[str, Any] = {}
 
         # Frame callback connection
         self._frame_callback_connected = False
@@ -705,8 +708,10 @@ class RecordingService(SignalInterface):
         ``(str, np.ndarray, bool, list, bool)``
         ``(detectorName, image, init, scale, isCurrentDetector)``
 
-        This used to call ``MP4Writer.write_frame`` and
-        ``StreamingDataStoreAdapter.write_frame`` synchronously, blocking
+        For MP4 only: the live stream skips frames. OME-TIFF and OME-Zarr
+        recordings take every frame from the camera (``BurstRecorder``).
+
+        This used to call ``MP4Writer.write_frame`` synchronously, blocking
         the StreamWorker thread for tens to hundreds of milliseconds per
         frame on large sensors. Now the heavy work runs on
         ``_dispatch_thread`` (see ``_dispatch_loop``); this method only
@@ -723,13 +728,7 @@ class RecordingService(SignalInterface):
             and (self._video_detector_name is None
                  or self._video_detector_name == detector_name)
         )
-        streaming_active = (
-            self._streaming_adapter is not None
-            and getattr(self._streaming_adapter, "_is_open", False)
-            and (not self._streaming_detector_names
-                 or detector_name in self._streaming_detector_names)
-        )
-        if not (video_active or streaming_active):
+        if not video_active:
             return
 
         # The frame may be a numpy view into the camera SDK's ring buffer
@@ -782,26 +781,6 @@ class RecordingService(SignalInterface):
             except Exception as e:
                 self._logger.error(f"Video frame write failed: {e}")
 
-            # Streaming adapter write. The adapter already enqueues into
-            # its own background thread (data_store.background_writes=True),
-            # but ``write_frame`` itself does a ``frame.copy()`` plus a
-            # MetadataHub lookup — non-trivial at high frame rates. Doing
-            # it here keeps the streaming thread clean.
-            try:
-                if (self._streaming_adapter is not None
-                        and getattr(self._streaming_adapter, "_is_open", False)):
-                    if (not self._streaming_detector_names
-                            or detector_name in self._streaming_detector_names):
-                        self._streaming_adapter.write_frame(detector_name, frame)
-                        self._streaming_frame_count += 1
-                        self.sigRecordingFrameNumUpdated.emit(
-                            self._streaming_frame_count
-                        )
-            except Exception as e:
-                self._logger.error(
-                    f"Error writing frame to streaming adapter: {e}"
-                )
-
         # Drain remaining frames on shutdown so the recording is complete.
         while True:
             try:
@@ -811,9 +790,6 @@ class RecordingService(SignalInterface):
             try:
                 if self._video_writer is not None and self._video_writer.is_recording:
                     self._video_writer.write_frame(frame)
-                if (self._streaming_adapter is not None
-                        and getattr(self._streaming_adapter, "_is_open", False)):
-                    self._streaming_adapter.write_frame(detector_name, frame)
             except Exception as e:
                 self._logger.error(f"Drain write failed: {e}")
     
@@ -1187,8 +1163,9 @@ class RecordingService(SignalInterface):
                         auto_capture: bool = True) -> bool:
         """Start a streaming recording (OME-Zarr and/or OME-TIFF per detector).
 
-        Frames arrive through ``write_streaming_frame`` or, with ``auto_capture``,
-        from the live stream (``sigUpdateImage``). T grows as frames come; the
+        With ``auto_capture`` every frame the cameras deliver is recorded, at their full
+        rate and next to the live view (``BurstRecorder``; see ``burst_status``). Otherwise
+        frames arrive through ``write_streaming_frame``. T grows as frames come; the
         writers trim and finalize on ``stop_streaming``.
 
         Args:
@@ -1198,11 +1175,18 @@ class RecordingService(SignalInterface):
             write_zarr, write_tiff: Output formats.
             n_time_points: Initial T allocation (grows when exceeded).
             metadata_hub: Optional MetadataHub for per-frame metadata.
-            auto_capture: Record every live frame of the selected detectors.
+            auto_capture: Record every camera frame of the selected detectors, to
+                ``<folder>/<name of the folder>.ome.tiff`` (``write_tiff``) or ``.ome.zarr``;
+                several detectors: one file each, with the detector's name.
         """
         if self.is_streaming:
             self._logger.warning("Streaming already in progress")
             return False
+        if auto_capture:
+            return self._start_bursts(
+                Path(folder), detectors_manager,
+                list(detector_names or detectors_manager.getAllDeviceNames()),
+                SaveFormat.OME_TIFF if write_tiff else SaveFormat.OME_ZARR, metadata_hub)
         from .adapters import StreamingDataStoreAdapter
         adapter = StreamingDataStoreAdapter(
             base_path=folder, detectors_manager=detectors_manager, metadata_hub=metadata_hub,
@@ -1212,11 +1196,52 @@ class RecordingService(SignalInterface):
         self._streaming_start_time = time.time()
         self._streaming_detector_names = list(detector_names or [])
         self._streaming_frame_count = 0
-        if auto_capture:
-            self._connect_frame_callback()
         self.sigRecordingStarted.emit()
         self._logger.info(f"Streaming started: {folder}")
         return True
+
+    def _start_bursts(self, folder: Path, detectors_manager, names, save_format,
+                      metadata_hub) -> bool:
+        """One BurstRecorder per detector, each recording every frame of its camera."""
+        from .adapters import _safe_pixel_size_um
+        from .burst import BurstRecorder
+        suffix = ".ome.tiff" if save_format == SaveFormat.OME_TIFF else ".ome.zarr"
+        snapshot = None
+        if metadata_hub is not None:
+            try:
+                snapshot = metadata_hub.to_json()
+            except Exception as e:
+                self._logger.debug(f"No metadata snapshot: {e}")
+        folder.mkdir(parents=True, exist_ok=True)
+        bursts = {}
+        try:
+            for name in names:
+                detector = detectors_manager[name]
+                exposure = (getattr(detector, "parameters", None) or {}).get("exposure")
+                file = folder.name if len(names) == 1 else f"{folder.name}_{name}"
+                bursts[name] = BurstRecorder(
+                    detector, folder / f"{file}{suffix}", channel=name,
+                    pixel_size_um=_safe_pixel_size_um(getattr(detector, "pixelSizeUm", None),
+                                                      default=1.0),
+                    exposure_ms=_safe_scalar_float(getattr(exposure, "value", None)),
+                    annotations={"metadata": snapshot} if snapshot else None).start()
+        except Exception:
+            for burst in bursts.values():
+                burst.stop()
+            raise
+        self._bursts, self._burst_format = bursts, save_format
+        self._last_burst_status = {}
+        self._streaming_start_time = time.time()
+        self.sigRecordingStarted.emit()
+        self._logger.info(f"Recording every frame of {', '.join(names)} to {folder}")
+        return True
+
+    def burst_status(self) -> Dict[str, Any]:
+        """Counters of the running recording's bursts (or the last one's), per detector:
+        received, written, lostCamera, lostDisk, fps, queueFill, ... (BurstRecorder.status)."""
+        if self._bursts:
+            return {name: burst.status() for name, burst in self._bursts.items()}
+        return self._last_burst_status
 
     def write_streaming_frame(self, detector_name: str, frame: np.ndarray) -> None:
         """Write one frame of a detector to the open streaming session."""
@@ -1228,10 +1253,16 @@ class RecordingService(SignalInterface):
 
     def stop_streaming(self) -> Dict[str, Any]:
         """Stop streaming, finalize the files and return the write statistics."""
+        if self._bursts:
+            bursts, self._bursts = self._bursts, {}
+            self._last_burst_status = {name: burst.stop() for name, burst in bursts.items()}
+            self._streaming_start_time = None
+            self.sigRecordingEnded.emit()
+            return {"frames": sum(s["written"] for s in self._last_burst_status.values()),
+                    "bursts": self._last_burst_status}
         adapter = self._streaming_adapter
         if adapter is None:
             return {}
-        self._disconnect_frame_callback()
         self._streaming_adapter = None
         stats = {"frames": self._streaming_frame_count}
         try:
@@ -1248,7 +1279,8 @@ class RecordingService(SignalInterface):
     @property
     def is_streaming(self) -> bool:
         """True while a streaming session is open."""
-        return self._streaming_adapter is not None and getattr(
+        return any(burst.running for burst in self._bursts.values()) or \
+            self._streaming_adapter is not None and getattr(
             self._streaming_adapter, "_is_open", False)
 
     @property
@@ -1256,11 +1288,15 @@ class RecordingService(SignalInterface):
         """Get current streaming recording duration in seconds."""
         if self._streaming_start_time is None:
             return 0.0
+        if self._bursts:
+            return max(burst.status()["seconds"] for burst in self._bursts.values())
         return time.time() - self._streaming_start_time
     
     @property
     def streaming_frame_count(self) -> int:
         """Get current streaming frame count."""
+        if self._bursts:
+            return max(burst.written for burst in self._bursts.values())
         return self._streaming_frame_count
     
     # =========================================================================
@@ -1286,7 +1322,7 @@ class RecordingService(SignalInterface):
         """Get frame count of current recording."""
         if self.is_video_recording:
             return self.video_recording_frame_count
-        return self._streaming_frame_count
+        return self.streaming_frame_count
     
     # =========================================================================
     # Metadata Building
@@ -1545,6 +1581,10 @@ class RecordingService(SignalInterface):
             format_type = SaveFormat.MP4
             filepath = self._video_writer.filepath if self._video_writer else None
             start_time = self._video_writer._start_time if self._video_writer else None
+        elif self._bursts and self.is_streaming:
+            format_type = self._burst_format
+            filepath = str(next(iter(self._bursts.values())).path.parent)
+            start_time = self._streaming_start_time
         elif self.is_streaming:
             format_type = SaveFormat.OME_ZARR if self._streaming_adapter.write_zarr \
                 else SaveFormat.OME_TIFF
@@ -1572,6 +1612,7 @@ class RecordingService(SignalInterface):
             'duration_seconds': status.elapsed_time,
             'frame_count': status.frame_count,
             'filepath': status.filepath,
+            'cameras': self.burst_status(),
         }
 
 

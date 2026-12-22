@@ -26,6 +26,7 @@ def _workflow_busy(workflow) -> bool:
 CHECKS = {
     "Experiment": ("an experiment is running", _experiment_busy),
     "Recording": ("a recording is running", lambda c: c.isRecording()),
+    "STORMRecon": ("a STORM acquisition is running", lambda c: c.isSTORMRunning()),
     "Workflow": ("a workflow is running", _workflow_busy),
     "Aufgaben": ("an Aufgaben job is running", lambda c: c.isAufgabenRunning()),
     "StageMap": ("the stage map or its prescan is running", lambda c: c.isStageMapBusy()),

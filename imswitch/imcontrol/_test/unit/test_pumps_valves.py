@@ -8,6 +8,7 @@ import pytest
 from imswitch.imcontrol.model.SetupInfo import PeripheralInfo, SetupInfo
 from imswitch.imcontrol.model.managers.PumpsManager import PumpsManager
 from imswitch.imcontrol.model.managers.ValvesManager import ValvesManager
+from imswitch.imcontrol.model.managers.pumps.DCMotorPumpManager import DCMotorPumpManager
 from imswitch.imcontrol.model.managers.pumps.LaserPumpManager import LaserPumpManager
 from imswitch.imcontrol.model.managers.pumps.PositionerPumpManager import PositionerPumpManager
 from imswitch.imcontrol.model.managers.pumps.VirtualPumpManager import VirtualPumpManager
@@ -143,3 +144,95 @@ def test_setup_blocks_become_managers():
     valves["inlet"].set_position("sample")
     assert valves["inlet"].history == [1]
     assert SetupInfo.from_dict({}).pumps == {}
+
+
+class FakeDCBoard:
+    """uc2rest's view of the XIAO microscopy board: the motor runs for its on-time in real time."""
+
+    def __init__(self):
+        self.serial = SimpleNamespace(is_connected=True)
+        self.motor = self
+        self.calls, self.acks, self.is_dc = [], True, True
+        self.booked, self.duty, self.since, self.end = 0.0, 0, 0.0, 0.0
+
+    def is_dc_board(self):
+        return self.is_dc
+
+    def _book(self):
+        now = min(time.monotonic(), self.end)
+        self.booked += max(0.0, now - self.since) * 1000 * ((self.duty > 0) - (self.duty < 0))
+        self.since = now
+
+    def run_dc(self, axis, duty, on_time_ms=None):
+        self._book()
+        self.calls.append((axis, duty, on_time_ms))
+        self.duty, self.since = duty, time.monotonic()
+        self.end = self.since + (1e9 if on_time_ms is None else on_time_ms / 1000) * (duty != 0)
+        return self.acks
+
+    def get_dc(self, axis):
+        self._book()
+        return {"on_time_ms": self.booked, "isDone": time.monotonic() >= self.end}
+
+
+def dc_pump(board, **props):
+    props = {"rs232device": "ESP32Pump", "calibration": [[200, 60], [1000, 600]], **props}
+    return DCMotorPumpManager(info("DCMotorPumpManager", **props), "p",
+                              rs232sManager={"ESP32Pump": SimpleNamespace(_esp32=board)})
+
+
+def test_dc_pump_turns_rate_into_duty_and_volume_into_on_time():
+    board = FakeDCBoard()
+    pump = dc_pump(board)
+    pump.pump_volume(2, 600)                         # 2 µL at 10 µL/s
+    pump.pump_volume(-1, 330)                        # half way between the points, backwards
+    assert board.calls == [("A", 1000, 200), ("A", -600, 182)]
+    assert not pump.running
+    pump.run(-60)
+    pump.stop()
+    assert board.calls[2:] == [("A", -200, None), ("A", 0, None)]
+    inverted = dc_pump(board, invert=True, axis="X")
+    inverted.pump_volume(1, 600)
+    assert board.calls[-1] == ("X", -1000, 100)
+    for rate in (59, 601):                           # outside the calibration
+        with pytest.raises(ValueError):
+            pump.run(rate)
+    with pytest.raises(ValueError, match="calibration"):
+        dc_pump(board, calibration=[[200, 100], [400, 50]])
+
+
+def test_dc_pump_stops_half_way():
+    board = FakeDCBoard()
+    pump = dc_pump(board)
+    threading.Timer(0.2, pump.stop).start()
+    t0 = time.monotonic()
+    pump.pump_volume(1000, 60)                       # would take 1000 s
+    assert time.monotonic() - t0 < 2
+    assert board.calls[-1] == ("A", 0, None) and not pump.running
+
+
+def test_dc_pump_reports_a_volume_it_did_not_pump():
+    board = FakeDCBoard()
+    pump = dc_pump(board)
+
+    def reboot():                                    # e.g. a brown-out: counter and motor reset
+        board.booked, board.duty, board.end = 0.0, 0, 0.0
+    threading.Timer(0.2, reboot).start()
+    with pytest.raises(RuntimeError, match="instead of 0.5 s"):
+        pump.pump_volume(5, 600)
+    board.acks = False
+    with pytest.raises(RuntimeError, match="may still run"):
+        pump.pump_volume(5, 600)
+    board.serial.is_connected = False
+    with pytest.raises(RuntimeError, match="not connected"):
+        pump.pump_volume(5, 600)
+
+
+def test_dc_pump_never_commands_the_stage_controller():
+    board = FakeDCBoard()
+    board.is_dc = False                              # its axis A is the objective turret
+    pump = dc_pump(board)
+    for action in (lambda: pump.pump_volume(5, 600), lambda: pump.run(600), pump.stop):
+        with pytest.raises(RuntimeError, match="check its deviceID"):
+            action()
+    assert board.calls == []

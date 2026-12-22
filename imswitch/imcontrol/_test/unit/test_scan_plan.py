@@ -1,7 +1,9 @@
 """The request->plan step is pure; these pin the decisions the acquisition loop relies on."""
+import pytest
+
 from imswitch.imcontrol.controller.controllers.experiment_controller.models import ParameterValue, SyntheticChannel
 from imswitch.imcontrol.controller.controllers.experiment_controller.scan_plan import (
-    resolve_channels, z_offsets, writer_flags)
+    burst_limits, resolve_channels, z_offsets, writer_flags)
 
 
 _REQUIRED = dict(timeLapsePeriod=0, numberOfImages=1, autoFocus=False, autoFocusMin=0, autoFocusMax=0,
@@ -72,3 +74,21 @@ def test_performance_mode_reads_the_plan_not_phantom_fields():
     assert perf._extract_z_stack_parameters({"z_positions": [-10.0, 0.0, 10.0]}) == {"zstart": -10.0, "zstep": 10.0, "nz": 3}
     assert perf._extract_z_stack_parameters({}) == {"zstart": 0.0, "zstep": 0.0, "nz": 1}
     assert perf._exposures_ms({"exposures": [20, 0, None, 35.5]}) == [20.0, 35.5]
+
+
+def test_period_0_at_one_position_is_a_burst():
+    def limits(tiles=([{}],), **kw):
+        p = _p(**{"illumination": ["Laser"], "illuIntensities": [5], "numberOfImages": 500, **kw})
+        return burst_limits(p, list(tiles), z_offsets(p), resolve_channels(p))
+
+    assert limits() == {"n_frames": 500, "duration_s": None}
+    assert limits(burstStop="duration", burstDurationS=20) == {"n_frames": None, "duration_s": 20}
+    assert limits(burstStop="manual", numberOfImages=1) == {"n_frames": None, "duration_s": None}
+    assert limits(illuIntensities=[0]) is not None          # the light set by hand
+    two_channels = dict(illumination=["a", "b"], illuIntensities=[1, 1])
+    for scan in (dict(numberOfImages=1), dict(timeLapsePeriod=1), dict(tiles=[[{}], [{}]]),
+                 two_channels,
+                 dict(zStack=True, zStackMin=-1, zStackMax=1), dict(keepIlluminationOn="off")):
+        assert limits(**scan) is None, scan
+    with pytest.raises(ValueError, match="more than one channel"):
+        limits(burstStop="manual", **two_channels)

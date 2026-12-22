@@ -1,0 +1,16 @@
+{
+  "schema": "aufgaben.job/1",
+  "name": "Pump volume",
+  "description": "Macro that pumps a volume and waits until it is done; negative volumes pump backwards. Stopping the macro stops the pump. Set the hidden 'pump' parameter to your pump's name in the setup.",
+  "parameters": {
+    "volume_ul": {"type": "number", "default": 100, "unit": "µL", "title": "Volume"},
+    "rate_ul_min": {"type": "number", "default": 500, "minimum": 0.1, "unit": "µL/min", "title": "Rate"},
+    "pump": {"type": "string", "default": "pump", "title": "Pump", "ui": "hidden"}
+  },
+  "tasks": [
+    {"id": "dispense", "task": "pump_volume", "label": "Pump",
+     "params": {"pump": "${param.pump}", "volume_ul": "${param.volume_ul}",
+                "rate_ul_min": "${param.rate_ul_min}"}}
+  ],
+  "metadata": {"macro": true}
+}

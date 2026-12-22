@@ -484,7 +484,19 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       ctx.font = "12px Arial";
       ctx.fillStyle = strokeStyle;
       ctx.textAlign = "center";
-      fillTextUpright(ctx, well.name, x, y);
+      // A small circle inside another well (the slide holder's calibration mark
+      // in the middle of slide 1) would print its name over that well's name:
+      // its name goes under the circle instead.
+      const nested =
+        well.shape === "circle" &&
+        (experimentState.wellLayout?.wells || []).some(
+          (o) =>
+            o !== well &&
+            o.shape === "rectangle" &&
+            Math.abs(well.x - o.x) < o.width / 2 &&
+            Math.abs(well.y - o.y) < o.height / 2,
+        );
+      fillTextUpright(ctx, well.name, x, nested ? y + radius + 14 : y);
     }
   };
 
@@ -1259,6 +1271,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
 
     tiles.forEach((tile) => {
       if (tile.x == null || tile.y == null || !tile.image) return;
+      // The overview camera's tray picture is the map's prescan too (tissue
+      // detection works from it), but on the plate map it belongs to the
+      // "Overview camera image" layer, cut into slides and with its opacity.
+      if (tile.source === "overview") return;
       // Respect the channel visibility toggles from the StageMap app
       const channel = stageMapState.channels?.[tile.channel || "default"];
       if (channel && channel.visible === false) return;

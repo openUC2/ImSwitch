@@ -11,7 +11,7 @@ import notificationReducer from "../state/slices/NotificationSlice";
 const mockScanner = {
   apiSlideScannerGetInfo: jest.fn(), apiSlideScannerCaptureTray: jest.fn(),
   apiSlideScannerCalibrateWithStage: jest.fn(), apiSlideScannerCalibrationState: jest.fn(),
-  apiSlideScannerStopCalibration: jest.fn(),
+  apiSlideScannerStopCalibration: jest.fn(), apiSlideScannerAlignOverview: jest.fn(),
 };
 const mockOverlay = jest.fn();
 jest.mock("../backendapi/apiSlideScannerController", () => mockScanner);
@@ -96,4 +96,48 @@ test("a setup without an overview camera shows neither", async () => {
   await waitFor(() => expect(mockScanner.apiSlideScannerGetInfo).toHaveBeenCalledTimes(2));
   expect(screen.queryByText("Overview camera")).toBeNull();
   expect(screen.queryByText("New overview")).toBeNull();
+});
+
+test("New overview takes only the slides chosen, and remembers them", async () => {
+  mockScanner.apiSlideScannerCaptureTray.mockResolvedValue({ shots: 3, seconds: 7, shown: 1 });
+  mockOverlay.mockResolvedValue({ slides: {} });
+  const store = open(<TrayOverviewButton />);
+  fireEvent.click(await screen.findByLabelText("Choose the slides"));
+  fireEvent.click(screen.getByText("Slide 3"));
+  fireEvent.click(screen.getByText("Slide 4"));
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  fireEvent.click(await screen.findByText("New overview: slides 1, 2"));
+  await waitFor(() => expect(store.getState().notification.notifications.length).toBe(1));
+  expect(mockScanner.apiSlideScannerCaptureTray).toHaveBeenCalledWith([1, 2]);
+  expect(store.getState().notification.notifications[0].message).toBe(
+    "Overview of slides 1, 2 taken from 3 stage positions in 7 s.",
+  );
+  expect(JSON.parse(window.localStorage.getItem("wp2-overviewSlides"))).toEqual([1, 2]);
+});
+
+test("the last slide chosen stays chosen", async () => {
+  open(<TrayOverviewButton />);
+  fireEvent.click(await screen.findByLabelText("Choose the slides"));
+  [1, 2, 3, 4].forEach((n) => fireEvent.click(screen.getByText(`Slide ${n}`)));
+  await screen.findByText("New overview: slide 4");
+});
+
+test("Line up moves the overview onto the microscope's pictures", async () => {
+  mockScanner.apiSlideScannerAlignOverview.mockResolvedValue({ shiftX: 2254, shiftY: 2333, score: 0.98, reference: "last scan" });
+  mockOverlay.mockResolvedValue({ slides: { 1: { slotId: "1" } } });
+  const store = open(<OverviewCalibrationPanel />);
+  fireEvent.click(await screen.findByText("Line up with the microscope"));
+  await screen.findByText(
+    "The overview was 3.2 mm off the microscope's last scan and now lies on it (moved X +2.25 mm, Y +2.33 mm). New overviews are placed the same way.",
+  );
+  expect(getOverviewRegistrationState(store.getState()).overlayEnabled).toBe(true);
+});
+
+test("Line up says why it did not move the overview", async () => {
+  mockScanner.apiSlideScannerAlignOverview.mockRejectedValue({
+    response: { data: { detail: "There is no picture from the microscope yet: prescan or scan a part of a slide." } },
+  });
+  open(<OverviewCalibrationPanel />);
+  fireEvent.click(await screen.findByText("Line up with the microscope"));
+  await screen.findByText(/no picture from the microscope yet/);
 });

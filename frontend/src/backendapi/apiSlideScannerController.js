@@ -28,6 +28,9 @@ export const apiSlideScannerSetOverviewLight = (light) => post("setOverviewLight
 export const apiSlideScannerCalibrateOverview = (calibration) =>
   post("calibrateOverviewCamera", calibration);
 export const apiSlideScannerCaptureTray = (slots) => post("captureTrayOverview", { slots });
+// Shifts the overview camera's mapping, and the last overview, onto the microscope's own
+// picture (prescan, else last scan): {shiftX, shiftY, score, reference}. Moves nothing.
+export const apiSlideScannerAlignOverview = () => post("alignOverviewWithMicroscope", {});
 // {columns, rows, exposureMs, speed}, all optional; runs in the background
 export const apiSlideScannerCalibrateWithStage = (request) =>
   post("calibrateOverviewWithStage", request);

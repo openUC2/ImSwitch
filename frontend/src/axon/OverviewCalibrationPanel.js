@@ -1,12 +1,15 @@
 // The WellPlate app's Overview tab: the overview camera's calibration with the
-// stage, its state, and what keeps an overview from being taken now. The
-// picture itself is taken with "New overview" on the plate map.
+// stage (scale, tilt, lens), lining its picture up with the microscope's own
+// pictures (its place on the map), its state, and what keeps an overview from
+// being taken now. The picture itself is taken with "New overview" on the
+// plate map.
 import React, { useState } from "react";
-import { Alert, Button, LinearProgress, Paper, Stack, Typography } from "@mui/material";
+import { Alert, Box, Button, CircularProgress, Divider, LinearProgress, Paper, Typography } from "@mui/material";
 import TuneIcon from "@mui/icons-material/Tune";
+import CenterFocusStrongIcon from "@mui/icons-material/CenterFocusStrong";
 
 import useStageCalibration from "../components/slidescanner/useStageCalibration";
-import { useOverviewCamera } from "./useTrayOverview";
+import { useAlignOverview, useOverviewCamera } from "./useTrayOverview";
 
 const when = (timestamp) => (timestamp ? timestamp.replace("T", " ") : "");
 
@@ -20,8 +23,19 @@ export const calibrationSummary = (camera) => {
   return `Calibrated ${when(camera.timestamp)} ${how}`.trim() + (parts.length ? `: ${parts.join(", ")}.` : ".");
 };
 
+const Step = ({ title, text, children }) => (
+  <Box sx={{ mt: 2 }}>
+    <Typography variant="subtitle2">{title}</Typography>
+    <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+      {text}
+    </Typography>
+    {children}
+  </Box>
+);
+
 const OverviewCalibrationPanel = () => {
   const { camera, reload } = useOverviewCamera();
+  const { busy: aligning, align } = useAlignOverview();
   const [message, setMessage] = useState(null);
 
   const calibration = useStageCalibration((s) => {
@@ -39,62 +53,86 @@ const OverviewCalibrationPanel = () => {
   if (!camera?.name) return null;
   const run = calibration.state;
   const problems = camera.problems || [];
+  const lineUp = async () => {
+    setMessage(null);
+    setMessage(await align());
+    reload();
+  };
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
-      <Typography variant="subtitle1" sx={{ mb: 1 }}>
-        Overview camera
+      <Typography variant="subtitle1">Overview camera</Typography>
+      <Typography variant="body2" sx={{ mt: 0.5 }}>
+        {camera.calibrated ? calibrationSummary(camera) : "Not calibrated yet."}
       </Typography>
-      <Typography variant="body2" sx={{ mb: 1 }} color="text.secondary">
-        Calibrating takes {camera.name} through the stage's whole X/Y range with slides in the tray and fits
-        the picture's scale, tilt and lens distortion from what it sees move. Z stays where it is, and every
-        overview is then taken at this Z: calibrate with the objective well away from the slides. Afterwards,
-        "New overview" on the Plate Map takes the picture of slides 1-4.
-      </Typography>
-      {camera.calibrated && (
-        <Typography variant="body2" sx={{ mb: 1 }}>
-          {calibrationSummary(camera)}
-        </Typography>
+
+      {camera.calibrated &&
+        problems.map((text) => (
+          <Alert key={text} severity="warning" sx={{ mt: 1.5 }}>
+            {text}
+          </Alert>
+        ))}
+      {camera.calibrated && camera.lightChanged && (
+        <Alert severity="warning" sx={{ mt: 1.5 }}>
+          The overview light was changed: calibrate again.
+        </Alert>
       )}
-      <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
+
+      <Step
+        title="1 · Scale and lens"
+        text={
+          "With slides in the tray, the stage carries them through the camera's view over its whole X/Y range, " +
+          "and the camera's scale, tilt and lens distortion are fitted from what it sees move. Z stays where it " +
+          "is, and every overview is then taken at this Z: calibrate with the objective well away from the slides."
+        }
+      >
         {run.running ? (
           <Button variant="outlined" onClick={calibration.stop}>
             Stop calibration
           </Button>
         ) : (
-          <Button variant="contained" startIcon={<TuneIcon />} onClick={calibration.start}>
+          <Button
+            variant={camera.calibrated ? "outlined" : "contained"}
+            startIcon={<TuneIcon />}
+            onClick={calibration.start}
+            disabled={aligning}
+          >
             {camera.calibrated ? "Calibrate again" : "Calibrate with the stage"}
           </Button>
         )}
-      </Stack>
-      {run.running && (
-        <LinearProgress
-          sx={{ mt: 2 }}
-          variant={run.step === "frames" && run.total ? "determinate" : "indeterminate"}
-          value={run.total ? (run.done / run.total) * 100 : 0}
-        />
-      )}
-      {!camera.calibrated && !run.running && (
-        <Alert severity="info" sx={{ mt: 2 }}>
-          The overview camera is not calibrated. Load slides with something on them and calibrate: the stage
-          drives over its whole X/Y range, Z stays.
-        </Alert>
-      )}
-      {camera.calibrated &&
-        problems.map((text) => (
-          <Alert key={text} severity="warning" sx={{ mt: 2 }}>
-            {text}
+        {run.running && (
+          <LinearProgress
+            sx={{ mt: 1.5 }}
+            variant={run.step === "frames" && run.total ? "determinate" : "indeterminate"}
+            value={run.total ? (run.done / run.total) * 100 : 0}
+          />
+        )}
+      </Step>
+
+      <Divider sx={{ mt: 2 }} />
+
+      <Step
+        title="2 · Place on the map"
+        text={
+          "If the overview lies beside what the microscope shows, line it up: prescan or scan a part of a slide " +
+          "with pen marks or tissue edges, take an overview of that slide, then line up. The overview is moved " +
+          "onto the microscope's pictures; the stage does not move."
+        }
+      >
+        <Button
+          variant={camera.calibrated && camera.anchored === false ? "contained" : "outlined"}
+          startIcon={aligning ? <CircularProgress size={16} /> : <CenterFocusStrongIcon />}
+          onClick={lineUp}
+          disabled={!camera.calibrated || aligning || run.running}
+        >
+          {aligning ? "Lining up…" : "Line up with the microscope"}
+        </Button>
+        {camera.calibrated && camera.anchored === false && (
+          <Alert severity="warning" sx={{ mt: 1.5 }}>
+            The picture's scale is calibrated, its place on the map is not yet: it may lie some mm off.
           </Alert>
-        ))}
-      {camera.calibrated && camera.anchored === false && (
-        <Alert severity="warning" sx={{ mt: 2 }}>
-          The picture's scale is calibrated, its place on the map is not: it may lie off by some mm.
-        </Alert>
-      )}
-      {camera.calibrated && camera.lightChanged && (
-        <Alert severity="warning" sx={{ mt: 2 }}>
-          The overview light was changed: calibrate again.
-        </Alert>
-      )}
+        )}
+      </Step>
+
       {message && (
         <Alert severity={message.severity} sx={{ mt: 2 }} onClose={() => setMessage(null)}>
           {message.text}

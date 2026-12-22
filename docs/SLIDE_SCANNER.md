@@ -65,11 +65,15 @@ the true shape of the lit area (`overview_camera.capture_positions`): one pictur
 90 x 59 mm at the slides, so the four slides need 4 positions with white everywhere, 6 or 7
 with only the two objectives in front of it.
 
-The picture is also on the WellPlate app's plate map: *New overview* in the plate map's
-toolbar takes slides 1-4. There it is the layer *Overview camera image*, slide by slide
-(`ExperimentController/getOverviewOverlayData`). The tab *Overview* shows the overview camera
-live (a double-click brings the place under the objective, `overviewPixelToStage`) and
-calibrates it with the stage; it names what keeps an overview from being taken now
+The picture is also on the WellPlate app's plate map: *New overview*, step 1 of the slide
+steps under the map, takes slides 1-4, or those chosen with its arrow; the others keep their
+last picture (`captureTrayOverview` pastes the new slides into the stored picture,
+`slotTimes` says when each was taken). There it is the layer *Overview camera image*, slide
+by slide (`ExperimentController/getOverviewOverlayData`); the layer *Stage map / prescan
+tiles* leaves it out, although the StageMap holds it as its prescan (its tile has `source`
+`"overview"`). The tab *Overview* shows the overview camera live (a double-click brings the
+place under the objective, `overviewPixelToStage`), calibrates it with the stage, lines it
+up with the microscope, and names what keeps an overview from being taken now
 (`overviewCamera.problems`), as the capture would refuse it:
 
 - **Size.** The camera sends frames of another size than the calibration was taken with.
@@ -94,9 +98,16 @@ The mapping is the newest of three:
   reference: where the camera sees lit white behind the slides, and how bright it is.
   Captures then use only those pixels and divide by the white, at the calibration's Z
   and exposure. Z only moves away from the objective for it, and returns. What it
-  cannot know is the pixel under the objective: it keeps the last one, else set it
-  with `anchorOverviewCamera` (a detail's place in the tray picture, and the stage
-  position that brings it under the objective);
+  cannot know is the pixel under the objective: it keeps the last one. *Line up with
+  the microscope* (`alignOverviewWithMicroscope`) sets it from the microscope's own
+  pictures: it finds the microscope's prescan, else the last scan's picture, on the last
+  tray picture (normalised correlation at 50 µm/px, within 10 mm), and shifts the mapping
+  and that picture by the difference; it refuses when the match is below 0.6 or not
+  clearly better than anywhere 1 mm or more away. On the FRAME (2026-12-21) a 4x scan of
+  9 x 16 mm with pen marks scored 0.98 against 0.60, and the overview was 2.3 mm off. By
+  hand: `anchorOverviewCamera` (a detail's place in the tray picture, and the stage
+  position that brings it under the objective). The mapping is stored with the stage
+  offset of its frame and follows a new one (another FRAME calibration, another setup);
 - the FRAME calibration's overview step (`frameCalibration.result.overview.H`,
   calibration plate);
 - points clicked in the app (*Calibrate the overview camera*): one snapshot, the
@@ -121,8 +132,9 @@ plan, and the checks still open on the FRAME: [OVERVIEW_CAMERA.md](OVERVIEW_CAME
 | `calibrateOverviewCamera` (POST) | `{pixels, stage, stageX, stageY, width, height}` |
 | `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`, 6 x 5 positions by default; without `exposureMs` the longest that does not saturate the white; moves X and Y over the whole travel, in the background |
 | `getOverviewCalibrationState` / `stopOverviewCalibration` | `{running, step, done, total, result, error}` |
-| `anchorOverviewCamera` (POST) | `{pictureX, pictureY, stageX, stageY}`: shifts the mapping |
-| `captureTrayOverview` (POST) | `{slots}`; counts as busy for runs and manual moves; also says from how many positions, in what time, and what share of the slides was on lit background (`shown`) |
+| `anchorOverviewCamera` (POST) | `{pictureX, pictureY, stageX, stageY}`: shifts the mapping and the last tray picture |
+| `alignOverviewWithMicroscope` (POST) | shifts the mapping and the last tray picture onto the microscope's prescan, else its last scan: `{shiftX, shiftY, score, reference}`; 409 with the reason when the match is not clear; moves nothing |
+| `captureTrayOverview` (POST) | `{slots}`; counts as busy for runs and manual moves; also says from how many positions, in what time, and what share of the slides was on lit background (`shown`); slides of the last picture not in `slots` stay |
 | `getTrayOverview` | the last tray picture with its bounds, also after a restart (`<config>/slidescanner/tray_overview.png`) |
 | `planSlideScan` / `startSlideScan` (POST) | `{slides: [{slot, name, blank, sections}], profile}` |
 

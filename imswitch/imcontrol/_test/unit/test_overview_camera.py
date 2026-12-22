@@ -253,3 +253,56 @@ def test_shadows_of_the_holder_are_taken_out_and_the_section_stays():
     x, y = model.to_pixel([[80000 - 87500, 42000 - 40000]])[0].astype(int)
     if usable[y, x]:
         assert frames[near][y, x, 1] / white[y, x, 1] / light[y, x, 1] < 0.8
+
+
+def _texture(seed=5, shape=(900, 1200)):
+    rng = np.random.default_rng(seed)
+    noise = rng.integers(0, 255, shape).astype(np.uint8)
+    return cv2.normalize(cv2.GaussianBlur(noise, (0, 0), 3), None, 0, 255, cv2.NORM_MINMAX)
+
+
+def test_the_microscope_picture_is_found_where_the_overview_shows_it():
+    tray = _texture()                                   # 50 µm/px from (0, 0)
+    bounds = {"minX": 0.0, "maxX": 1200 * UPP, "minY": 0.0, "maxY": 900 * UPP}
+    # the microscope saw rows 300-500, cols 400-560 at 10 µm/px; the overview shows them
+    # 2.25 mm right and 1.5 mm up of where the stage put them
+    crop = cv2.resize(tray[300:500, 400:560], (800, 1000), interpolation=cv2.INTER_CUBIC)
+    put = {"minX": 400 * UPP - 2250, "maxX": 560 * UPP - 2250, "minY": 300 * UPP + 1500, "maxY": 500 * UPP + 1500}
+    found = oc.find_shift(np.repeat(tray[..., None], 3, axis=2), bounds, UPP, crop, put)
+    assert found["dx"] == pytest.approx(2250, abs=10) and found["dy"] == pytest.approx(-1500, abs=10)
+    assert found["score"] > 0.95 and found["runnerUp"] < 0.5
+    covered = np.ones(crop.shape, bool)
+    covered[:, :500] = False                            # only part of it scanned
+    part = oc.find_shift(tray, bounds, UPP, np.where(covered, crop, 0), put, covered)
+    assert part["dx"] == pytest.approx(2250, abs=25) and part["dy"] == pytest.approx(-1500, abs=25)
+
+
+def test_clear_glass_gives_no_clear_match_and_a_small_picture_is_refused():
+    tray = _texture()
+    bounds = {"minX": 0.0, "maxX": 1200 * UPP, "minY": 0.0, "maxY": 900 * UPP}
+    glass = np.full((400, 400), 200, np.uint8) + np.random.default_rng(1).integers(0, 3, (400, 400)).astype(np.uint8)
+    put = {"minX": 20000.0, "maxX": 24000.0, "minY": 20000.0, "maxY": 24000.0}
+    found = oc.find_shift(tray, bounds, UPP, glass, put)
+    assert found["score"] - found["runnerUp"] < 0.1
+    with pytest.raises(ValueError):
+        oc.find_shift(tray, bounds, UPP, glass[:40, :40], {**put, "maxX": 20400.0, "maxY": 20400.0})
+    with pytest.raises(ValueError):                     # beyond the overview
+        oc.find_shift(tray, bounds, UPP, glass, {"minX": 90000.0, "maxX": 94000.0, "minY": 0.0, "maxY": 4000.0})
+
+
+def test_slides_taken_again_replace_only_their_part_of_the_picture():
+    old = np.full((100, 200, 3), 10, np.uint8)          # 10 x 5 mm from (1000, 2000)
+    old_bounds = {"minX": 1000.0, "maxX": 11000.0, "minY": 2000.0, "maxY": 7000.0}
+    new = np.full((60, 100), 200, np.uint8)             # 5 x 3 mm from (8025, 5000): grey
+    new_bounds = {"minX": 8025.0, "maxX": 13025.0, "minY": 5000.0, "maxY": 8000.0}
+    area = {"minX": 9025.0, "maxX": 12025.0, "minY": 5000.0, "maxY": 8000.0}
+    picture, bounds = oc.merge(old, old_bounds, new, new_bounds, [area], UPP)
+    assert bounds["minX"] == pytest.approx(975.0) and bounds["maxX"] >= 13025.0   # the new grid
+    assert bounds["minY"] == pytest.approx(2000.0) and bounds["maxY"] == pytest.approx(8000.0)
+    assert picture.shape == (120, int(round((bounds["maxX"] - bounds["minX"]) / UPP)), 3)
+    px = lambda x, y: picture[int((y - bounds["minY"]) / UPP), int((x - bounds["minX"]) / UPP)]
+    assert px(2000, 3000).tolist() == [10, 10, 10]      # old, outside the area
+    assert px(8500, 6000).tolist() == [10, 10, 10]      # new picture, but not its area
+    assert px(10000, 6000).tolist() == [200, 200, 200]  # the area taken again
+    assert px(10000, 7500).tolist() == [200, 200, 200]  # below the old picture
+    assert px(2000, 7500).tolist() == [0, 0, 0]         # neither

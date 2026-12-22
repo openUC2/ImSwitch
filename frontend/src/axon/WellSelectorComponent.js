@@ -50,13 +50,13 @@ import {
   InputLabel,
   ListSubheader,
   Checkbox,
-  FormControlLabel,
   Menu,
   Divider,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip as MuiTooltip,
   InputAdornment,
+  IconButton,
 } from "@mui/material";
 import PlaceIcon from "@mui/icons-material/Place";
 import HighlightAltIcon from "@mui/icons-material/HighlightAlt";
@@ -69,6 +69,7 @@ import AddLocationIcon from "@mui/icons-material/AddLocation";
 import BlurLinearIcon from "@mui/icons-material/BlurLinear";
 import BiotechIcon from "@mui/icons-material/Biotech";
 import LayersIcon from "@mui/icons-material/Layers";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
 import {
   apiStageMapClear,
   apiStageMapDetectTissue,
@@ -177,6 +178,7 @@ const WellSelectorComponent = () => {
   // Strobed prescan: one firmware-timed LED flash per frame. Same setting as
   // "Strobed sweep" in the stage map settings; read once so both agree.
   const [prescanStrobe, setPrescanStrobe] = useState(false);
+  const [prescanOptionsAnchor, setPrescanOptionsAnchor] = useState(null);
   // Objective the prescan sweeps with; null = the lowest magnification.
   const [prescanSlotChoice, setPrescanSlotChoice] = useState(null);
   useEffect(() => {
@@ -900,8 +902,6 @@ const WellSelectorComponent = () => {
           </Select>
         </FormControl>
 
-        <TrayOverviewButton disabled={prescanRunning} />
-
         <Button
           size="small"
           variant="outlined"
@@ -983,8 +983,10 @@ const WellSelectorComponent = () => {
         </Typography>
       )}
 
-      {/* Under the map: the active tool's options on the left, actions that
-          work in any tool on the right. */}
+      {/* Under the map: the active tool's options, and the steps of a slide
+          scan in the order they are done (numbered by a CSS counter, so a
+          step that is not there, such as an overview without an overview
+          camera, leaves no gap). */}
       <Box
         sx={{
           display: "flex",
@@ -997,7 +999,7 @@ const WellSelectorComponent = () => {
         {wellSelectorState.mode === Mode.MOVE_CAMERA && (
           <>
             <TextField
-              label="XY speed"
+              label="XY speed (steps/s)"
               type="number"
               size="small"
               value={wellSelectorState.moveCameraSpeedXY ?? 20000}
@@ -1009,11 +1011,9 @@ const WellSelectorComponent = () => {
               }}
               error={xySpeedTooHigh}
               helperText={
-                xySpeedTooHigh
-                  ? `Faster than this instrument was tested at (${instrumentSpeed})`
-                  : "Stage units (UC2: steps/s)"
+                xySpeedTooHigh ? `Faster than this instrument was tested at (${instrumentSpeed})` : undefined
               }
-              sx={{ width: 160 }}
+              sx={{ width: 170 }}
             />
             <TextField
               label="Z speed (µm/s)"
@@ -1169,31 +1169,63 @@ const WellSelectorComponent = () => {
           </>
         )}
 
-        <Box
-          sx={{
-            ml: "auto",
-            display: "flex",
+        <Tooltip title="Add the position the microscope is at now (X, Y and Z) to the list." arrow>
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<AddLocationIcon />}
+            onClick={() => handleAddCurrentPosition()}
+            sx={{ ml: "auto" }}
+          >
+            Add current position
+          </Button>
+        </Tooltip>
+      </Box>
+
+      <Box
+        aria-label="Slide scan steps"
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          columnGap: 2,
+          rowGap: 1,
+          mt: 1,
+          pt: 1,
+          borderTop: 1,
+          borderColor: "divider",
+          counterReset: "step",
+          "& > .wp-step": { display: "flex", alignItems: "center", gap: 0.75 },
+          "& > .wp-step:empty": { display: "none" },
+          "& > .wp-step:not(:empty)::before": {
+            counterIncrement: "step",
+            content: "counter(step)",
+            display: "inline-flex",
             alignItems: "center",
-            flexWrap: "wrap",
-            gap: 1,
-          }}
-        >
-          <Tooltip title="Add the current stage XYZ as a new position." arrow>
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<AddLocationIcon />}
-              onClick={() => handleAddCurrentPosition()}
-            >
-              Add current
-            </Button>
-          </Tooltip>
-          {/* A slide whose focus is unknown: find it before the prescan, with
-              the run's first lit channel as light. */}
+            justifyContent: "center",
+            width: 20,
+            height: 20,
+            flexShrink: 0,
+            borderRadius: "50%",
+            bgcolor: "action.selected",
+            color: "text.primary",
+            fontSize: 12,
+            fontWeight: 600,
+          },
+        }}
+      >
+        <Box className="wp-step">
+          <TrayOverviewButton disabled={prescanRunning} />
+        </Box>
+        {/* A slide whose focus is unknown: find it before the prescan, with
+            the run's first lit channel as light. */}
+        <Box className="wp-step">
           <FindSampleButton
             light={prescanLight(experimentState.parameterValue, parameterRange?.illuSources)}
             disabled={prescanRunning}
           />
+        </Box>
+        <Box className="wp-step">
           {prescanObjectives.length > 1 && (
             <Tooltip
               title="Objective for the prescan. The turret switches to it with its saved focus and camera exposure, and switches back afterwards."
@@ -1206,7 +1238,7 @@ const WellSelectorComponent = () => {
                 value={prescanSlot ?? ""}
                 disabled={prescanRunning}
                 onChange={(e) => setPrescanSlotChoice(Number(e.target.value))}
-                sx={{ minWidth: 120 }}
+                sx={{ minWidth: 110 }}
               >
                 {prescanObjectives.map((c) => (
                   <MenuItem key={c.slot} value={c.slot}>
@@ -1230,6 +1262,49 @@ const WellSelectorComponent = () => {
               {prescanRunning ? "Stop prescan" : "Prescan"}
             </Button>
           </Tooltip>
+          <Tooltip title="Prescan options" arrow>
+            <span>
+              <IconButton
+                size="small"
+                aria-label="Prescan options"
+                disabled={prescanRunning}
+                onClick={(e) => setPrescanOptionsAnchor(e.currentTarget)}
+              >
+                <MoreVertIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+          <Menu
+            anchorEl={prescanOptionsAnchor}
+            open={Boolean(prescanOptionsAnchor)}
+            onClose={() => setPrescanOptionsAnchor(null)}
+          >
+            <MenuItem
+              dense
+              onClick={() => {
+                const on = !prescanStrobe;
+                setPrescanStrobe(on);
+                // Saved right away so it survives a restart, not only on the next start.
+                apiStageMapGetParams()
+                  .then((p) => apiStageMapSetParams({ ...p, prescanStrobe: on }))
+                  .catch(() => {});
+              }}
+              sx={{ alignItems: "flex-start", maxWidth: 340, whiteSpace: "normal" }}
+            >
+              <Checkbox size="small" checked={prescanStrobe} sx={{ p: 0, mr: 1, mt: 0.25 }} />
+              <Box>
+                <Typography variant="body2">Strobed prescan</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  The firmware triggers the camera and flashes the LED once per frame, so frames are sharp and
+                  placed where they were taken. Needs strobe-capable firmware; otherwise the prescan runs as usual
+                  and says why.
+                </Typography>
+              </Box>
+            </MenuItem>
+          </Menu>
+          {prescanStrobe && <StrobeSettingsButton disabled={prescanRunning} />}
+        </Box>
+        <Box className="wp-step">
           <Tooltip
             title="Find the tissue on the prescanned slides and add each section as a scan area, with autofocus points on the tissue. Pen marks are left out (colour prescan), and clear glass is used as the shading reference."
             arrow
@@ -1247,32 +1322,10 @@ const WellSelectorComponent = () => {
               </Button>
             </span>
           </Tooltip>
-          <Tooltip
-            title="Strobed prescan: the firmware triggers the camera and flashes the LED once per frame, so frames are sharp and placed where they were taken. Needs strobe-capable firmware; otherwise the prescan runs as usual and says why."
-            arrow
-          >
-            <FormControlLabel
-              sx={{ ml: 0, mr: 0 }}
-              control={
-                <Checkbox
-                  size="small"
-                  checked={prescanStrobe}
-                  disabled={prescanRunning}
-                  onChange={(e) => {
-                    const on = e.target.checked;
-                    setPrescanStrobe(on);
-                    // Saved right away so it survives a restart, not only on the next start.
-                    apiStageMapGetParams()
-                      .then((p) => apiStageMapSetParams({ ...p, prescanStrobe: on }))
-                      .catch(() => {});
-                  }}
-                />
-              }
-              label={<Typography variant="body2">Strobe</Typography>}
-            />
-          </Tooltip>
-          {prescanStrobe && <StrobeSettingsButton disabled={prescanRunning} />}
         </Box>
+        <Typography variant="caption" color="text.secondary">
+          then Start the experiment
+        </Typography>
       </Box>
 
       <Typography

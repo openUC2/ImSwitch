@@ -680,3 +680,91 @@ def stitch(shots: Sequence[Tuple[np.ndarray, Sequence[float]]], model: CameraMod
         return out_f, out_w
 
     return ovs.compose([flat(img) for img, _ in shots], (height, width), warp, usable), dict(bounds)
+
+
+def merge(old: np.ndarray, old_bounds: Dict[str, float], new: np.ndarray, new_bounds: Dict[str, float],
+          areas: Sequence[Dict[str, float]], upp: float) -> Tuple[np.ndarray, Dict[str, float]]:
+    """The ``areas`` (stage µm rectangles: the slides taken again) of the ``new`` picture over
+    the ``old`` one, on one canvas around both, on the pixel grid of ``new``: (picture,
+    bounds). What neither shows stays black, as in ``stitch``."""
+    def rgb(img):
+        img = np.asarray(img)
+        return np.repeat(img[..., None], 3, axis=2) if img.ndim == 2 else img[..., :3]
+    old, new = rgb(old), rgb(new)
+    left = int(np.ceil((new_bounds["minX"] - min(old_bounds["minX"], new_bounds["minX"])) / upp - 1e-6))
+    top = int(np.ceil((new_bounds["minY"] - min(old_bounds["minY"], new_bounds["minY"])) / upp - 1e-6))
+    minX, minY = new_bounds["minX"] - left * upp, new_bounds["minY"] - top * upp
+    width = int(np.ceil((max(old_bounds["maxX"], new_bounds["maxX"]) - minX) / upp - 1e-6))
+    height = int(np.ceil((max(old_bounds["maxY"], new_bounds["maxY"]) - minY) / upp - 1e-6))
+    canvas = np.zeros((height, width, 3), np.uint8)
+    c, r = int(round((old_bounds["minX"] - minX) / upp)), int(round((old_bounds["minY"] - minY) / upp))
+    h, w = min(old.shape[0], height - r), min(old.shape[1], width - c)
+    canvas[r:r + h, c:c + w] = old[:h, :w]
+    for a in areas:
+        c0 = int(np.clip(np.floor((a["minX"] - new_bounds["minX"]) / upp), 0, new.shape[1]))
+        c1 = int(np.clip(np.ceil((a["maxX"] - new_bounds["minX"]) / upp), 0, new.shape[1]))
+        r0 = int(np.clip(np.floor((a["minY"] - new_bounds["minY"]) / upp), 0, new.shape[0]))
+        r1 = int(np.clip(np.ceil((a["maxY"] - new_bounds["minY"]) / upp), 0, new.shape[0]))
+        canvas[top + r0:top + r1, left + c0:left + c1] = new[r0:r1, c0:c1]
+    return canvas, {"minX": minX, "maxX": minX + width * upp, "minY": minY, "maxY": minY + height * upp}
+
+
+# -- line up with the microscope ----------------------------------------------------------------
+def _grey(img) -> np.ndarray:
+    img = np.asarray(img, np.float32)
+    return img[..., :3].mean(axis=2) if img.ndim == 3 else img
+
+
+def _peak(a: float, b: float, c: float) -> float:
+    """Sub-pixel place of a maximum b between its neighbours a and c (-0.5..0.5)."""
+    d = a - 2.0 * b + c
+    return float(np.clip(0.5 * (a - c) / d, -0.5, 0.5)) if d < 0 else 0.0
+
+
+def find_shift(picture: np.ndarray, bounds: Dict[str, float], upp: float,
+               reference: np.ndarray, ref_bounds: Dict[str, float],
+               covered: Optional[np.ndarray] = None, search_um: float = 10000.0,
+               apart_um: float = 1000.0) -> Dict[str, float]:
+    """Where the tray ``picture`` (stage ``bounds``, ``upp`` µm per pixel) shows what the
+    microscope's ``reference`` shows (its stage ``ref_bounds``; ``covered``: its pixels that
+    hold an image, default all), searched within ``search_um`` of where the stage put it.
+
+    {"dx", "dy"}: the picture's place minus the stage's, µm; "score": normalised
+    correlation there (1 = the same picture); "runnerUp": the best score at least
+    ``apart_um`` away from it (close to "score": the match is ambiguous). Raises
+    ValueError when the reference is too small or lies outside the picture."""
+    w = int(round((ref_bounds["maxX"] - ref_bounds["minX"]) / upp))
+    h = int(round((ref_bounds["maxY"] - ref_bounds["minY"]) / upp))
+    if min(w, h) < 12:
+        raise ValueError("The microscope's picture is too small to find on the overview: "
+                         "%.1f x %.1f mm, at least %.1f mm needed." % (w * upp / 1000, h * upp / 1000,
+                                                                     12 * upp / 1000))
+    templ = cv2.resize(_grey(reference), (w, h), interpolation=cv2.INTER_AREA)
+    mask = None
+    if covered is not None and not np.all(covered):
+        m = cv2.resize(np.asarray(covered, np.uint8), (w, h), interpolation=cv2.INTER_NEAREST)
+        m = cv2.erode(m, np.ones((3, 3), np.uint8))
+        if m.mean() < 0.25:
+            raise ValueError("The microscope's picture holds too little image to compare.")
+        mask = m.astype(np.float32)
+    rows, cols = picture.shape[:2]
+    c0 = int(np.clip(np.floor((ref_bounds["minX"] - search_um - bounds["minX"]) / upp), 0, cols))
+    r0 = int(np.clip(np.floor((ref_bounds["minY"] - search_um - bounds["minY"]) / upp), 0, rows))
+    c1 = int(np.clip(np.ceil((ref_bounds["maxX"] + search_um - bounds["minX"]) / upp), 0, cols))
+    r1 = int(np.clip(np.ceil((ref_bounds["maxY"] + search_um - bounds["minY"]) / upp), 0, rows))
+    if c1 - c0 < w or r1 - r0 < h:
+        raise ValueError("The microscope's picture lies outside the overview: take an overview "
+                         "of that slide first.")
+    window = cv2.GaussianBlur(_grey(picture)[r0:r1, c0:c1], (0, 0), 1.0)
+    templ = cv2.GaussianBlur(templ, (0, 0), 1.0)
+    res = cv2.matchTemplate(window, templ, cv2.TM_CCOEFF_NORMED, mask=mask)
+    res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
+    _, best, _, (bx, by) = cv2.minMaxLoc(res)
+    apart = max(2, int(round(apart_um / upp)))
+    rest = res.copy()
+    rest[max(0, by - apart):by + apart + 1, max(0, bx - apart):bx + apart + 1] = -1.0
+    fx = bx + (_peak(res[by, bx - 1], res[by, bx], res[by, bx + 1]) if 0 < bx < res.shape[1] - 1 else 0.0)
+    fy = by + (_peak(res[by - 1, bx], res[by, bx], res[by + 1, bx]) if 0 < by < res.shape[0] - 1 else 0.0)
+    return {"dx": float(bounds["minX"] + (c0 + fx) * upp - ref_bounds["minX"]),
+            "dy": float(bounds["minY"] + (r0 + fy) * upp - ref_bounds["minY"]),
+            "score": float(best), "runnerUp": float(rest.max())}

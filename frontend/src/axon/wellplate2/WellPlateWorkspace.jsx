@@ -119,7 +119,7 @@ const TOUR_STEPS = [
     target: '[data-tour-wp="tab-overview"]',
     title: "Overview",
     intro:
-      "The <b>overview camera</b> live, and its calibration. <b>New overview</b> on the Plate Map takes the picture of slides 1-4.",
+      "The <b>overview camera</b> live, its calibration, and lining it up with the microscope. <b>New overview</b> under the Plate Map takes the picture of the slides.",
   },
   {
     target: '[data-tour-wp="tab-3d-twin"]',
@@ -319,7 +319,7 @@ const WellPlateWorkspace = ({ headerAction = null }) => {
       key: "overview",
       label: "Overview",
       icon: <MapIcon />,
-      help: "The overview camera live (double-click to go there) and its calibration. \"New overview\" on the Plate Map takes the picture of the slides.",
+      help: "The overview camera live (double-click to go there), its calibration, and lining it up with the microscope. \"New overview\" under the Plate Map takes the picture of the slides.",
       render: () => <OverviewScanTab />,
     },
     {

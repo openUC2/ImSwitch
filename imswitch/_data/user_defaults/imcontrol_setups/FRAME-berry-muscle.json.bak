@@ -30,6 +30,20 @@
                 "cameraListIndexWIN": 0,
                 "isRGB": true,
                 "cameraEffPixelsize": 12.2,
+                "cameraDevicePath": "/dev/v4l/by-id/usb-Suyin_HD_Camera_200910120001-video-index0",
+                "captureWidth": 1280,
+                "captureHeight": 800,
+                "fourcc": "MJPG",
+                "exposureMode": "manual",
+                "exposureMs": 20,
+                "gain": 0,
+                "whiteBalanceTemperature": 4600,
+                "v4l2Controls": {
+                    "power_line_frequency": 1,
+                    "exposure_dynamic_framerate": 0,
+                    "backlight_compensation": 0,
+                    "sharpness": 0
+                },
                 "opencvcam": {
                     "exposure": 0,
                     "gain": 0,
@@ -148,6 +162,7 @@
                 "homeTimeoutZ": 20000,
                 "homeEndposReleaseA": 0,
                 "homeTimeoutA": 20000,
+                "zTowardSample": "positive",
                 "transportPositionA": 0.0,
                 "transportPositionX": 62919.48790073983,
                 "transportPositionY": 43624.640490135636,
@@ -200,10 +215,11 @@
         "advert": {
             "text": [
                 "openUC2 FRAME",
-                "Open-source modular microscopy"
+                "UniteLabs | openUC2"
             ],
             "url": "openuc2.com",
             "scenes": [
+                "logo",
                 "cubes",
                 "scope",
                 "ticker"
@@ -418,7 +434,7 @@
         "omeroUploadTimeout": 300,
         "overviewCameraName": "ObservationCamera",
         "overviewLight": {
-            "name": "Overview strip",
+            "name": "Overviewstrip",
             "value": 255
         },
         "scanSpeedXY": 80000.0,

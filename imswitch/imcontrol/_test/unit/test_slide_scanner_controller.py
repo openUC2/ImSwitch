@@ -64,8 +64,11 @@ class StageMap:
     def yieldLiveMap(self, reason=""):
         return False
 
-    def setPrescanPicture(self, picture, bounds, umPerPx):
-        self.picture, self.bounds = picture, bounds
+    def setPrescanPicture(self, picture, bounds, umPerPx, source="microscope"):
+        self.picture, self.bounds, self.source = picture, bounds, source
+
+    def hasOverviewPrescan(self):
+        return self.picture is not None and self.source == "overview"
 
 
 class Devices(dict):
@@ -481,3 +484,71 @@ def test_without_a_known_z_direction_the_overview_says_why_it_does_not_move_z(li
     assert e.value.detail == problems[0] and stage.zs == []
     stage.zTowardSampleKnown = True                     # away from the objective: it goes there itself
     assert c._overviewProblems(c._mapping()) == []
+
+
+def test_slides_not_taken_again_stay_in_the_overview(scanner):
+    c, _, stage_map = scanner
+    _calibrate(c)
+    c.captureTrayOverview(TrayCapture(slots=[1, 2]))
+    assert stage_map.source == "overview"               # the plate map draws it as the overview
+    first = c.getTrayOverview()
+    camera = c._master.detectorsManager["ObservationCamera"]
+    camera.tray = 255 - camera.tray                     # slide 2 looks different now
+    out = c.captureTrayOverview(TrayCapture(slots=[2]))
+    assert out["slots"] == [1, 2] and out["bounds"] == first["bounds"]
+    assert set(out["slotTimes"]) == {"1", "2"}
+    picture, b = stage_map.picture[..., 0].astype(float), stage_map.bounds
+    truth = _tray()[int((b["minY"] - T0) / UPP):, int((b["minX"] - T0) / UPP):][:picture.shape[0], :picture.shape[1]]
+    split = int((33900.0 - b["minX"]) / UPP)            # slot 2's area starts here
+    end = truth.shape[1] - 10                           # the texture ends before slot 2 does
+    inner = slice(10, -10)
+    assert np.abs(picture[inner, 10:split - 10] - truth[inner, 10:split - 10]).mean() < 4          # slide 1 kept
+    assert np.abs(picture[inner, split + 10:end] - (255 - truth[inner, split + 10:end])).mean() < 4   # slide 2 new
+    assert list(c.traySlidePictures()) == ["1", "2"]
+
+
+def test_the_overview_lines_up_with_the_microscope(lit):
+    c, stage, _, stage_map = lit
+    _run(c, stage)                                      # not anchored: the overview is mm off
+    with pytest.raises(HTTPException) as e:
+        c.alignOverviewWithMicroscope()
+    assert e.value.detail == "Take an overview first."
+    c.captureTrayOverview(TrayCapture(slots=[2]))
+    with pytest.raises(HTTPException) as e:
+        c.alignOverviewWithMicroscope()
+    assert "no picture from the microscope" in e.value.detail
+    # the microscope's picture of 8 x 12 mm of slot 2, at 10 µm/px, where the stage was
+    x0, y0 = 44000.0, 30000.0
+    tray = _loaded_tray()
+    r, col = int((y0 - T0) / UPP), int((x0 - T0) / UPP)
+    seen = cv2.resize(tray[r:r + 240, col:col + 160], (800, 1200), interpolation=cv2.INTER_CUBIC)
+    put = {"minX": x0, "maxX": x0 + 8000.0, "minY": y0, "maxY": y0 + 12000.0}
+    stage_map.microscopePicture = lambda upp: (seen, put, None, "last scan")
+    before = c.getTrayOverview()["bounds"]
+    out = c.alignOverviewWithMicroscope()
+    assert out["success"] and out["reference"] == "last scan" and out["score"] > 0.8
+    assert np.hypot(out["shiftX"], out["shiftY"]) > 300      # it was off
+    after = c.getTrayOverview()["bounds"]                    # the picture moved along, no new one
+    assert after["minX"] - before["minX"] == pytest.approx(out["shiftX"])
+    assert stage_map.bounds["minY"] == pytest.approx(after["minY"])
+    pixels = [[60, 150], [320, 200], [600, 180], [80, 380], [580, 380], [300, 170]]
+    error = c._mapping()["model"].to_offset(pixels) - CAMERA.to_offset(pixels)
+    assert np.linalg.norm(error, axis=1).max() < 150 and c._mapping()["anchored"]
+    again = c.alignOverviewWithMicroscope()
+    assert np.hypot(again["shiftX"], again["shiftY"]) < 60
+    stage_map.microscopePicture = lambda upp: (np.full((1200, 800), 230, np.uint8), put, None, "prescan")
+    with pytest.raises(HTTPException) as e:                  # clear glass: nothing to go by
+        c.alignOverviewWithMicroscope()
+    assert "not clearly on the overview" in e.value.detail
+
+
+def test_the_calibration_follows_another_stage_offset(lit):
+    c, stage, _, _ = lit
+    offset = {"X": -1026.9, "Y": 6184.4}
+    stage.getStageOffsetAxis = lambda axis: offset[axis]
+    _run(c, stage)
+    pixels = [[60, 150], [320, 200], [600, 180]]
+    before = c._mapping()["model"].to_offset(pixels)
+    offset.update(X=-725.4, Y=1155.8)                       # a new FRAME calibration
+    after = c._mapping()["model"].to_offset(pixels)
+    assert np.allclose(after - before, [-301.5, 5028.6], atol=0.1)

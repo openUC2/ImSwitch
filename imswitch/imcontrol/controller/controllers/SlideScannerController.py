@@ -100,6 +100,12 @@ class SlideScannerController(ImConWidgetController):
     Z_TOLERANCE_UM = 50.0  # an overview this far off its calibrated Z is still the same picture
     Z_WARN_UM = 200.0   # Z this far from the calibration's: a double-click in the live overview lands off
     AUTO_EXPOSURE_S = 2.0  # a webcam that sets its own exposure has followed the new light by then
+    # Lining the overview up with the microscope's own pictures (alignOverviewWithMicroscope).
+    # FRAME, 2026-12-21: a 4x scan of 9 x 16 mm with pen marks scored 0.98 on the overview,
+    # nowhere else 1 mm or more away above 0.60; the overview was 2.3 mm off.
+    ALIGN_SEARCH_UM = 10000.0  # how far off the overview may be
+    MATCH_SCORE = 0.6          # correlation the microscope's picture must reach on the overview
+    MATCH_MARGIN = 0.1         # ... and by this much more than anywhere 1 mm or more away
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -197,11 +203,25 @@ class SlideScannerController(ImConWidgetController):
                 own["M"] = np.asarray(own["M"], np.float64)
                 own.setdefault("source", "points clicked in the slide scanner")
                 if own.get("model"):
-                    own["model"] = oc.CameraModel.from_dict(own["model"])
+                    own["model"] = self._inTodaysFrame(oc.CameraModel.from_dict(own["model"]),
+                                                       own.get("stageOffset"))
                 found.append(own)
         except (OSError, ValueError, KeyError):
             pass
         return max(found, key=lambda m: m.get("timestamp") or "", default=None)
+
+    def _inTodaysFrame(self, model: oc.CameraModel, then) -> oc.CameraModel:
+        """A model stored with the stage offset ``then``, in the stage's frame of today: a
+        new FRAME calibration or another setup moves the stage's origin, and with it the
+        coordinates of every slide, but not the camera."""
+        try:
+            now = self._stageOffset(self._stage())
+        except HTTPException:
+            now = None
+        if not then or not now:
+            return model
+        dx, dy = then[0] - now[0], then[1] - now[1]
+        return model.shifted(dx, dy) if max(abs(dx), abs(dy)) > 0.01 else model
 
     def _objectives(self) -> Dict:
         """getstatus of the turret plus each configured slot's field of view (µm)."""
@@ -507,7 +527,8 @@ class SlideScannerController(ImConWidgetController):
         for getTrayOverview and the plate map (getOverviewOverlayData).
 
         Takes as few snapshots as show all of it (overview_camera.capture_positions) and
-        drives back after."""
+        drives back after. Slides of the last overview that are not taken again stay in
+        the picture as they were."""
         mapping = self._mapping()
         if mapping is None:
             raise HTTPException(status_code=409, detail="The overview camera is not calibrated.")
@@ -527,12 +548,23 @@ class SlideScannerController(ImConWidgetController):
             picture, bounds = oc.stitch(shots, model, self.UPP, area, usable, white)
         except ValueError as e:
             raise HTTPException(status_code=409, detail=str(e))
+        now = datetime.now().isoformat(timespec="seconds")
+        taken = [s["slot"] for s in slots]
+        times = {str(s): now for s in taken}
+        # The slides not taken again stay in the picture as they were.
+        stored = self._storedOverview()
+        old = self._overviewPicture() if stored.get("umPerPx") == self.UPP else None
+        kept = [s for s in stored.get("slots", []) if s not in taken] if old is not None else []
+        if kept:
+            picture, bounds = oc.merge(old, stored["bounds"], picture, bounds, slides, self.UPP)
+            before = stored.get("slotTimes") or {}
+            times.update({str(s): before.get(str(s), stored.get("timestamp")) for s in kept})
         if stage_map is not None:
-            stage_map.setPrescanPicture(picture, bounds, self.UPP)
+            stage_map.setPrescanPicture(picture, bounds, self.UPP, source="overview")
         seconds = round(time.time() - began, 1)
         self._storeOverview(picture, {
-            "bounds": bounds, "umPerPx": self.UPP, "slots": [s["slot"] for s in slots],
-            "timestamp": datetime.now().isoformat(timespec="seconds"), "shots": len(shots),
+            "bounds": bounds, "umPerPx": self.UPP, "slots": sorted(taken + kept),
+            "slotTimes": times, "timestamp": now, "shots": len(shots),
             "seconds": seconds, "shown": round(share, 3), "source": mapping["source"],
             "stageOffset": self._stageOffset(stage),
             "anchored": mapping.get("anchored", True)})
@@ -544,7 +576,7 @@ class SlideScannerController(ImConWidgetController):
     def getTrayOverview(self) -> Dict:
         """The last tray overview, also after a restart: {"available", "image" (base64 JPEG),
         "bounds" (stage µm), "umPerPx", "slots", "timestamp", "shots", "seconds", "shown" (share
-        of the slides seen), "anchored"}."""
+        of the slides seen), "anchored", "slotTimes" (when each slide was taken)}."""
         stored = self._storedOverview()
         picture = self._overviewPicture() if stored else None
         if picture is None:
@@ -572,7 +604,8 @@ class SlideScannerController(ImConWidgetController):
             w, h = cut.shape[1] * upp, cut.shape[0] * upp
             out[str(s["slot"])] = {
                 "slotId": str(s["slot"]), "slotName": f"Slide {s['slot']}", "imageBase64": _jpeg(cut),
-                "imageMimeType": "image/jpeg", "updatedAt": stored["timestamp"], "source": "tray overview",
+                "imageMimeType": "image/jpeg", "source": "tray overview",
+                "updatedAt": (stored.get("slotTimes") or {}).get(str(s["slot"]), stored["timestamp"]),
                 "stageBounds": {"minX": x, "maxX": x + w, "minY": y, "maxY": y + h, "width": w, "height": h}}
         return out
 
@@ -850,8 +883,10 @@ class SlideScannerController(ImConWidgetController):
         return round(float(exposure), 2)
 
     def _storeModel(self, record, model):
+        """Store ``model`` (in today's stage frame) with the stage offset of that frame."""
         M = np.linalg.inv(model.H)
-        self._storeCalibration({**record, "model": model.to_dict(), "M": (M / M[2, 2]).tolist()})
+        self._storeCalibration({**record, "model": model.to_dict(), "M": (M / M[2, 2]).tolist(),
+                                "stageOffset": self._stageOffset(self._stage())})
 
     def _travel(self, stage):
         """(x0, x1, y0, y1) the overview may drive to: the stage's travel limits, else the
@@ -870,17 +905,78 @@ class SlideScannerController(ImConWidgetController):
     def anchorOverviewCamera(self, anchor: OverviewAnchor) -> Dict:
         """Put the tray picture where the stage says: a detail the picture shows at
         (pictureX, pictureY) is under the objective at (stageX, stageY). Shifts the whole
-        mapping; take the overview again after it."""
+        mapping, and the last tray picture with it."""
+        mapping = self._stageCalibrated()
+        dx, dy = anchor.stageX - anchor.pictureX, anchor.stageY - anchor.pictureY
+        self._shiftOverview(mapping, dx, dy)
+        return {"success": True, "shiftX": dx, "shiftY": dy}
+
+    @APIExport(requestType="POST")
+    def alignOverviewWithMicroscope(self) -> Dict:
+        """Line the overview camera up with the microscope: find the microscope's own picture
+        of the slides (its prescan, else the last scan) on the last tray overview and shift
+        the overview's mapping, and that overview, by the difference. Moves nothing; refuses
+        when the match is not clear. {"success", "shiftX", "shiftY" (µm, what the overview
+        moved by), "score" (1 = the same picture), "reference" ("prescan" or "last scan")}."""
+        mapping = self._stageCalibrated()
+        stored = self._storedOverview()
+        picture = self._overviewPicture() if stored else None
+        if picture is None:
+            raise HTTPException(status_code=409, detail="Take an overview first.")
+        stage_map = self._ctrl("StageMap")
+        found = getattr(stage_map, "microscopePicture", lambda upp: None)(self.UPP)
+        if found is None:
+            raise HTTPException(status_code=409, detail=(
+                "There is no picture from the microscope yet: prescan or scan a part of a slide "
+                "with pen marks or tissue edges, then line up again."))
+        image, bounds, covered, what = found
+        try:
+            match = oc.find_shift(picture, stored["bounds"], stored["umPerPx"], image, bounds,
+                                  covered, self.ALIGN_SEARCH_UM)
+        except ValueError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+        score, other = match["score"], match["runnerUp"]
+        if score < self.MATCH_SCORE or score - other < self.MATCH_MARGIN:
+            raise HTTPException(status_code=409, detail=(
+                f"The microscope's {what} is not clearly on the overview (match {score:.2f}, "
+                f"elsewhere {other:.2f}; {self.MATCH_SCORE:.2f} and a clear lead needed). Prescan "
+                f"or scan a part with pen marks or tissue edges, and take the overview of that "
+                f"slide again if it is old."))
+        dx, dy = -match["dx"], -match["dy"]
+        self._shiftOverview(mapping, dx, dy)
+        return {"success": True, "shiftX": dx, "shiftY": dy, "score": round(score, 3),
+                "reference": what}
+
+    def _stageCalibrated(self) -> Dict:
         mapping = self._mapping()
         if mapping is None or not mapping.get("model"):
             raise HTTPException(status_code=409, detail="Calibrate the overview camera with the stage first.")
-        dx, dy = anchor.stageX - anchor.pictureX, anchor.stageY - anchor.pictureY
+        return mapping
+
+    def _shiftOverview(self, mapping: Dict, dx: float, dy: float):
+        """Move the overview camera's mapping by (dx, dy) µm, and the last tray picture with
+        it: it was placed with the same error. The plate map follows on its next load."""
         model = mapping.pop("model").shifted(dx, dy)
-        mapping.pop("M")
+        mapping.pop("M", None)
         self._storeModel({**mapping, "anchored": True,
                           "timestamp": datetime.now().isoformat(timespec="seconds")}, model)
         self._logger.info(f"Overview camera anchored: shifted by X {dx:.0f}, Y {dy:.0f} µm")
-        return {"success": True, "shiftX": dx, "shiftY": dy}
+        try:
+            with open(self._overviewFile("json")) as f:
+                info = json.load(f)
+        except (OSError, ValueError):
+            return
+        b = info["bounds"]
+        info["bounds"] = {"minX": b["minX"] + dx, "maxX": b["maxX"] + dx,
+                          "minY": b["minY"] + dy, "maxY": b["maxY"] + dy}
+        info["anchored"] = True
+        with open(self._overviewFile("json"), "w") as f:
+            json.dump(info, f, indent=1)
+        stage_map = self._ctrl("StageMap")
+        if stage_map is not None and getattr(stage_map, "hasOverviewPrescan", lambda: False)():
+            stored = self._storedOverview()
+            stage_map.setPrescanPicture(self._overviewPicture(), stored["bounds"], stored["umPerPx"],
+                                        source="overview")
 
     @APIExport(requestType="POST")
     def planSlideScan(self, request: slide_scan.PlanRequest) -> Dict:

@@ -897,6 +897,18 @@ class ESP32StageManager(PositionerManager):
             self._frameHomingThread = threading.Thread(target=homingThreadFunction, args=(self,))
             self._frameHomingThread.start()
 
+    def isAxisHomed(self, axis: str):
+        """The board's word whether ``axis`` was homed since it started: True, False, or None
+        when it does not say (older firmware or UC2-REST). After a board restart A counts
+        from 0 again, which is the 20x's slot on the FRAME: without asking, the turret's
+        slot came from that number (2026-12-22, the 4x in place taken for the 20x)."""
+        try:
+            self._motor.get_position()
+            flag = getattr(self._motor, "homed", {}).get(self.axisIds[axis])
+        except Exception:
+            return None
+        return None if flag is None else bool(flag)
+
     def register_homing_callback(self, on_homing_state_fct):
         """Register a callback fired on firmware home-status messages.
 

@@ -5,10 +5,9 @@ import { useDispatch, useSelector } from "react-redux";
 import store from "../state/store.js";
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice.js";
 import * as webSocketSlice from "../state/slices/WebSocketSlice.js";
-import * as experimentStateSlice from "../state/slices/ExperimentStateSlice.js";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
+import * as liveFrameSlice from "../state/slices/LiveFrameSlice.js";
 import * as tileStreamSlice from "../state/slices/TileStreamSlice.js";
-import * as positionSlice from "../state/slices/PositionSlice.js";
 import * as homingSlice from "../state/slices/HomingSlice.js";
 import * as firmwareUpdateSlice from "../state/slices/FirmwareUpdateSlice.js";
 import * as notificationSlice from "../state/slices/NotificationSlice.js";
@@ -19,7 +18,6 @@ import * as i2cSlice from "../state/slices/I2CSensorSlice.js";
 import * as mazeGameSlice from "../state/slices/MazeGameSlice.js";
 import * as autofocusSlice from "../state/slices/AutofocusSlice.js";
 import * as opticalFlowSlice from "../state/slices/OpticalFlowSlice.js";
-import * as socketDebugSlice from "../state/slices/SocketDebugSlice.js";
 import * as uc2Slice from "../state/slices/UC2Slice.js";
 import * as liveViewSlice from "../state/slices/LiveViewSlice.js";
 import * as canOtaSlice from "../state/slices/canOtaSlice.js";
@@ -42,9 +40,18 @@ import { decode as msgpackDecode } from "@msgpack/msgpack";
 import apiViewControllerGetLiveViewActive from "../backendapi/apiViewControllerGetLiveViewActive.js";
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import fetchLaserRuntimeState from "./fetchLaserRuntimeState.js";
+import createLiveUpdates from "./liveUpdates.js";
+import { serialLog, socketLog, withoutPictures } from "../utils/messageLog.js";
 
 const isWebSocketDebugEnabled = () =>
   typeof window !== "undefined" && Boolean(window.__IMSWITCH_DEBUG_WEBSOCKET__);
+
+// Off unless window.__IMSWITCH_DEBUG_WEBSOCKET__ is set: a scan sends dozens of
+// signals a second, and with the browser's console open printing them (with
+// their contents) costs more than handling them.
+const debugLog = (...args) => {
+  if (isWebSocketDebugEnabled()) console.log(...args);
+};
 
 // ESP32 auto-reconnect throttle: Wait 15 seconds between reconnect attempts
 const ESP_RECONNECT_COOLDOWN_MS = 15000;
@@ -497,6 +504,7 @@ const WebSocketHandler = () => {
     // ~23 components subscribe to — is only refreshed at this rate so the whole
     // app does not re-render at the stream FPS. Backpressure (frame_ack) is
     // unaffected: every frame is still acknowledged below.
+    const live = createLiveUpdates(dispatch);
     let lastFrameReduxTs = 0;
     const FRAME_REDUX_THROTTLE_MS = 333; // ~3 Hz for HUD/latency/snapshot consumers
 
@@ -582,8 +590,15 @@ const WebSocketHandler = () => {
           nowTs - lastFrameReduxTs > FRAME_REDUX_THROTTLE_MS;
         if (doReduxUpdate) lastFrameReduxTs = nowTs;
 
-        if (doReduxUpdate && metadata && metadata.frame_id !== undefined) {
-          dispatch(liveStreamSlice.setCurrentFrameId(metadata.frame_id));
+        if (doReduxUpdate && metadata) {
+          const { frame_id: frameId, server_timestamp: sent } = metadata;
+          dispatch(
+            liveFrameSlice.setFrame({
+              frameId,
+              image: typeof frameData === "string" ? frameData : undefined,
+              latencyMs: sent ? Date.now() - sent * 1000 : undefined,
+            }),
+          );
         }
 
         // Handle based on protocol type in metadata
@@ -610,18 +625,10 @@ const WebSocketHandler = () => {
             new CustomEvent("uc2:jpeg-frame", { detail: { image: frameData } }),
           );
 
-          // Redux mirror for HUD / snapshot consumers — THROTTLED (~3 Hz). This
-          // is what used to re-render ~23 components on every frame.
           if (doReduxUpdate) {
-            dispatch(liveStreamSlice.setLiveViewImage(frameData));
             dispatch(liveStreamSlice.setImageFormat("jpeg"));
             if (metadata.pixel_size) {
               dispatch(liveStreamSlice.setPixelSize(metadata.pixel_size));
-            }
-            if (metadata.server_timestamp) {
-              const latency =
-                (Date.now() / 1000 - metadata.server_timestamp) * 1000;
-              dispatch(liveStreamSlice.updateLatency(latency));
             }
           }
         } else if (frameData) {
@@ -646,31 +653,13 @@ const WebSocketHandler = () => {
 
     // Listen to signals (JSON format - legacy/fallback)
     socket.on("signal", (data, ack) => {
-      //console.log('WebSocket signal', data);
-      //update redux state
-      dispatch(webSocketSlice.incrementSignalCount());
-
-      //handle signal
-      const dataJson = JSON.parse(data);
-      //console.log(dataJson);
-
-      // Process signal data
-      processSignalData(dataJson, ack);
+      processSignalData(JSON.parse(data), ack);
     });
 
     // Listen to signals (MessagePack format - preferred for efficiency)
     socket.on("signal_msgpack", (data, ack) => {
-      //console.log('WebSocket signal_msgpack received');
-      //update redux state
-      dispatch(webSocketSlice.incrementSignalCount());
-
       try {
-        // Decode MessagePack data
-        const dataJson = msgpackDecode(data);
-        //console.log(dataJson);
-
-        // Process signal data
-        processSignalData(dataJson, ack);
+        processSignalData(msgpackDecode(data), ack);
       } catch (error) {
         console.error("Error decoding MessagePack signal:", error);
       }
@@ -678,8 +667,7 @@ const WebSocketHandler = () => {
 
     // Common signal processing function for both JSON and MessagePack
     const processSignalData = (dataJson, ack) => {
-      // Dispatch to debug slice for SocketView (do this first for all signals)
-      dispatch(socketDebugSlice.addMessage(dataJson));
+      socketLog.add(withoutPictures(dataJson)); // for the Socket view
 
       // REMOVED: frame_meta handler - metadata is now sent together with binary frame
       // Store frame metadata for UC2F parsing
@@ -692,7 +680,14 @@ const WebSocketHandler = () => {
         if (dataJson.detectorname || dataJson.detector_name) {
           // Note: Legacy JPEG image handling - kept for backward compatibility
           // The new unified "frame" event handler above should be preferred
-          dispatch(liveStreamSlice.setLiveViewImage(dataJson.image));
+          dispatch(
+            liveFrameSlice.setFrame({
+              image: dataJson.image,
+              // legacy image_id, new frame_id
+              frameId: dataJson.format === "jpeg" ? (dataJson.frame_id ?? dataJson.image_id) : undefined,
+              latencyMs: dataJson.server_timestamp ? Date.now() - dataJson.server_timestamp * 1000 : undefined,
+            }),
+          );
 
           // Track image format and set appropriate defaults based on streaming capability
           if (dataJson.format === "jpeg") {
@@ -706,11 +701,6 @@ const WebSocketHandler = () => {
               // Set initial defaults for JPEG
               dispatch(liveStreamSlice.setMinVal(0));
               dispatch(liveStreamSlice.setMaxVal(255));
-            }
-            // Support both legacy image_id and new frame_id
-            const frameId = dataJson.frame_id ?? dataJson.image_id;
-            if (frameId !== undefined) {
-              dispatch(liveStreamSlice.setCurrentFrameId(frameId));
             }
           } else {
             // Binary streaming - use 16-bit range
@@ -731,22 +721,6 @@ const WebSocketHandler = () => {
           const pixelSize = dataJson.pixel_size ?? dataJson.pixelsize;
           if (pixelSize) {
             dispatch(liveStreamSlice.setPixelSize(pixelSize));
-          }
-
-          // Track latency if server timestamp is available
-          if (dataJson.server_timestamp) {
-            const latency =
-              (Date.now() / 1000 - dataJson.server_timestamp) * 1000; // Convert to ms
-            dispatch(liveStreamSlice.updateLatency(latency));
-            // Log every 30th frame to avoid spam
-            const currentState = store.getState().liveStreamState;
-            if (currentState.stats.frameCount % 30 === 0) {
-              console.log(
-                `Frame latency: ${latency.toFixed(
-                  1,
-                )}ms (avg: ${currentState.stats.avg_latency_ms.toFixed(1)}ms)`,
-              );
-            }
           }
 
           // Send acknowledgement for JPEG frames to enable flow control
@@ -775,7 +749,7 @@ const WebSocketHandler = () => {
         // Handle histogram data similar to image updates
         if (dataJson.args && dataJson.args.p0 && dataJson.args.p1) {
           dispatch(
-            liveStreamSlice.setHistogramData({
+            liveFrameSlice.setHistogramData({
               x: dataJson.args.p0, // units
               y: dataJson.args.p1, // hist
             }),
@@ -784,30 +758,22 @@ const WebSocketHandler = () => {
         //----------------------------------------------
       } else if (dataJson.name === "sigExperimentWorkflowUpdate") {
         //Args: {"arg0":{"status":"completed","step_id":0,"name":"Move to point 0","total_step_number":2424}}
-        console.log("sigExperimentWorkflowUpdate", dataJson);
-
-        dispatch(experimentStateSlice.setStatus(dataJson.args.arg0.status));
-        dispatch(experimentStateSlice.setStepID(dataJson.args.arg0.step_id));
-        dispatch(experimentStateSlice.setStepName(dataJson.args.arg0.name));
-        dispatch(
-          experimentStateSlice.setTotalSteps(
-            dataJson.args.arg0.total_step_number,
-          ),
-        );
+        debugLog("sigExperimentWorkflowUpdate", dataJson);
+        live.step(dataJson.args?.arg0);
       } else if (dataJson.name === "sigExperimentTileAcquired") {
         // A tile of the running experiment is taken: {x, y, w, h (stage µm), t, run}
         const tile = dataJson.args?.p0;
-        if (tile) dispatch(experimentStateSlice.addScannedTile(tile));
+        if (tile) live.tile(tile);
       } else if (dataJson.name === "sigScanPictureUpdated") {
         // The scan's picture changed: {rev, bbox}; the plate map fetches it once
-        dispatch(experimentStateSlice.setScanPicture(dataJson.args?.p0));
+        live.picture(dataJson.args?.p0);
       } else if (dataJson.name === "sigExperimentImageUpdate") {
-        console.log("sigExperimentImageUpdate", dataJson);
+        debugLog("sigExperimentImageUpdate", dataJson);
 
         // update from tiled view
         dispatch(tileStreamSlice.setTileViewImage(dataJson.image));
       } else if (dataJson.name === "sigObjectiveChanged") {
-        console.log("sigObjectiveChanged", dataJson);
+        debugLog("sigObjectiveChanged", dataJson);
         const p = dataJson.args.p0;
         if (p.pixelsize != null)
           dispatch(objectiveSlice.setPixelSize(p.pixelsize));
@@ -887,8 +853,7 @@ const WebSocketHandler = () => {
             );
             if (Object.keys(extra).length) positionUpdate.extra = extra;
 
-            //update redux state
-            dispatch(positionSlice.setPosition(positionUpdate));
+            live.position(positionUpdate);
           }
         } catch (error) {
           console.error("Error in sigUpdateMotorPosition handler:", error);
@@ -944,7 +909,7 @@ const WebSocketHandler = () => {
       } else if (dataJson.name === "sigUpdateLaserPower") {
         // Handle laser power/enabled state updates from backend
         // Signal format: { "p0": { "635": { "power": 10000, "enabled": true }, ... } }
-        console.log("sigUpdateLaserPower received:", dataJson);
+        debugLog("sigUpdateLaserPower received:", dataJson);
         try {
           const laserData = dataJson.args?.p0;
 
@@ -958,27 +923,15 @@ const WebSocketHandler = () => {
         //----------------------------------------------
       } else if (dataJson.name === "sigUC2SerialReadMessage") {
         // Handle serial read messages from UC2 board
-        console.log("sigUC2SerialReadMessage received:", dataJson);
-        try {
-          const message = dataJson.args?.p0 || "";
-          dispatch(uc2Slice.addSerialLogEntry(`Read: ${message}`));
-        } catch (error) {
-          console.error("Error in sigUC2SerialReadMessage handler:", error);
-        }
+        serialLog.add(`Read: ${dataJson.args?.p0 || ""}`);
         //----------------------------------------------
       } else if (dataJson.name === "sigUC2SerialWriteMessage") {
         // Handle serial write messages from UC2 board
-        console.log("sigUC2SerialWriteMessage received:", dataJson);
-        try {
-          const message = dataJson.args?.p0 || "";
-          dispatch(uc2Slice.addSerialLogEntry(`Write: ${message}`));
-        } catch (error) {
-          console.error("Error in sigUC2SerialWriteMessage handler:", error);
-        }
+        serialLog.add(`Write: ${dataJson.args?.p0 || ""}`);
         //----------------------------------------------
       } else if (dataJson.name === "sigScanStatusUpdate") {
         // Handle lightsheet scan status updates
-        console.log("sigScanStatusUpdate received:", dataJson);
+        debugLog("sigScanStatusUpdate received:", dataJson);
         try {
           // Expected format: dataJson.args.p0 = { isRunning, scanMode, currentPosition, totalPositions, currentFrame, progress, zarrPath, tiffPath, errorMessage }
           const scanStatus = dataJson.args?.p0;
@@ -1236,12 +1189,12 @@ const WebSocketHandler = () => {
         }
         //----------------------------------------------
       } else if (dataJson.name === "sigUpdateOMEZarrStore") {
-        console.log("sigUpdateOMEZarrStore", dataJson);
+        debugLog("sigUpdateOMEZarrStore", dataJson);
         //update redux state
         dispatch(omeZarrSlice.setZarrUrl(dataJson.args.p0));
         dispatch(omeZarrSlice.tileArrived());
       } else if (dataJson.name === "sigFocusValueUpdate") {
-        console.log("sigFocusValueUpdate received:", dataJson); // Debug log
+        debugLog("sigFocusValueUpdate received:", dataJson);
         // Handle focus value updates - updated for new library format
         try {
           // Try the new format first (direct object)
@@ -1252,7 +1205,7 @@ const WebSocketHandler = () => {
             focusData = dataJson.args.p0 || {};
           }
 
-          console.log("Parsed focus data:", focusData); // Debug log
+          debugLog("Parsed focus data:", focusData);
 
           // Support both old and new formats
           const focusValue = focusData.focus_value || focusData.focusValue || 0;
@@ -1260,13 +1213,6 @@ const WebSocketHandler = () => {
           const setPointSignal =
             focusData.focus_setpoint || focusData.setPointSignal || 0;
           const timestamp = focusData.timestamp || Date.now();
-
-          console.log("Dispatching focus values:", {
-            focusValue,
-            setPointSignal,
-            currentFocusMotorPosition,
-            timestamp,
-          }); // Debug log
 
           dispatch(
             focusLockSlice.addFocusValue({
@@ -1524,6 +1470,7 @@ const WebSocketHandler = () => {
     //##################################################################################
     return () => {
       console.log("WebSocket: Cleaning up connection", socket.id);
+      live.stop();
       socket.off("signal");
       socket.off("signal_msgpack");
       socket.off("frame");

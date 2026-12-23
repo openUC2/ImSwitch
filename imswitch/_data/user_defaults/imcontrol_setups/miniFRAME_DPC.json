@@ -151,8 +151,7 @@
             "axes": [
                 "X",
                 "Y",
-                "Z",
-                "A"
+                "Z"
             ],
             "isPositiveDirection": true,
             "forPositioning": true,

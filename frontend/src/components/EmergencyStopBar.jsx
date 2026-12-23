@@ -5,6 +5,7 @@ import { red } from "@mui/material/colors";
 import * as uc2Slice from "../state/slices/UC2Slice.js";
 import { getWebSocketState } from "../state/slices/WebSocketSlice.js";
 import apiUC2ConfigControllerGetBusStatus from "../backendapi/apiUC2ConfigControllerGetBusStatus";
+import { useT } from "../i18n";
 
 // A solid red bar along the bottom of every page (also the kiosk) while the hardware
 // emergency stop is pressed. The press and the release arrive as sigBusStatusUpdate
@@ -13,6 +14,7 @@ import apiUC2ConfigControllerGetBusStatus from "../backendapi/apiUC2ConfigContro
 // event, and after each change, since the release event does not say whether bus power
 // came back.
 const EmergencyStopBar = () => {
+  const t = useT();
   const dispatch = useDispatch();
   const { emergencyActive, backendConnected, uc2Connected } = useSelector(uc2Slice.getUc2State);
   const socketConnected = useSelector(getWebSocketState)?.connected;
@@ -52,15 +54,13 @@ const EmergencyStopBar = () => {
       }}
     >
       <Typography variant="subtitle1" component="p" sx={{ fontWeight: 700, lineHeight: 1.3 }}>
-        Emergency stop pressed
+        {t("Emergency stop pressed")}
       </Typography>
       <Typography variant="body2" component="p">
-        Bus power is off: motors, lights and lasers have no power, and the stage positions are
-        lost.
+        {t("Bus power is off: motors, lights and lasers have no power, and the stage positions are lost.")}
       </Typography>
       <Typography variant="body2" component="p">
-        To continue: release the button, switch the bus power on if it stays off, then home the
-        stage.
+        {t("To continue: release the button, switch the bus power on if it stays off, then home the stage.")}
       </Typography>
     </Box>
   );

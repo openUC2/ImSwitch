@@ -16,6 +16,7 @@ import LoggingController from "./LoggingController.jsx";
 import SiLA2Settings from "./SiLA2Settings.jsx";
 import LedPanelSettings from "./LedPanelSettings.jsx";
 import * as uc2Slice from "../state/slices/UC2Slice.js";
+import { useT } from "../i18n";
 
 const PAGES = [
   { key: "Connections", label: "Connection", Page: ConnectionSettings },
@@ -36,6 +37,7 @@ export default function SystemPage({ page, onNavigate }) {
   const developerMode = localStorage.getItem("imswitch_developer_mode") === "true";
   const current = PAGES.find((p) => p.key === page) || PAGES[0];
   const { Page } = current;
+  const t = useT();
 
   return (
     <Box>
@@ -51,7 +53,7 @@ export default function SystemPage({ page, onNavigate }) {
           <Tab
             key={p.key}
             value={p.key}
-            label={p.label}
+            label={t(p.label)}
             // Every page but the connection itself talks to the backend.
             disabled={p.key !== "Connections" && !backendConnected && !developerMode}
           />

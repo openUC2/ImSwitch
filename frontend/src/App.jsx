@@ -37,6 +37,7 @@ import STORMController from "./components/storm/STORMController.jsx";
 import StresstestController from "./components/StresstestController.js";
 import SystemPage, { SYSTEM_PAGE_KEYS } from "./components/SystemPage.jsx";
 import SerialDebugController from "./components/SerialDebugController.jsx";
+import RunNotifier from "./components/RunNotifier.jsx";
 import VizarrViewer from "./components/VizarrViewer.jsx";
 import { JupyterProvider } from "./context/JupyterContext.js";
 import { PWAProvider } from "./context/PWAContext.js";
@@ -61,6 +62,7 @@ import MobileApp from "./mobile/MobileApp";
 import { useMobileRoute } from "./mobile/mobileRoutes";
 import AppManagerPage from "./components/AppManagerPage.jsx";
 import OnboardingTour from "./components/OnboardingTour.jsx";
+import HomingPrompt from "./components/HomingPrompt.jsx";
 import FirmwareUpdatePrompt from "./components/FirmwareUpdatePrompt";
 import EmergencyStopBar from "./components/EmergencyStopBar.jsx";
 
@@ -75,8 +77,11 @@ import CompositeComponent from "./axon/CompositeComponent";
 import { useDispatch, useSelector } from "react-redux";
 import * as connectionSettingsSlice from "./state/slices/ConnectionSettingsSlice.js";
 import * as vizarrViewerSlice from "./state/slices/VizarrViewerSlice.js";
-import { OPEN_FILE_MANAGER_EVENT } from "./utils/openInFileManager.js";
+import { OPEN_FILE_MANAGER_EVENT, openInFileManager } from "./utils/openInFileManager.js";
+import { useT } from "./i18n";
 import { OPEN_MOTOR_SETTINGS_EVENT, openMotorSettings } from "./utils/openMotorSettings.js";
+import { OPEN_APP_EVENT } from "./utils/openApp.js";
+import { APP_REGISTRY } from "./constants/appRegistry.js";
 import {
   clearNotification,
   getNotificationState,
@@ -118,6 +123,7 @@ import { ThemeProvider } from "@mui/material/styles";
 
 /** offerSettings: toasts of refused moves lead to the limit (there is no settings page in the kiosk). */
 function ReduxNotificationBridge({ offerSettings = false }) {
+  const t = useT();
   const notification = useSelector(getNotificationState);
   const dispatch = useDispatch();
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
@@ -141,6 +147,7 @@ function ReduxNotificationBridge({ offerSettings = false }) {
         variant: item.type || "info",
         autoHideDuration:
           item.autoHideDuration ?? (item.type === "error" ? 10000 : 6000),
+        persist: item.persist,
         anchorOrigin: { vertical: "top", horizontal: "center" },
         action: (snackbarKey) => (
           <>
@@ -153,12 +160,38 @@ function ReduxNotificationBridge({ offerSettings = false }) {
                   closeSnackbar(snackbarKey);
                 }}
               >
-                Change limit
+                {t("Change limit")}
+              </Button>
+            )}
+            {item.image && (
+              <Button
+                size="small"
+                color="inherit"
+                variant="outlined"
+                onClick={() => {
+                  dispatch(vizarrViewerSlice.openViewer(item.image));
+                  closeSnackbar(snackbarKey);
+                }}
+              >
+                {t("See the result")}
+              </Button>
+            )}
+            {item.folder && (
+              <Button
+                size="small"
+                color="inherit"
+                variant="outlined"
+                onClick={() => {
+                  openInFileManager(item.folder);
+                  closeSnackbar(snackbarKey);
+                }}
+              >
+                {t("Show the files")}
               </Button>
             )}
             <IconButton
               size="small"
-              aria-label="close notification"
+              aria-label={t("Close")}
               color="inherit"
               onClick={() => closeSnackbar(snackbarKey)}
             >
@@ -173,7 +206,7 @@ function ReduxNotificationBridge({ offerSettings = false }) {
         },
       });
     });
-  }, [notification.notifications, enqueueSnackbar, closeSnackbar, dispatch, offerSettings]);
+  }, [notification.notifications, enqueueSnackbar, closeSnackbar, dispatch, offerSettings, t]);
 
   useEffect(() => {
     const activeIds = new Set(
@@ -274,6 +307,7 @@ function App() {
   const [files, setFiles] = useState([]);
   const [motorLimitsAxis, setMotorLimitsAxis] = useState(null); // Motor Settings opens at its limits
   const [homingDialogOpen, setHomingDialogOpen] = useState(false);
+  const [homingAsked, setHomingAsked] = useState(false); // whether to ask is known
   const [homingDialogBusy, setHomingDialogBusy] = useState(false);
   const [napariCommandDialog, setNapariCommandDialog] = useState({ open: false, command: "" });
 
@@ -284,14 +318,18 @@ function App() {
     setSelectedPlugin,
   });
 
-  // QR-code deep link: "?app=holo" opens that app and pins it into the drawer
-  // (the appManager slice is persisted, so it stays there after the link is
-  // gone). Runs once on mount — after that the user is in charge of navigation.
+  // Whatever way an app was opened (App Manager, a link, a button in another app): it stays
+  // in the side menu until it is taken out in the App Manager. The list is persisted.
+  useEffect(() => {
+    const app = Object.values(APP_REGISTRY).find((a) => a.pluginId === selectedPlugin);
+    if (app) dispatch(enableApp(app.id));
+  }, [selectedPlugin, dispatch]);
+
+  // QR-code deep link: "?app=holo" opens that app. Runs once on mount — after that the user
+  // is in charge of navigation.
   useEffect(() => {
     const app = getDeepLinkApp();
-    if (!app) return;
-    dispatch(enableApp(app.id));
-    setSelectedPlugin(app.pluginId);
+    if (app) setSelectedPlugin(app.pluginId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -312,6 +350,7 @@ function App() {
       } catch (error) {
         console.warn("Failed to fetch homing status on connect", error);
       }
+      if (!cancelled) setHomingAsked(true);
     };
 
     checkHomingStatus();
@@ -343,10 +382,8 @@ function App() {
     }
   };
 
-  // Route the startup homing recommendation to the FRAME-specific homing
-  // procedure (FRAME Settings → "Frame Homing & Transport") rather than a
-  // generic X/Y home call. FRAMESettingsController consumes the localStorage
-  // key on mount to pre-select that tab.
+  // "Details" of the homing prompt: FRAME Settings → "Frame Homing & Transport".
+  // FRAMESettingsController consumes the localStorage key on mount to pre-select that tab.
   const handleOpenFrameHoming = () => {
     localStorage.setItem("frameSettings.initialTab", "frameHoming");
     setSelectedPlugin("FRAMESettings");
@@ -495,25 +532,26 @@ function App() {
         fileName: file.name,
       }),
     );
-
-    // Switch to the Vizarr viewer tab
-    setSelectedPlugin("VizarrViewer");
   };
 
   // Get Vizarr viewer state
   const vizarrViewerState = useSelector(vizarrViewerSlice.getVizarrViewerState);
 
-  // Any openViewer dispatch (e.g. the experiment's "Open Vizarr (offline)") shows the viewer.
+  // Any openViewer dispatch (e.g. "See the result" after a scan) shows the viewer.
   const lastViewerOpen = vizarrViewerState.recentFiles[0]?.timestamp;
+  const viewerOpenedFrom = useRef("FileManager");
   useEffect(() => {
-    if (lastViewerOpen) setSelectedPlugin("VizarrViewer");
+    if (!lastViewerOpen) return;
+    setSelectedPlugin((app) => {
+      if (app !== "VizarrViewer") viewerOpenedFrom.current = app;
+      return "VizarrViewer";
+    });
   }, [lastViewerOpen]);
 
-  // Handler to close Vizarr viewer
+  // Closing the viewer leads back to the app it was opened from
   const handleCloseVizarr = () => {
     dispatch(vizarrViewerSlice.closeViewer());
-    // Optionally switch back to FileManager
-    setSelectedPlugin("FileManager");
+    setSelectedPlugin(viewerOpenedFrom.current);
   };
 
   // change API url/port and update filelist
@@ -540,6 +578,16 @@ function App() {
     window.addEventListener(OPEN_FILE_MANAGER_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_FILE_MANAGER_EVENT, onOpen);
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Any component can open another app (openApp)
+  useEffect(() => {
+    const onOpen = (e) => {
+      const app = APP_REGISTRY[e.detail?.id];
+      if (app) setSelectedPlugin(app.pluginId);
+    };
+    window.addEventListener(OPEN_APP_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_APP_EVENT, onOpen);
   }, []);
 
   // "Change limit" in the toast of a refused move
@@ -679,8 +727,10 @@ function App() {
         <SnackbarProvider maxSnack={6} dense>
           <ReduxNotificationBridge offerSettings />
           <WebSocketHandler />
+          <RunNotifier quiet={selectedPlugin === "SlideScanner"} />
           <TouchKeypadHost />
-          <OnboardingTour selectedPlugin={selectedPlugin} />
+          {/* one question at a time: the guide waits for the homing prompt */}
+          <OnboardingTour selectedPlugin={selectedPlugin} hold={!homingAsked || homingDialogOpen} />
           <FirmwareUpdatePrompt />
           <EmergencyStopBar />
           <CssBaseline />
@@ -730,34 +780,13 @@ function App() {
             </DialogActions>
           </Dialog>
 
-          <Dialog
+          <HomingPrompt
             open={homingDialogOpen}
-            onClose={handleDismissHomingDialog}
-            disableEscapeKeyDown={homingDialogBusy}
-          >
-            <DialogTitle>Homing Recommended</DialogTitle>
-            <DialogContent>
-              <DialogContentText>
-                The machine has not been homed since backend startup. Homing is
-                recommended before moving the stage.
-              </DialogContentText>
-            </DialogContent>
-            <DialogActions>
-              <Button
-                onClick={handleDismissHomingDialog}
-                disabled={homingDialogBusy}
-              >
-                Continue without homing
-              </Button>
-              <Button
-                variant="contained"
-                onClick={handleOpenFrameHoming}
-                disabled={homingDialogBusy}
-              >
-                Open Frame Homing
-              </Button>
-            </DialogActions>
-          </Dialog>
+            busy={homingDialogBusy}
+            onDismiss={handleDismissHomingDialog}
+            onClose={() => setHomingDialogOpen(false)}
+            onDetails={handleOpenFrameHoming}
+          />
 
           <Box sx={{ display: "flex" }}>
             <NavigationDrawer
@@ -899,7 +928,7 @@ function App() {
                 />
               )}
               {selectedPlugin === "VizarrViewer" && (
-                <Box sx={{ width: "100%", height: `calc(100vh - ${topBarHeight}px)` }}>
+                <Box sx={{ width: "100%", height: "100%", minHeight: 0 }}>
                   <VizarrViewer
                     zarrUrl={vizarrViewerState.currentUrl}
                     onClose={handleCloseVizarr}

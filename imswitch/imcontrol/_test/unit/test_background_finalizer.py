@@ -195,6 +195,40 @@ def test_two_threads_finalizing_one_writer_export_once(tmp_path):
     assert os.path.exists(os.path.join(writer.file_paths.base_dir, "stitched.ome.tif"))
 
 
+def test_the_stitched_tiff_appears_when_it_is_whole(tmp_path, monkeypatch):
+    """It takes minutes for a slide; opened before, it is a broken file."""
+    writer, positions = _area(tmp_path)
+    for x, y in positions:
+        writer.write_frame(np.full((H, W), 7, np.uint16), {"x": x, "y": y, "z": 0.0})
+    final = os.path.join(writer.file_paths.base_dir, "stitched.ome.tif")
+    export, seen = NgffImage.export_ome_tiff, []
+
+    def watched(self, path, progress=None):
+        out = export(self, path, progress)
+        seen.append((os.path.exists(path), os.path.exists(final)))
+        return out
+
+    monkeypatch.setattr(NgffImage, "export_ome_tiff", watched)
+    writer.finalize()
+    assert seen == [(True, False)] and tifffile.imread(final).shape == (N * H, N * W)
+    assert os.listdir(writer.file_paths.base_dir) == ["stitched.ome.tif"]
+
+
+def test_a_failed_export_leaves_no_broken_tiff(tmp_path, monkeypatch):
+    writer, positions = _area(tmp_path)
+    writer.write_frame(np.full((H, W), 7, np.uint16), {"x": 0, "y": 0, "z": 0.0})
+
+    def disk_full(self, path, progress=None):
+        with open(path, "wb") as f:
+            f.write(b"II")
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(NgffImage, "export_ome_tiff", disk_full)
+    writer.finalize()
+    assert os.listdir(writer.file_paths.base_dir) == []
+    assert any("No space left" in text for _, text in writer.logger.lines)
+
+
 def _ngff(tmp_path, h=1024, w=2048, chunks=(256, 256)):
     spec = ImageSpec(shape=(1, 2, 1, h, w), dtype="uint16", pixel_size_um=1.0,
                      channel_names=["a", "b"], chunks_yx=chunks)

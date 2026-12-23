@@ -27,8 +27,10 @@ import FindSampleButton from "./FindSampleButton.jsx";
 import apiAutofocusControllerStartLiveMonitoring from "../backendapi/apiAutofocusControllerStartLiveMonitoring.js";
 import apiAutofocusControllerStopLiveMonitoring from "../backendapi/apiAutofocusControllerStopLiveMonitoring.js";
 import apiAutofocusControllerSetLiveMonitoringParameters from "../backendapi/apiAutofocusControllerSetLiveMonitoringParameters.js";
+import { useT } from "../i18n";
 
 const AutofocusController = ({ hostIP, hostPort }) => {
+  const t = useT();
   const dispatch = useDispatch();
 
   // Local state for backend sync and status
@@ -79,7 +81,8 @@ const AutofocusController = ({ hostIP, hostPort }) => {
         const status = await response.json();
         setBackendState(status.state);
         setCurrentZ(status.currentZ);
-        setPositionError(status.positionError);
+        // 0 = fine, 1 = the stage could not be read
+        setPositionError(status.positionError ? t("The stage does not report its position.") : null);
 
         // Sync running state with backend
         if (status.isRunning !== isRunning) {
@@ -92,7 +95,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
     } catch (error) {
       console.error("Error fetching autofocus status:", error);
     }
-  }, [hostIP, hostPort, isRunning, isLiveMonitoring, dispatch]);
+  }, [hostIP, hostPort, isRunning, isLiveMonitoring, dispatch, t]);
 
   // Fetch status on mount
   useEffect(() => {
@@ -134,7 +137,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
       (!isPositiveFiniteNumber(rangeZ) || !isPositiveFiniteNumber(resolutionZ))
     ) {
       setPositionError(
-        "Range Z and Resolution Z must be valid numbers greater than 0.",
+        t("Range Z and Resolution Z must be valid numbers greater than 0."),
       );
       return;
     }
@@ -164,7 +167,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
       }
     } catch (error) {
       console.error("Error starting autofocus:", error);
-      setPositionError("Failed to start autofocus: " + error.message);
+      setPositionError(t("Failed to start autofocus: {message}", { message: error.message }));
     } finally {
       setIsStarting(false);
     }
@@ -260,16 +263,16 @@ const AutofocusController = ({ hostIP, hostPort }) => {
         {/* ── Autofocus Scan Controls ── */}
         <Grid item xs={12}>
           <FormControl fullWidth>
-            <InputLabel>Autofocus Mode</InputLabel>
+            <InputLabel>{t("Autofocus Mode")}</InputLabel>
             <Select
               value={autofocusMode || "scan"}
               onChange={(e) =>
                 dispatch(autofocusSlice.setAutofocusMode(e.target.value))
               }
-              label="Autofocus Mode"
+              label={t("Autofocus Mode")}
             >
-              <MenuItem value="scan">Z-Sweep (Scan)</MenuItem>
-              <MenuItem value="hillClimbing">Hill Climbing</MenuItem>
+              <MenuItem value="scan">{t("Z-Sweep (Scan)")}</MenuItem>
+              <MenuItem value="hillClimbing">{t("Hill Climbing")}</MenuItem>
             </Select>
           </FormControl>
         </Grid>
@@ -279,7 +282,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
           <>
             <Grid item xs={4}>
               <TextField
-                label="Range Z"
+                label={t("Range Z")}
                 type="number"
                 value={rangeZ}
                 onChange={(e) => {
@@ -293,14 +296,14 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                 helperText={
                   isPositiveFiniteNumber(rangeZ)
                     ? ""
-                    : "Please enter a number greater than 0"
+                    : t("Please enter a number greater than 0")
                 }
                 fullWidth
               />
             </Grid>
             <Grid item xs={4}>
               <TextField
-                label="Resolution Z"
+                label={t("Resolution Z")}
                 type="number"
                 value={resolutionZ}
                 onChange={(e) => {
@@ -314,7 +317,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                 helperText={
                   isPositiveFiniteNumber(resolutionZ)
                     ? ""
-                    : "Please enter a number greater than 0"
+                    : t("Please enter a number greater than 0")
                 }
                 fullWidth
               />
@@ -327,7 +330,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
           <>
             <Grid item xs={3}>
               <TextField
-                label="Initial Step (\u00b5m)"
+                label={t("Initial Step (µm)")}
                 type="number"
                 value={hillClimbingInitialStep}
                 onChange={(e) =>
@@ -343,7 +346,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
             </Grid>
             <Grid item xs={3}>
               <TextField
-                label="Min Step (\u00b5m)"
+                label={t("Min Step (µm)")}
                 type="number"
                 value={hillClimbingMinStep}
                 onChange={(e) =>
@@ -359,7 +362,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
             </Grid>
             <Grid item xs={3}>
               <TextField
-                label="Step Reduction"
+                label={t("Step Reduction")}
                 type="number"
                 value={hillClimbingStepReduction}
                 onChange={(e) =>
@@ -375,7 +378,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
             </Grid>
             <Grid item xs={3}>
               <TextField
-                label="Max Iterations"
+                label={t("Max Iterations")}
                 type="number"
                 value={hillClimbingMaxIterations}
                 onChange={(e) =>
@@ -400,20 +403,20 @@ const AutofocusController = ({ hostIP, hostPort }) => {
               id="autofocus-advanced-parameters-header"
               aria-controls="autofocus-advanced-parameters-content"
             >
-              <Typography variant="subtitle2">Advanced Parameters</Typography>
+              <Typography variant="subtitle2">{t("Advanced Parameters")}</Typography>
             </AccordionSummary>
             <AccordionDetails id="autofocus-advanced-parameters-content">
               <Grid container spacing={2}>
                 {/* ── Live Focus Monitoring ── */}
                 <Grid item xs={12}>
                   <Typography variant="subtitle2" gutterBottom>
-                    Live Focus Monitoring
+                    {t("Live Focus Monitoring")}
                   </Typography>
                 </Grid>
 
                 <Grid item xs={4}>
                   <TextField
-                    label="Update Period (s)"
+                    label={t("Update Period (s)")}
                     type="number"
                     value={liveMonitoringPeriod}
                     onChange={(e) =>
@@ -427,22 +430,22 @@ const AutofocusController = ({ hostIP, hostPort }) => {
 
                 <Grid item xs={4}>
                   <FormControl fullWidth disabled={isLiveMonitoring}>
-                    <InputLabel>Focus Method</InputLabel>
+                    <InputLabel>{t("Focus Method")}</InputLabel>
                     <Select
                       value={liveMonitoringMethod}
                       onChange={(e) => handleMethodChange(e.target.value)}
-                      label="Focus Method"
+                      label={t("Focus Method")}
                     >
-                      <MenuItem value="LAPE">LAPE (Laplacian)</MenuItem>
-                      <MenuItem value="GLVA">GLVA (Variance)</MenuItem>
-                      <MenuItem value="JPEG">JPEG (Compression)</MenuItem>
+                      <MenuItem value="LAPE">{t("LAPE (Laplacian)")}</MenuItem>
+                      <MenuItem value="GLVA">{t("GLVA (Variance)")}</MenuItem>
+                      <MenuItem value="JPEG">{t("JPEG (Compression)")}</MenuItem>
                     </Select>
                   </FormControl>
                 </Grid>
 
                 <Grid item xs={4}>
                   <TextField
-                    label="Crop Size (Monitoring)"
+                    label={t("Crop Size (Monitoring)")}
                     type="number"
                     value={liveMonitoringCropsize}
                     onChange={(e) =>
@@ -474,8 +477,8 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                       }
                       label={
                         isLiveMonitoring
-                          ? "Monitoring Active"
-                          : "Start Monitoring"
+                          ? t("Monitoring Active")
+                          : t("Start Monitoring")
                       }
                     />
                   </Box>
@@ -492,7 +495,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                       </Typography>
                       <Box>
                         <Typography variant="body2" color="textSecondary">
-                          Current Focus Value ({liveMonitoringMethod})
+                          {t("Current Focus Value ({liveMonitoringMethod})", { liveMonitoringMethod })}
                         </Typography>
                         {liveFocusValue && (
                           <Typography
@@ -500,10 +503,9 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                             color="textSecondary"
                             display="block"
                           >
-                            Last updated:{" "}
-                            {new Date(
+                            {t("Last updated: {timestamp}", { timestamp: new Date(
                               liveFocusValue.timestamp * 1000,
-                            ).toLocaleTimeString()}
+                            ).toLocaleTimeString() })}
                           </Typography>
                         )}
                       </Box>
@@ -525,8 +527,8 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                         ]}
                         layout={{
                           margin: { t: 20, r: 20, b: 40, l: 50 },
-                          xaxis: { title: "Time" },
-                          yaxis: { title: "Focus Value" },
+                          xaxis: { title: t("Time") },
+                          yaxis: { title: t("Focus Value") },
                           height: 180,
                         }}
                         style={{ width: "100%" }}
@@ -541,7 +543,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                 </Grid>
                 <Grid item xs={12} sm={6} md={3}>
                   <TextField
-                    label="Settle Time (s)"
+                    label={t("Settle Time (s)")}
                     type="number"
                     value={tSettle}
                     onChange={(e) =>
@@ -556,7 +558,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
 
                 <Grid item xs={12} sm={6} md={3}>
                   <TextField
-                    label="Gaussian Blur Sigma"
+                    label={t("Gaussian Blur Sigma")}
                     type="number"
                     value={nGauss}
                     onChange={(e) =>
@@ -571,7 +573,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
 
                 <Grid item xs={12} sm={6} md={3}>
                   <TextField
-                    label="Crop Size"
+                    label={t("Crop Size")}
                     type="number"
                     value={nCropsize}
                     onChange={(e) =>
@@ -586,7 +588,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
 
                 <Grid item xs={12} sm={6} md={3}>
                   <FormControl fullWidth>
-                    <InputLabel>Focus Algorithm</InputLabel>
+                    <InputLabel>{t("Focus Algorithm")}</InputLabel>
                     <Select
                       value={focusAlgorithm}
                       onChange={(e) =>
@@ -594,18 +596,18 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                           autofocusSlice.setFocusAlgorithm(e.target.value),
                         )
                       }
-                      label="Focus Algorithm"
+                      label={t("Focus Algorithm")}
                     >
-                      <MenuItem value="LAPE">LAPE (Laplacian)</MenuItem>
-                      <MenuItem value="GLVA">GLVA (Variance)</MenuItem>
-                      <MenuItem value="JPEG">JPEG (Compression)</MenuItem>
+                      <MenuItem value="LAPE">{t("LAPE (Laplacian)")}</MenuItem>
+                      <MenuItem value="GLVA">{t("GLVA (Variance)")}</MenuItem>
+                      <MenuItem value="JPEG">{t("JPEG (Compression)")}</MenuItem>
                     </Select>
                   </FormControl>
                 </Grid>
 
                 <Grid item xs={12} sm={6} md={3}>
                   <TextField
-                    label="Static Offset"
+                    label={t("Static Offset")}
                     type="number"
                     value={staticOffset}
                     onChange={(e) =>
@@ -631,7 +633,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                         color="primary"
                       />
                     }
-                    label="Debug Mode"
+                    label={t("Debug Mode")}
                   />
                 </Grid>
 
@@ -649,14 +651,14 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                           color="primary"
                         />
                       }
-                      label="Two-Stage Focus"
+                      label={t("Two-Stage Focus")}
                     />
                   </Grid>
                 )}
                 {autofocusMode !== "hillClimbing" && twoStage && (
                   <Grid item xs={12} sm={6} md={3}>
                     <TextField
-                      label="Fine Scan Divisor"
+                      label={t("Fine Scan Divisor")}
                       type="number"
                       value={twoStageDivisor}
                       onChange={(e) =>
@@ -668,7 +670,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                       }
                       inputProps={{ step: 1, min: 2, max: 50 }}
                       fullWidth
-                      helperText={`Fine scan: range÷${twoStageDivisor}, step÷${twoStageDivisor}`}
+                      helperText={t("Fine scan: range÷{twoStageDivisor}, step÷{twoStageDivisor}", { twoStageDivisor })}
                     />
                   </Grid>
                 )}
@@ -683,12 +685,12 @@ const AutofocusController = ({ hostIP, hostPort }) => {
             <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1 }}>
               {currentZ !== null && (
                 <Typography variant="body2" color="textSecondary">
-                  Current Z: {currentZ.toFixed(2)}
+                  {t("Current Z: {currentZ}", { currentZ: currentZ.toFixed(2) })}
                 </Typography>
               )}
               {backendState && backendState !== "idle" && (
                 <Typography variant="body2" color="primary">
-                  State: {backendState}
+                  {t("State: {backendState}", { backendState })}
                 </Typography>
               )}
             </Box>
@@ -704,7 +706,7 @@ const AutofocusController = ({ hostIP, hostPort }) => {
           </Grid>
         )}
 
-        <Grid item xs={12}>
+        <Grid item xs={12} sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
           <Button
             variant="contained"
             color="primary"
@@ -714,40 +716,32 @@ const AutofocusController = ({ hostIP, hostPort }) => {
               isStarting ? <CircularProgress size={16} color="inherit" /> : null
             }
           >
-            {isStarting ? "Starting..." : "Start Autofocus"}
+            {isStarting ? t("Starting...") : t("Start Autofocus")}
           </Button>
           <Button
             variant="contained"
             color="secondary"
             onClick={handleStop}
-            style={{ marginLeft: "10px" }}
             disabled={!isRunning || isStopping}
             startIcon={
               isStopping ? <CircularProgress size={16} color="inherit" /> : null
             }
           >
-            {isStopping ? "Stopping..." : "Stop Autofocus"}
+            {isStopping ? t("Stopping...") : t("Stop Autofocus")}
           </Button>
           {/* Coarse, bounded search for a slide whose focus is unknown */}
-          <Box component="span" sx={{ ml: "10px" }}>
-            <FindSampleButton size="medium" disabled={isRunning} />
-          </Box>
+          <FindSampleButton size="medium" disabled={isRunning} />
           {plotData && (
             <Button
               variant="contained"
-              style={{ marginLeft: "10px" }}
               onClick={togglePlot}
             >
-              {showPlot ? "Close Plot" : "Show Plot"}
+              {showPlot ? t("Close Plot") : t("Show Plot")}
             </Button>
           )}
           {isRunning && (
-            <Typography
-              variant="body2"
-              color="primary"
-              style={{ marginLeft: "20px", display: "inline" }}
-            >
-              Autofocus running...
+            <Typography variant="body2" color="primary">
+              {t("Autofocus running...")}
             </Typography>
           )}
         </Grid>
@@ -765,9 +759,9 @@ const AutofocusController = ({ hostIP, hostPort }) => {
                 },
               ]}
               layout={{
-                title: "Focus vs Contrast",
-                xaxis: { title: "Focus Position" },
-                yaxis: { title: "Contrast Value" },
+                title: t("Focus vs Contrast"),
+                xaxis: { title: t("Focus Position") },
+                yaxis: { title: t("Contrast Value") },
               }}
               style={{ width: "100%", height: "400px" }}
             />

@@ -8,11 +8,13 @@ using the simplified storage_paths module.
 
 from typing import Optional, Dict, Any, List
 import os
+import threading
 from pydantic import BaseModel
 from fastapi import HTTPException
 from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcommon.model import APIExport, initLogger
 from ..basecontrollers import ImConWidgetController
+from ..busy import busy_reasons
 import time
 
 from imswitch.imcommon.model.storage_paths import (
@@ -27,6 +29,8 @@ from imswitch.imcommon.model.storage_monitor import (
     get_storage_monitor,
     start_storage_monitoring
 )
+from imswitch.imcommon.model.storage_scanner import DATA_FOLDER, StorageScanner
+from imswitch.imcommon.model.storage_speed import measure_write_speed
 from imswitch.config import get_config
 
 
@@ -57,6 +61,7 @@ class StorageController(ImConWidgetController):
         super().__init__(*args, **kwargs)
         self._logger = initLogger(self, tryInheritParent=False)
         self._monitor_started = False
+        self._speedTestLock = threading.Lock()
         self._status_emit_interval_ms = 5000
         self._storage_status_timer = Timer()
         self._storage_status_timer.timeout.connect(self._emit_storage_status_update)
@@ -219,6 +224,7 @@ class StorageController(ImConWidgetController):
         is_internal: bool = False,
         is_default: bool = False,
         is_fallback: bool = False,
+        note: str = "",
     ) -> Dict[str, Any]:
         """Build a normalized storage device entry for the frontend."""
         storage_info = storage_info or get_storage_info(path)
@@ -235,6 +241,7 @@ class StorageController(ImConWidgetController):
             "exists": storage_info.get("exists", False),
             "writable": storage_info.get("writable", False),
             "filesystem": filesystem,
+            "note": note,
             "usage": self._build_disk_usage(storage_info),
         }
 
@@ -280,6 +287,7 @@ class StorageController(ImConWidgetController):
                         "percent_used": percent_used,
                     },
                     filesystem=drive.get("filesystem", "unknown"),
+                    note=drive.get("note", ""),
                 )
             )
 
@@ -411,18 +419,17 @@ class StorageController(ImConWidgetController):
             Dictionary with success status and active path
         """
         try:
-            import os
+            # Create ImSwitchData subfolder within the selected path
+            imswitch_data_path = os.path.join(path, DATA_FOLDER)
 
-            # Validate the base path first
-            is_valid, error_msg = validate_path(path)
+            # Validate the base path first. Once the data folder is there only that one has to
+            # be writable: the top folder of an ext4 drive usually belongs to root.
+            is_valid, error_msg = validate_path(StorageScanner().data_target(path))
             if not is_valid:
                 self._logger.warning(
                     f"Invalid path {path}: {error_msg}"
                 )
                 raise HTTPException(status_code=400, detail=error_msg)
-
-            # Create ImSwitchData subfolder within the selected path
-            imswitch_data_path = os.path.join(path, "ImSwitchData")
 
             try:
                 os.makedirs(imswitch_data_path, exist_ok=True)
@@ -484,6 +491,54 @@ class StorageController(ImConWidgetController):
         except Exception as e:
             self._logger.error(f"Error setting active path: {e}")
             raise HTTPException(status_code=500, detail=str(e))
+
+    def _speed_test_refusal(self) -> List[str]:
+        """Why the drives must not be loaded now: a run, or its images still being written."""
+        reasons = busy_reasons(self._master, self._logger)
+        try:
+            experiment = self._master.getController("Experiment")
+            writer = experiment.getExperimentStatus().get("writer") if experiment else None
+            if (writer or {}).get("stitchedPending"):
+                reasons.append("the stitched images of the last run are still being written")
+        except Exception as e:
+            self._logger.warning(f"Writer check failed (not blocking): {e}")
+        return reasons
+
+    @APIExport(runOnUIThread=False)
+    def test_write_speed(self, path: str, seconds: float = 10.0) -> Dict[str, Any]:
+        """
+        How fast a storage device takes camera images.
+
+        Writes 18 MB files to it for ``seconds`` (1 to 60), each forced onto the drive, and
+        deletes them again. Refused (409) while something runs that writes images.
+
+        Args:
+            path: ``path`` of a device in get_storage_status
+            seconds: how long to write
+
+        Returns:
+            {"path", "filesystem", "writeMBs", "imageMB", "images", "imageS" (average time per
+            image), "slowestImageS", "seconds"}
+        """
+        device = next((d for d in self._get_storage_devices() if d["path"] == path), None)
+        if device is None:
+            raise HTTPException(status_code=404, detail=f"No storage device at {path}")
+        if not device["writable"]:
+            raise HTTPException(status_code=400, detail=device["note"] or f"{path} is not writable")
+        reasons = self._speed_test_refusal()
+        if reasons:
+            raise HTTPException(status_code=409, detail=f"Not now: {', '.join(reasons)}.")
+        if not self._speedTestLock.acquire(blocking=False):
+            raise HTTPException(status_code=409, detail="A speed test is running.")
+        try:
+            result = measure_write_speed(StorageScanner().data_target(path),
+                                         seconds=min(max(seconds, 1.0), 60.0))
+        except OSError as e:
+            raise HTTPException(status_code=500, detail=f"Writing to {path} failed: {e}")
+        finally:
+            self._speedTestLock.release()
+        self._logger.info(f"Write speed of {path}: {result}")
+        return {"path": path, "filesystem": device["filesystem"], **result}
 
     @APIExport(runOnUIThread=False)
     def get_config_paths(self) -> Dict:

@@ -3,7 +3,6 @@ import { createSlice } from "@reduxjs/toolkit";
 // Define the initial state
 const initialState = {
   connected: false,
-  signalCount: 0,
   testStatus: "idle", // Add test status tracking
   lastTestTime: null,
 };
@@ -16,10 +15,6 @@ const webSocketSlice = createSlice({
     setConnected: (state, action) => {
       console.log("setConnected", action.payload);
       state.connected = action.payload;
-    },
-    incrementSignalCount: (state, action) => {
-      //console.log("incrementSignalCount");
-      state.signalCount++;
     },
     // Add WebSocket test reducers
     setTestStatus: (state, action) => {
@@ -36,7 +31,7 @@ const webSocketSlice = createSlice({
 });
 
 // Export actions from slice
-export const { setConnected, incrementSignalCount, setTestStatus, resetState } =
+export const { setConnected, setTestStatus, resetState } =
   webSocketSlice.actions;
 
 // Selector helper

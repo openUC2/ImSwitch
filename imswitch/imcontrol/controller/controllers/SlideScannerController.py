@@ -31,7 +31,7 @@ from imswitch.imcontrol.model.managers.positioners.PositionerManager import Stag
 from imswitch.imcontrol.model.SetupInfo import ExperimentInfo
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons, stop_live_map
-from ..lights import LightError, light_names, light_range, only_light
+from ..lights import LightError, light_back, light_names, light_on, light_range, only_light
 from .experiment_controller.models import Experiment
 
 
@@ -75,6 +75,13 @@ class TrayCapture(BaseModel):
     slots: List[int] = Field(default_factory=lambda: [1, 2, 3, 4])
 
 
+class FocusRequest(BaseModel):
+    x: float = Field(..., description="Stage X of tissue on the slide (µm)")
+    y: float
+    profile: slide_scan.ScanProfile = Field(..., description="The scan it is for: its light, "
+                                                             "exposure and focus range are used")
+
+
 def _jpeg(img: np.ndarray, quality: int = 85) -> str:
     """base64 JPEG of an RGB or grey frame; 12/16 bit stretched to its 99.8th percentile."""
     if img.dtype != np.uint8:
@@ -114,7 +121,7 @@ class SlideScannerController(ImConWidgetController):
         self._calibration = {"running": False}     # the last run of calibrateOverviewWithStage
 
     def isSlideScannerBusy(self) -> bool:
-        """The tray overview moves the stage and takes pictures now."""
+        """The tray overview or the focus of a slide moves the stage and takes pictures now."""
         return self._capturing
 
     # -- instrument --------------------------------------------------------------------------
@@ -236,6 +243,7 @@ class SlideScannerController(ImConWidgetController):
         px = status.get("availableObjectivePixelSizes") or []
         mags = status.get("availableObjectiveMagnifications") or []
         names = status.get("availableObjectivesNames") or []
+        foci = status.get("availableObjectiveZPositions") or []
         configured = status.get("slotConfigured") or []
 
         def at(values, i):
@@ -251,10 +259,10 @@ class SlideScannerController(ImConWidgetController):
             elif at(mags, k) and at(mags, current):
                 ratio = mags[current] / mags[k]
             slots.append({"slot": k, "name": at(names, k) or f"Slot {k + 1}",
-                          "magnification": at(mags, k),
+                          "magnification": at(mags, k), "focusZ": float(at(foci, k)),
                           "fov": {"x": fov[0] * ratio, "y": fov[1] * ratio}})
         if not slots:   # no turret: the camera's field as one "objective"
-            slots = [{"slot": 0, "name": "Objective", "magnification": 0,
+            slots = [{"slot": 0, "name": "Objective", "magnification": 0, "focusZ": 0.0,
                       "fov": {"x": fov[0], "y": fov[1]}}]
             current = 0
         return {"current": current, "slots": slots}
@@ -279,17 +287,20 @@ class SlideScannerController(ImConWidgetController):
         except Exception:
             width_px = 1000.0
         seconds = slide_scan.SECONDS_PER_FIELD
-        try:   # the last finished run's own pace
-            runs = experiment.getExperimentRuns(limit=5).get("runs", [])
-            seconds = next((r["sPerFrame"] for r in runs if r.get("sPerFrame")), seconds)
+        try:   # as fast as it scanned lately
+            pace = experiment.getExperimentRuns(limit=1).get("pace")
+            seconds = pace["moveS"] + pace["imageS"] if pace else seconds
         except Exception:
             pass
         fov = (entry["fov"]["x"], entry["fov"]["y"])
+        focus_z = {o["slot"]: o["focusZ"] for o in objectives["slots"]}
+        z = float(self._stage().getPosition().get("Z", 0.0))
         return slide_scan.Instrument(
             fov=fov, pixel_um=fov[0] / width_px, magnification=entry["magnification"] or 10.0,
-            z=float(self._stage().getPosition().get("Z", 0.0)),
+            z=z + slide_scan.focus_shift(focus_z, objectives["current"], slot),
             sources=list(self._master.lasersManager.getAllDeviceNames()),
-            rgb=bool(getattr(det, "isRGB", False)), seconds_per_field=float(seconds))
+            rgb=bool(getattr(det, "isRGB", False)), seconds_per_field=float(seconds),
+            slot=slot, focus_z=focus_z)
 
     # -- API ---------------------------------------------------------------------------------
     @APIExport()
@@ -1009,6 +1020,69 @@ class SlideScannerController(ImConWidgetController):
             raise HTTPException(status_code=400, detail=str(e))
         result = self._ctrl("Experiment").startWellplateExperiment(experiment)
         return {"slides": plan["slides"], "total": plan["total"], "run": result}
+
+    @APIExport(requestType="POST")
+    def focusSlide(self, request: FocusRequest) -> Dict:
+        """Drive to a place with tissue and autofocus there with the objective in the beam, in
+        the light and with the exposure of the scan; light and exposure are as before after it.
+        {"z", "objectiveSlot"}: the ``focus`` of this slide in planSlideScan and startSlideScan.
+        409 with the reason when nothing gets sharp; stopAutofocus ends it."""
+        experiment, autofocus = self._ctrl("Experiment"), self._ctrl("Autofocus")
+        if autofocus is None:
+            raise HTTPException(status_code=409, detail="This setup has no autofocus.")
+        self._getReady("focusing on a slide", camera=True)
+        objectives = self._objectives()
+        lens = next((o for o in objectives["slots"] if o["slot"] == objectives["current"]), None)
+        if lens is None:
+            raise HTTPException(status_code=409, detail="It is not known which objective is in "
+                                "the beam: choose one first.")
+        magnification = lens["magnification"] or 10.0
+        span, step = slide_scan.focus_search(magnification, request.profile.focusRangeUm)
+        self._capturing = True
+        try:
+            self._moveXY(self._stage(), (request.x, request.y))
+            with self._scanLit(request.profile):
+                z = experiment._autofocus_following_edge(
+                    {"af_range": span, "af_resolution": step, "af_two_stage": magnification >= 10,
+                     "illuminationChannel": None}, "slide focus")
+        finally:
+            self._capturing = False
+        if z is None:
+            raise HTTPException(status_code=409, detail=self._noFocus(autofocus, span))
+        self._logger.info(f"Slide focus at X {request.x:.0f}, Y {request.y:.0f}: Z {z:.1f} µm")
+        return {"z": float(z), "objectiveSlot": lens["slot"]}
+
+    @staticmethod
+    def _noFocus(autofocus, span: float) -> str:
+        """Why the last autofocus gave no Z, for the user."""
+        status = autofocus.getAutofocusStatus()
+        quality = status.get("lastQuality") or {}
+        if status.get("state") == "aborted":
+            return "The autofocus was stopped."
+        if status.get("state") == "error":      # lastQuality is an earlier search's
+            return "The autofocus failed: the camera gave no pictures to judge."
+        if quality.get("peak_at_edge") and not quality.get("flat"):
+            return (f"No focus within ±{span:.0f} µm: it lies above or below. Focus by hand under "
+                    "Microscope, then try again.")
+        return ("Nothing sharp to see here: is the light on, and is there tissue at this place? "
+                "Look under Microscope.")
+
+    @contextmanager
+    def _scanLit(self, profile: slide_scan.ScanProfile):
+        """The scan's light and exposure for one piece of work, then both as before."""
+        det = getattr(self._ctrl("Experiment"), "mDetector", None)
+        exposure = profile.exposureMs if profile.exposureMs and det is not None else None
+        light = light_on(self._master, {"name": profile.light, "intensity": profile.intensity},
+                         self._logger, "Slide focus")
+        before = det.getParameter("exposure") if exposure else None
+        try:
+            if exposure:
+                self._setExposure(det, exposure, before)
+            yield
+        finally:
+            if exposure:
+                self._setExposure(det, before, exposure)
+            light_back(self._master, light, self._logger, "Slide focus")
 
     def _useObjective(self, slot: int, timeout: float = 60.0):
         objective = self._ctrl("Objective")

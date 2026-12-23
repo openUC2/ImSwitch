@@ -17,6 +17,7 @@ import createAxiosInstance from "../backendapi/createAxiosInstance";
 import { setNotification } from "../state/slices/NotificationSlice";
 import * as detectorParametersSlice from "../state/slices/DetectorParametersSlice";
 import fetchObjectiveControllerGetStatus from "../middleware/fetchObjectiveControllerGetStatus.js";
+import { useT } from "../i18n";
 
 // Feature flag for the renovated "Linked Workspace" WellPlate layout
 // (single viewport tab strip on the left + the existing experiment inspector
@@ -25,6 +26,7 @@ import fetchObjectiveControllerGetStatus from "../middleware/fetchObjectiveContr
 const USE_NEW_WELLPLATE_LAYOUT = true;
 
 const AxonTabComponent = () => {
+  const t = useT();
   const dispatch = useDispatch();
   // PiP (picture-in-picture) floating live preview
   const [pipVisible, setPipVisible] = useState(false);
@@ -67,7 +69,7 @@ const AxonTabComponent = () => {
         dispatch(
           setNotification({
             message:
-              "WellPlate started: Live view auto-exposure has been disabled.",
+              t("WellPlate started: Live view auto-exposure has been disabled."),
             type: "info",
             autoHideDuration: 3500,
           }),
@@ -77,7 +79,7 @@ const AxonTabComponent = () => {
         dispatch(
           setNotification({
             message:
-              "WellPlate started, but live view auto-exposure could not be disabled.",
+              t("WellPlate started, but live view auto-exposure could not be disabled."),
             type: "warning",
             autoHideDuration: 4500,
           }),
@@ -88,7 +90,7 @@ const AxonTabComponent = () => {
     return () => {
       cancelled = true;
     };
-  }, [dispatch, store]);
+  }, [dispatch, store, t]);
 
   return (
     // Full-height flex column so the new workspace can split the left/right

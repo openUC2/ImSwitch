@@ -57,7 +57,7 @@ const ScannedSlides = ({ running }) => {
               {run.wallS > 0 && run.sPerFrame > 0 && (
                 <Label>{t("{n} fields", { n: Math.round(run.wallS / run.sPerFrame) })}</Label>
               )}
-              {run.flatField && <Label>{t("shading corrected")}</Label>}
+              {run.flatField && <Label>{t("evened brightness")}</Label>}
               <Btn small sx={{ ml: "auto" }} onClick={() => openInFileManager(run.dir)}>
                 {t("Folder")}
               </Btn>
@@ -76,13 +76,13 @@ const ScannedSlides = ({ running }) => {
               >
                 <Value sx={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}
                   title={image.path}>
-                  {image.name}
+                  {image.area || image.name}
                 </Value>
                 <Label>{image.kind}</Label>
                 <Btn
                   small
                   onClick={() =>
-                    dispatch(vizarrViewerSlice.openViewer({ url: image.path, fileName: image.name }))
+                    dispatch(vizarrViewerSlice.openViewer({ url: image.path, fileName: image.area || image.name }))
                   }
                 >
                   {t("Open")}

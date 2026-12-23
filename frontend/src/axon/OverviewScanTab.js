@@ -8,10 +8,12 @@ import DetectorToggle from "./DetectorToggle";
 import LiveViewControlWrapper from "./LiveViewControlWrapper";
 import * as overviewRegSlice from "../state/slices/OverviewRegistrationSlice.js";
 import apiGetOverviewOverlayData from "../backendapi/apiGetOverviewOverlayData.js";
+import { useT } from "../i18n";
 
 /** The WellPlate app's Overview tab: the overview camera live (the workspace switches to it),
  *  its calibration, and its layer on the plate map. "New overview" sits on the plate map. */
 const OverviewScanTab = () => {
+  const t = useT();
   const dispatch = useDispatch();
   const state = useSelector(overviewRegSlice.getOverviewRegistrationState);
 
@@ -35,27 +37,27 @@ const OverviewScanTab = () => {
           <DetectorToggle />
           <LiveViewControlWrapper />
           <Typography variant="caption" color="text.secondary">
-            Double-click in the overview camera's picture: the stage brings that place under the objective.
+            {t("Double-click in the overview camera's picture: the stage brings that place under the objective.")}
           </Typography>
         </Box>
         <OverviewCalibrationPanel />
         <Paper variant="outlined" sx={{ p: 2 }}>
           <Typography variant="subtitle1" sx={{ mb: 1 }}>
-            On the plate map
+            {t("On the plate map")}
           </Typography>
           <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap">
             <FormControlLabel
               control={<Switch checked={state.overlayEnabled} onChange={handleOverlayToggle} size="small" />}
-              label="Show overview"
+              label={t("Show overview")}
             />
             <Button size="small" variant="outlined" startIcon={<RefreshIcon />} onClick={loadOverlay}>
-              Reload
+              {t("Reload")}
             </Button>
           </Stack>
           {state.overlayEnabled && (
             <Box sx={{ mt: 2, display: "flex", alignItems: "center", gap: 2 }}>
               <Typography variant="caption" sx={{ minWidth: 60 }}>
-                Opacity:
+                {t("Opacity:")}
               </Typography>
               <Slider
                 value={state.overlayOpacity}

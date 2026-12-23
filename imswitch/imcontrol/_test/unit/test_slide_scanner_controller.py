@@ -552,3 +552,69 @@ def test_the_calibration_follows_another_stage_offset(lit):
     offset.update(X=-725.4, Y=1155.8)                       # a new FRAME calibration
     after = c._mapping()["model"].to_offset(pixels)
     assert np.allclose(after - before, [-301.5, 5028.6], atol=0.1)
+
+
+# -- the focus of one slide -----------------------------------------------------------------------
+@pytest.fixture
+def focusing(lamps):
+    """The microscope around focusSlide: the engine's autofocus notes what it saw and answers z."""
+    c, stage, _, lights = lamps
+    camera, seen = Camera(stage, None), []
+    camera.exposure = 100.0
+    camera.getParameter = lambda name: camera.exposure
+    camera.setParameter = lambda name, value: setattr(camera, "exposure", value)
+    autofocus = SimpleNamespace(status={"state": "finished"})
+    autofocus.getAutofocusStatus = lambda: autofocus.status
+    experiment = SimpleNamespace(mDetector=camera, z=5512.4, getExperimentStatus=lambda: {})
+
+    def search(af_kwargs, group_id=""):
+        seen.append({**af_kwargs, "at": (stage.x, stage.y), "exposure": camera.exposure,
+                     "lit": {n: lamp.power for n, lamp in lights.items() if lamp.enabled}})
+        return experiment.z
+    experiment._autofocus_following_edge = search
+    objective = SimpleNamespace(getstatus=lambda: {
+        "currentObjective": 0, "FOV": [3000, 2200], "slotConfigured": [True, True],
+        "availableObjectivesNames": ["4x", "20x"], "availableObjectiveMagnifications": [4, 20],
+        "availableObjectiveZPositions": [5500.0, 15400.0], "availableObjectivePixelSizes": [0.6, 0.12]})
+    controllers = {"Experiment": experiment, "Autofocus": autofocus, "Objective": objective}
+    c._master.getController = controllers.get
+    return c, stage, camera, lights, experiment, autofocus, seen
+
+
+def _focus(c, **profile):
+    return c.focusSlide(module.FocusRequest(x=50000, y=30000, profile={"objectiveSlot": 1, **profile}))
+
+
+def test_one_slide_is_focused_in_the_light_of_the_scan(focusing):
+    c, _, camera, lights, _, _, seen = focusing
+    out = _focus(c, light="Strip", intensity=70, exposureMs=12.0)
+    assert out == {"z": 5512.4, "objectiveSlot": 0}          # measured with the 4x in the beam
+    [search] = seen
+    assert search["at"] == (50000, 30000) and search["exposure"] == 12.0
+    assert search["lit"]["Strip"] == 70
+    # a 4x searches ±150 µm; the lights are the caller's
+    assert (search["af_range"], search["af_two_stage"], search["illuminationChannel"]) == (150.0, False, None)
+    assert camera.exposure == 100.0 and not lights["Strip"].enabled and not c.isSlideScannerBusy()
+
+
+@pytest.mark.parametrize("status, reason", [
+    ({"state": "aborted"}, "stopped"),
+    ({"state": "error", "lastQuality": {"peak_at_edge": True}}, "no pictures"),
+    ({"state": "finished", "lastQuality": {"peak_at_edge": True}}, "above or below"),
+    ({"state": "finished", "lastQuality": {"is_valid": False}}, "Nothing sharp"),
+    ({"state": "finished", "lastQuality": {"peak_at_edge": True, "flat": True}}, "Nothing sharp"),
+])
+def test_a_slide_without_focus_says_why(focusing, status, reason):
+    c, _, _, _, experiment, autofocus, _ = focusing
+    experiment.z, autofocus.status = None, status
+    with pytest.raises(HTTPException, match=reason) as e:
+        _focus(c)
+    assert e.value.status_code == 409 and not c.isSlideScannerBusy()
+
+
+def test_the_plan_compares_the_foci_as_the_turret_moves_them(focusing):
+    """With the 4x in the beam and the 20x to scan, the current Z counts as the 20x's focus."""
+    c, stage, _, _, _, _, _ = focusing
+    stage.z = 5510.0
+    inst = c._instrument(1)
+    assert (inst.slot, inst.z, inst.focus_z) == (1, 15410.0, {0: 5500.0, 1: 15400.0})

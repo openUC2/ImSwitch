@@ -27,6 +27,7 @@ import {
   rememberObjectiveIllumination,
   restoreObjectiveIllumination,
 } from "../../middleware/objectiveIlluminationPresets.js";
+import { useT } from "../../i18n";
 
 // moveToObjective only acknowledges the request; the turret moves on a backend
 // thread and sigObjectiveChanged reports the new slot when it arrives.
@@ -35,6 +36,7 @@ const SWITCH_TIMEOUT_MS = 15000;
 const errorText = (e) => e?.response?.data?.detail || e?.message || String(e);
 
 export default function useObjectiveActions() {
+  const t = useT();
   const dispatch = useDispatch();
   const { ip: hostIP, apiPort: hostPort } = useSelector(getConnectionSettingsState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
@@ -75,13 +77,13 @@ export default function useObjectiveActions() {
       if (pendingRef.current !== null) return;
       if (objectiveState.slotConfigured?.[slot] === false) {
         notify(
-          "This slot is not configured yet — set its name and magnification first.",
+          t("This slot is not configured yet — set its name and magnification first."),
           "warning",
         );
         return;
       }
       if (objectiveState.currentObjective === slot) {
-        notify("This objective is already in the beam.", "info");
+        notify(t("This objective is already in the beam."), "info");
         return;
       }
       try {
@@ -110,7 +112,7 @@ export default function useObjectiveActions() {
         });
         if (restored?.errors?.length > 0) {
           notify(
-            `Objective switched, but some illumination values could not be restored: ${restored.errors.join("; ")}`,
+            t("Objective switched, but some illumination values could not be restored: {errors}", { errors: restored.errors.join("; ") }),
             "warning",
           );
         }
@@ -121,7 +123,7 @@ export default function useObjectiveActions() {
           setPendingSlot(null);
           refresh();
           notify(
-            "Objective switch timed out. Check the hardware connection and try again.",
+            t("Objective switch timed out. Check the hardware connection and try again."),
             "error",
           );
         }, SWITCH_TIMEOUT_MS);
@@ -129,10 +131,10 @@ export default function useObjectiveActions() {
         clearSwitchTimeout();
         setPendingSlot(null);
         refresh();
-        notify(`Objective switch failed: ${errorText(e)}`, "error");
+        notify(t("Objective switch failed: {e}", { e: errorText(e) }), "error");
       }
     },
-    [objectiveState.slotConfigured, objectiveState.currentObjective, objectiveState.posZ0, objectiveState.posZ1, laserState, hostIP, hostPort, dispatch, notify, refresh],
+    [objectiveState.slotConfigured, objectiveState.currentObjective, objectiveState.posZ0, objectiveState.posZ1, laserState, hostIP, hostPort, dispatch, notify, refresh, t],
   );
 
   /** Relative move of one axis in µm (non-blocking). */
@@ -143,8 +145,8 @@ export default function useObjectiveActions() {
         dist,
         isAbsolute: false,
         isBlocking: false,
-      }).catch((e) => notify(`Move ${axis} failed: ${errorText(e)}`, "error")),
-    [notify],
+      }).catch((e) => notify(t("Move {axis} failed: {e}", { axis, e: errorText(e) }), "error")),
+    [notify, t],
   );
 
   /** Fresh A/Z from the backend (the socket only pushes while moving). */
@@ -152,11 +154,11 @@ export default function useObjectiveActions() {
     const data = await apiPositionerControllerGetPositions();
     const stage =
       data?.ESP32Stage || data?.VirtualStage || Object.values(data || {})[0];
-    if (!stage) throw new Error("No positioner reported a position");
+    if (!stage) throw new Error(t("No positioner reported a position"));
     dispatch(objectiveSlice.setCurrentA(stage.A));
     dispatch(objectiveSlice.setCurrentZ(stage.Z));
     return { a: Number(stage.A), z: Number(stage.Z) };
-  }, [dispatch]);
+  }, [dispatch, t]);
 
   /** key: "x0" | "x1" (turret A position) or "z0" | "z1" (par-focal Z). */
   const storePosition = useCallback(
@@ -164,12 +166,12 @@ export default function useObjectiveActions() {
       try {
         await apiObjectiveControllerSetPositions({ [key]: value, isBlocking: false });
         refresh();
-        notify("Position stored", "success");
+        notify(t("Position stored"), "success");
       } catch (e) {
-        notify(`Could not store the position: ${errorText(e)}`, "error");
+        notify(t("Could not store the position: {e}", { e: errorText(e) }), "error");
       }
     },
-    [notify, refresh],
+    [notify, refresh, t],
   );
 
   /** optics: { name, magnification, NA, pixelsize } — empty fields are skipped. */
@@ -185,14 +187,14 @@ export default function useObjectiveActions() {
       try {
         await apiObjectiveControllerSetObjectiveParameters(params);
         refresh();
-        notify(`Slot ${slot + 1} optics saved`, "success");
+        notify(t("Slot {slot} optics saved", { slot: slot + 1 }), "success");
         return true;
       } catch (e) {
-        notify(`Could not save the optics: ${errorText(e)}`, "error");
+        notify(t("Could not save the optics: {e}", { e: errorText(e) }), "error");
         return false;
       }
     },
-    [notify, refresh],
+    [notify, refresh, t],
   );
 
   /** Home the turret (A) against its endstop. */
@@ -200,23 +202,23 @@ export default function useObjectiveActions() {
     try {
       await apiObjectiveControllerCalibrateObjective();
       refresh();
-      notify("Turret homing started", "info");
+      notify(t("Turret homing started"), "info");
     } catch (e) {
-      notify(`Homing failed: ${errorText(e)}`, "error");
+      notify(t("Homing failed: {e}", { e: errorText(e) }), "error");
     }
-  }, [notify, refresh]);
+  }, [notify, refresh, t]);
 
   const saveMoveSpeed = useCallback(
     async (speed) => {
       try {
         await apiObjectiveControllerSetMoveSpeed(speed);
         dispatch(objectiveSlice.setMoveSpeed(speed));
-        notify(`Switch speed set to ${speed}`, "success");
+        notify(t("Switch speed set to {speed}", { speed }), "success");
       } catch (e) {
-        notify(`Could not set the switch speed: ${errorText(e)}`, "error");
+        notify(t("Could not set the switch speed: {e}", { e: errorText(e) }), "error");
       }
     },
-    [dispatch, notify],
+    [dispatch, notify, t],
   );
 
   return {

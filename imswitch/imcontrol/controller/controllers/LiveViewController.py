@@ -29,6 +29,11 @@ from ..busy import busy_reasons
 # imswitch.imcontrol.model.interfaces.toupcamcamera.
 LONG_EXPOSURE_THRESHOLD_MS = 2000.0
 
+# A camera whose live view was closed during a scan is stopped after it: checked this often.
+STOP_CHECK_S = 2.0
+# What may run for hours without taking a picture (names in busy.CHECKS)
+_NEEDS_NO_CAMERA = ("Processing", "SiLa2", "SiLa2:Handover")
+
 
 @dataclass
 class StreamParams:
@@ -1029,6 +1034,7 @@ class LiveViewController(LiveUpdatedController):
         # was then overwritten in _activeStreams and kept sending frames that no
         # stop could reach.
         self._lifecycleLock = threading.RLock()
+        self._stopLater = set()     # cameras to stop once a scan no longer needs them
 
         # WebRTC peer connections: {detectorName: RTCPeerConnection}
         self._webrtc_peers: Dict[str, Any] = {}
@@ -1494,8 +1500,7 @@ class LiveViewController(LiveUpdatedController):
 
             # Optionally stop camera acquisition
             if stopCamera:
-                detector = self._master.detectorsManager[detectorName]
-                detector.stopAcquisition()
+                self._stopCamera(detectorName)
             return {
                 "status": "success",
                 "detector": detectorName,
@@ -1507,6 +1512,31 @@ class LiveViewController(LiveUpdatedController):
                 "status": "error",
                 "message": str(e)
             }
+
+    def _stopCamera(self, detectorName: str) -> None:
+        """Stop a camera whose live view was closed. What is running (a scan, a recording, a
+        calibration) takes its pictures from the same camera: then only once it is through."""
+        reasons = busy_reasons(self._master, self._logger, ignore=_NEEDS_NO_CAMERA)
+        if not reasons:
+            self._master.detectorsManager[detectorName].stopAcquisition()
+        elif detectorName not in self._stopLater:
+            self._logger.info(f"Live view closed, camera {detectorName} runs on: {', '.join(reasons)}")
+            self._stopLater.add(detectorName)
+            threading.Thread(target=self._stopCameraLater, args=(detectorName,), daemon=True).start()
+
+    def _stopCameraLater(self, detectorName: str) -> None:
+        try:
+            while busy_reasons(self._master, ignore=_NEEDS_NO_CAMERA):
+                time.sleep(STOP_CHECK_S)
+            with self._lifecycleLock:
+                if not self.isStreaming(detectorName):      # opened again meanwhile
+                    self._master.detectorsManager[detectorName].stopAcquisition()
+        finally:
+            self._stopLater.discard(detectorName)
+
+    def isStreaming(self, detectorName: str) -> bool:
+        """Whether a live view of this camera is open."""
+        return detectorName in self._activeStreams
 
     def detectorIsRunning(self, detectorName: str=None) -> bool:
         """Check if a detector is currently running acquisition."""

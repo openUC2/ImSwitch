@@ -1,6 +1,6 @@
 import React from 'react';
 import { useSelector } from 'react-redux';
-import { getLiveStreamState } from '../state/slices/LiveStreamSlice';
+import { getLiveFrame } from '../state/slices/LiveFrameSlice';
 import { Box, Typography } from '@mui/material';
 
 /**
@@ -18,8 +18,7 @@ import { Box, Typography } from '@mui/material';
  * </Box>
  */
 const StreamStatsOverlay = ({ show = false }) => {
-  const liveStreamState = useSelector(getLiveStreamState);
-  const { stats } = liveStreamState;
+  const { stats } = useSelector(getLiveFrame);
 
   if (!show) return null;
 

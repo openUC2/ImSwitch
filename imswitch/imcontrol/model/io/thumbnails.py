@@ -30,6 +30,11 @@ TIFF_EXTS = (".ome.tif", ".ome.tiff", ".tif", ".tiff")
 PLAIN_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".bmp", ".webp")
 ZARR_SUFFIX = ".zarr"
 
+# A plane larger than this is not read for a preview. A stitched slide without a small level
+# inside (written before NgffImage.OVERVIEW_PX, or by other software) is 6 GB in one plane:
+# listing its folder in the File Manager would have taken all RAM of a Raspberry Pi.
+MAX_PLANE_BYTES = 256 * 1024 ** 2
+
 _CACHE_CAP_BYTES = int(os.environ.get("IMSWITCH_THUMBNAIL_CACHE_MB", "512")) * 1024 * 1024
 _JPEG_QUALITY = 85
 
@@ -75,7 +80,8 @@ def _cache_key(abs_path: str, size: int) -> str:
         mtime = os.path.getmtime(abs_path)
     except OSError:
         mtime = 0
-    raw = f"{os.path.abspath(abs_path)}|{mtime}|{size}".encode("utf-8", "replace")
+    # "2": previews made before had red and blue swapped
+    raw = f"2|{os.path.abspath(abs_path)}|{mtime}|{size}".encode("utf-8", "replace")
     return hashlib.sha1(raw).hexdigest()
 
 
@@ -139,11 +145,19 @@ def _render_thumbnail(abs_path: str, size: int) -> np.ndarray:
         arr = cv2.imread(abs_path, cv2.IMREAD_COLOR)
         if arr is None:
             raise ValueError(f"Could not read image: {abs_path}")
-    elif kind == "tiff":
-        arr = _read_tiff_plane(abs_path)
-    else:  # zarr
-        arr = _read_zarr_plane(abs_path)
+    else:
+        arr = _read_tiff_plane(abs_path) if kind == "tiff" else _read_zarr_plane(abs_path)
+        if arr.ndim == 3:       # these are R, G, B; cv2 reads and writes B, G, R
+            arr = arr[..., ::-1]
     return _to_display(arr, size)
+
+
+def _check_size(shape, dtype) -> None:
+    """Refuse a plane that does not fit in RAM comfortably (see MAX_PLANE_BYTES)."""
+    size = int(np.prod(shape)) * np.dtype(dtype).itemsize
+    if size > MAX_PLANE_BYTES:
+        raise ValueError(f"no preview: the image has no small level, and its full resolution "
+                         f"is {size / 1024 ** 3:.1f} GB")
 
 
 def _read_tiff_plane(abs_path: str) -> np.ndarray:
@@ -153,14 +167,17 @@ def _read_tiff_plane(abs_path: str) -> np.ndarray:
         series = tf.series[0]
         levels = getattr(series, "levels", None)
         if levels and len(levels) > 1:
-            # Pyramidal OME-TIFF: the last level is the smallest -> fast.
-            return _reduce_to_2d(levels[-1].asarray())
-        # Non-pyramidal: read a single IFD/plane (bounded), not the whole stack.
-        return _reduce_to_2d(tf.pages[0].asarray())
+            # Pyramidal OME-TIFF: the middle plane of the last (smallest) level
+            pages = [p for p in levels[-1].pages if p is not None] or [levels[-1].keyframe]
+            page = pages[len(pages) // 2]
+        else:   # Non-pyramidal: a single IFD/plane, not the whole stack
+            page = tf.pages[0]
+        _check_size(page.shape, page.dtype)
+        return _reduce_to_2d(page.asarray())
 
 
 def _read_zarr_plane(abs_path: str) -> np.ndarray:
-    """Read the smallest multiscale level of an OME-Zarr store (already tiny)."""
+    """One plane (first time point, middle Z) of an OME-Zarr store's smallest level."""
     import zarr
     g = zarr.open(abs_path, mode="r")
     arr = None
@@ -181,13 +198,14 @@ def _read_zarr_plane(abs_path: str) -> np.ndarray:
             arr = smallest[1]
     if arr is None:
         raise ValueError(f"No readable array in zarr store: {abs_path}")
-    data = np.asarray(arr[...])
     # An RGB camera's frames are stored as three channels coloured R, G, B.
     channels = dict(g.attrs).get("omero", {}).get("channels", [])
-    if data.ndim == 5 and data.shape[1] == 3 and \
+    if arr.ndim == 5 and arr.shape[1] == 3 and \
             [c.get("color") for c in channels] == ["FF0000", "00FF00", "0000FF"]:
-        return np.moveaxis(data[0, :, data.shape[2] // 2], 0, -1)
-    return _reduce_to_2d(data)
+        _check_size((3,) + tuple(arr.shape[-2:]), arr.dtype)
+        return np.moveaxis(np.asarray(arr[0, :, arr.shape[2] // 2]), 0, -1)
+    _check_size(arr.shape[-2:], arr.dtype)
+    return np.asarray(arr[tuple(n // 2 for n in arr.shape[:-2])])
 
 
 def _reduce_to_2d(arr: np.ndarray) -> np.ndarray:
@@ -222,7 +240,7 @@ def _to_display(arr: np.ndarray, size: int) -> np.ndarray:
     import cv2
     arr = np.asarray(arr)
     if arr.ndim == 3 and arr.shape[-1] == 3:
-        # Color: stretch to uint8 if needed; keep channel order (cv2 writes BGR-as-is).
+        # Color (B, G, R): stretch to uint8 if needed.
         img = arr if arr.dtype == np.uint8 else _autocontrast(arr)
     else:
         gray = _autocontrast(arr)

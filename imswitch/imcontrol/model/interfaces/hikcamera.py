@@ -757,6 +757,9 @@ class CameraHIK:
         if self.is_streaming:
             return
         self.flushBuffer()
+        # The camera numbers its pictures from the start again: a second run of one picture
+        # would otherwise wait for a number other than the one it already has.
+        self.frameNumber = -1
 
         if self.camera is None:
             self.reconnectCamera()
@@ -1619,15 +1622,26 @@ class CameraHIK:
         AFTER this call — i.e. after the stage move/settle — which eliminates the
         free-run buffer lag that otherwise desyncs grabs from the stage. We flush
         first so no pre-trigger frame can be mistaken for the triggered one.
+
+        A picture that comes sooner than its exposure takes was begun before the trigger, and
+        is dropped: the one that was running when free running ended (the camera still sends
+        it), or one that came too late for its own call. The camera keeps our trigger until
+        that exposure is through, so once such a picture was returned, every later one of the
+        series was the previous call's, exposed while the stage moved (FRAME 2026-12-23, seen
+        with exposures longer than the time between two pictures).
         """
+        exposure_s = (self.get_exposuretime()[0] or 0) / 1e6
         self.flushBuffer()
         prev_id = self.frameNumber
+        t0 = time.monotonic()
         if not self.send_trigger():
             return self.getLast()
-        t0 = time.time()
-        while time.time() - t0 < timeout:
-            if self.frame_buffer and self.frameid_buffer[-1] != prev_id:
-                return self.frame_buffer[-1]
+        while time.monotonic() - t0 < timeout:
+            fid = self.frameid_buffer[-1] if self.frameid_buffer else prev_id
+            if fid != prev_id:
+                if time.monotonic() - t0 >= exposure_s:
+                    return self.frame_buffer[-1]
+                prev_id = fid
             time.sleep(0.003)
         self.__logger.warning("snapSoftwareTrigger: timed out waiting for triggered frame")
         return self.frame_buffer[-1] if self.frame_buffer else None

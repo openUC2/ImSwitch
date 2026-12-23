@@ -19,34 +19,21 @@ const experimentStateSlice = createSlice({
   name: "experimentWorkflowState",
   initialState: initialExperimentState,
   reducers: {
-    //  Called from the WebSocketHandler
-    setStatus: (state, action) => {
-      console.log("setStatus", action.payload);
-      state.status = action.payload;
+    // The run's step: {status, stepId, stepName, totalSteps}; what is left out
+    // keeps its value ("started" events do not carry the total). Called from the
+    // WebSocketHandler through liveUpdates.js, a few times a second.
+    setWorkflow: (state, action) => {
+      Object.assign(state, action.payload);
     },
-    //  Called from the WebSocketHandler
-    setStepID: (state, action) => {
-      console.log("setStepID", action.payload);
-      state.stepId = action.payload;
-    },
-    //  Called from the WebSocketHandler
-    setStepName: (state, action) => {
-      console.log("setStepName", action.payload);
-      state.stepName = action.payload;
-    },
-    //  Called from the WebSocketHandler
-    setTotalSteps: (state, action) => {
-      console.log("setTotalSteps", action.payload);
-      state.totalSteps = action.payload;
-    },
-    //  Called from the WebSocketHandler (sigExperimentTileAcquired)
-    addScannedTile: (state, action) => {
-      const tile = action.payload || {};
-      if ((tile.run || "") !== state.scannedRun) {
-        state.scannedRun = tile.run || "";
-        state.scannedTiles = [];
-      }
-      state.scannedTiles.push({ x: tile.x, y: tile.y, w: tile.w, h: tile.h });
+    // Tiles just taken (sigExperimentTileAcquired), oldest first
+    addScannedTiles: (state, action) => {
+      (action.payload || []).forEach((tile) => {
+        if ((tile.run || "") !== state.scannedRun) {
+          state.scannedRun = tile.run || "";
+          state.scannedTiles = [];
+        }
+        state.scannedTiles.push({ x: tile.x, y: tile.y, w: tile.w, h: tile.h });
+      });
     },
     clearScannedTiles: (state) => {
       state.scannedTiles = [];
@@ -56,20 +43,14 @@ const experimentStateSlice = createSlice({
       const p = action.payload || {};
       state.scanPicture = { rev: Number(p.rev) || 0, bbox: p.bbox || null };
     },
-    resetState: (state) => {
-      console.log("resetState");
-      return { ...initialExperimentState }; // Reset to initial state
-    },
+    resetState: () => ({ ...initialExperimentState }),
   },
 });
 
 //  Export actions and reducer
 export const {
-  setStatus,
-  setStepID,
-  setStepName,
-  setTotalSteps,
-  addScannedTile,
+  setWorkflow,
+  addScannedTiles,
   clearScannedTiles,
   setScanPicture,
   resetState

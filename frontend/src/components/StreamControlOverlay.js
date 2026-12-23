@@ -38,6 +38,7 @@ import {
   setPerDetectorSettings,
   updateDetectorSettings,
 } from "../state/slices/LiveStreamSlice.js";
+import { FrameChip, FrameLines } from "./LiveFrameDisplays";
 import { getLiveViewState } from "../state/slices/LiveViewSlice.js";
 import { setNotification } from "../state/slices/NotificationSlice.js";
 import apiLiveViewControllerSetStreamParameters from "../backendapi/apiLiveViewControllerSetStreamParameters";
@@ -47,15 +48,16 @@ import apiLiveViewControllerStopLiveView from "../backendapi/apiLiveViewControll
 import apiLiveViewControllerStartLiveView from "../backendapi/apiLiveViewControllerStartLiveView";
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice.js";
 import fetchObjectiveControllerGetStatus from "../middleware/fetchObjectiveControllerGetStatus.js";
+import { useT } from "../i18n";
 
 const StreamControlOverlay = ({
-  stats,
   featureSupport,
   isWebGL,
   imageSize,
   viewTransform,
   forceExpanded = false,
 }) => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
   const liveStreamState = useSelector(getLiveStreamState);
@@ -99,9 +101,6 @@ const StreamControlOverlay = ({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Get current frame ID from stats
-  const currentFrameId = liveStreamState?.stats?.currentFrameId;
 
   // Load settings from backend on mount - use a ref to track if already loaded
   const hasLoadedSettings = useRef(false);
@@ -205,7 +204,7 @@ const StreamControlOverlay = ({
         dispatch(
           setNotification({
             message:
-              "Stream settings could not be loaded from backend. Using fallback values.",
+              t("Stream settings could not be loaded from backend. Using fallback values."),
             type: "error",
           }),
         );
@@ -373,7 +372,7 @@ const StreamControlOverlay = ({
           console.warn("Failed to save per-detector params:", err);
           dispatch(
             setNotification({
-              message: "Failed to save per-detector stream settings.",
+              message: t("Failed to save per-detector stream settings."),
               type: "error",
             }),
           );
@@ -383,7 +382,7 @@ const StreamControlOverlay = ({
       fetchObjectiveControllerGetStatus(dispatch);
       dispatch(
         setNotification({
-          message: "Stream settings submitted successfully!",
+          message: t("Stream settings submitted successfully!"),
           type: "success",
         }),
       );
@@ -391,7 +390,7 @@ const StreamControlOverlay = ({
       console.error("Error submitting stream settings:", error);
       dispatch(
         setNotification({
-          message: `Stream settings submit failed: ${error?.message || "Failed to submit settings"}`,
+          message: t("Stream settings submit failed: {error}", { error: error?.message || t("unknown error") }),
           type: "error",
         }),
       );
@@ -466,7 +465,7 @@ const StreamControlOverlay = ({
                   variant="h6"
                   sx={{ fontWeight: "bold", fontSize: "1rem" }}
                 >
-                  Stream Controls
+                  {t("Stream Controls")}
                 </Typography>
                 <IconButton
                   size="small"
@@ -487,27 +486,21 @@ const StreamControlOverlay = ({
               }}
             >
               <Chip
-                label={`Format: ${formatLabel}`}
+                label={t("Format: {formatLabel}", { formatLabel })}
                 size="small"
                 color={isJpeg ? "primary" : "secondary"}
               />
               <Chip
-                label={`Range: ${rangeLabel}`}
+                label={t("Range: {rangeLabel}", { rangeLabel })}
                 size="small"
                 variant="outlined"
               />
               <Chip
-                label={`Window: ${minVal}–${maxVal}`}
+                label={t("Window: {minVal}–{maxVal}", { minVal, maxVal })}
                 size="small"
                 color="info"
               />
-              {currentFrameId !== null && currentFrameId !== undefined && (
-                <Chip
-                  label={`Frame: ${currentFrameId}`}
-                  size="small"
-                  color="success"
-                />
-              )}
+              <FrameChip />
             </Box>
           </>
         )}
@@ -534,9 +527,9 @@ const StreamControlOverlay = ({
             variant="fullWidth"
             sx={{ borderBottom: 1, borderColor: "divider", flexShrink: 0 }}
           >
-            <Tab label="Display Range" />
-            <Tab label="Settings" />
-            <Tab label="Info" />
+            <Tab label={t("Display Range")} />
+            <Tab label={t("Settings")} />
+            <Tab label={t("Info")} />
           </Tabs>
 
           {/* Scrollable content */}
@@ -568,7 +561,7 @@ const StreamControlOverlay = ({
               <Box sx={{ p: 2 }}>
                 <Box sx={{ mb: 2 }}>
                   <Typography variant="body2" sx={{ fontWeight: "medium" }}>
-                    Display range (min/max)
+                    {t("Display range (min/max)")}
                   </Typography>
                   <Box sx={{ mb: 2 }}>
                     <DisplayRangeControl />
@@ -577,7 +570,7 @@ const StreamControlOverlay = ({
                   {!isJpeg && (
                     <Box sx={{ mb: 2 }}>
                       <Typography variant="caption" color="textSecondary">
-                        Gamma: {gamma?.toFixed(2) || 1.0}
+                        {t("Gamma: {gamma}", { gamma: gamma?.toFixed(2) || 1.0 })}
                       </Typography>
                       <Slider
                         value={gamma || 1.0}
@@ -608,7 +601,7 @@ const StreamControlOverlay = ({
                     }}
                   >
                     <Typography variant="body2" sx={{ fontWeight: "medium" }}>
-                      Crop Region
+                      {t("Crop Region")}
                     </Typography>
                     <Button
                       size="small"
@@ -619,15 +612,15 @@ const StreamControlOverlay = ({
                       disabled={draftSettings.crop_size === 0}
                       sx={{ ml: "auto", fontSize: "0.75rem", py: 0.25 }}
                     >
-                      Reset FOV
+                      {t("Reset FOV")}
                     </Button>
                   </Box>
 
                   <Box sx={{ mb: 1 }}>
                     <Typography variant="caption" color="textSecondary">
-                      Crop Size:{" "}
+                      {t("Crop Size:")}{" "}
                       {draftSettings.crop_size === 0
-                        ? "Full FOV"
+                        ? t("Full FOV")
                         : `${draftSettings.crop_size}px`}
                     </Typography>
                     <Slider
@@ -652,8 +645,7 @@ const StreamControlOverlay = ({
                       color="textSecondary"
                       sx={{ display: "block", mt: 0.5, fontSize: "0.7rem" }}
                     >
-                      Crops quadratic region around center (applied before
-                      subsampling)
+                      {t("Crops quadratic region around center (applied before subsampling)")}
                     </Typography>
                   </Box>
                 </Box>
@@ -667,7 +659,7 @@ const StreamControlOverlay = ({
                     reliably. */}
                 <Box sx={{ mb: 3 }}>
                   <FormControl fullWidth size="small">
-                    <InputLabel>Stream Format</InputLabel>
+                    <InputLabel>{t("Stream Format")}</InputLabel>
                     <Select
                       value={
                         draftSettings?.mjpeg?.enabled
@@ -678,7 +670,7 @@ const StreamControlOverlay = ({
                               ? "jpeg"
                               : "binary"
                       }
-                      label="Stream Format"
+                      label={t("Stream Format")}
                       onChange={(e) => {
                         const newFormat = e.target.value;
                         const isJpeg = newFormat === "jpeg";
@@ -705,11 +697,11 @@ const StreamControlOverlay = ({
                       }}
                     >
                       <MenuItem value="binary">
-                        Binary (16-bit) - High Quality
+                        {t("Binary (16-bit) - High Quality")}
                       </MenuItem>
-                      <MenuItem value="jpeg">JPEG (8-bit) - Legacy</MenuItem>
+                      <MenuItem value="jpeg">{t("JPEG (8-bit) - Legacy")}</MenuItem>
                       <MenuItem value="mjpeg">
-                        MJPEG (HTTP) - Bypass Socket.IO
+                        {t("MJPEG (HTTP) - Bypass Socket.IO")}
                       </MenuItem>
                       {/* <MenuItem value="webrtc">WebRTC - Low Latency</MenuItem> */}
                     </Select>
@@ -719,13 +711,13 @@ const StreamControlOverlay = ({
                     color="textSecondary"
                     sx={{ display: "block", mt: 1 }}
                   >
-                    Current:{" "}
+                    {t("Current:")}{" "}
                     {draftSettings?.mjpeg?.enabled
                       ? "MJPEG"
                       : draftSettings?.webrtc?.enabled
                         ? "WebRTC"
                         : draftSettings?.binary?.enabled
-                          ? "Binary"
+                          ? t("Binary")
                           : "JPEG"}
                   </Typography>
                 </Box>
@@ -734,12 +726,12 @@ const StreamControlOverlay = ({
                 {draftSettings?.binary?.enabled && (
                   <Box sx={{ mb: 3 }}>
                     <FormControl fullWidth sx={{ mb: 2 }} size="small">
-                      <InputLabel>Compression</InputLabel>
+                      <InputLabel>{t("Compression")}</InputLabel>
                       <Select
                         value={
                           draftSettings.binary?.compression?.algorithm || "lz4"
                         }
-                        label="Compression"
+                        label={t("Compression")}
                         onChange={(e) =>
                           setDraftSettings((prev) => ({
                             ...prev,
@@ -754,8 +746,8 @@ const StreamControlOverlay = ({
                         }
                       >
                         <MenuItem value="lz4">LZ4</MenuItem>
-                        <MenuItem value="zstd">Zstandard</MenuItem>
-                        <MenuItem value="none">None</MenuItem>
+                        <MenuItem value="zstd">{t("Zstandard")}</MenuItem>
+                        <MenuItem value="none">{t("None")}</MenuItem>
                       </Select>
                     </FormControl>
 
@@ -765,8 +757,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Compression Level:{" "}
-                        {draftSettings.binary?.compression?.level || 0}
+                        {t("Compression Level: {level}", { level: draftSettings.binary?.compression?.level || 0 })}
                       </Typography>
                       <Slider
                         value={draftSettings.binary?.compression?.level || 0}
@@ -797,8 +788,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Subsampling:{" "}
-                        {draftSettings.binary?.subsampling?.factor || 4}x
+                        {t("Subsampling: {factor}x", { factor: draftSettings.binary?.subsampling?.factor || 4 })}
                       </Typography>
                       <Slider
                         value={draftSettings.binary?.subsampling?.factor || 4}
@@ -829,7 +819,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Throttle: {draftSettings.binary?.throttle_ms || 100}ms
+                        {t("Throttle: {throttleMs}ms", { throttleMs: draftSettings.binary?.throttle_ms || 100 })}
                       </Typography>
                       <Slider
                         value={draftSettings.binary?.throttle_ms || 100}
@@ -856,12 +846,11 @@ const StreamControlOverlay = ({
                       variant="body2"
                       sx={{ mb: 2, fontWeight: "medium" }}
                     >
-                      JPEG Settings
+                      {t("JPEG Settings")}
                     </Typography>
 
                     <Alert severity="info" sx={{ mb: 2 }}>
-                      JPEG mode provides 8-bit images. Quality setting affects
-                      compression ratio.
+                      {t("JPEG mode provides 8-bit images. Quality setting affects compression ratio.")}
                     </Alert>
 
                     <Box sx={{ mb: 2 }}>
@@ -870,7 +859,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Quality: {draftSettings.jpeg?.quality || 85}%
+                        {t("Quality: {quality}%", { quality: draftSettings.jpeg?.quality || 85 })}
                       </Typography>
                       <Slider
                         value={draftSettings.jpeg?.quality || 85}
@@ -884,9 +873,9 @@ const StreamControlOverlay = ({
                         max={100}
                         step={5}
                         marks={[
-                          { value: 1, label: "Low" },
-                          { value: 50, label: "Medium" },
-                          { value: 100, label: "High" },
+                          { value: 1, label: t("Low") },
+                          { value: 50, label: t("Medium") },
+                          { value: 100, label: t("High") },
                         ]}
                         valueLabelDisplay="auto"
                         size="small"
@@ -896,7 +885,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mt: 1 }}
                       >
-                        Lower quality = smaller files, faster streaming
+                        {t("Lower quality = smaller files, faster streaming")}
                       </Typography>
                     </Box>
 
@@ -906,8 +895,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Subsampling:{" "}
-                        {draftSettings.jpeg?.subsampling?.factor || 1}x
+                        {t("Subsampling: {factor}x", { factor: draftSettings.jpeg?.subsampling?.factor || 1 })}
                       </Typography>
                       <Slider
                         value={draftSettings.jpeg?.subsampling?.factor || 1}
@@ -938,7 +926,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Throttle: {draftSettings.jpeg?.throttle_ms || 100}ms
+                        {t("Throttle: {throttleMs}ms", { throttleMs: draftSettings.jpeg?.throttle_ms || 100 })}
                       </Typography>
                       <Slider
                         value={draftSettings.jpeg?.throttle_ms || 100}
@@ -971,14 +959,11 @@ const StreamControlOverlay = ({
                       variant="body2"
                       sx={{ mb: 2, fontWeight: "medium" }}
                     >
-                      MJPEG Settings
+                      {t("MJPEG Settings")}
                     </Typography>
 
                     <Alert severity="info" sx={{ mb: 2 }}>
-                      MJPEG streams directly over HTTP (no Socket.IO),
-                      so it bypasses the per-client msgpack/ack loop.
-                      Recommended on Windows where the Socket.IO
-                      transport is unreliable.
+                      {t("MJPEG streams directly over HTTP (no Socket.IO), so it bypasses the per-client msgpack/ack loop. Recommended on Windows where the Socket.IO transport is unreliable.")}
                     </Alert>
 
                     <Box sx={{ mb: 2 }}>
@@ -987,7 +972,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Quality: {draftSettings.mjpeg?.quality || 85}%
+                        {t("Quality: {quality}%", { quality: draftSettings.mjpeg?.quality || 85 })}
                       </Typography>
                       <Slider
                         value={draftSettings.mjpeg?.quality || 85}
@@ -1001,9 +986,9 @@ const StreamControlOverlay = ({
                         max={100}
                         step={5}
                         marks={[
-                          { value: 1, label: "Low" },
-                          { value: 50, label: "Medium" },
-                          { value: 100, label: "High" },
+                          { value: 1, label: t("Low") },
+                          { value: 50, label: t("Medium") },
+                          { value: 100, label: t("High") },
                         ]}
                         valueLabelDisplay="auto"
                         size="small"
@@ -1013,7 +998,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mt: 1 }}
                       >
-                        Lower quality = smaller files, faster streaming
+                        {t("Lower quality = smaller files, faster streaming")}
                       </Typography>
                     </Box>
 
@@ -1023,8 +1008,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Subsampling:{" "}
-                        {draftSettings.mjpeg?.subsampling?.factor || 1}x
+                        {t("Subsampling: {factor}x", { factor: draftSettings.mjpeg?.subsampling?.factor || 1 })}
                       </Typography>
                       <Slider
                         value={draftSettings.mjpeg?.subsampling?.factor || 1}
@@ -1055,7 +1039,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Throttle: {draftSettings.mjpeg?.throttle_ms || 100}ms
+                        {t("Throttle: {throttleMs}ms", { throttleMs: draftSettings.mjpeg?.throttle_ms || 100 })}
                       </Typography>
                       <Slider
                         value={draftSettings.mjpeg?.throttle_ms || 100}
@@ -1082,12 +1066,11 @@ const StreamControlOverlay = ({
                       variant="body2"
                       sx={{ mb: 2, fontWeight: "medium" }}
                     >
-                      WebRTC Settings
+                      {t("WebRTC Settings")}
                     </Typography>
 
                     <Alert severity="info" sx={{ mb: 2 }}>
-                      WebRTC mode provides real-time low-latency streaming with
-                      adaptive bitrate.
+                      {t("WebRTC mode provides real-time low-latency streaming with adaptive bitrate.")}
                     </Alert>
 
                     <Box sx={{ mb: 2 }}>
@@ -1096,7 +1079,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Max Width: {draftSettings.webrtc?.max_width || 1280}px
+                        {t("Max Width: {maxWidth}px", { maxWidth: draftSettings.webrtc?.max_width || 1280 })}
                       </Typography>
                       <Slider
                         value={draftSettings.webrtc?.max_width || 1280}
@@ -1123,7 +1106,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mt: 1 }}
                       >
-                        Higher resolution = better quality, more bandwidth
+                        {t("Higher resolution = better quality, more bandwidth")}
                       </Typography>
                     </Box>
 
@@ -1133,8 +1116,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Subsampling:{" "}
-                        {draftSettings.webrtc?.subsampling_factor || 1}x
+                        {t("Subsampling: {subsamplingFactor}x", { subsamplingFactor: draftSettings.webrtc?.subsampling_factor || 1 })}
                       </Typography>
                       <Slider
                         value={draftSettings.webrtc?.subsampling_factor || 1}
@@ -1162,7 +1144,7 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mb: 1 }}
                       >
-                        Throttle: {draftSettings.webrtc?.throttle_ms || 33}ms
+                        {t("Throttle: {throttleMs}ms", { throttleMs: draftSettings.webrtc?.throttle_ms || 33 })}
                       </Typography>
                       <Slider
                         value={draftSettings.webrtc?.throttle_ms || 33}
@@ -1183,11 +1165,9 @@ const StreamControlOverlay = ({
                         color="textSecondary"
                         sx={{ display: "block", mt: 1 }}
                       >
-                        Frame interval: ~
-                        {Math.round(
+                        {t("Frame interval: ~{throttleMs} FPS", { throttleMs: Math.round(
                           1000 / (draftSettings.webrtc?.throttle_ms || 33),
-                        )}{" "}
-                        FPS
+                        ) })}
                       </Typography>
                     </Box>
                   </Box>
@@ -1216,7 +1196,7 @@ const StreamControlOverlay = ({
                     size="small"
                     sx={{ flex: 1 }}
                   >
-                    {isSubmitting ? <CircularProgress size={16} /> : "Submit"}
+                    {isSubmitting ? <CircularProgress size={16} /> : t("Submit")}
                   </Button>
                   <Button
                     variant="outlined"
@@ -1224,7 +1204,7 @@ const StreamControlOverlay = ({
                     onClick={handleResetSettings}
                     size="small"
                   >
-                    Reset
+                    {t("Reset")}
                   </Button>
                 </Box>
               </Box>
@@ -1238,7 +1218,7 @@ const StreamControlOverlay = ({
                     variant="body2"
                     sx={{ mb: 1, fontWeight: "medium" }}
                   >
-                    Performance
+                    {t("Performance")}
                   </Typography>
                   <Box
                     sx={{
@@ -1256,26 +1236,9 @@ const StreamControlOverlay = ({
                       sx={{ display: "block" }}
                     >
                       {isWebGL ? "WebGL2" : "Canvas2D"} |{" "}
-                      {featureSupport?.lz4 ? "LZ4" : "No LZ4"}
+                      {featureSupport?.lz4 ? "LZ4" : t("No LZ4")}
                     </Typography>
-                    <Typography
-                      variant="caption"
-                      color="textSecondary"
-                      sx={{ display: "block" }}
-                    >
-                      FPS: {stats?.fps || 0} |{" "}
-                      {((stats?.bps || 0) / 1000000).toFixed(1)} Mbps
-                    </Typography>
-                    {currentFrameId !== null &&
-                      currentFrameId !== undefined && (
-                        <Typography
-                          variant="caption"
-                          color="textSecondary"
-                          sx={{ display: "block" }}
-                        >
-                          Frame ID: {currentFrameId}
-                        </Typography>
-                      )}
+                    <FrameLines />
                   </Box>
                 </Box>
 
@@ -1284,7 +1247,7 @@ const StreamControlOverlay = ({
                     variant="body2"
                     sx={{ mb: 1, fontWeight: "medium" }}
                   >
-                    Image
+                    {t("Image")}
                   </Typography>
                   <Box
                     sx={{
@@ -1301,23 +1264,21 @@ const StreamControlOverlay = ({
                       color="textSecondary"
                       sx={{ display: "block" }}
                     >
-                      Resolution: {imageSize?.width || 0}x
-                      {imageSize?.height || 0}
+                      {t("Resolution: {width}x{height}", { width: imageSize?.width || 0, height: imageSize?.height || 0 })}
                     </Typography>
                     <Typography
                       variant="caption"
                       color="textSecondary"
                       sx={{ display: "block" }}
                     >
-                      Zoom: {(viewTransform?.scale || 1).toFixed(2)}x
+                      {t("Zoom: {scale}x", { scale: (viewTransform?.scale || 1).toFixed(2) })}
                     </Typography>
                     <Typography
                       variant="caption"
                       color="textSecondary"
                       sx={{ display: "block" }}
                     >
-                      Pan: X={(viewTransform?.translateX || 0).toFixed(0)}, Y=
-                      {(viewTransform?.translateY || 0).toFixed(0)}
+                      {t("Pan: X={translateX}, Y={translateY}", { translateX: (viewTransform?.translateX || 0).toFixed(0), translateY: (viewTransform?.translateY || 0).toFixed(0) })}
                     </Typography>
                   </Box>
                 </Box>
@@ -1327,7 +1288,7 @@ const StreamControlOverlay = ({
                     variant="body2"
                     sx={{ mb: 1, fontWeight: "medium" }}
                   >
-                    Backend
+                    {t("Backend")}
                   </Typography>
                   <Box
                     sx={{
@@ -1344,25 +1305,24 @@ const StreamControlOverlay = ({
                       color="textSecondary"
                       sx={{ display: "block" }}
                     >
-                      Host: {connectionSettingsState.ip}:
-                      {connectionSettingsState.apiPort}/imswitch
+                      {t("Host: {ip}:{apiPort}/imswitch", { ip: connectionSettingsState.ip, apiPort: connectionSettingsState.apiPort })}
                     </Typography>
                     <Typography
                       variant="caption"
                       color="textSecondary"
                       sx={{ display: "block" }}
                     >
-                      Legacy: {liveStreamState.isLegacyBackend ? "Yes" : "No"}
+                      {t("Legacy:")} {liveStreamState.isLegacyBackend ? t("Yes") : t("No")}
                     </Typography>
                     <Typography
                       variant="caption"
                       color="textSecondary"
                       sx={{ display: "block" }}
                     >
-                      Binary Support:{" "}
+                      {t("Binary Support:")}{" "}
                       {liveStreamState.backendCapabilities?.binaryStreaming
-                        ? "Yes"
-                        : "No"}
+                        ? t("Yes")
+                        : t("No")}
                     </Typography>
                   </Box>
                 </Box>
@@ -1376,8 +1336,7 @@ const StreamControlOverlay = ({
                     }}
                   >
                     <Typography variant="caption" color="textSecondary">
-                      Quality: {streamSettings.quality || "N/A"} | FPS:{" "}
-                      {streamSettings.fps || "N/A"}
+                      {t("Quality: {quality} | FPS: {fps}", { quality: streamSettings.quality || "N/A", fps: streamSettings.fps || "N/A" })}
                     </Typography>
                   </Box>
                 )}

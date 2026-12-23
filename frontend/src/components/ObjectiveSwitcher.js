@@ -7,8 +7,10 @@ import { Box, Button, Paper, Tooltip, Typography } from "@mui/material";
 import ObjectiveSlotButtons from "./objective/ObjectiveSlotButtons.jsx";
 import useObjectiveActions from "./objective/useObjectiveActions.js";
 import { getSlots, fmt } from "./objective/objectiveSlots.js";
+import { useT } from "../i18n";
 
 export default function ObjectiveSwitcher({ hostIP, hostPort }) {
+  const t = useT();
   const { objectiveState: obj, pendingSlot, switchTo, refresh, readCurrentAZ, storePosition, notify } =
     useObjectiveActions();
   const [withZ, setWithZ] = useState(true);
@@ -40,7 +42,7 @@ export default function ObjectiveSwitcher({ hostIP, hostPort }) {
       const { z } = await readCurrentAZ();
       await storePosition(current === 0 ? "z0" : "z1", z);
     } catch (e) {
-      notify(`Could not read Z: ${e?.message || e}`, "error");
+      notify(t("Could not read Z: {message}", { message: e?.message || e }), "error");
     }
   };
 
@@ -48,14 +50,14 @@ export default function ObjectiveSwitcher({ hostIP, hostPort }) {
     <Paper variant="outlined" sx={{ p: 1.5 }}>
       <Box sx={{ display: "flex", alignItems: "baseline", gap: 1, mb: 1, flexWrap: "wrap" }}>
         <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          In beam:
+          {t("In beam:")}
         </Typography>
         <Typography variant="body2" sx={{ fontWeight: 600 }}>
           {pendingSlot !== null
-            ? "switching…"
+            ? t("switching…")
             : details.length > 0
               ? details.join(" · ")
-              : "unknown"}
+              : t("unknown")}
         </Typography>
       </Box>
       <ObjectiveSlotButtons
@@ -68,18 +70,18 @@ export default function ObjectiveSwitcher({ hostIP, hostPort }) {
         onWithZChange={setWithZ}
       />
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 0.5, flexWrap: "wrap" }}>
-        <Tooltip title="Store the current Z as the focus of the objective in the beam. Do it for both objectives on the same spot of one slide.">
+        <Tooltip title={t("Store the current Z as the focus of the objective in the beam. Do it for both objectives on the same spot of one slide.")}>
           <span>
             <Button size="small" variant="outlined" onClick={storeFocus}
               disabled={current === null || pendingSlot !== null}>
-              Store focus
+              {t("Store focus")}
             </Button>
           </span>
         </Tooltip>
         <Typography variant="caption" sx={{ color: "text.secondary" }}>
           {Number.isFinite(focusDiff)
-            ? `Stored foci ${fmt(slots[0].focusPosition, 0)} / ${fmt(slots[1].focusPosition, 0)} µm (difference ${fmt(focusDiff, 0)} µm)`
-            : "No focus stored for one of the objectives"}
+            ? t("Stored foci {focusPosition} / {focusPositionB} µm (difference {focusDiff} µm)", { focusPosition: fmt(slots[0].focusPosition, 0), focusPositionB: fmt(slots[1].focusPosition, 0), focusDiff: fmt(focusDiff, 0) })
+            : t("No focus stored for one of the objectives")}
         </Typography>
       </Box>
     </Paper>

@@ -36,6 +36,7 @@ import apiLEDMatrixControllerSetAllLED from "../backendapi/apiLEDMatrixControlle
 import apiLEDMatrixControllerSetCircle from "../backendapi/apiLEDMatrixControllerSetCircle";
 import apiLEDMatrixControllerSetHalves from "../backendapi/apiLEDMatrixControllerSetHalves";
 import apiLEDMatrixControllerSetRing from "../backendapi/apiLEDMatrixControllerSetRing";
+import { useT } from "../i18n";
 
 // Full-scale per-channel LED value and the overheating guard threshold.
 // Above 70 % of full power the matrix firmware auto-switches off after 60 s
@@ -53,6 +54,7 @@ const OVERHEAT_THRESHOLD = Math.round(LED_FULL_SCALE * OVERHEAT_FRACTION); // 17
  * LEDs have no such switch-off. `onCommit` gets the colour when a slider is let go.
  */
 const RgbIntensityControls = ({ rgb, onChange, onCommit, switchesOff = true }) => {
+  const t = useT();
   const { r, g, b } = rgb;
   const maxChannel = Math.max(r, g, b);
   const overheating = switchesOff && maxChannel > OVERHEAT_THRESHOLD;
@@ -69,10 +71,10 @@ const RgbIntensityControls = ({ rgb, onChange, onCommit, switchesOff = true }) =
       {/* Master white / brightness slider — moves R, G and B together */}
       <Box sx={{ display: "flex", alignItems: "center", mb: 0.5 }}>
         <Typography variant="caption" sx={{ fontWeight: 500 }}>
-          Brightness (white) — {percent}%
+          {t("Brightness (white) — {percent}%", { percent })}
         </Typography>
         <Tooltip
-          title="Drives all three channels together for neutral white illumination. Use the individual R/G/B sliders below to tint the illumination."
+          title={t("Drives all three channels together for neutral white illumination. Use the individual R/G/B sliders below to tint the illumination.")}
           arrow
         >
           <InfoOutlinedIcon
@@ -92,7 +94,7 @@ const RgbIntensityControls = ({ rgb, onChange, onCommit, switchesOff = true }) =
 
       {/* Per-channel RGB sliders */}
       <Typography variant="caption" sx={{ fontWeight: 500, display: "block", mb: 0.5 }}>
-        RGB Intensity (0–{LED_FULL_SCALE})
+        {t("RGB Intensity (0–{ledFullScale})", { ledFullScale: LED_FULL_SCALE })}
       </Typography>
       {channels.map(({ key, label, color }) => (
         <Box
@@ -120,9 +122,7 @@ const RgbIntensityControls = ({ rgb, onChange, onCommit, switchesOff = true }) =
 
       {overheating && (
         <Alert severity="warning" sx={{ mt: 1.5 }}>
-          Above {Math.round(OVERHEAT_FRACTION * 100)}% of full power ({OVERHEAT_THRESHOLD}
-          /{LED_FULL_SCALE}) the LED matrix automatically switches off after 60&nbsp;s to
-          prevent overheating. Lower the intensity for continuous illumination.
+          {t("Above {overheatFraction}% of full power ({overheatThreshold}/{ledFullScale}) the LED matrix automatically switches off after 60 s to prevent overheating. Lower the intensity for continuous illumination.", { overheatFraction: Math.round(OVERHEAT_FRACTION * 100), overheatThreshold: OVERHEAT_THRESHOLD, ledFullScale: LED_FULL_SCALE })}
         </Alert>
       )}
     </Box>
@@ -179,6 +179,7 @@ const LightStripPanel = ({ strip }) => {
 };
 
 const LEDMatrixPanel = ({ name, title }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const LEDMatrixState = useSelector(getLEDMatrixState);
 
@@ -271,10 +272,10 @@ const LEDMatrixPanel = ({ name, title }) => {
         onChange={handleTabChange}
         style={{ marginBottom: "20px" }}
       >
-        <Tab label="Halves" />
-        <Tab label="Ring" />
-        <Tab label="Circle" />
-        <Tab label="All" />
+        <Tab label={t("Halves")} />
+        <Tab label={t("Ring")} />
+        <Tab label={t("Circle")} />
+        <Tab label={t("All")} />
       </Tabs>
 
       {activeTab === 0 && (
@@ -282,22 +283,22 @@ const LEDMatrixPanel = ({ name, title }) => {
           <Grid item xs={12}>
             <img
               src={`${process.env.PUBLIC_URL}/assets/illumination_halves.png`}
-              alt="Halves"
+              alt={t("Halves")}
               style={{ maxHeight: "180px" }}
             />
           </Grid>
           <Grid item xs={12} sm={6}>
             <FormControl fullWidth>
-              <InputLabel>Direction</InputLabel>
+              <InputLabel>{t("Direction")}</InputLabel>
               <Select
                 value={halvesDirection}
-                label="Direction"
+                label={t("Direction")}
                 onChange={(e) => setHalvesDirection(e.target.value)}
               >
-                <MenuItem value="top">Top</MenuItem>
-                <MenuItem value="bottom">Bottom</MenuItem>
-                <MenuItem value="left">Left</MenuItem>
-                <MenuItem value="right">Right</MenuItem>
+                <MenuItem value="top">{t("Top")}</MenuItem>
+                <MenuItem value="bottom">{t("Bottom")}</MenuItem>
+                <MenuItem value="left">{t("Left side")}</MenuItem>
+                <MenuItem value="right">{t("Right side")}</MenuItem>
               </Select>
             </FormControl>
           </Grid>
@@ -306,7 +307,7 @@ const LEDMatrixPanel = ({ name, title }) => {
           </Grid>
           <Grid item xs={12}>
             <Button variant="contained" onClick={handleSetHalves} fullWidth>
-              Set Halves
+              {t("Set Halves")}
             </Button>
           </Grid>
         </Grid>
@@ -317,13 +318,13 @@ const LEDMatrixPanel = ({ name, title }) => {
           <Grid item xs={12}>
             <img
               src={`${process.env.PUBLIC_URL}/assets/illumination_ring.png`}
-              alt="Ring"
+              alt={t("Ring")}
               style={{ maxHeight: "180px" }}
             />
           </Grid>
           <Grid item xs={12} sm={6}>
             <Typography variant="caption" sx={{ fontWeight: 500 }}>
-              Ring Radius
+              {t("Ring Radius")}
             </Typography>
             <Slider
               value={ringRadius}
@@ -340,7 +341,7 @@ const LEDMatrixPanel = ({ name, title }) => {
           </Grid>
           <Grid item xs={12}>
             <Button variant="contained" onClick={handleSetRing} fullWidth>
-              Set Ring
+              {t("Set Ring")}
             </Button>
           </Grid>
         </Grid>
@@ -351,13 +352,13 @@ const LEDMatrixPanel = ({ name, title }) => {
           <Grid item xs={12}>
             <img
               src={`${process.env.PUBLIC_URL}/assets/illumination_circle.png`}
-              alt="Circle"
+              alt={t("Circle")}
               style={{ maxHeight: "180px" }}
             />
           </Grid>
           <Grid item xs={12} sm={6}>
             <Typography variant="caption" sx={{ fontWeight: 500 }}>
-              Circle Radius
+              {t("Circle Radius")}
             </Typography>
             <Slider
               value={circleRadius}
@@ -374,7 +375,7 @@ const LEDMatrixPanel = ({ name, title }) => {
           </Grid>
           <Grid item xs={12}>
             <Button variant="contained" onClick={handleSetCircle} fullWidth>
-              Set Circle
+              {t("Set Circle")}
             </Button>
           </Grid>
         </Grid>
@@ -385,20 +386,20 @@ const LEDMatrixPanel = ({ name, title }) => {
           <Grid item xs={12}>
             <img
               src={`${process.env.PUBLIC_URL}/assets/illumination_circle.png`}
-              alt="All"
+              alt={t("All")}
               style={{ maxHeight: "180px" }}
             />
           </Grid>
           <Grid item xs={12} sm={6}>
             <FormControl fullWidth>
-              <InputLabel>State</InputLabel>
+              <InputLabel>{t("State")}</InputLabel>
               <Select
                 value={allState}
-                label="State"
+                label={t("State")}
                 onChange={(e) => setAllState(e.target.value)}
               >
-                <MenuItem value={1}>On</MenuItem>
-                <MenuItem value={0}>Off</MenuItem>
+                <MenuItem value={1}>{t("On")}</MenuItem>
+                <MenuItem value={0}>{t("Off")}</MenuItem>
               </Select>
             </FormControl>
           </Grid>
@@ -409,7 +410,7 @@ const LEDMatrixPanel = ({ name, title }) => {
           )}
           <Grid item xs={12}>
             <Button variant="contained" onClick={handleSetAll} fullWidth>
-              Set All
+              {t("Set All")}
             </Button>
           </Grid>
         </Grid>
@@ -420,6 +421,7 @@ const LEDMatrixPanel = ({ name, title }) => {
 
 /** One panel per LED matrix of the setup. */
 const ExtendedLEDMatrixController = () => {
+  const t = useT();
   const [matrices, setMatrices] = useState([]);
   useEffect(() => {
     apiLEDMatrixControllerGetLEDMatrices()
@@ -434,7 +436,7 @@ const ExtendedLEDMatrixController = () => {
       <LEDMatrixPanel
         key={m.name || "lamp"}
         name={m.name}
-        title={matrices.length > 1 ? m.name : "LED Matrix Controller"}
+        title={matrices.length > 1 ? m.name : t("LED Matrix Controller")}
       />
     )
   );

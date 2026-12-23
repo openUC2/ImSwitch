@@ -1,6 +1,6 @@
 import React from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Box, Typography, Chip, IconButton, Tooltip } from "@mui/material";
+import { Box, Typography, IconButton, Tooltip } from "@mui/material";
 import { useTheme, alpha } from "@mui/material/styles";
 import CheckCircleIcon from "@mui/icons-material/CheckCircle";
 import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
@@ -13,8 +13,14 @@ import SaveAltIcon from "@mui/icons-material/SaveAlt";
 import LandscapeIcon from "@mui/icons-material/Landscape";
 import BiotechIcon from "@mui/icons-material/Biotech";
 
+import { getExperimentState } from "../../state/slices/ExperimentSlice";
 import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
+import * as focusMapSlice from "../../state/slices/FocusMapSlice";
+import { getObjectiveState } from "../../state/slices/ObjectiveSlice";
+import { getParameterRangeState } from "../../state/slices/ParameterRangeSlice";
+import { useT } from "../../i18n";
+import { isStepOn, stepSummaries } from "./experimentSteps";
 
 /**
  * Dimension configuration with icons and labels
@@ -28,7 +34,7 @@ const DIMENSION_CONFIG = {
   [DIMENSIONS.CHANNELS]: {
     label: "Channels",
     icon: TuneIcon,
-    alwaysEnabled: false,
+    alwaysEnabled: true,
   },
   [DIMENSIONS.Z_FOCUS]: {
     label: "Z / Focus",
@@ -63,30 +69,35 @@ const DIMENSION_CONFIG = {
 };
 
 /**
- * Single dimension tab item
+ * Single dimension tab item. Grey: optional and off; green: set; amber and pulsing: Start waits
+ * for it (user feedback 2026-12-22: "if something is not filled in, it blinks until you fill it
+ * in", "and then it's green when it's done").
  */
 const DimensionTab = ({ 
-  dimension, 
   config, 
   number,
   isExpanded, 
   isEnabled, 
-  isConfigured,
+  isMissing,
   summary,
   onToggleEnabled, 
   onExpand 
 }) => {
+  const t = useT();
   const theme = useTheme();
   const IconComponent = config.icon;
   
   // Determine visual states
   const isActive = isExpanded;
-  const showCheckmark = isEnabled && !config.alwaysEnabled;
+  const amber = theme.palette.warning.main;
   
   // Calculate styles based on state
   const getBackgroundColor = () => {
     if (isActive) {
       return alpha(theme.palette.primary.main, 0.15);
+    }
+    if (isMissing) {
+      return alpha(amber, 0.08);
     }
     if (isEnabled) {
       return alpha(theme.palette.success.main, 0.08);
@@ -94,17 +105,10 @@ const DimensionTab = ({
     return "transparent";
   };
   
-  const getBorderColor = () => {
-    if (isActive) {
-      return theme.palette.primary.main;
-    }
-    if (isEnabled) {
-      return alpha(theme.palette.success.main, 0.4);
-    }
-    return alpha(theme.palette.divider, 0.5);
-  };
-  
   const getTextColor = () => {
+    if (isMissing) {
+      return amber;
+    }
     if (isActive) {
       return theme.palette.primary.main;
     }
@@ -121,8 +125,8 @@ const DimensionTab = ({
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
-        padding: "8px 16px",
-        minWidth: "90px",
+        padding: "8px 4px",
+        minWidth: 0,
         cursor: "pointer",
         borderRadius: "8px 8px 0 0",
         borderBottom: isActive ? `2px solid ${theme.palette.primary.main}` : "2px solid transparent",
@@ -132,11 +136,22 @@ const DimensionTab = ({
         "&:hover": {
           backgroundColor: alpha(theme.palette.action.hover, 0.1),
         },
+        ...(isMissing && {
+          "@keyframes stepMissing": {
+            "0%, 100%": { boxShadow: `inset 0 0 0 1px ${alpha(amber, 0.35)}` },
+            "50%": { boxShadow: `inset 0 0 0 2px ${amber}`, backgroundColor: alpha(amber, 0.25) },
+          },
+          animation: "stepMissing 1.6s ease-in-out infinite",
+          "@media (prefers-reduced-motion: reduce)": {
+            animation: "none",
+            boxShadow: `inset 0 0 0 2px ${amber}`,
+          },
+        }),
       }}
     >
       {/* Enable/disable toggle - only for non-always-enabled dimensions */}
       {!config.alwaysEnabled && (
-        <Tooltip title={isEnabled ? "Disable dimension" : "Enable dimension"}>
+        <Tooltip title={isEnabled ? t("Disable dimension") : t("Enable dimension")}>
           <IconButton
             size="small"
             onClick={(e) => {
@@ -182,25 +197,31 @@ const DimensionTab = ({
           color: getTextColor(),
           fontSize: "0.75rem",
           lineHeight: 1.2,
+          textAlign: "center",
         }}
       >
-        {number}. {config.label}
+        {number}. {t(config.label)}
       </Typography>
+      {isMissing && (
+        <Typography variant="caption" sx={{ fontSize: "0.65rem", fontWeight: 600, color: amber, mt: 0.25 }}>
+          {t("to fill in")}
+        </Typography>
+      )}
       {/* Optional steps say so while they are off: nothing to do there */}
-      {!config.alwaysEnabled && !isEnabled && (
+      {!isMissing && !config.alwaysEnabled && !isEnabled && (
         <Typography variant="caption" sx={{ fontSize: "0.6rem", color: theme.palette.text.disabled, mt: 0.25 }}>
-          optional
+          {t("optional")}
         </Typography>
       )}
       
       {/* Summary - shown below when enabled */}
-      {isEnabled && summary && (
+      {!isMissing && isEnabled && summary && (
         <Typography
           variant="caption"
           sx={{
             fontSize: "0.65rem",
             color: theme.palette.text.secondary,
-            maxWidth: "80px",
+            maxWidth: "100%",
             overflow: "hidden",
             textOverflow: "ellipsis",
             whiteSpace: "nowrap",
@@ -219,16 +240,35 @@ const DimensionTab = ({
  * DimensionBar - Top-level navigation for experiment dimensions
  * 
  * Shows tabs for: Positions | Channels | Z/Focus | Time | Tiling | Output
- * Each tab can be enabled/disabled and shows configuration status
+ * Each tab can be enabled/disabled and shows configuration status.
+ * `missing`: the steps Start still waits for.
  */
-const DimensionBar = () => {
+const DimensionBar = ({ missing = [] }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const theme = useTheme();
   
   // Get UI state
   const experimentUI = useSelector(experimentUISlice.getExperimentUIState);
-  const expandedDimension = experimentUI.expandedDimension;
-  const dimensions = experimentUI.dimensions;
+  const { expandedDimension, dimensions } = experimentUI;
+  const focusMap = useSelector(focusMapSlice.getFocusMapState);
+  const summaries = stepSummaries(
+    {
+      experiment: useSelector(getExperimentState),
+      experimentUI,
+      parameterRange: useSelector(getParameterRangeState),
+      objective: useSelector(getObjectiveState),
+      focusMap,
+    },
+    t,
+  );
+
+  const toggle = (dimension, on) => {
+    if (dimension === DIMENSIONS.FOCUS_MAP) dispatch(focusMapSlice.setFocusMapEnabled(on));
+    // its panel stays open with the switch when the map is turned off
+    if (dimension !== DIMENSIONS.FOCUS_MAP || on)
+      dispatch(experimentUISlice.setDimensionEnabled({ dimension, enabled: on }));
+  };
   
   // Dimension order for display
   const dimensionOrder = [
@@ -245,43 +285,39 @@ const DimensionBar = () => {
   return (
     <Box
       sx={{
-        display: "flex",
-        alignItems: "flex-end",
-        gap: 0.5,
+        containerType: "inline-size",
         borderBottom: `1px solid ${theme.palette.divider}`,
         backgroundColor: alpha(theme.palette.background.paper, 0.5),
         paddingX: 1,
         paddingTop: 1,
-        overflowX: "auto",
-        "&::-webkit-scrollbar": {
-          height: "4px",
-        },
-        "&::-webkit-scrollbar-thumb": {
-          backgroundColor: alpha(theme.palette.text.secondary, 0.3),
-          borderRadius: "2px",
-        },
       }}
     >
+      {/* All steps are always in view: one row, or two rows of four beside a wide map */}
+      <Box
+        sx={{
+          display: "grid",
+          gridTemplateColumns: "repeat(8, minmax(0, 1fr))",
+          gap: 0.5,
+          "@container (max-width: 719px)": { gridTemplateColumns: "repeat(4, minmax(0, 1fr))" },
+        }}
+      >
       {dimensionOrder.map((dimension, index) => {
         const config = DIMENSION_CONFIG[dimension];
-        const dimState = dimensions[dimension];
-        
+        const isEnabled = isStepOn(dimension, experimentUI, focusMap.config);
+
         return (
           <DimensionTab
             key={dimension}
-            dimension={dimension}
             config={config}
             number={index + 1}
             isExpanded={expandedDimension === dimension}
-            isEnabled={dimState?.enabled ?? false}
-            isConfigured={dimState?.configured ?? false}
-            summary={dimState?.summary}
-            onToggleEnabled={() => {
-              dispatch(experimentUISlice.toggleDimensionEnabled(dimension));
-            }}
+            isEnabled={isEnabled}
+            isMissing={missing.includes(dimension)}
+            summary={summaries[dimension]}
+            onToggleEnabled={() => toggle(dimension, !isEnabled)}
             onExpand={() => {
               // Only expand enabled dimensions or always-enabled ones
-              if (dimState?.enabled || config.alwaysEnabled) {
+              if (dimensions[dimension]?.enabled || config.alwaysEnabled) {
                 dispatch(experimentUISlice.setExpandedDimension(dimension));
               } else {
                 // If clicking a disabled dimension, enable it first
@@ -291,6 +327,7 @@ const DimensionBar = () => {
           />
         );
       })}
+      </Box>
     </Box>
   );
 };

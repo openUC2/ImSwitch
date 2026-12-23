@@ -525,6 +525,14 @@ class FocusMapConfig(BaseModel):
         description="Curated grid positions [{x, y, group_id?}] replacing the generated focus grid per group",
     )
 
+    # Where a region's autofocus searches start, when it is known: slides in one
+    # holder sit at different heights (the slide scanner's focus per slide).
+    start_z: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="Z (µm) the searches of a region start from, by its group_id; "
+                    "the others start from the current Z",
+    )
+
 
 class Experiment(BaseModel):
     name: str

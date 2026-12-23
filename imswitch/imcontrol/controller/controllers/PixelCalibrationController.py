@@ -1267,7 +1267,7 @@ class PixelCalibrationClass:
         # Deterministic path: during a triggered run, fire a software trigger and
         # use the frame it produces — guaranteed exposed after the move/settle.
         if getattr(self, "_useTriggeredGrab", False) and hasattr(self._detector, "snapSync"):
-            mFrame = self._detector.snapSync(timeout=2.0)
+            mFrame = self._detector.snapSync(timeout=self._grab_timeout_s(frameSync))
             if mFrame is None:
                 mFrame = self._detector.getLatestFrame(returnFrameNumber=False)
             cur_fn = self._detector.getFrameNumber() if hasattr(self._detector, "getFrameNumber") else -1

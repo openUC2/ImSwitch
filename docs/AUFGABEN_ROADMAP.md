@@ -307,8 +307,9 @@ job export but holds function *names* only and cannot be re-imported.
 `stagescan` command (`ESP32StageManager.start_stage_scanning` → uc2rest `motor.py:1477`) with up to
 five laser channels, `tPre`/`tPost`, hardware or software camera trigger; frames are drained by
 `_writer_loop_ome` (`frame_saving.py:331`) and matched to `stage_scan_frame_table`. It has no
-progress signal, no pause, timelapse nested *inside* regions with `time.sleep(t_period)`, uniform Z
-only, one exposure for all channels, and the storage bug in §7 (fixed in Phase 0). The standalone copy
+progress signal, no pause, timelapse nested *inside* regions (since 2026-12-23 it can be stopped
+there and between regions), uniform Z only, one exposure for all channels, and the storage bug in §7
+(fixed in Phase 0). The standalone copy
 `EC/fast_stage_scan.py:startFastStageScanAcquisition` always sends `zstart=0` (117) and has an
 inverted timelapse wait (122-123). In Aufgaben this is one opaque task: `fast_stage_scan(region,
 channels, z, trigger)` producing a frame table, not something the tree walks into.
@@ -903,7 +904,8 @@ its end leaves the light as its steps left it (`Run(lights_off_at_end=False)`; s
 all light goes off as for any job), and it gets a run folder only when it takes frames, so a
 shutter button does not fill `<data>/Aufgaben/` and the run list. For every job, the camera goes to
 software trigger only when the job takes frames (`Report.uses_camera`), so the live view keeps
-running during a light, I/O or fluidics job. `AufgabenController` is loaded on every setup. Template:
+running during a light, I/O or fluidics job. Such a job starts the camera when no live view is open
+and stops it at the end. `AufgabenController` is loaded on every setup. Template:
 `shutter_close_macro.json`, `shutter_turret_macro.json`. Not yet: macros while a recording runs (refused like any job).
 
 ### Run timeline — **done 2026-11-18**

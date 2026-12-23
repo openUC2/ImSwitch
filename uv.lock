@@ -1957,7 +1957,7 @@ requires-dist = [
     { name = "smbus2", marker = "extra == 'lepmon'" },
     { name = "tifffile", specifier = ">=2020.11.26" },
     { name = "uc2-deconvolution", git = "https://github.com/openUC2/uc2-deconvolution?rev=v0.2.0" },
-    { name = "uc2-rest", specifier = ">=0.2.0.52" },
+    { name = "uc2-rest", specifier = ">=0.2.0.55" },
     { name = "uc2canopen", specifier = ">=0.1.4" },
     { name = "unitelabs-cdk", specifier = ">=0.18,<0.19" },
     { name = "unitelabs-sila", specifier = ">=0.14,<0.15" },
@@ -5519,16 +5519,16 @@ dependencies = [
 
 [[package]]
 name = "uc2-rest"
-version = "0.2.0.53"
+version = "0.2.0.55"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
     { name = "pyserial" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/64/98/8ea60d30d774ce041268b9c4af8346215222765389a30440719727d798b0/uc2_rest-0.2.0.53.tar.gz", hash = "sha256:ce4c2b6bba904322bde1ef0ebc656984e1f6f6b46c76e3d6fc568234b0d2938a", size = 109197, upload-time = "2026-12-17T09:04:54.503Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/2a/f6/59c292f8ec9ebcd5f26f375f9ca6e5b6804d00963d6c607fa0da9b692616/uc2_rest-0.2.0.55.tar.gz", hash = "sha256:62aadd060a1ec8decff7c5f3ede56846c70425ef5b05ad0599af8e7bee7e3132", size = 113996, upload-time = "2026-12-22T13:35:01.254Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/32/a9/3096312be38d7900f33b49b1a7be65dda9d2f16257c1d2b2eb9fcad0b564/uc2_rest-0.2.0.53-py3-none-any.whl", hash = "sha256:e0f7e39223ac1535c65b2230efb363758ef77857cac9cd5d030246bb50d3011c", size = 110417, upload-time = "2026-12-17T09:04:53.593Z" },
+    { url = "https://files.pythonhosted.org/packages/36/96/039c46f5bd89cd272a1f28d1494caafb85a284510b1a70c9638ad642d9b1/uc2_rest-0.2.0.55-py3-none-any.whl", hash = "sha256:5069e05902d2cb539036d46dce6b8db888eff8e8320d833d76d19d4bbc74bc21", size = 114177, upload-time = "2026-12-22T13:35:00.056Z" },
 ]
 
 [[package]]

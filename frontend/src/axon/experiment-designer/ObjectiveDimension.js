@@ -5,6 +5,7 @@ import ObjectiveSwitcher from "../../components/ObjectiveSwitcher";
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
 import * as objectiveSlice from "../../state/slices/ObjectiveSlice";
 import apiObjectiveControllerGetStatus from "../../backendapi/apiObjectiveControllerGetStatus";
+import { useT } from "../../i18n";
 
 /** Exposures (ms) the lit channels keep for themselves; [] when they follow the camera. */
 export const ownExposures = (parameterValue) => {
@@ -21,6 +22,7 @@ export const ownExposures = (parameterValue) => {
  * so and lets the channels follow each objective's stored exposure instead.
  */
 const ObjectiveDimension = () => {
+  const t = useT();
   const dispatch = useDispatch();
   const { parameterValue } = useSelector(experimentSlice.getExperimentState);
   const { currentObjective } = useSelector(objectiveSlice.getObjectiveState);
@@ -36,21 +38,22 @@ const ObjectiveDimension = () => {
   const names = stored?.availableObjectivesNames || [];
   const exposures = stored?.availableObjectiveExposures || [];
   const perObjective = names
-    .map((name, i) => (exposures[i] != null ? `${name || `slot ${i + 1}`} ${exposures[i]} ms` : null))
+    .map((name, i) => (exposures[i] != null ? `${name || t("slot {n}", { n: i + 1 })} ${exposures[i]} ms` : null))
     .filter(Boolean)
     .join(", ");
 
   return (
     <Box>
       <Typography variant="subtitle2" sx={{ mb: 1 }}>
-        Objective Lens
+        {t("Objective Lens")}
       </Typography>
       <ObjectiveSwitcher />
       {own.length > 0 && (
         <Alert severity="warning" sx={{ mt: 2 }}>
-          The channels keep their own exposure ({[...new Set(own)].join(", ")} ms) when the objective
-          changes, and a 20x needs about 25 times the exposure of a 4x.
-          {perObjective ? ` Each objective was last used at: ${perObjective}.` : ""}
+          {t("The channels keep their own exposure ({exposures} ms) when the objective changes, and a 20x needs about 25 times the exposure of a 4x.", {
+            exposures: [...new Set(own)].join(", "),
+          })}
+          {perObjective ? ` ${t("Each objective was last used at: {list}.", { list: perObjective })}` : ""}
           <Box sx={{ mt: 1 }}>
             <Button
               size="small"
@@ -60,15 +63,15 @@ const ObjectiveDimension = () => {
                 dispatch(experimentSlice.setGains([]));
               }}
             >
-              Follow the objective
+              {t("Follow the objective")}
             </Button>
           </Box>
         </Alert>
       )}
       {own.length === 0 && (
         <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
-          The channels follow the objective: each one is imaged with the exposure and gain it was last
-          used with{perObjective ? ` (${perObjective})` : ""}.
+          {t("The channels follow the objective: each one is imaged with the exposure and gain it was last used with")}
+          {perObjective ? ` (${perObjective})` : ""}.
         </Typography>
       )}
     </Box>

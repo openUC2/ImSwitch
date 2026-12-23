@@ -1,13 +1,15 @@
-// Slide Scanner app: load the tray, take an overview, check the sections found,
-// scan. Tabs: Tray (home), Microscope (live view and navigation), Scanned slides.
+// Slide Scanner app: load the tray, take an overview, check what is scanned, scan.
+// Tabs: Tray (home: the slides, the map, the settings), Microscope (one slide live),
+// Scanned slides. A row of the slide list switches between the two for its slide.
 // Runs on the existing machinery: StageMap prescan + detectTissue, the
 // SlideScannerController (overview camera, plan) and the experiment engine.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import { Box } from "@mui/material";
 
 import {
   apiSlideScannerCaptureTray,
+  apiSlideScannerFocusSlide,
   apiSlideScannerGetInfo,
   apiSlideScannerPlan,
   apiSlideScannerSetOverviewLight,
@@ -15,40 +17,47 @@ import {
 } from "../../backendapi/apiSlideScannerController";
 import {
   apiStageMapDetectTissue,
-  apiStageMapGetScanPicture,
+  apiStageMapGotoPosition,
   apiStageMapStartPrescan,
   apiStageMapStopPrescan,
 } from "../../backendapi/apiStageMapController";
+import { apiAutofocusControllerStopAutofocus } from "../../backendapi/apiAutofocusControllerFindSample";
 import apiExperimentControllerGetExperimentStatus from "../../backendapi/apiExperimentControllerGetExperimentStatus";
 import apiExperimentControllerGetPlateMapRotation from "../../backendapi/apiExperimentControllerGetPlateMapRotation";
-import apiExperimentControllerPauseWorkflow from "../../backendapi/apiExperimentControllerPauseWorkflow";
-import apiExperimentControllerResumeExperiment from "../../backendapi/apiExperimentControllerResumeExperiment";
-import apiExperimentControllerStopExperiment from "../../backendapi/apiExperimentControllerStopExperiment";
+import { replacedByTissue, tissueAreaPoints } from "../../axon/tissueAreas";
+import { wellLayoutDevelopment as slideHolderLayout } from "../../axon/WellSelectorUtils";
+import useReadPosition from "../../hooks/useReadPosition";
 import useStoredState from "../../hooks/useStoredState";
 import { useT } from "../../i18n";
+import * as experimentSlice from "../../state/slices/ExperimentSlice";
 import * as experimentStateSlice from "../../state/slices/ExperimentStateSlice";
-import { getPositionState } from "../../state/slices/PositionSlice";
 import { getStageMapState } from "../../state/slices/StageMapSlice";
 import { setMapRotationDeg } from "../../state/slices/WellSelectorSlice";
-import { Btn, C, Input, Label, Meter, Note, Row, SANS, Section, Select, Tab, Value } from "./bench";
+import { openApp } from "../../utils/openApp";
+import { Btn, C, Input, Label, Note, Row, SANS, Section, Select, Tab, TextBtn } from "./bench";
 import MicroscopeTab from "./MicroscopeTab";
 import OverviewCameraDialog from "./OverviewCameraDialog";
+import RunPanel, { BUSY, useFieldsDone } from "./RunPanel";
 import ScannedSlides from "./ScannedSlides";
+import ScanSettings from "./ScanSettings";
+import SlideRows from "./SlideRows";
 import TrayMap from "./TrayMap";
 import {
+  asDetection,
   detectRequest,
   errorText,
-  formatBytes,
-  formatSeconds,
   foundFromDetection,
+  manualSection,
+  placeOn,
   planRequest,
   prescanObjective,
   prescanRequest,
   scanObjective,
   slidesToScan,
+  slideView,
+  slotAt,
 } from "./slideScanner";
 
-const BUSY = ["running", "paused", "stopping"];
 const DEFAULT_SLIDES = [1, 2, 3, 4].map((slot) => ({ slot, name: "", scan: slot === 1 }));
 const DEFAULT_PROFILE = {
   objectiveSlot: null,
@@ -63,9 +72,18 @@ const DEFAULT_PROFILE = {
   pyramid: true,
 };
 
+/** Percent done in the header, on its own: it changes with every field. */
+const ScanStatus = ({ total }) => {
+  const t = useT();
+  const done = useFieldsDone();
+  return total ? `${t("Scanning")} ${Math.round((100 * done) / total)} %` : t("Scanning");
+};
+
 const SlideScanner = () => {
   const t = useT();
   const dispatch = useDispatch();
+  const store = useStore();
+  const readPosition = useReadPosition();
   const [tab, setTab] = useStoredState("slideScanner.tab", "tray");
   const [info, setInfo] = useState(null);
   const [slides, setSlides] = useStoredState("slideScanner.slides", DEFAULT_SLIDES);
@@ -73,20 +91,22 @@ const SlideScanner = () => {
   // the last overview and what was found on it stay while the tab is open
   const [found, setFound] = useStoredState("slideScanner.found", {}, window.sessionStorage);
   const [overview, setOverview] = useStoredState("slideScanner.overview", null, window.sessionStorage);
+  // {slot: {z, objectiveSlot}}: slides focused on their own. Not kept longer: other slides, or a
+  // stage that was homed, need another Z
+  const [focus, setFocus] = useStoredState("slideScanner.focus", {}, window.sessionStorage);
+  const [focusing, setFocusing] = useState(null); // the slot being focused
+  const [reasons, setReasons] = useState({}); // {slot: why it has no focus}
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState(null);
   const [run, setRun] = useState(null);
   const [runStart, setRunStart] = useState(null);
   const [selectedSlot, setSelectedSlot] = useState(null);
+  const [shownSlot, setShownSlot] = useState(null); // the map shows this slide only
+  const [drawing, setDrawing] = useState(false);
   const [calibrating, setCalibrating] = useState(false);
-  const [scanPicture, setScanPicture] = useState(null);
-  const [now, setNow] = useState(Date.now());
-  const position = useSelector(getPositionState);
   const stageMap = useSelector(getStageMapState);
-  const workflow = useSelector(experimentStateSlice.getExperimentState);
   const prescanPhase = useRef("");
-  const lastPicture = useRef(0);
 
   const fail = useCallback(
     (e, fallback) => setMessage({ tone: "error", text: errorText(e, fallback) }),
@@ -118,6 +138,7 @@ const SlideScanner = () => {
   }, [dispatch]);
 
   const running = BUSY.includes(run?.status) || busy === "start";
+  const active = running || run?.writer?.stitchedPending > 0; // its image is still being written
   useEffect(() => {
     let live = true;
     const poll = () =>
@@ -125,38 +146,12 @@ const SlideScanner = () => {
         .then((s) => live && setRun(s))
         .catch(() => {});
     poll();
-    const id = setInterval(poll, running ? 2000 : 10000);
+    const id = setInterval(poll, active ? 2000 : 10000);
     return () => {
       live = false;
       clearInterval(id);
     };
-  }, [running]);
-  useEffect(() => {
-    if (!running) return undefined;
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [running]);
-
-  // The scan's stitched picture, at most every 3 s while it grows.
-  const rev = workflow.scanPicture?.bbox ? workflow.scanPicture.rev : 0; // a reset has no bbox
-  useEffect(() => {
-    if (!rev) return undefined;
-    const wait = Math.max(0, lastPicture.current + 3000 - Date.now());
-    const id = setTimeout(() => {
-      lastPicture.current = Date.now();
-      apiStageMapGetScanPicture(1600)
-        .then(({ blob, bbox }) =>
-          setScanPicture((old) => {
-            if (!bbox) return old;
-            if (old?.url) URL.revokeObjectURL(old.url);
-            return { url: URL.createObjectURL(blob), bbox };
-          }),
-        )
-        .catch(() => {});
-    }, wait);
-    return () => clearTimeout(id);
-  }, [rev]);
-
+  }, [active]);
   const scanLens = info && scanObjective(info.objectives, profile.objectiveSlot);
 
   const detect = useCallback(() => {
@@ -204,7 +199,11 @@ const SlideScanner = () => {
       return;
     }
     setMessage(null);
-    setScanPicture(null);
+    dispatch(experimentStateSlice.clearScannedTiles());
+    // new slides lie at another height
+    const kept = (all) => Object.fromEntries(Object.entries(all).filter(([k]) => !chosen.includes(Number(k))));
+    setFocus(kept);
+    setReasons(kept);
     if (info.overviewCamera?.calibrated) {
       setBusy("overview");
       apiSlideScannerCaptureTray(chosen)
@@ -235,7 +234,12 @@ const SlideScanner = () => {
         fail(e, t("The prescan did not start."));
       });
   };
-  const request = useMemo(() => planRequest(slides, found, profile), [slides, found, profile]);
+
+  const slots = useMemo(() => info?.tray?.slots || [], [info]);
+  const request = useMemo(
+    () => planRequest(slides, found, profile, slots, focus),
+    [slides, found, profile, slots, focus],
+  );
   useEffect(() => {
     if (!info || !request.slides.length) {
       setPlan(null);
@@ -258,7 +262,7 @@ const SlideScanner = () => {
     setMessage(null);
     setBusy("start");
     dispatch(experimentStateSlice.clearScannedTiles());
-    setScanPicture(null);
+    setDrawing(false);
     setRunStart(Date.now());
     apiSlideScannerStart(request)
       .catch((e) => fail(e, t("The scan did not start.")))
@@ -286,25 +290,86 @@ const SlideScanner = () => {
     setSlide(slot, { scan: true }); // a marked area is meant to be scanned
   };
 
-  const done = workflow.scannedTiles?.length || 0;
-  const total = plan?.total?.fields || 0;
-  const elapsed = runStart ? (now - runStart) / 1000 : 0;
-  // time per field from the first field on: the focus map before it is no field's
-  const [firstField, setFirstField] = useState(null);
-  useEffect(() => {
-    setFirstField((f) => (done ? f || { at: Date.now(), n: done } : null));
-  }, [done]);
-  const left =
-    firstField && done > firstField.n && total > done
-      ? ((now - firstField.at) / 1000 / (done - firstField.n)) * (total - done)
-      : null;
+  const changeProfile = (patch) => setProfile((p) => ({ ...p, ...patch }));
+  const removeSection = (slot, id) =>
+    setFound((f) => ({
+      ...f,
+      [slot]: { ...f[slot], sections: f[slot].sections.filter((s) => s.id !== id) },
+    }));
+  const slideOf = (n) => slides.find((s) => s.slot === n);
+  const slotOf = (n) => slots.find((s) => s.slot === n);
+  const draw = (a, b) => {
+    const slot = slotAt(slots, a.x, a.y);
+    if (!slot) {
+      setMessage({ tone: "warn", text: t("Start on a slide to draw an area.") });
+      return;
+    }
+    setMessage(null);
+    addArea(slot.slot, manualSection(found, slot, a, b));
+    if (slideOf(slot.slot)?.roi === "whole") setSlide(slot.slot, { roi: "own" });
+    setSelectedSlot(slot.slot);
+  };
+
+  // -- one slide: look at it, focus on it ------------------------------------------------------
+  const chooseSlot = (n) => {
+    setSelectedSlot(n);
+    if (shownSlot != null) setShownSlot(n);
+  };
+  const showLive = (n) => {
+    const { x, y } = placeOn(slideOf(n), found[n], slotOf(n));
+    setSelectedSlot(n);
+    setTab("microscope");
+    apiStageMapGotoPosition(x, y).catch((e) => fail(e, t("The stage did not move.")));
+  };
+  const focusOn = (n, place = placeOn(slideOf(n), found[n], slotOf(n))) => {
+    setSelectedSlot(n);
+    setFocusing(n);
+    setReasons((all) => ({ ...all, [n]: "" }));
+    apiSlideScannerFocusSlide({ ...place, profile })
+      .then((f) => setFocus((all) => ({ ...all, [n]: f })))
+      .catch((e) =>
+        setReasons((all) => ({ ...all, [n]: errorText(e, t("The autofocus failed.")) })),
+      )
+      .finally(() => setFocusing(null));
+  };
+  const keepFocus = (n, f) => {
+    setReasons((all) => ({ ...all, [n]: "" }));
+    setFocus(({ [n]: _, ...others }) => (f ? { ...others, [n]: f } : others));
+  };
+  const stopFocus = () => apiAutofocusControllerStopAutofocus().catch(() => {});
+
+  /** The areas as positions of the multi-dimensional acquisition, for what this app leaves out. */
+  const openAcquisition = () => {
+    const { points } = tissueAreaPoints(asDetection(slides, found, slots), {
+      fovX: scanLens.fov.x,
+      fovY: scanLens.fov.y,
+      overlap: profile.overlap,
+      z: readPosition().z ?? 0,
+    });
+    const onSlides = slots.map((q) => ({
+      minX: q.x - q.width / 2, maxX: q.x + q.width / 2, minY: q.y - q.height / 2, maxY: q.y + q.height / 2,
+    }));
+    dispatch(experimentSlice.setWellLayout(slideHolderLayout));
+    replacedByTissue(store.getState().experimentState.pointList, onSlides)
+      .sort((a, b) => b - a)
+      .forEach((index) => dispatch(experimentSlice.removePoint(index)));
+    points.forEach((p) => dispatch(experimentSlice.createPoint(p)));
+    openApp("wellSelector");
+  };
+
+  // what is missing before the scan can start
+  let hint = t("Take an overview (step 2): the tissue found is scanned.");
+  if (!slidesToScan(slides).length) hint = t("Tick the slides to scan (step 1).");
+  else if (request.slides.length) hint = t("Planning the scan…");
+  else if (Object.keys(found).length) {
+    hint = t("Nothing to scan on the ticked slides: draw an area, or choose \"Whole slide\".");
+  }
   let statusText = t("Ready");
   if (busy === "prescan") statusText = t("Prescan");
   else if (busy === "overview") statusText = t("Overview camera");
   else if (busy === "detect") statusText = t("Finding sections");
-  else if (running) {
-    statusText = total ? `${t("Scanning")} ${Math.round((100 * done) / total)} %` : t("Scanning");
-  }
+  else if (running) statusText = <ScanStatus total={plan?.total?.fields || 0} />;
+  else if (focusing) statusText = t("Focusing on slot {n}", { n: focusing });
 
   return (
     <Box
@@ -356,29 +421,63 @@ const SlideScanner = () => {
 
       {tab === "tray" && (
         <Box sx={{ flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: "1fr 360px" }}>
-          <Box sx={{ minWidth: 0, minHeight: 0, p: 2, display: "flex", flexDirection: "column" }}>
+          <Box sx={{ minWidth: 0, minHeight: 0, p: 2, pt: 1, display: "flex", flexDirection: "column" }}>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, pb: 1, flexWrap: "wrap" }}>
+              <Btn small primary={shownSlot == null} onClick={() => setShownSlot(null)}>
+                {t("All slides")}
+              </Btn>
+              {slots.map(({ slot }) => (
+                <Btn
+                  key={slot}
+                  small
+                  primary={shownSlot === slot}
+                  aria-label={t("Show slot {n}", { n: slot })}
+                  title={slideOf(slot)?.name || t("Show slot {n}", { n: slot })}
+                  onClick={() => {
+                    setSelectedSlot(slot);
+                    setShownSlot(slot);
+                  }}
+                >
+                  {slot}
+                </Btn>
+              ))}
+              <Btn
+                small
+                primary={drawing}
+                aria-pressed={drawing}
+                disabled={!info || running}
+                onClick={() => setDrawing((d) => !d)}
+                sx={{ ml: "auto" }}
+              >
+                {drawing ? t("Done drawing") : t("Draw an area")}
+              </Btn>
+            </Box>
             <Box sx={{ flex: 1, minHeight: 0 }}>
               {info && (
                 <TrayMap
-                  slots={info.tray.slots}
+                  slots={slots}
                   slides={slides}
                   found={found}
                   overview={busy === "prescan" ? null : overview}
                   strips={busy === "prescan" ? stageMap?.tiles || [] : []}
-                  scanned={running || done ? workflow.scannedTiles || [] : []}
-                  scanPicture={scanPicture}
-                  position={position}
+                  progress
                   fov={scanLens?.fov}
+                  view={shownSlot == null ? null : slideView(slideOf(shownSlot), found[shownSlot], slotOf(shownSlot))}
+                  only={shownSlot}
                   selectedSlot={selectedSlot}
-                  onSelectSlot={setSelectedSlot}
-                  onToggleSection={running ? undefined : toggleSection}
+                  onSelectSlot={drawing ? undefined : chooseSlot}
+                  onToggleSection={running || drawing ? undefined : toggleSection}
+                  onRemoveSection={running ? undefined : removeSection}
+                  onDraw={drawing && !running ? draw : undefined}
                 />
               )}
             </Box>
             <Note sx={{ pt: 1 }}>
-              {t(
-                "Blue: sections that will be scanned (click one to leave it out). Hatched: pen ink. Green ring: clear glass for the shading reference. Red: the objective.",
-              )}
+              {drawing
+                ? t("Drag over a slide to mark an area. × deletes a drawn one.")
+                : t(
+                    "Blue: will be scanned (click a section to leave it out or take it in again). Hatched: pen ink. Green ring: clear glass, to even out the brightness. Red: the objective. The wheel zooms.",
+                  )}
             </Note>
           </Box>
 
@@ -386,123 +485,77 @@ const SlideScanner = () => {
             sx={{
               borderLeft: `1px solid ${C.line}`,
               background: C.surface,
-              overflowY: "auto",
+              display: "flex",
+              flexDirection: "column",
               minHeight: 0,
             }}
           >
-            {message && (
-              <Section>
-                <Note tone={message.tone}>{message.text}</Note>
+            <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+              {message && (
+                <Section>
+                  <Note tone={message.tone}>{message.text}</Note>
+                </Section>
+              )}
+              <Section step={1} done={slides.some((s) => s.scan)} title={t("Slides in the tray")}>
+                <SlideRows
+                  slides={slides}
+                  found={found}
+                  plan={plan}
+                  focus={focus}
+                  focusing={focusing}
+                  reasons={reasons}
+                  running={running}
+                  busy={!info || !!busy || focusing != null}
+                  selectedSlot={selectedSlot}
+                  onSelect={chooseSlot}
+                  onChange={setSlide}
+                  onLive={showLive}
+                  onFocus={(n) => focusOn(n)}
+                  onStopFocus={stopFocus}
+                  onForgetFocus={(n) => keepFocus(n, null)}
+                />
               </Section>
-            )}
-            <SlidesSection
-              t={t}
-              slides={slides}
-              found={found}
-              plan={plan}
-              disabled={running}
-              selectedSlot={selectedSlot}
-              onSelect={setSelectedSlot}
-              onChange={setSlide}
-            />
-            <OverviewSection
-              t={t}
-              info={info}
-              busy={busy}
-              running={running}
-              hasOverview={!!overview}
-              onTake={takeOverview}
-              onStopPrescan={() => {
-                prescanPhase.current = "";
-                apiStageMapStopPrescan().finally(() => setBusy(""));
-              }}
-              onDetect={() => detect()}
-              onCalibrate={() => setCalibrating(true)}
-              onLight={(light) => {
-                setMessage(null);
-                apiSlideScannerSetOverviewLight(light)
-                  .then(loadInfo)
-                  .catch((e) => fail(e, t("The overview light was not changed.")));
-              }}
-            />
-            <ProfileSection
-              t={t}
-              info={info}
-              profile={profile}
-              disabled={running}
-              onChange={(patch) => setProfile((p) => ({ ...p, ...patch }))}
-            />
-            {running ? (
-              <RunSection
+              <OverviewSection
                 t={t}
+                info={info}
+                busy={busy}
+                running={running || focusing != null}
+                hasOverview={!!overview}
+                onTake={takeOverview}
+                onStopPrescan={() => {
+                  prescanPhase.current = "";
+                  apiStageMapStopPrescan().finally(() => setBusy(""));
+                }}
+                onDetect={() => detect()}
+                onCalibrate={() => setCalibrating(true)}
+                onLight={(light) => {
+                  setMessage(null);
+                  apiSlideScannerSetOverviewLight(light)
+                    .then(loadInfo)
+                    .catch((e) => fail(e, t("The overview light was not changed.")));
+                }}
+              />
+              <ScanSettings
+                info={info}
+                profile={profile}
+                bytes={plan?.total?.bytes || 0}
+                disabled={running}
+                onChange={changeProfile}
+                onOpenAcquisition={request.slides.length ? openAcquisition : undefined}
+              />
+            </Box>
+            <Box sx={{ flex: "0 0 auto", boxShadow: "0 -2px 6px rgba(0,0,0,.08)" }}>
+              <RunPanel
+                plan={plan}
                 run={run}
                 starting={busy === "start"}
-                done={done}
-                total={total}
-                elapsed={elapsed}
-                left={left}
+                busy={!!busy || focusing != null}
+                hint={hint}
+                startedAt={runStart}
+                onStart={start}
+                onShowScanned={() => setTab("scanned")}
               />
-            ) : (
-              <Section title={t("Scan")}>
-                {plan ? (
-                  <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", rowGap: 0.5, mb: 1.5 }}>
-                    <Label>{t("Sections")}</Label>
-                    <Value>{plan.total.sections}</Value>
-                    <Label>{t("Fields")}</Label>
-                    <Value>{plan.total.fields}</Value>
-                    <Label>{t("Time")}</Label>
-                    <Value>~{formatSeconds(plan.total.seconds)}</Value>
-                    <Label>{t("Size")}</Label>
-                    <Value>~{formatBytes(plan.total.bytes)}</Value>
-                  </Box>
-                ) : (
-                  <Note sx={{ mb: 1.5 }}>
-                    {t("Take an overview: the sections found on the ticked slides are scanned.")}
-                  </Note>
-                )}
-                <Btn primary disabled={!plan || !!busy} onClick={start} sx={{ width: "100%" }}>
-                  {plan
-                    ? t("Scan {n} slide(s)", { n: plan.slides.filter((s) => s.fields).length })
-                    : t("Scan")}
-                </Btn>
-              </Section>
-            )}
-            {running && (
-              <Section>
-                <Box sx={{ display: "flex", gap: 1 }}>
-                  {run?.status === "paused" ? (
-                    <Btn onClick={() => apiExperimentControllerResumeExperiment().catch(() => {})}>
-                      {t("Resume")}
-                    </Btn>
-                  ) : (
-                    <Btn
-                      disabled={run?.status !== "running"}
-                      onClick={() => apiExperimentControllerPauseWorkflow().catch(() => {})}
-                    >
-                      {t("Pause")}
-                    </Btn>
-                  )}
-                  <Btn danger onClick={() => apiExperimentControllerStopExperiment().catch(() => {})}>
-                    {t("Stop")}
-                  </Btn>
-                </Box>
-              </Section>
-            )}
-            {!running && runStart && done > 0 && (
-              <Section>
-                <Note>
-                  {t("Last scan: {n} fields.", { n: done })}{" "}
-                  <Box
-                    component="button"
-                    type="button"
-                    onClick={() => setTab("scanned")}
-                    sx={{ border: 0, p: 0, background: "none", color: C.accent, cursor: "pointer" }}
-                  >
-                    {t("Open in Scanned slides")}
-                  </Box>
-                </Note>
-              </Section>
-            )}
+            </Box>
           </Box>
         </Box>
       )}
@@ -513,9 +566,18 @@ const SlideScanner = () => {
           slides={slides}
           found={found}
           overview={overview}
-          position={position}
-          scanLens={scanLens}
+          profile={profile}
+          focus={focus}
+          focusing={focusing}
+          reasons={reasons}
+          slot={selectedSlot}
           running={running}
+          onSlot={chooseSlot}
+          onBack={() => setTab("tray")}
+          onProfile={changeProfile}
+          onFocus={focusOn}
+          onStopFocus={stopFocus}
+          onKeepFocus={keepFocus}
           onAddArea={addArea}
           onChanged={loadInfo}
         />
@@ -535,55 +597,6 @@ const SlideScanner = () => {
   );
 };
 
-const SlidesSection = ({ t, slides, found, plan, disabled, selectedSlot, onSelect, onChange }) => (
-  <Section title={t("Slides in the tray")}>
-    {slides.map((s) => {
-      const f = found[s.slot];
-      const on = (f?.sections || []).filter((x) => x.enabled).length;
-      const planned = plan?.slides?.find((p) => p.slot === s.slot);
-      let summary = s.scan ? t("not looked at") : t("left out");
-      if (s.scan && f) {
-        summary = on ? `${on} ${t(on === 1 ? "section" : "sections")}` : t("no tissue");
-        if (planned) summary += ` · ${formatSeconds(planned.seconds)}`;
-      }
-      return (
-        <Box
-          key={s.slot}
-          onClick={() => onSelect(s.slot)}
-          sx={{
-            display: "grid",
-            gridTemplateColumns: "20px 44px 1fr",
-            alignItems: "center",
-            columnGap: 1,
-            py: 0.5,
-            borderLeft: `2px solid ${selectedSlot === s.slot ? C.accent : "transparent"}`,
-            pl: 0.75,
-            ml: -1,
-          }}
-        >
-          <input
-            type="checkbox"
-            aria-label={t("Scan slot {n}", { n: s.slot })}
-            checked={!!s.scan}
-            disabled={disabled}
-            onChange={(e) => onChange(s.slot, { scan: e.target.checked })}
-          />
-          <Label>{`${t("Slot")} ${s.slot}`}</Label>
-          <Box sx={{ minWidth: 0 }}>
-            <Input
-              value={s.name}
-              placeholder={t("Slide name")}
-              disabled={disabled}
-              onChange={(e) => onChange(s.slot, { name: e.target.value })}
-            />
-            <Note sx={{ fontSize: 11, mt: 0.25 }}>{summary}</Note>
-          </Box>
-        </Box>
-      );
-    })}
-  </Section>
-);
-
 const OverviewSection = ({
   t,
   info,
@@ -599,7 +612,7 @@ const OverviewSection = ({
   const camera = info?.overviewCamera || {};
   const lens = info && prescanObjective(info.objectives);
   return (
-    <Section title={t("Overview")}>
+    <Section step={2} done={hasOverview} title={t("Overview")}>
       <Box sx={{ display: "flex", gap: 1, alignItems: "center", mb: 1 }}>
         {busy === "prescan" ? (
           <Btn onClick={onStopPrescan}>{t("Stop prescan")}</Btn>
@@ -624,15 +637,9 @@ const OverviewSection = ({
               lens: lens?.name || "",
             })}{" "}
         {camera.name && (
-          <Box
-            component="button"
-            type="button"
-            onClick={onCalibrate}
-            disabled={running}
-            sx={{ border: 0, p: 0, background: "none", color: C.accent, cursor: "pointer", font: "inherit" }}
-          >
+          <TextBtn onClick={onCalibrate} disabled={running}>
             {camera.calibrated ? t("Calibrate again") : t("Calibrate the overview camera")}
-          </Box>
+          </TextBtn>
         )}
       </Note>
       {camera.name && info.overviewLights?.length > 0 && (
@@ -691,142 +698,6 @@ const OverviewLight = ({ t, light, lights, changed, disabled, onChange }) => {
         </Note>
       )}
     </>
-  );
-};
-
-const ProfileSection = ({ t, info, profile, disabled, onChange }) => {
-  const objectives = info?.objectives?.slots || [];
-  const lights = info?.lights || [];
-  const light = lights.find((l) => l.name === profile.light);
-  return (
-    <Section title={t("How to scan")}>
-      <Row label={t("Objective")}>
-        <Select
-          value={profile.objectiveSlot ?? ""}
-          disabled={disabled}
-          onChange={(v) => onChange({ objectiveSlot: Number(v) })}
-          options={objectives.map((o) => ({
-            value: o.slot,
-            label: `${o.name} · ${Math.round(o.fov.x)} × ${Math.round(o.fov.y)} µm`,
-          }))}
-          sx={{ flex: 1 }}
-        />
-      </Row>
-      <Row label={t("Light")}>
-        <Select
-          value={profile.light}
-          disabled={disabled}
-          onChange={(v) => onChange({ light: v })}
-          options={[{ value: "", label: t("As set by hand") }].concat(
-            lights.map((l) => ({ value: l.name, label: l.name })),
-          )}
-          sx={{ flex: 1 }}
-        />
-        {light && (
-          <Input
-            type="number"
-            min={light.min}
-            max={light.max}
-            value={profile.intensity}
-            disabled={disabled}
-            title={t("Intensity ({min}–{max})", { min: light.min, max: light.max })}
-            onChange={(e) => onChange({ intensity: Number(e.target.value) || 0 })}
-            sx={{ width: 84, flex: "0 0 84px" }}
-          />
-        )}
-      </Row>
-      <Row label={t("Exposure")}>
-        <Input
-          type="number"
-          min={0}
-          placeholder={t("objective's own")}
-          value={profile.exposureMs ?? ""}
-          disabled={disabled}
-          onChange={(e) =>
-            onChange({ exposureMs: e.target.value === "" ? null : Number(e.target.value) })
-          }
-        />
-        <Label sx={{ textTransform: "none" }}>ms</Label>
-      </Row>
-      <Row label={t("Focus")}>
-        <Select
-          value={profile.focus}
-          disabled={disabled}
-          onChange={(v) => onChange({ focus: v })}
-          options={[
-            { value: "map", label: t("Focus map per section") },
-            { value: "none", label: t("Keep the current focus") },
-          ]}
-          sx={{ flex: 1 }}
-        />
-      </Row>
-      <Row label={t("Overlap")}>
-        <Select
-          value={String(profile.overlap)}
-          disabled={disabled}
-          onChange={(v) => onChange({ overlap: Number(v) })}
-          options={[0.05, 0.1, 0.15, 0.2].map((v) => ({ value: String(v), label: `${v * 100} %` }))}
-          sx={{ flex: 1 }}
-        />
-      </Row>
-      <Row label={t("Shading")}>
-        <Box component="label" sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}>
-          <input
-            type="checkbox"
-            checked={!!profile.shading}
-            disabled={disabled}
-            onChange={(e) => onChange({ shading: e.target.checked })}
-          />
-          {t("Correct with clear glass")}
-        </Box>
-      </Row>
-      <Row label={t("Files")}>
-        <Box component="label" sx={{ display: "flex", alignItems: "center", gap: 1, fontSize: 13 }}>
-          <input
-            type="checkbox"
-            checked={!!profile.stitchedTiff}
-            disabled={disabled}
-            onChange={(e) => onChange({ stitchedTiff: e.target.checked })}
-          />
-          {t("OME-Zarr + stitched OME-TIFF")}
-        </Box>
-      </Row>
-    </Section>
-  );
-};
-
-const RunSection = ({ t, run, starting, done, total, elapsed, left }) => {
-  let phase = t("Scanning");
-  if (starting && !BUSY.includes(run?.status)) phase = t("Objective and focus map");
-  else if (run?.phase === "preparing") phase = t("Measuring the focus map");
-  else if (run?.status === "paused") phase = t("Paused");
-  else if (run?.status === "stopping") phase = t("Stopping");
-  const af = run?.autofocus;
-  return (
-    <Section title={phase}>
-      <Box sx={{ mb: 1 }}>
-        <Meter value={total ? done / total : 0} />
-      </Box>
-      <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", rowGap: 0.5 }}>
-        <Label>{t("Fields")}</Label>
-        <Value>
-          {done} / {total || "–"}
-        </Value>
-        <Label>{t("Elapsed")}</Label>
-        <Value>{formatSeconds(elapsed)}</Value>
-        <Label>{t("Left")}</Label>
-        <Value>{left == null ? "–" : `~${formatSeconds(left)}`}</Value>
-        {af && (af.successes || af.failures) ? (
-          <>
-            <Label>{t("Focus points")}</Label>
-            <Value sx={{ color: af.failures ? C.warn : C.ink }}>
-              {af.successes} {t("ok")}
-              {af.failures ? `, ${af.failures} ${t("failed")}` : ""}
-            </Value>
-          </>
-        ) : null}
-      </Box>
-    </Section>
   );
 };
 

@@ -22,6 +22,7 @@ import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 
 import { setNotification } from "../state/slices/NotificationSlice";
 import { ALL_SLIDES, slideList, useOverviewCamera, useTakeTrayOverview } from "./useTrayOverview";
+import { useT } from "../i18n";
 
 const NOTIFY = { success: "success", warning: "warning", error: "error" };
 const SLIDES_KEY = "wp2-overviewSlides";
@@ -37,6 +38,7 @@ const savedSlides = () => {
 };
 
 const TrayOverviewButton = ({ disabled = false }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const { camera, reload } = useOverviewCamera();
   const { busy, take } = useTakeTrayOverview();
@@ -54,13 +56,14 @@ const TrayOverviewButton = ({ disabled = false }) => {
   const all = slides.length === ALL_SLIDES.length;
   const problems = camera.problems || [];
   const help = !camera.calibrated
-    ? "The overview camera is not calibrated: calibrate it in the Overview tab first."
+    ? t("The overview camera is not calibrated: calibrate it in the Overview tab first.")
     : problems.length
       ? problems.join(" ")
-      : `A new picture of ${slideList(slides)} from the overview camera, shown on the map` +
-        (all ? "." : "; the other slides keep their last picture.") +
-        " The stage drives to a few X/Y positions and back; Z goes to the height of the calibration " +
-        "(away from the objective) and back. The arrow chooses the slides.";
+      : [
+          t("A new picture of {slides} from the overview camera, shown on the map.", { slides: slideList(slides, t) }),
+          !all && t("The other slides keep their last picture."),
+          t("The stage drives to a few X/Y positions and back; Z goes to the height of the calibration (away from the objective) and back. The arrow chooses the slides."),
+        ].filter(Boolean).join(" ");
 
   const onClick = async () => {
     const { severity, text } = await take(slides);
@@ -92,10 +95,10 @@ const TrayOverviewButton = ({ disabled = false }) => {
               onClick={onClick}
               sx={{ whiteSpace: "nowrap" }}
             >
-              {busy ? "Taking overview…" : all ? "New overview" : `New overview: ${slideList(slides)}`}
+              {busy ? t("Taking overview…") : all ? t("New overview") : t("New overview: {slides}", { slides: slideList(slides, t) })}
             </Button>
             <Button
-              aria-label="Choose the slides"
+              aria-label={t("Choose the slides")}
               onClick={(e) => setMenuAnchor(e.currentTarget)}
               sx={{ px: 0.25, minWidth: 0 }}
             >
@@ -105,7 +108,7 @@ const TrayOverviewButton = ({ disabled = false }) => {
         </Box>
       </Tooltip>
       <Menu anchorEl={menuAnchor} open={Boolean(menuAnchor)} onClose={() => setMenuAnchor(null)}>
-        <ListSubheader sx={{ lineHeight: "32px" }}>Slides to take</ListSubheader>
+        <ListSubheader sx={{ lineHeight: "32px" }}>{t("Slides to take")}</ListSubheader>
         {ALL_SLIDES.map((n) => {
           const on = slides.includes(n);
           return (
@@ -115,13 +118,13 @@ const TrayOverviewButton = ({ disabled = false }) => {
               onClick={() => choose(on ? slides.filter((s) => s !== n) : [...slides, n])}
             >
               <Checkbox size="small" checked={on} sx={{ p: 0, mr: 1 }} />
-              Slide {n}
+              {t("Slide {n}", { n })}
             </MenuItem>
           );
         })}
         <Divider />
         <MenuItem dense disabled={all} onClick={() => choose(ALL_SLIDES)}>
-          All slides
+          {t("All slides")}
         </MenuItem>
       </Menu>
     </>

@@ -16,27 +16,34 @@ import apiPositionerControllerMovePositionerXYZ from "../backendapi/apiPositione
 import apiExperimentControllerSetPlatePlacement from "../backendapi/apiExperimentControllerSetPlatePlacement.js";
 import apiExperimentControllerResetPlatePlacement from "../backendapi/apiExperimentControllerResetPlatePlacement.js";
 import { farWell } from "./plateLayout.js";
+import { english, useT } from "../i18n";
 
 // Plain integers: a locale's thousands dot ("12.130") reads like a decimal point
 const um = (v) => (Number.isFinite(Number(v)) ? String(Math.round(Number(v))) : "?");
 
 /** One sentence about a placement: where the first well is and how it was found. */
-export function placementSummary(layout) {
+export function placementSummary(layout, t = english) {
   const p = layout?.placement || {};
   const first = layout?.firstWell || "A1";
   const [x, y] = p.a1 || [];
   const angle = Number(p.angle_deg || 0);
-  const turned = Math.abs(angle) > 0.05 ? `, turned ${angle.toFixed(Math.abs(angle) % 90 ? 1 : 0)}°` : "";
-  const where = `${first} at X ${um(x)}, Y ${um(y)} µm${turned}`;
-  if (!p.calibrated) return `${where}: not measured, where the map draws it`;
+  const turned =
+    Math.abs(angle) > 0.05
+      ? `, ${t("turned {angle}°", { angle: angle.toFixed(Math.abs(angle) % 90 ? 1 : 0) })}`
+      : "";
+  const where = `${t("{well} at X {x}, Y {y} µm", { well: first, x: um(x), y: um(y) })}${turned}`;
+  if (!p.calibrated) return `${where}: ${t("not measured, where the map draws it")}`;
   const when = p.timestamp ? ` ${String(p.timestamp).replace("T", " ").slice(0, 16)}` : "";
   const wells = Object.keys(p.wells || {}).join(" + ");
-  const how = p.method === "rim" ? `rim of ${wells}` : p.method === "sila-origin" ? "SiLA origin" : wells;
-  const fit = p.residual_um != null ? `, wells within ${Number(p.residual_um).toFixed(0)} µm` : "";
-  return `${where}: measured${when} (${how}${fit})`;
+  const how =
+    p.method === "rim" ? t("rim of {wells}", { wells }) : p.method === "sila-origin" ? t("SiLA origin") : wells;
+  const fit =
+    p.residual_um != null ? `, ${t("wells within {n} µm", { n: Number(p.residual_um).toFixed(0) })}` : "";
+  return `${where}: ${t("measured")}${when} (${how}${fit})`;
 }
 
 export default function PlatePlacementBar({ layout, onPlaced }) {
+  const t = useT();
   const loadName = layout.labwareLoadName;
   const first = layout.firstWell || "A1";
   const [open, setOpen] = useState(false);
@@ -55,7 +62,7 @@ export default function PlatePlacementBar({ layout, onPlaced }) {
     const all = await apiPositionerControllerGetPositions();
     const pos = Object.values(all || {})[0] || {};
     const xy = [Number(pos.X), Number(pos.Y)];
-    if (!xy.every(Number.isFinite)) throw new Error("no stage position");
+    if (!xy.every(Number.isFinite)) throw new Error(t("no stage position"));
     return xy;
   };
 
@@ -63,8 +70,12 @@ export default function PlatePlacementBar({ layout, onPlaced }) {
     setBusy(true);
     try {
       const out = await apiExperimentControllerSetPlatePlacement({ load_name: loadName, ...body });
-      const rimText = out.rimDiameterUm ? ` Rim: ⌀ ${(out.rimDiameterUm / 1000).toFixed(2)} mm.` : "";
-      const spacing = out.spacing_scale ? ` Spacing ${(out.spacing_scale * 100).toFixed(1)} % of the plate's.` : "";
+      const rimText = out.rimDiameterUm
+        ? ` ${t("Rim: ⌀ {mm} mm.", { mm: (out.rimDiameterUm / 1000).toFixed(2) })}`
+        : "";
+      const spacing = out.spacing_scale
+        ? ` ${t("Spacing {percent} % of the plate's.", { percent: (out.spacing_scale * 100).toFixed(1) })}`
+        : "";
       setNote({ severity: "success", text: `${done}${rimText}${spacing}` });
       onPlaced && onPlaced();
     } catch (e) {
@@ -83,10 +94,10 @@ export default function PlatePlacementBar({ layout, onPlaced }) {
       setSession(wells);
       const n = Object.keys(wells).length;
       await send({ wells }, n > 1
-        ? `Placed from ${Object.keys(wells).join(" and ")}: position and rotation.`
-        : `Placed at ${name}. Now centre a far well for the rotation, or keep the angle.`);
+        ? t("Placed from {wells}: position and rotation.", { wells: Object.keys(wells).join(" + ") })
+        : t("Placed at {name}. Now centre a far well for the rotation, or keep the angle.", { name }));
     } catch (e) {
-      setNote({ severity: "error", text: `Could not read the stage: ${e?.message || e}` });
+      setNote({ severity: "error", text: t("Could not read the stage: {message}", { message: e?.message || e }) });
     }
   };
 
@@ -95,15 +106,15 @@ export default function PlatePlacementBar({ layout, onPlaced }) {
       const pts = [...rim, await stageXY()].slice(-3);
       setRim(pts);
       if (pts.length < 3) {
-        setNote({ severity: "info", text: `Rim point ${pts.length} of 3 kept. Move along the rim of ${wellA} and add the next.` });
+        setNote({ severity: "info", text: t("Rim point {pts} of 3 kept. Move along the rim of {wellA} and add the next.", { pts: pts.length, wellA }) });
         return;
       }
       const name = String(wellA || first).trim().toUpperCase();
       const others = Object.fromEntries(Object.entries(session).filter(([w]) => w !== name));
-      await send({ wells: others, rim_well: name, rim_points: pts }, `Placed from three points on the rim of ${name}.`);
+      await send({ wells: others, rim_well: name, rim_points: pts }, t("Placed from three points on the rim of {name}.", { name }));
       setRim([]);
     } catch (e) {
-      setNote({ severity: "error", text: `Could not read the stage: ${e?.message || e}` });
+      setNote({ severity: "error", text: t("Could not read the stage: {message}", { message: e?.message || e }) });
     }
   };
 
@@ -111,7 +122,7 @@ export default function PlatePlacementBar({ layout, onPlaced }) {
     const name = String(well || "").trim().toUpperCase();
     const w = (layout.wells || []).find((it) => it.id === name);
     if (!w) {
-      setNote({ severity: "warning", text: `No well ${name} on this plate.` });
+      setNote({ severity: "warning", text: t("No well {name} on this plate.", { name }) });
       return;
     }
     apiPositionerControllerMovePositionerXYZ({ x: w.x, y: w.y, isAbsolute: true, speed: moveSpeedXY })
@@ -124,7 +135,7 @@ export default function PlatePlacementBar({ layout, onPlaced }) {
       await apiExperimentControllerResetPlatePlacement(loadName);
       setSession({});
       setRim([]);
-      setNote({ severity: "info", text: "Measurement forgotten: the plate lies where the map draws it." });
+      setNote({ severity: "info", text: t("Measurement forgotten: the plate lies where the map draws it.") });
       onPlaced && onPlaced();
     } finally {
       setBusy(false);
@@ -146,42 +157,40 @@ export default function PlatePlacementBar({ layout, onPlaced }) {
     <Box sx={{ mb: 1 }}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
         <Typography variant="body2" sx={{ flex: 1, minWidth: 220 }}>
-          <b>{layout.name}</b>: {placementSummary(layout)}
+          <b>{layout.name}</b>: {placementSummary(layout, t)}
         </Typography>
         <Button size="small" variant={open ? "contained" : "outlined"} onClick={() => setOpen(!open)}>
-          Place plate
+          {t("Place plate")}
         </Button>
       </Box>
       {open && (
         <Box sx={{ mt: 1, p: 1, border: 1, borderColor: "divider", borderRadius: 1 }}>
           <Typography variant="caption" color="text.secondary" component="div" sx={{ mb: 1 }}>
-            Centre a well in the camera image (Camera feed, or the picture-in-picture over the map)
-            and press Set: that places the plate. Then centre a well far from it and press Set:
-            that measures how the plate is turned. The map, well lists and SiLA use it.
+            {t("Centre a well in the camera image (Camera feed, or the picture-in-picture over the map) and press Set: that places the plate. Then centre a well far from it and press Set: that measures how the plate is turned. The map, well lists and SiLA use it.")}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 1 }}>
-            {wellField(wellA, setWellA, "First well")}
+            {wellField(wellA, setWellA, t("First well"))}
             <Button size="small" variant="contained" disabled={busy} onClick={() => setHere(wellA)}>
-              Set: centred now
+              {t("Set: centred now")}
             </Button>
-            <Button size="small" onClick={() => goTo(wellA)}>Go to</Button>
+            <Button size="small" onClick={() => goTo(wellA)}>{t("Go to")}</Button>
             <Box sx={{ width: 16 }} />
-            {wellField(wellB, setWellB, "Far well")}
+            {wellField(wellB, setWellB, t("Far well"))}
             <Button size="small" variant="outlined" disabled={busy} onClick={() => setHere(wellB)}>
-              Set: centred now
+              {t("Set: centred now")}
             </Button>
-            <Button size="small" onClick={() => goTo(wellB)}>Go to</Button>
+            <Button size="small" onClick={() => goTo(wellB)}>{t("Go to")}</Button>
           </Box>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
             <Typography variant="caption" color="text.secondary">
-              Well larger than the field: put three points of the first well&apos;s rim on the image centre.
+              {t("Well larger than the field: put three points of the first well's rim on the image centre.")}
             </Typography>
             <Button size="small" variant="outlined" disabled={busy} onClick={addRimPoint}>
-              Rim point {rim.length + 1} of 3
+              {t("Rim point {rim} of 3", { rim: rim.length + 1 })}
             </Button>
             {layout.placement?.calibrated && (
               <Button size="small" color="inherit" disabled={busy} onClick={forget} sx={{ ml: "auto" }}>
-                Forget measurement
+                {t("Forget measurement")}
               </Button>
             )}
           </Box>

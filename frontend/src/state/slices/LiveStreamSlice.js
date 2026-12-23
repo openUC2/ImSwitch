@@ -2,8 +2,7 @@ import { createSlice } from "@reduxjs/toolkit";
 
 // Define the initial state
 const initialLiveStreamState = {
-  // Image data removed - handled directly by viewer components
-  // liveViewImage: "", // REMOVED: no longer store pixel data in Redux
+  // Settings only: what changes with every picture is in LiveFrameSlice.js
   minVal: 0,
   maxVal: 255, // Default to 8-bit range for JPEG streaming
   gamma: 1.0, // New: gamma correction
@@ -45,27 +44,13 @@ const initialLiveStreamState = {
   perDetectorSettings: {},
   // Crop settings (applied before subsampling, shared across all formats)
   cropSize: 0, // 0 = no crop (full FOV), >0 = quadratic crop around center
-  // Histogram data
-  histogramX: [],
-  histogramY: [],
   showHistogram: false,
   // Alignment aid: per-cell sharpness of the live frame (utils/sharpnessMap.js)
   showSharpnessMap: false,
-  sharpnessGrid: null, // { cols, rows, values }
   // View transform state (optional - can be local to component)
   zoom: 1.0,
   translateX: 0,
   translateY: 0,
-  // Stream statistics
-  stats: {
-    fps: 0,
-    bps: 0, // bits per second
-    compressionRatio: 0,
-    latency_ms: 0, // Current frame latency
-    avg_latency_ms: 0, // Moving average latency
-    frameCount: 0, // Total frames received
-    currentFrameId: null // Current frame ID from metadata
-  }
 };
 
 // Create slice
@@ -73,10 +58,6 @@ const liveStreamSlice = createSlice({
   name: "liveStreamState",
   initialState: initialLiveStreamState,
   reducers: {
-    setLiveViewImage: (state, action) => {
-      state.liveViewImage = action.payload;
-    },
-    
     setMinVal: (state, action) => {
       state.minVal = action.payload;
     },
@@ -123,36 +104,10 @@ const liveStreamSlice = createSlice({
       state.translateY = action.payload.y;
     },
 
-    setStats: (state, action) => {
-      state.stats = { ...state.stats, ...action.payload };
-    },
-    
-    setCurrentFrameId: (state, action) => {
-      state.stats.currentFrameId = action.payload;
-    },
-    
-    updateLatency: (state, action) => {
-      const latency_ms = action.payload;
-      state.stats.latency_ms = latency_ms;
-      state.stats.frameCount += 1;
-      
-      // Calculate moving average (exponential moving average with alpha=0.1)
-      if (state.stats.avg_latency_ms === 0) {
-        state.stats.avg_latency_ms = latency_ms;
-      } else {
-        state.stats.avg_latency_ms = 0.1 * latency_ms + 0.9 * state.stats.avg_latency_ms;
-      }
-    },
-
     setPixelSize: (state, action) => {
       state.pixelSize = action.payload;
     },
 
-
-    setHistogramData: (state, action) => {
-      state.histogramX = action.payload.x;
-      state.histogramY = action.payload.y;
-    },
 
     setShowHistogram: (state, action) => {
       state.showHistogram = action.payload;
@@ -160,11 +115,6 @@ const liveStreamSlice = createSlice({
 
     setShowSharpnessMap: (state, action) => {
       state.showSharpnessMap = action.payload;
-      if (!action.payload) state.sharpnessGrid = null;
-    },
-
-    setSharpnessGrid: (state, action) => {
-      state.sharpnessGrid = action.payload;
     },
 
     setCropSize: (state, action) => {
@@ -192,7 +142,6 @@ const liveStreamSlice = createSlice({
 
 // Export actions from slice
 export const {
-  setLiveViewImage,
   setMinVal,
   setMaxVal,
   setImageFormat,
@@ -202,15 +151,10 @@ export const {
   setBackendCapabilities,
   setZoom,
   setTranslate,
-  setStats,
-  setCurrentFrameId,
-  updateLatency,
   setPixelSize,
   setFovY,
-  setHistogramData,
   setShowHistogram,
   setShowSharpnessMap,
-  setSharpnessGrid,
   setCropSize,
   setPerDetectorSettings,
   updateDetectorSettings,

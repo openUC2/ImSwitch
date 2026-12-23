@@ -1,9 +1,18 @@
 import { createSlice } from "@reduxjs/toolkit";
 
+// What ``status`` is (getExperimentStatus().status)
+export const Status = Object.freeze({
+  IDLE: "idle",
+  RUNNING: "running",
+  PAUSED: "paused",
+  STOPPING: "stopping",
+});
 
 // Define the initial state
 const initialExperimentStatusState = {
   status: "idle",
+  // Why the last run ended early (getExperimentStatus().error), null when it did not
+  error: null,
   // Background writer of the stitched images (getExperimentStatus().writer):
   // frames queued, areas still being written, waits for the writer / for RAM.
   writer: null,
@@ -18,6 +27,9 @@ const experimentStatusSlice = createSlice({
   reducers: {
     setStatus: (state, action) => {
       state.status = action.payload;
+    },
+    setError: (state, action) => {
+      state.error = action.payload || null;
     },
     setWriter: (state, action) => {
       state.writer = action.payload || null;
@@ -37,6 +49,7 @@ const experimentStatusSlice = createSlice({
 // Export actions from slice
 export const {
     setStatus,
+    setError,
     setWriter,
     setBurst,
 

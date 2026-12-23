@@ -123,6 +123,7 @@ class FocusMapMixin:
                             rows=max(config.rows, 3),
                             cols=max(config.cols, 3),
                             logger=self._logger,
+                            fields=[area.get("positions")],
                         )
                         self.focus_map_manager._maps[gid] = new_fm
                         self._logger.info(
@@ -140,7 +141,8 @@ class FocusMapMixin:
                             bounds=area["bounds"],
                             config=config,
                             af_kwargs=af_kwargs,
-)
+                            fields=[area.get("positions")],
+                        )
                 return
             else:
                 self._logger.warning(
@@ -186,6 +188,7 @@ class FocusMapMixin:
                         bounds=combined_bounds,
                         config=config,
                         af_kwargs=af_kwargs,
+                        fields=[a.get("positions") for a in areas],
                     )
                 # Assign the combined map to each degenerate area
                 combined_fm = self.focus_map_manager.get(combined_gid)
@@ -210,8 +213,9 @@ class FocusMapMixin:
                     group_name=area["areaName"],
                     bounds=area["bounds"],
                     config=config,
-                            af_kwargs=af_kwargs,
-)
+                    af_kwargs=af_kwargs,
+                    fields=[area.get("positions")],
+                )
         else:
             # Fit globally: merge all bounds
             all_min_x = min(a["bounds"]["minX"] for a in areas)
@@ -230,8 +234,9 @@ class FocusMapMixin:
                     group_name="Global Fit",
                     bounds=merged,
                     config=config,
-                            af_kwargs=af_kwargs,
-)
+                    af_kwargs=af_kwargs,
+                    fields=[a.get("positions") for a in areas],
+                )
 
     # ================================================================
     # Focus Map API endpoints
@@ -323,6 +328,7 @@ class FocusMapMixin:
                 bounds=bounds,
                 config=focusMapConfig,
                 af_kwargs=af_kwargs,
+                fields=[area.get("positions")],
             )
             results[area_id] = result
 
@@ -377,7 +383,7 @@ class FocusMapMixin:
             best_z = self.autofocus(**af_kwargs)
         return best_z
 
-    def _focus_point_reference_z(self, group_z):
+    def _focus_point_reference_z(self, group_z, start_z=None):
         """Z the next focus-map point's autofocus search is centred on.
 
         Each search used to start wherever the previous one left the stage. After
@@ -385,11 +391,14 @@ class FocusMapMixin:
         or marker ink on another glass face a single wrong plane walked the
         following windows away from the tissue (FRAME 2026-11-26: 7517 / 7298 µm
         alternating in one 4x5 mm section). The median of what this region found,
-        else of the earlier regions, else the focus the phase started from, is a
-        reference no single point can drag.
+        else the start given for it (``FocusMapConfig.start_z``), else the median of
+        the earlier regions, else the focus the phase started from, is a reference no
+        single point can drag.
         """
         if group_z:
             return float(np.median(group_z))
+        if start_z is not None:
+            return float(start_z)
         found = getattr(self, "_fm_found_z", None)
         if found:
             return float(np.median(found))
@@ -398,7 +407,8 @@ class FocusMapMixin:
     def _compute_focus_map_for_group(self, group_id: str, group_name: str,
                                      bounds: Dict[str, float],
                                      config: FocusMapConfig,
-                                     af_kwargs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                                     af_kwargs: Optional[Dict[str, Any]] = None,
+                                     fields: Optional[List[Any]] = None) -> Dict[str, Any]:
         """
         Compute focus map for a single group by moving stage and running autofocus.
 
@@ -407,6 +417,8 @@ class FocusMapMixin:
             group_name: Human-readable name
             bounds: Dict with minX, maxX, minY, maxY
             config: FocusMapConfig
+            fields: The scanned fields, one list per area; keeps the measurement
+                points inside an area that is no rectangle
 
         Returns:
             FocusMapResult as dict
@@ -442,6 +454,7 @@ class FocusMapMixin:
                 rows=config.rows,
                 cols=config.cols,
                 add_margin=config.add_margin,
+                fields=fields,
             )
         af_kwargs = af_kwargs or self._focus_map_af_kwargs()
         self._logger.info(f"Focus map [{group_id}]: measuring {len(grid)} points")
@@ -456,7 +469,7 @@ class FocusMapMixin:
             try:
                 # Move stage to measurement position
                 self.move_stage_xy(posX=gx, posY=gy, relative=False)
-                ref_z = self._focus_point_reference_z(group_z)
+                ref_z = self._focus_point_reference_z(group_z, (config.start_z or {}).get(group_id))
                 if ref_z is not None:
                     self.move_stage_z(ref_z, relative=False)
                 time.sleep(0.1)  # Settle time

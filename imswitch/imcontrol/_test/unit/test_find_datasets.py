@@ -11,6 +11,8 @@ def test_lists_zarr_stores_and_ome_tiffs_without_entering_stores(tmp_path: Path)
     (run / "ra_0000_img.ome.tif").write_bytes(b"")
     (run / "job.json").write_text("{}")
     (tmp_path / ".hidden" / "x.zarr").mkdir(parents=True)
+    (run / ".canvas.ome.zarr").mkdir()                         # what a running scan still fills
+    (run / "._ra_0000_img.ome.tif").write_bytes(b"")           # left by macOS on a USB drive
 
     items = find_datasets(tmp_path, tmp_path)
 

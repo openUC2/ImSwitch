@@ -17,8 +17,8 @@
                     "image_height": 1000
                 },
                 "whiteBalance": {
-                    "red": 1.5234,
-                    "blue": 2.1592
+                    "red": 1.0,
+                    "blue": 1.0
                 }
             },
             "forAcquisition": true,
@@ -283,7 +283,7 @@
         ],
         "immersions": [],
         "zPositions": [
-            4255.9375,
+            4155.9375,
             7166.25
         ],
         "exposures": [

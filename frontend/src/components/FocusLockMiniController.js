@@ -7,8 +7,10 @@ import apiFocusLockControllerGetCurrentFocusValue from "../backendapi/apiFocusLo
 import apiFocusLockControllerGetFocusLockState from "../backendapi/apiFocusLockControllerGetFocusLockState.js";
 import apiFocusLockControllerReturnLastImage from "../backendapi/apiFocusLockControllerReturnLastImage.js";
 import apiPositionerControllerMovePositioner from "../backendapi/apiPositionerControllerMovePositioner.js";
+import { useT } from "../i18n";
 
 const FocusLockMiniController = () => {
+  const t = useT();
   const dispatch = useDispatch();
 
   const focusLockUI = useSelector((state) => ({
@@ -99,33 +101,33 @@ const FocusLockMiniController = () => {
         <Grid item xs={12} md={4}>
           <Card>
             <CardContent>
-              <Typography variant="h6">Focus Status</Typography>
+              <Typography variant="h6">{t("Focus Status")}</Typography>
 
               <Typography sx={{ mt: 1 }}>
-                Current Focus: {focusLockUI.currentFocusValue.toFixed(3)}
+                {t("Current Focus: {currentFocusValue}", { currentFocusValue: focusLockUI.currentFocusValue.toFixed(3) })}
               </Typography>
 
-              <Typography>Status: {focusLockUI.status}</Typography>
+              <Typography>{t("Status: {status}", { status: focusLockUI.status })}</Typography>
 
               {/* Setpoint controls */}
               <Box sx={{ mt: 2 }}>
                 <TextField
-                  label="Setpoint"
+                  label={t("Setpoint")}
                   size="small"
                   value={manualSetpoint}
                   onChange={(e) => setManualSetpoint(e.target.value)}
                   fullWidth
                 />
                 <Button sx={{ mt: 1 }} variant="contained" onClick={setSetpoint}>
-                  Set Setpoint
+                  {t("Set Setpoint")}
                 </Button>
 
                 <Button sx={{ mt: 1 }} variant="outlined" onClick={useCurrentAsSetpoint}>
-                  Use Current Focus as Setpoint
+                  {t("Use Current Focus as Setpoint")}
                 </Button>
 
                 <Typography sx={{ mt: 1 }}>
-                  Current SetPoint: {focusLockUI.setPoint.toFixed(3)}
+                  {t("Current SetPoint: {setPoint}", { setPoint: focusLockUI.setPoint.toFixed(3) })}
                 </Typography>
               </Box>
             </CardContent>
@@ -136,21 +138,21 @@ const FocusLockMiniController = () => {
         <Grid item xs={12} md={8}>
           <Card>
             <CardContent>
-              <Typography variant="h6">Latest Image</Typography>
+              <Typography variant="h6">{t("Latest Image")}</Typography>
 
               <Button sx={{ mt: 1, mb: 2 }} variant="contained" onClick={loadLastImage}>
-                {focusLockUI.isLoadingImage ? "Loading..." : "Load Last Image"}
+                {focusLockUI.isLoadingImage ? t("Loading...") : t("Load Last Image")}
               </Button>
 
               {focusLockUI.lastImage ? (
                 <img
                   ref={imgRef}
                   src={focusLockUI.lastImage}
-                  alt="focus"
+                  alt={t("focus")}
                   style={{ maxWidth: "100%", border: "1px solid #999" }}
                 />
               ) : (
-                <Typography>No Image Loaded</Typography>
+                <Typography>{t("No Image Loaded")}</Typography>
               )}
             </CardContent>
           </Card>
@@ -160,7 +162,7 @@ const FocusLockMiniController = () => {
         <Grid item xs={12}>
           <Card>
             <CardContent>
-              <Typography variant="h6">Z Movement</Typography>
+              <Typography variant="h6">{t("Z Movement")}</Typography>
 
               <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", mt: 2 }}>
                 <Button variant="contained" onClick={() => moveZ(+10)}>Z +10</Button>

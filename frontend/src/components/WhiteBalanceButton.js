@@ -10,6 +10,7 @@ import ArrowDropDownIcon from "@mui/icons-material/ArrowDropDown";
 import WbSunnyIcon from "@mui/icons-material/WbSunny";
 
 import { setNotification } from "../state/slices/NotificationSlice";
+import { useT } from "../i18n";
 
 const gains = (r) =>
   r?.red_gain != null && r?.blue_gain != null
@@ -17,6 +18,7 @@ const gains = (r) =>
     : "";
 
 export default function WhiteBalanceButton({ hostIP, hostPort }) {
+  const t = useT();
   const dispatch = useDispatch();
   const [anchor, setAnchor] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -33,7 +35,7 @@ export default function WhiteBalanceButton({ hostIP, hostPort }) {
       const message = done(res);
       if (message) dispatch(setNotification({ message, type: "success", autoHideDuration: 5000 }));
     } catch (e) {
-      dispatch(setNotification({ message: `White balance: ${e.message || e}`, type: "error" }));
+      dispatch(setNotification({ message: t("White balance: {message}", { message: e.message || e }), type: "error" }));
     } finally {
       setBusy(false);
     }
@@ -45,26 +47,26 @@ export default function WhiteBalanceButton({ hostIP, hostPort }) {
       .catch(() => {});
 
   const now = state?.awb_mode
-    ? `Now: ${state.awb_mode === "auto" ? "keeps adjusting" : "fixed"}${gains(state) ? ` (${gains(state)})` : ""}.`
+    ? `${state.awb_mode === "auto" ? t("Now: keeps adjusting") : t("Now: fixed")}${gains(state) ? ` (${gains(state)})` : ""}.`
     : "";
   return (
     <>
       <Tooltip
         arrow
-        title={`Put clear glass (no tissue, no pen) under the objective, then click: the colours are measured once and kept, so clear glass comes out white. ${now}`}
+        title={t("Put clear glass (no tissue, no pen) under the objective, then click: the colours are measured once and kept, so clear glass comes out white. {now}", { now })}
       >
         <span onMouseEnter={refresh}>
           <ButtonGroup size="small" variant="outlined" disabled={busy} sx={{ height: 40 }}>
             <Button
               startIcon={busy ? <CircularProgress size={14} /> : <WbSunnyIcon fontSize="small" />}
               onClick={() =>
-                call("setWhiteBalance?mode=once", (r) => `White balance measured and kept${gains(r) ? `: ${gains(r)}` : ""}.`)
+                call("setWhiteBalance?mode=once", (r) => `${t("White balance measured and kept")}${gains(r) ? `: ${gains(r)}` : ""}.`)
               }
               sx={{ whiteSpace: "nowrap" }}
             >
-              White balance
+              {t("White balance")}
             </Button>
-            <Button aria-label="More white balance" onClick={(e) => setAnchor(e.currentTarget)} sx={{ px: 0.25, minWidth: 0 }}>
+            <Button aria-label={t("More white balance")} onClick={(e) => setAnchor(e.currentTarget)} sx={{ px: 0.25, minWidth: 0 }}>
               <ArrowDropDownIcon fontSize="small" />
             </Button>
           </ButtonGroup>
@@ -75,11 +77,11 @@ export default function WhiteBalanceButton({ hostIP, hostPort }) {
           dense
           onClick={() =>
             call("setWhiteBalance?mode=manual", () => null).then(() =>
-              call("setColourGains?redGain=1&blueGain=1", () => "White balance reset: no correction."),
+              call("setColourGains?redGain=1&blueGain=1", () => t("White balance reset: no correction.")),
             )
           }
         >
-          Reset (no correction)
+          {t("Reset (no correction)")}
         </MenuItem>
       </Menu>
     </>

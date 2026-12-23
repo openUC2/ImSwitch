@@ -16,7 +16,7 @@ import {
 } from '@mui/material';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import { getConnectionSettingsState } from '../../state/slices/ConnectionSettingsSlice';
-import * as liveStreamSlice from '../../state/slices/LiveStreamSlice';
+import { getLiveFrame } from '../../state/slices/LiveFrameSlice';
 
 import IlluminationController from '../IlluminationController';
 import LiveViewControlWrapper from '../../axon/LiveViewControlWrapper';
@@ -25,6 +25,7 @@ import apiLaserControllerGetLaserNames from '../../backendapi/apiLaserController
 import apiLEDMatrixControllerSetAllLED from '../../backendapi/apiLEDMatrixControllerSetAllLED';
 import apiLiveViewControllerStopLiveView from '../../backendapi/apiLiveViewControllerStopLiveView';
 import { selectedLiveDetector, switchLiveDetector } from '../../utils/liveDetector';
+import { useT } from "../../i18n";
 
 /**
  * SetLasersTab - Laser channel configuration and testing
@@ -36,8 +37,9 @@ import { selectedLiveDetector, switchLiveDetector } from '../../utils/liveDetect
  * - Laser channel index mapping
  */
 const SetLasersTab = () => {
+  const t = useT();
   const connectionSettings = useSelector(getConnectionSettingsState);
-  const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
+  const liveImage = useSelector((state) => getLiveFrame(state).image);
   const dispatch = useDispatch();
   const store = useStore();
   const hostIP = connectionSettings.ip;
@@ -74,7 +76,7 @@ const SetLasersTab = () => {
         }
       } catch (err) {
         console.error('Failed to fetch laser names:', err);
-        setError('Failed to load laser names');
+        setError(t("Failed to load laser names"));
       } finally {
         setLoading(false);
       }
@@ -83,7 +85,7 @@ const SetLasersTab = () => {
     if (hostIP && hostPort) {
       fetchLaserNames();
     }
-  }, [hostIP, hostPort]);
+  }, [hostIP, hostPort, t]);
 
   // Handle overview stream toggle: reuses the existing WebSocket live stream by switching the
   // live view to ObservationCamera (it shows only the selected camera's frames). Switches
@@ -107,9 +109,9 @@ const SetLasersTab = () => {
       }
 
       setOverviewStreamActive(newStreamState);
-      setStatus(newStreamState ? 'Overview stream started' : 'Overview stream stopped');
+      setStatus(newStreamState ? t("Overview stream started") : t("Overview stream stopped"));
     } catch (err) {
-      setError(`Failed to toggle overview stream: ${err.message}`);
+      setError(t("Failed to toggle overview stream: {message}", { message: err.message }));
     }
   };
 
@@ -119,9 +121,9 @@ const SetLasersTab = () => {
     try {
       await apiLEDMatrixControllerSetAllLED(enabled ? 255 : 0);
       setLedEnabled(enabled);
-      setStatus(`LED matrix ${enabled ? 'enabled' : 'disabled'}`);
+      setStatus(enabled ? t("LED matrix enabled") : t("LED matrix disabled"));
     } catch (err) {
-      setError(`Failed to toggle LED: ${err.message}`);
+      setError(t("Failed to toggle LED: {message}", { message: err.message }));
     }
   };
 
@@ -129,15 +131,15 @@ const SetLasersTab = () => {
   const handleSetLaserChannel = async () => {
     try {
       if (!laserName.trim()) {
-        setError('Please enter a laser name');
+        setError(t("Please enter a laser name"));
         return;
       }
       
       await apiLaserControllerSetLaserChannelIndex(laserName, channelIndex);
-      setStatus(`Laser "${laserName}" mapped to channel ${channelIndex}`);
+      setStatus(t("Laser \"{laserName}\" mapped to channel {channelIndex}", { laserName, channelIndex }));
       setError('');
     } catch (err) {
-      setError(`Failed to set laser channel: ${err.message}`);
+      setError(t("Failed to set laser channel: {message}", { message: err.message }));
     }
   };
 
@@ -148,7 +150,7 @@ const SetLasersTab = () => {
         <Grid item xs={12} md={5}>
           <Paper sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Laser Control
+              {t("Laser Control")}
             </Typography>
             
             {/* Illumination Controller (reusable component) */}
@@ -161,7 +163,7 @@ const SetLasersTab = () => {
           {/* LED Matrix Control */}
           <Paper sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
-              LED Matrix
+              {t("LED Matrix")}
             </Typography>
             
             <FormControlLabel
@@ -171,31 +173,31 @@ const SetLasersTab = () => {
                   onChange={handleLedToggle}
                 />
               }
-              label="Enable LED Matrix"
+              label={t("Enable LED Matrix")}
             />
             
             <Typography variant="caption" display="block" sx={{ mt: 1, color: 'text.secondary' }}>
-              Turn off LED matrix when testing lasers
+              {t("Turn off LED matrix when testing lasers")}
             </Typography>
           </Paper>
 
           {/* Laser Channel Mapping */}
           <Paper sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Laser Channel Mapping
+              {t("Laser Channel Mapping")}
             </Typography>
             
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Associate laser names with channel indices (Becomes available after restarting ImSwitch)
+              {t("Associate laser names with channel indices (Becomes available after restarting ImSwitch)")}
             </Typography>
             
             <FormControl fullWidth sx={{ mb: 2 }}>
-              <InputLabel id="laser-name-select-label">Laser Name</InputLabel>
+              <InputLabel id="laser-name-select-label">{t("Laser Name")}</InputLabel>
               <Select
                 labelId="laser-name-select-label"
                 id="laser-name-select"
                 value={laserName}
-                label="Laser Name"
+                label={t("Laser Name")}
                 onChange={(e) => setLaserName(e.target.value)}
                 disabled={loading || availableLasers.length === 0}
               >
@@ -207,14 +209,14 @@ const SetLasersTab = () => {
                   ))
                 ) : (
                   <MenuItem value="" disabled>
-                    No lasers available
+                    {t("No lasers available")}
                   </MenuItem>
                 )}
               </Select>
             </FormControl>
             
             <TextField
-              label="Channel Index"
+              label={t("Channel Index")}
               type="number"
               value={channelIndex}
               onChange={(e) => setChannelIndex(parseInt(e.target.value) || 0)}
@@ -227,7 +229,7 @@ const SetLasersTab = () => {
               onClick={handleSetLaserChannel}
               fullWidth
             >
-              Set Laser Channel
+              {t("Set Laser Channel")}
             </Button>
           </Paper>
 
@@ -250,11 +252,11 @@ const SetLasersTab = () => {
           {/* Overview Camera Stream */}
           <Paper sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Overview Camera Stream
+              {t("Overview Camera Stream")}
             </Typography>
             
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Wide field view to see laser illumination pattern
+              {t("Wide field view to see laser illumination pattern")}
             </Typography>
             
             <Box sx={{ mb: 2 }}>
@@ -262,7 +264,7 @@ const SetLasersTab = () => {
                 variant="contained" 
                 onClick={handleOverviewStreamToggle}
               >
-                {overviewStreamActive ? 'Stop Overview Stream' : 'Start Overview Stream'}
+                {overviewStreamActive ? t("Stop Overview Stream") : t("Start Overview Stream")}
               </Button>
             </Box>
 
@@ -275,10 +277,10 @@ const SetLasersTab = () => {
                 justifyContent: 'center'
               }}
             >
-              {overviewStreamActive && liveStreamState.liveViewImage ? (
+              {overviewStreamActive && liveImage ? (
                 <img
-                  src={`data:image/jpeg;base64,${liveStreamState.liveViewImage}`}
-                  alt="Overview Camera"
+                  src={`data:image/jpeg;base64,${liveImage}`}
+                  alt={t("Overview Camera")}
                   style={{ 
                     display: 'block',
                     margin: 'auto',
@@ -290,7 +292,7 @@ const SetLasersTab = () => {
                 />
               ) : (
                 <Typography color="white">
-                  {overviewStreamActive ? 'Waiting for image...' : 'Stream not active'}
+                  {overviewStreamActive ? t("Waiting for image...") : t("Stream not active")}
                 </Typography>
               )}
             </Box>
@@ -299,11 +301,11 @@ const SetLasersTab = () => {
           {/* Detector Stream */}
           <Paper sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Detector Stream
+              {t("Detector Stream")}
             </Typography>
             
             <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              High-resolution view to verify laser illumination and channel mapping
+              {t("High-resolution view to verify laser illumination and channel mapping")}
             </Typography>
 
             <Box 

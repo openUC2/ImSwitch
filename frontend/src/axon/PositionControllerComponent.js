@@ -12,13 +12,16 @@ import {
 import apiPositionerControllerMovePositioner from "../backendapi/apiPositionerControllerMovePositioner.js";
 import apiPositionerControllerMovePositionerForever from "../backendapi/apiPositionerControllerMovePositionerForever.js";
 import useStageJog from "../hooks/useStageJog.js";
+import { useT } from "../i18n";
 
 const validXYStepSizes = [10, 100, 1000];
-const validZStepSizes = [50, 100, 500];
+// 5 and 10: focusing by hand at 10x and 20x
+const validZStepSizes = [5, 10, 50, 100, 500];
 const STORAGE_KEY = "imswitch-stage-control-step-sizes";
 
 //##################################################################################
 const PositionControllerComponent = () => {
+  const t = useT();
   const theme = useTheme();
   const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
 
@@ -203,11 +206,11 @@ const PositionControllerComponent = () => {
         break;
       case "ArrowUp":
         axis = "Y";
-        dist = xyStepSize;
+        dist = -xyStepSize;
         break;
       case "ArrowDown":
         axis = "Y";
-        dist = -xyStepSize;
+        dist = xyStepSize;
         break;
       case "PageUp":
         axis = "Z";
@@ -296,7 +299,7 @@ const PositionControllerComponent = () => {
           <ButtonGroup
             size="small"
             sx={{ height: 24 }}
-            aria-label="XY step size"
+            aria-label={t("XY step size")}
           >
             {validXYStepSizes.map((value) => (
               <Button
@@ -324,7 +327,7 @@ const PositionControllerComponent = () => {
           <ButtonGroup
             size="small"
             sx={{ height: 24 }}
-            aria-label="Z step size"
+            aria-label={t("Z step size")}
           >
             {validZStepSizes.map((value) => (
               <Button

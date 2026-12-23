@@ -36,6 +36,9 @@ export const apiSlideScannerCalibrateWithStage = (request) =>
   post("calibrateOverviewWithStage", request);
 export const apiSlideScannerCalibrationState = () => get("getOverviewCalibrationState");
 export const apiSlideScannerStopCalibration = () => get("stopOverviewCalibration");
-// {slides: [{slot, name, blank, sections: [{id, tiles | bounds, focusPoints}]}], profile}
+// Autofocus on a slide at stage (x, y) in the scan's light: {z, objectiveSlot}, the slide's
+// ``focus`` in the plan. Answers when done; stopAutofocus ends it.
+export const apiSlideScannerFocusSlide = ({ x, y, profile }) => post("focusSlide", { x, y, profile });
+// {slides: [{slot, name, blank, focus, sections: [{id, tiles | bounds, focusPoints}]}], profile}
 export const apiSlideScannerPlan = (request) => post("planSlideScan", request);
 export const apiSlideScannerStart = (request) => post("startSlideScan", request);

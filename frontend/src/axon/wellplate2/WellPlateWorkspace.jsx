@@ -40,6 +40,7 @@ import * as liveViewSlice from "../../state/slices/LiveViewSlice.js";
 import * as overviewRegSlice from "../../state/slices/OverviewRegistrationSlice.js";
 import { getThemeState } from "../../state/slices/ThemeSlice.js";
 import { switchLiveDetector } from "../../utils/liveDetector";
+import { useT } from "../../i18n";
 
 const VIEWPORT_STORAGE_KEY = "wp2-activeViewport";
 const PANE_STORAGE_KEY = "wp2-compactPane";
@@ -142,20 +143,26 @@ const TOUR_STEPS = [
 ];
 
 /** Build + launch a self-contained intro.js tour over the workspace. */
-const launchTour = (isDarkMode) => {
+const launchTour = (isDarkMode, t) => {
   const steps = TOUR_STEPS.filter(
     (s) => !s.target || document.querySelector(s.target),
   ).map((s) => ({
     element: s.target ? document.querySelector(s.target) : undefined,
-    title: s.title,
-    intro: s.intro,
+    title: t(s.title),
+    intro: t(s.intro),
     ...(s.target ? { position: "bottom" } : {}),
   }));
   if (steps.length === 0) return;
 
   const tour = introJs();
   if (isDarkMode) document.body.classList.add("imswitch-tour-dark");
-  tour.setOptions({ ...TOUR_OPTIONS, steps });
+  tour.setOptions({
+    ...TOUR_OPTIONS,
+    nextLabel: t(TOUR_OPTIONS.nextLabel),
+    prevLabel: t(TOUR_OPTIONS.prevLabel),
+    doneLabel: t(TOUR_OPTIONS.doneLabel),
+    steps,
+  });
   const cleanup = () => {
     document.body.classList.remove("imswitch-tour-dark");
     // Mark as seen so the tour does not auto-start again.
@@ -230,6 +237,7 @@ const TooltipTab = React.forwardRef(function TooltipTab(
  * inspector's Positions list live — no tab round-trips.
  */
 const WellPlateWorkspace = ({ headerAction = null }) => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
   const store = useStore();
@@ -285,13 +293,13 @@ const WellPlateWorkspace = ({ headerAction = null }) => {
     );
   }, [viewport, detectorsKey, overviewName, dispatch, store]);
 
-  const handleTour = useCallback(() => launchTour(isDarkMode), [isDarkMode]);
+  const handleTour = useCallback(() => launchTour(isDarkMode, t), [isDarkMode, t]);
 
   // Auto-launch the tour the very first time this workspace is opened.
   useEffect(() => {
     if (localStorage.getItem(TOUR_SEEN_KEY)) return;
     // Small delay so the DOM elements referenced by tour targets are mounted.
-    const timer = setTimeout(() => launchTour(isDarkMode), 600);
+    const timer = setTimeout(() => launchTour(isDarkMode, t), 600);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -301,47 +309,47 @@ const WellPlateWorkspace = ({ headerAction = null }) => {
   const viewports = [
     {
       key: "plate-map",
-      label: "Plate Map",
+      label: t("Plate Map"),
       icon: <GridViewIcon />,
-      help: "Pan/zoom plate map. Select positions, draw scan areas, move the camera — selections flow straight into the experiment on the right.",
+      help: t("Pan/zoom plate map. Select positions, draw scan areas, move the camera — selections flow straight into the experiment on the right."),
       // Kept mounted, hidden rather than unmounted (see the render below).
       keepMounted: true,
       render: () => <WellSelectorComponent />,
     },
     {
       key: "live-view",
-      label: "Camera feed",
+      label: t("Camera feed"),
       icon: <VideocamIcon />,
-      help: "Live widefield camera (auto-selected here) and capture controls.",
+      help: t("Live widefield camera (auto-selected here) and capture controls."),
       render: () => <LiveViewPanel fill={compactLayout} />,
     },
     {
       key: "overview",
-      label: "Overview",
+      label: t("Overview"),
       icon: <MapIcon />,
-      help: "The overview camera live (double-click to go there), its calibration, and lining it up with the microscope. \"New overview\" under the Plate Map takes the picture of the slides.",
+      help: t("The overview camera live (double-click to go there), its calibration, and lining it up with the microscope. \"New overview\" under the Plate Map takes the picture of the slides."),
       render: () => <OverviewScanTab />,
     },
     {
       key: "3d-twin",
-      label: "3D Twin",
+      label: t("3D Twin"),
       icon: <ViewInArIcon />,
-      help: "FRAME digital twin: live XYZA stage readout, layer toggles and axis mapping.",
+      help: t("FRAME digital twin: live XYZA stage readout, layer toggles and axis mapping."),
       render: () => <Frame3DViewerPanel />,
     },
     {
       key: "focus-lock",
-      label: "Focus Lock",
+      label: t("Focus Lock"),
       icon: <LockIcon />,
-      help: "Focus lock mini-controller (hold focus during long acquisitions).",
+      help: t("Focus lock mini-controller (hold focus during long acquisitions)."),
       divider: true,
       render: () => <FocusLockMiniController />,
     },
     {
       key: "stage",
-      label: "Stage",
+      label: t("Stage"),
       icon: <MyLocationIcon />,
-      help: "Connection settings and live camera/stage position readout.",
+      help: t("Connection settings and live camera/stage position readout."),
       render: () => <StageStatePanel />,
     },
   ];
@@ -349,7 +357,7 @@ const WellPlateWorkspace = ({ headerAction = null }) => {
   const active = viewports[viewport] || viewports[0];
 
   const tourButton = (
-    <Tooltip title="Take a quick tour of the WellPlate workspace">
+    <Tooltip title={t("Take a quick tour of the WellPlate workspace")}>
       <IconButton size="small" onClick={handleTour}>
         <HelpOutlineIcon fontSize="small" />
       </IconButton>
@@ -389,7 +397,7 @@ const WellPlateWorkspace = ({ headerAction = null }) => {
             size="small"
             value={compactPane}
             onChange={(_e, v) => v && setCompactPane(v)}
-            aria-label="Workspace pane"
+            aria-label={t("Workspace pane")}
             sx={{ flex: 1, "& .MuiToggleButton-root": { flex: 1, gap: 0.75, textTransform: "none" } }}
           >
             <ToggleButton value="viewport">
@@ -398,7 +406,7 @@ const WellPlateWorkspace = ({ headerAction = null }) => {
             </ToggleButton>
             <ToggleButton value="experiment" data-tour-wp="inspector-toggle">
               <ScienceIcon />
-              Experiment
+              {t("Experiment")}
             </ToggleButton>
           </ToggleButtonGroup>
           {tourButton}

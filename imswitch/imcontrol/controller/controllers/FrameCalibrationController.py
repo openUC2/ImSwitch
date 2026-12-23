@@ -465,9 +465,10 @@ class FrameCalibrationController(ImConWidgetController):
         probe = float(s["zProbeUm"])
         self._move(z=top + zin * probe)
         answer = self._askUser(
-            f"Z moved {probe:.0f} µm off its end switch ({'+' if zin > 0 else '-'}Z). Look at the objective: "
+            "Z moved {um} µm off its end switch ({direction}). Look at the objective: "
             "did it move towards the sample holder (up on the inverted FRAME) or away from it?",
-            ["towards the sample", "away from the sample"])
+            ["towards the sample", "away from the sample"],
+            um=f"{probe:.0f}", direction="+Z" if zin > 0 else "-Z")
         self._move(z=top)
         if answer != "towards the sample":
             self._ctx["zAsked"] = -zin
@@ -477,10 +478,12 @@ class FrameCalibrationController(ImConWidgetController):
         self._ctx["zAsked"] = zin
         return f"towards the sample = {'+' if zin > 0 else '-'}Z (operator)"
 
-    def _askUser(self, text, choices):
-        """Wait for answerFrameCalibrationQuestion; the answer, one of ``choices``."""
+    def _askUser(self, template, choices, **values):
+        """Wait for answerFrameCalibrationQuestion; the answer, one of ``choices``.
+        The status carries the filled-in text and its parts, which the UI translates."""
+        text = template.format(**values)
         self._answer = None
-        self._status["question"] = {"text": text, "choices": list(choices)}
+        self._status["question"] = {"text": text, "template": template, "values": values, "choices": list(choices)}
         try:
             self._waitUser(text)
         finally:

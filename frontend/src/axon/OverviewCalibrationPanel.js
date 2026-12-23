@@ -10,17 +10,22 @@ import CenterFocusStrongIcon from "@mui/icons-material/CenterFocusStrong";
 
 import useStageCalibration from "../components/slidescanner/useStageCalibration";
 import { useAlignOverview, useOverviewCamera } from "./useTrayOverview";
+import { english, useT } from "../i18n";
 
 const when = (timestamp) => (timestamp ? timestamp.replace("T", " ") : "");
 
 /** "Calibrated 2026-12-17 22:43 with the stage: 60 µm rms, 1280 x 800 px, at Z 0 µm." */
-export const calibrationSummary = (camera) => {
+export const calibrationSummary = (camera, t = english) => {
   const parts = [];
   if (camera.rmsUm != null) parts.push(`${Math.round(camera.rmsUm)} µm rms`);
   if (camera.size) parts.push(`${camera.size[0]} x ${camera.size[1]} px`);
-  if (camera.z != null) parts.push(`at Z ${Math.round(camera.z)} µm`);
-  const how = camera.source === "stage motion" ? "with the stage" : camera.source ? `(${camera.source})` : "";
-  return `Calibrated ${when(camera.timestamp)} ${how}`.trim() + (parts.length ? `: ${parts.join(", ")}.` : ".");
+  if (camera.z != null) parts.push(t("at Z {z} µm", { z: Math.round(camera.z) }));
+  const time = when(camera.timestamp);
+  const done =
+    camera.source === "stage motion"
+      ? t("Calibrated {time} with the stage", { time })
+      : `${t("Calibrated {time}", { time })} ${camera.source ? `(${camera.source})` : ""}`;
+  return done.trim() + (parts.length ? `: ${parts.join(", ")}.` : ".");
 };
 
 const Step = ({ title, text, children }) => (
@@ -34,6 +39,7 @@ const Step = ({ title, text, children }) => (
 );
 
 const OverviewCalibrationPanel = () => {
+  const t = useT();
   const { camera, reload } = useOverviewCamera();
   const { busy: aligning, align } = useAlignOverview();
   const [message, setMessage] = useState(null);
@@ -45,7 +51,7 @@ const OverviewCalibrationPanel = () => {
         ? { severity: "error", text: s.error }
         : {
             severity: "success",
-            text: `Calibrated: ${Math.round(s.result.rmsUm)} µm rms over the picture. Take a new overview on the Plate Map.`,
+            text: t("Calibrated: {rmsUm} µm rms over the picture. Take a new overview on the Plate Map.", { rmsUm: Math.round(s.result.rmsUm) }),
           },
     );
   });
@@ -60,9 +66,9 @@ const OverviewCalibrationPanel = () => {
   };
   return (
     <Paper variant="outlined" sx={{ p: 2 }}>
-      <Typography variant="subtitle1">Overview camera</Typography>
+      <Typography variant="subtitle1">{t("Overview camera")}</Typography>
       <Typography variant="body2" sx={{ mt: 0.5 }}>
-        {camera.calibrated ? calibrationSummary(camera) : "Not calibrated yet."}
+        {camera.calibrated ? calibrationSummary(camera, t) : t("Not calibrated yet.")}
       </Typography>
 
       {camera.calibrated &&
@@ -73,21 +79,19 @@ const OverviewCalibrationPanel = () => {
         ))}
       {camera.calibrated && camera.lightChanged && (
         <Alert severity="warning" sx={{ mt: 1.5 }}>
-          The overview light was changed: calibrate again.
+          {t("The overview light was changed: calibrate again.")}
         </Alert>
       )}
 
       <Step
-        title="1 · Scale and lens"
+        title={t("1 · Scale and lens")}
         text={
-          "With slides in the tray, the stage carries them through the camera's view over its whole X/Y range, " +
-          "and the camera's scale, tilt and lens distortion are fitted from what it sees move. Z stays where it " +
-          "is, and every overview is then taken at this Z: calibrate with the objective well away from the slides."
+          t("With slides in the tray, the stage carries them through the camera's view over its whole X/Y range, and the camera's scale, tilt and lens distortion are fitted from what it sees move. Z stays where it is, and every overview is then taken at this Z: calibrate with the objective well away from the slides.")
         }
       >
         {run.running ? (
           <Button variant="outlined" onClick={calibration.stop}>
-            Stop calibration
+            {t("Stop calibration")}
           </Button>
         ) : (
           <Button
@@ -96,7 +100,7 @@ const OverviewCalibrationPanel = () => {
             onClick={calibration.start}
             disabled={aligning}
           >
-            {camera.calibrated ? "Calibrate again" : "Calibrate with the stage"}
+            {camera.calibrated ? t("Calibrate again") : t("Calibrate with the stage")}
           </Button>
         )}
         {run.running && (
@@ -111,11 +115,9 @@ const OverviewCalibrationPanel = () => {
       <Divider sx={{ mt: 2 }} />
 
       <Step
-        title="2 · Place on the map"
+        title={t("2 · Place on the map")}
         text={
-          "If the overview lies beside what the microscope shows, line it up: prescan or scan a part of a slide " +
-          "with pen marks or tissue edges, take an overview of that slide, then line up. The overview is moved " +
-          "onto the microscope's pictures; the stage does not move."
+          t("If the overview lies beside what the microscope shows, line it up: prescan or scan a part of a slide with pen marks or tissue edges, take an overview of that slide, then line up. The overview is moved onto the microscope's pictures; the stage does not move.")
         }
       >
         <Button
@@ -124,11 +126,11 @@ const OverviewCalibrationPanel = () => {
           onClick={lineUp}
           disabled={!camera.calibrated || aligning || run.running}
         >
-          {aligning ? "Lining up…" : "Line up with the microscope"}
+          {aligning ? t("Lining up…") : t("Line up with the microscope")}
         </Button>
         {camera.calibrated && camera.anchored === false && (
           <Alert severity="warning" sx={{ mt: 1.5 }}>
-            The picture's scale is calibrated, its place on the map is not yet: it may lie some mm off.
+            {t("The picture's scale is calibrated, its place on the map is not yet: it may lie some mm off.")}
           </Alert>
         )}
       </Step>

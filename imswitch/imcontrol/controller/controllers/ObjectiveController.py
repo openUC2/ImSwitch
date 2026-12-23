@@ -89,23 +89,8 @@ class ObjectiveController(LiveUpdatedController):
         self._detectorHeight = self.detector._camera.SensorHeight
         self._logger.debug(f"Detector dimensions: {self._detectorWidth}x{self._detectorHeight}")
 
-        # Get ESP32Stage positioner for axis "A" motor control
-        self._positioner = None
-        self._hasMotor = False
-        try:
-            if not self._configManager.isActive:
-                raise Exception("Objective is not active in the setup, skipping motor initialization.")
-
-            positionerNames = self._master.positionersManager.getAllDeviceNames()
-            if "ESP32Stage" in positionerNames:
-                self._positioner = self._master.positionersManager["ESP32Stage"]
-                self._hasMotor = True
-                self._logger.info("ESP32Stage positioner found for objective motor control on axis A")
-            else:
-                self._logger.warning("ESP32Stage not found in positioners. Objective motor control disabled.")
-        except Exception as e:
-            self._logger.warning(f"Could not initialize objective motor control: {e}")
-            self._hasMotor = False
+        self._positioner = self._turretStage()
+        self._hasMotor = self._positioner is not None
         if self._hasMotor:
             self._checkTurretHomingConfig()
 
@@ -364,6 +349,23 @@ class ObjectiveController(LiveUpdatedController):
             self._logger.error(f"Objective homing failed: {e}", exc_info=True)
             self._isHomed = False
         self._currentObjective = None
+
+    def _turretStage(self):
+        """The stage whose A axis changes the objective, or None: the objective block is not
+        active, there is no "ESP32Stage", or that stage has no A axis (miniFRAME)."""
+        if not self._configManager.isActive:
+            self._logger.info("Objective is not active in the setup: no turret motor.")
+            return None
+        stages = self._master.positionersManager
+        if "ESP32Stage" not in stages.getAllDeviceNames():
+            self._logger.warning("ESP32Stage not found in positioners. Objective motor control disabled.")
+            return None
+        stage = stages["ESP32Stage"]
+        if "A" not in stage.axes:
+            self._logger.info("ESP32Stage has no A axis: the objective is changed by hand.")
+            return None
+        self._logger.info("ESP32Stage positioner found for objective motor control on axis A")
+        return stage
 
     def _checkTurretHomingConfig(self):
         """Warn when the setup describes the turret's home twice, differently.

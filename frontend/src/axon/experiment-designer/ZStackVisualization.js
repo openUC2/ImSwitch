@@ -1,5 +1,6 @@
 import React, { useCallback, useRef } from "react";
 import { Box, useTheme } from "@mui/material";
+import { useT } from "../../i18n";
 
 // Oblique/perspective animation of the Z-stack: a tapered sample chamber
 // (frustum) sitting above the objective (drawn from below, inverted-scope
@@ -30,6 +31,7 @@ const ZStackVisualization = ({
   onSeek,
   height = 340,
 }) => {
+  const t = useT();
   const theme = useTheme();
   const svgRef = useRef(null);
 
@@ -102,7 +104,7 @@ const ZStackVisualization = ({
         height={height}
         style={{ maxWidth: 260, cursor: onSeek ? "pointer" : "default", touchAction: "none" }}
         role="img"
-        aria-label="Z-stack focus position within the sample"
+        aria-label={t("Z-stack focus position within the sample")}
         onPointerDown={(e) => {
           // Handles both a plain click and drag-to-seek. Deliberately not
           // paired with onClick — click always fires after pointerdown/up on
@@ -149,8 +151,8 @@ const ZStackVisualization = ({
 
         {/* First / Last bound lines */}
         {[
-          { y: firstY, label: "First" },
-          { y: lastY, label: "Last" },
+          { y: firstY, label: t("First") },
+          { y: lastY, label: t("Last") },
         ].map(({ y, label }) => (
           <g key={label} opacity="0.55">
             <line
@@ -235,7 +237,7 @@ const ZStackVisualization = ({
           textAnchor="middle"
           opacity="0.7"
         >
-          Objective
+          {t("Objective")}
         </text>
 
         {/* Z ruler */}

@@ -20,7 +20,7 @@ const notificationSlice = createSlice({
   reducers: {
     setNotification: {
       reducer: (state, action) => {
-        const { id, message, type, autoHideDuration, limitAxis } = action.payload;
+        const { id, message, type, autoHideDuration, persist, limitAxis, image, folder } = action.payload;
 
         if (!message) {
           return;
@@ -31,7 +31,10 @@ const notificationSlice = createSlice({
           message,
           type,
           autoHideDuration,
+          persist, // stays until it is closed: nobody waits in front of a long scan
           limitAxis, // a refused move: the toast offers the limits of this axis
+          image, // a finished scan: the toast offers to open it, {url, fileName}
+          folder, // ... or, without one, to show its files (path below the data folder)
         });
 
         // Keep queue bounded.
@@ -50,7 +53,10 @@ const notificationSlice = createSlice({
             message,
             type,
             autoHideDuration: payload.autoHideDuration,
+            persist: Boolean(payload.persist || payload.image || payload.folder),
             limitAxis: payload.limitAxis,
+            image: payload.image,
+            folder: payload.folder,
           },
         };
       },

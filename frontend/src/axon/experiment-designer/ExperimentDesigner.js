@@ -6,10 +6,10 @@ import {
   Typography,
   Button,
   ButtonGroup,
-  LinearProgress,
   IconButton,
   Tooltip,
   Divider,
+  Link,
 } from "@mui/material";
 import { useTheme, alpha } from "@mui/material/styles";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
@@ -33,6 +33,7 @@ import OutputDimension from "./OutputDimension";
 import FocusMapDimension from "./FocusMapDimension";
 import ObjectiveDimension from "./ObjectiveDimension";
 import LastScanBar from "./LastScanBar";
+import RunProgress from "./RunProgress";
 
 // Utilities
 import * as coordinateCalculator from "../CoordinateCalculator";
@@ -42,18 +43,19 @@ import {
   plannedPointsForAreas,
 } from "./plannedFocusGrid";
 import InfoPopup from "../InfoPopup";
+import useReadPosition from "../../hooks/useReadPosition";
 
 // State slices
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
 import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import * as experimentStatusSlice from "../../state/slices/ExperimentStatusSlice";
+import { Status } from "../../state/slices/ExperimentStatusSlice";
 import * as experimentStateSlice from "../../state/slices/ExperimentStateSlice";
 import * as wellSelectorSlice from "../../state/slices/WellSelectorSlice";
 import * as objectiveSlice from "../../state/slices/ObjectiveSlice";
 import * as connectionSettingsSlice from "../../state/slices/ConnectionSettingsSlice";
 import * as focusMapSlice from "../../state/slices/FocusMapSlice";
 import * as parameterRangeSlice from "../../state/slices/ParameterRangeSlice";
-import * as positionSlice from "../../state/slices/PositionSlice";
 import { getDetectorParameters } from "../../state/slices/DetectorParametersSlice";
 import { getStorageState } from "../../state/slices/StorageSlice";
 import { setNotification } from "../../state/slices/NotificationSlice";
@@ -71,14 +73,19 @@ import fetchGetExperimentStatus from "../../middleware/fetchExperimentController
 import WriterStatusLine from "./WriterStatusLine";
 import RecordingStatusLine from "../../components/RecordingStatusLine";
 import { timeParameters } from "./burst";
+import { isStepOn, zParameters } from "./experimentSteps";
+import { useT } from "../../i18n";
 
-// Status enum
-const Status = Object.freeze({
-  IDLE: "idle",
-  RUNNING: "running",
-  PAUSED: "paused",
-  STOPPING: "stopping",
-});
+/** Stitched images written in the background, waits for the writer, frames of a burst. */
+const RunLines = () => {
+  const { writer, burst } = useSelector(experimentStatusSlice.getExperimentStatusState);
+  return (
+    <>
+      <WriterStatusLine writer={writer} />
+      <RecordingStatusLine status={burst} sx={{ px: 1.5 }} />
+    </>
+  );
+};
 
 /**
  * ExperimentDesigner - Main container for the dimension-based experiment UI
@@ -90,6 +97,7 @@ const Status = Object.freeze({
  * - Persistent experiment summary
  */
 const ExperimentDesigner = () => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
   const infoPopupRef = useRef(null);
@@ -101,11 +109,10 @@ const ExperimentDesigner = () => {
   const experimentState = useSelector(experimentSlice.getExperimentState);
   const experimentUI = useSelector(experimentUISlice.getExperimentUIState);
   const cameraExposureMs = Number(useSelector(getDetectorParameters).exposure) || null;
-  const experimentStatus = useSelector(
-    experimentStatusSlice.getExperimentStatusState,
-  );
-  const experimentWorkflow = useSelector(
-    experimentStateSlice.getExperimentState,
+  // the writer's numbers change with every poll of a run: RunLines reads them
+  const runStatus = useSelector((state) => experimentStatusSlice.getExperimentStatusState(state).status);
+  const burstRunning = useSelector((state) =>
+    Boolean(experimentStatusSlice.getExperimentStatusState(state).burst?.running),
   );
   const wellSelectorState = useSelector(wellSelectorSlice.getWellSelectorState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
@@ -115,44 +122,16 @@ const ExperimentDesigner = () => {
   const parameterRange = useSelector(
     parameterRangeSlice.getParameterRangeState,
   );
-  const positionState = useSelector(positionSlice.getPositionState);
+  const readPosition = useReadPosition();
   const storageState = useSelector(getStorageState);
 
-  // Progress tracking
-  const [cachedStepId, setCachedStepId] = useState(0);
-  const [cachedTotalSteps, setCachedTotalSteps] = useState(undefined);
-  const [cachedStepName, setCachedStepName] = useState("");
+  const [pace, setPace] = useState(null); // of the last scan, for the estimate
   const [ashlarRunning, setAshlarRunning] = useState(false);
   const [ashlarInterrupted, setAshlarInterrupted] = useState(false);
   // Start-click debounce: the ref blocks a second click in the same tick, the
   // state greys the button out until the request settles (see handleStart).
   const startRequestedRef = useRef(false);
   const [startPending, setStartPending] = useState(false);
-
-  // Tell the user when imaging starts and when it is done (user feedback
-  // 2026-12-22: "I want to know it started, and to see my image when it ends").
-  const lastStatusRef = useRef(null);
-  useEffect(() => {
-    const now = experimentStatus.status;
-    const before = lastStatusRef.current;
-    lastStatusRef.current = now;
-    if (before == null || before === now) return;
-    if (now === Status.RUNNING && (before === Status.IDLE || before === Status.STOPPING)) {
-      dispatch(setNotification({ message: "Imaging started: the progress shows above the steps.", type: "info" }));
-    } else if (now === Status.IDLE && (before === Status.RUNNING || before === Status.PAUSED)) {
-      const writing = (experimentStatus.writer?.stitchedPending || 0) > 0;
-      dispatch(
-        setNotification({
-          message: writing
-            ? "Imaging finished. The stitched image is still being written (see its progress line); then open it with \"Open image\"."
-            : "Imaging finished: open it with \"Open image\" under the controls.",
-          type: "success",
-          autoHideDuration: 10000,
-        }),
-      );
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [experimentStatus.status]);
 
   // Periodic status fetch
   useEffect(() => {
@@ -173,27 +152,27 @@ const ExperimentDesigner = () => {
       apiExperimentControllerGetOverviewAsyncStatus()
         .then((status) => {
           if (status?.message)
-            infoPopupRef.current?.showMessage(`Stitching: ${status.message}`);
+            infoPopupRef.current?.showMessage(t("Stitching: {message}", { message: status.message }));
           if (!status?.running) {
             setAshlarRunning(false);
             if (status?.error)
               infoPopupRef.current?.showMessage(
-                `Stitching failed: ${status.error.slice(0, 120)}`,
+                t("Stitching failed: {error}", { error: status.error.slice(0, 120) }),
               );
-            else infoPopupRef.current?.showMessage("Ashlar stitching complete");
+            else infoPopupRef.current?.showMessage(t("Ashlar stitching complete"));
           }
         })
         .catch(() => {});
     }, 3000);
     return () => clearInterval(intervalId);
-  }, [ashlarRunning]);
+  }, [ashlarRunning, t]);
 
   // Warn the user before leaving/refreshing the page while an experiment is running
   useEffect(() => {
     const handleBeforeUnload = (e) => {
       if (
-        experimentStatus.status === Status.RUNNING ||
-        experimentStatus.status === Status.PAUSED
+        runStatus === Status.RUNNING ||
+        runStatus === Status.PAUSED
       ) {
         e.preventDefault();
         // Legacy browsers need returnValue to be set
@@ -202,35 +181,7 @@ const ExperimentDesigner = () => {
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [experimentStatus.status]);
-
-  // Update cached progress values
-  useEffect(() => {
-    if (experimentWorkflow.totalSteps !== undefined) {
-      setCachedTotalSteps(experimentWorkflow.totalSteps);
-    }
-    if (experimentWorkflow.stepId !== undefined) {
-      setCachedStepId(experimentWorkflow.stepId);
-    }
-    if (experimentWorkflow.stepName) {
-      setCachedStepName(experimentWorkflow.stepName);
-    }
-  }, [
-    experimentWorkflow.totalSteps,
-    experimentWorkflow.stepId,
-    experimentWorkflow.stepName,
-  ]);
-
-  // Calculate progress
-  // step_id of a "completed" event is the 0-based index of the step just
-  // done, so the last step reports total-1: count it as done (was stuck at 99%).
-  const hasProgress = cachedTotalSteps > 0;
-  const stepsDone = hasProgress
-    ? Math.min(cachedTotalSteps, (Number(cachedStepId) || 0) + 1)
-    : 0;
-  const progress = hasProgress
-    ? Math.floor((stepsDone / cachedTotalSteps) * 100)
-    : 0;
+  }, [runStatus]);
 
   // Dimension to component mapping
   const dimensionComponents = {
@@ -270,8 +221,7 @@ const ExperimentDesigner = () => {
       const needText = `${(needMB / 1024).toFixed(1)} GB`;
       // eslint-disable-next-line no-alert
       if (!window.confirm(
-        `This run needs about ${needText} but only ${drive.freeText} is free ` +
-        `on ${drive.name}.\n\nStart anyway?`,
+        t("This run needs about {needText} but only {freeText} is free on {name}.\n\nStart anyway?", { needText, freeText: drive.freeText, name: t(drive.name) }),
       )) {
         return;
       }
@@ -313,7 +263,7 @@ const ExperimentDesigner = () => {
       experimentState.parameterValue.overrideZWithCurrentZ &&
       !focusMapConfig.enabled
     ) {
-      const currentZ = positionState?.z ?? 0;
+      const currentZ = readPosition().z ?? 0;
       (scanConfig.scanAreas || []).forEach((area) => {
         if (area.centerPosition) area.centerPosition.z = currentZ;
         (area.positions || []).forEach((pos) => {
@@ -337,7 +287,7 @@ const ExperimentDesigner = () => {
       dispatch(
         setNotification({
           message:
-            "Nothing to do: no positions and no channels selected. Please enable at least one channel to run at the current position.",
+            t("Nothing to do: no positions and no channels selected. Please enable at least one channel to run at the current position."),
           type: "warning",
         }),
       );
@@ -352,7 +302,7 @@ const ExperimentDesigner = () => {
       dispatch(
         setNotification({
           message:
-            "No position selected — running at the current stage location instead.",
+            t("No position selected — running at the current stage location instead."),
           type: "info",
         }),
       );
@@ -361,7 +311,7 @@ const ExperimentDesigner = () => {
       dispatch(
         setNotification({
           message:
-            "Nothing to do: no channels selected. Please enable at least one channel in EXP before starting.",
+            t("Nothing to do: turn on at least one channel first."),
           type: "warning",
         }),
       );
@@ -448,6 +398,7 @@ const ExperimentDesigner = () => {
         gains: gains.slice(0, nDefault).map((v) => (v == null ? -1 : v)),
         syntheticChannels: syntheticChannelsPayload,
         ...timeParameters(pv, experimentUI.dimensions[DIMENSIONS.TIME]?.enabled),
+        ...zParameters(pv, isStepOn(DIMENSIONS.Z_FOCUS, experimentUI)),
         resortPointListToSnakeCoordinates: false,
         is_snakescan: wellSelectorState.areaSelectSnakescan,
         overlapWidth:
@@ -487,15 +438,15 @@ const ExperimentDesigner = () => {
         : undefined,
     };
 
+    // The last run's step would show until the first one of this run is reported.
+    dispatch(experimentStateSlice.setWorkflow({ stepId: 0, stepName: "", totalSteps: 0 }));
     apiExperimentControllerStartWellplateExperiment(experimentRequest)
-      .then(() => {
-        dispatch(experimentStatusSlice.setStatus(Status.RUNNING));
-        infoPopupRef.current?.showMessage("Experiment started");
-      })
+      // RunNotifier says "Imaging started." on this change
+      .then(() => dispatch(experimentStatusSlice.setStatus(Status.RUNNING)))
       .catch((e) => {
         const reason = e?.response?.data?.detail;
         infoPopupRef.current?.showMessage(
-          typeof reason === "string" ? reason : "Start Experiment failed");
+          typeof reason === "string" ? reason : t("Start Experiment failed"));
       })
       .finally(() => {
         startRequestedRef.current = false;
@@ -507,10 +458,10 @@ const ExperimentDesigner = () => {
     apiExperimentControllerPauseWorkflow()
       .then(() => {
         dispatch(experimentStatusSlice.setStatus(Status.PAUSED));
-        infoPopupRef.current?.showMessage("Experiment paused");
+        infoPopupRef.current?.showMessage(t("Experiment paused"));
       })
       .catch(() => {
-        infoPopupRef.current?.showMessage("Pause Experiment failed");
+        infoPopupRef.current?.showMessage(t("Pause Experiment failed"));
       });
   };
 
@@ -518,10 +469,10 @@ const ExperimentDesigner = () => {
     apiExperimentControllerResumeExperiment()
       .then(() => {
         dispatch(experimentStatusSlice.setStatus(Status.RUNNING));
-        infoPopupRef.current?.showMessage("Experiment resumed");
+        infoPopupRef.current?.showMessage(t("Experiment resumed"));
       })
       .catch(() => {
-        infoPopupRef.current?.showMessage("Resume Experiment failed");
+        infoPopupRef.current?.showMessage(t("Resume Experiment failed"));
       });
   };
 
@@ -533,15 +484,15 @@ const ExperimentDesigner = () => {
         if (res.data?.stopped) {
           setAshlarRunning(false);
           setAshlarInterrupted(true);
-          infoPopupRef.current?.showMessage("Ashlar stitching stopped");
+          infoPopupRef.current?.showMessage(t("Ashlar stitching stopped"));
         } else {
           infoPopupRef.current?.showMessage(
-            res.data?.message ?? "No stitching process running",
+            res.data?.message ?? t("No stitching process running"),
           );
         }
       })
       .catch(() => {
-        infoPopupRef.current?.showMessage("Failed to stop Ashlar stitching");
+        infoPopupRef.current?.showMessage(t("Failed to stop Ashlar stitching"));
       });
   };
 
@@ -555,30 +506,31 @@ const ExperimentDesigner = () => {
       .then((data) => {
         if (data?.started) {
           setAshlarRunning(true);
-          infoPopupRef.current?.showMessage("Ashlar stitching started");
+          infoPopupRef.current?.showMessage(t("Ashlar stitching started"));
         } else {
           setAshlarInterrupted(true);
           infoPopupRef.current?.showMessage(
-            `Could not restart stitching: ${data?.error ?? "unknown error"}`,
+            t("Could not restart stitching: {error}", { error: data?.error ?? t("unknown error") }),
           );
         }
       })
       .catch(() => {
         setAshlarInterrupted(true);
-        infoPopupRef.current?.showMessage("Failed to restart Ashlar stitching");
+        infoPopupRef.current?.showMessage(t("Failed to restart Ashlar stitching"));
       });
   };
 
   const handleStop = () => {
-    dispatch(experimentStatusSlice.setStatus(Status.IDLE));
+    // not "idle" yet: that is what the microscope says once it has stopped
+    dispatch(experimentStatusSlice.setStatus(Status.STOPPING));
     // Interrupt focus map immediately (in case we are in focus map phase)
     apiExperimentControllerInterruptFocusMap().catch(() => {});
     apiExperimentControllerStopExperiment()
       .then(() => {
-        infoPopupRef.current?.showMessage("Experiment stopped");
+        infoPopupRef.current?.showMessage(t("Experiment stopped"));
       })
       .catch(() => {
-        infoPopupRef.current?.showMessage("Stop Experiment failed");
+        infoPopupRef.current?.showMessage(t("Stop Experiment failed"));
       });
   };
 
@@ -586,18 +538,17 @@ const ExperimentDesigner = () => {
   // startPending covers the gap between the click and the backend reporting
   // RUNNING (the whole focus-map phase); see handleStart.
   const showStart =
-    experimentStatus.status === Status.IDLE ||
-    experimentStatus.status === Status.STOPPING;
-  const burstRunning = Boolean(experimentStatus.burst?.running);
-  const showPause = experimentStatus.status === Status.RUNNING && !burstRunning;
-  const showResume = experimentStatus.status === Status.PAUSED;
-  const showStop = experimentStatus.status !== Status.IDLE;
+    runStatus === Status.IDLE ||
+    runStatus === Status.STOPPING;
+  const showPause = runStatus === Status.RUNNING && !burstRunning;
+  const showResume = runStatus === Status.PAUSED;
+  const showStop = runStatus !== Status.IDLE;
   // Rows in the position list but none checked: an empty scan would fall back
   // to the current stage position (see handleStart), which nobody asked for.
   const noneChecked =
     (experimentState.pointList || []).length > 0 &&
     coordinateCalculator.scannedPoints(experimentState.pointList).length === 0;
-  const noneCheckedReason = "No position or area is checked in the position list";
+  const noneCheckedReason = t("No position or area is checked in the position list");
   // What still has to be set before a run can start (the button stays grey and
   // says so): user feedback 2026-12-22, a start that does nothing confused.
   const pvStart = experimentState.parameterValue || {};
@@ -605,10 +556,17 @@ const ExperimentDesigner = () => {
   const formatsOn = ["ome_write_zarr", "ome_write_tiff", "ome_write_stitched_tiff", "ome_write_individual_tiffs"]
     .filter((k) => pvStart[k]).length;
   const startBlockers = [
-    noneChecked && `1. Positions: ${noneCheckedReason.toLowerCase()}`,
-    channelsOn === 0 && "2. Channels: turn on at least one channel",
-    formatsOn === 0 && "8. Output: choose how to save the images",
+    noneChecked && {
+      step: DIMENSIONS.POSITIONS,
+      text: `1. ${t("Positions")}: ${noneCheckedReason.charAt(0).toLowerCase()}${noneCheckedReason.slice(1)}`,
+    },
+    channelsOn === 0 && { step: DIMENSIONS.CHANNELS, text: t("2. Channels: turn on at least one channel") },
+    formatsOn === 0 && { step: DIMENSIONS.OUTPUT, text: t("8. Output: choose how to save the images") },
   ].filter(Boolean);
+
+  // Opens a step, and turns it on where it can be off
+  const openStep = (dimension) =>
+    dispatch(experimentUISlice.setDimensionEnabled({ dimension, enabled: true }));
 
   return (
     <Box
@@ -624,7 +582,9 @@ const ExperimentDesigner = () => {
         sx={{
           display: "flex",
           alignItems: "center",
-          gap: 2,
+          flexWrap: "wrap",
+          columnGap: 2,
+          rowGap: 1,
           p: 1.5,
           borderBottom: `1px solid ${theme.palette.divider}`,
           backgroundColor: alpha(theme.palette.background.paper, 0.8),
@@ -632,7 +592,7 @@ const ExperimentDesigner = () => {
       >
         {/* Control Buttons */}
         <ButtonGroup size="small" variant="contained">
-          <Tooltip title={startBlockers.length ? `Before you start: ${startBlockers.join("; ")}` : "Start experiment"}>
+          <Tooltip title={startBlockers.length ? t("Before you start: {startBlockers}", { startBlockers: startBlockers.map((b) => b.text).join("; ") }) : t("Start experiment")}>
             <span>
               <Button
                 onClick={handleStart}
@@ -640,25 +600,25 @@ const ExperimentDesigner = () => {
                 color="success"
                 startIcon={<PlayArrowIcon />}
               >
-                Start
+                {t("Start")}
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title={burstRunning ? "A burst cannot be paused, only stopped" : "Pause experiment"}>
+          <Tooltip title={burstRunning ? t("A burst cannot be paused, only stopped") : t("Pause experiment")}>
             <span>
               <Button onClick={handlePause} disabled={!showPause}>
                 <PauseIcon />
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Resume experiment">
+          <Tooltip title={t("Resume experiment")}>
             <span>
               <Button onClick={handleResume} disabled={!showResume}>
                 <RestartAltIcon />
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Stop experiment">
+          <Tooltip title={t("Stop experiment")}>
             <span>
               <Button onClick={handleStop} disabled={!showStop} color="error">
                 <StopIcon />
@@ -666,16 +626,9 @@ const ExperimentDesigner = () => {
             </span>
           </Tooltip>
         </ButtonGroup>
-        {showStart && startBlockers.length > 0 && (
-          <Typography variant="caption" color="warning.main" sx={{ lineHeight: 1.2 }}>
-            Before you start: {startBlockers[0]}
-            {startBlockers.length > 1 ? ` (+${startBlockers.length - 1} more)` : ""}
-          </Typography>
-        )}
-
         {/* Stitching control button — Stop while running, Restart after interrupted */}
         {ashlarRunning && (
-          <Tooltip title="Kill the running Ashlar stitching process">
+          <Tooltip title={t("Kill the running Ashlar stitching process")}>
             <Button
               size="small"
               variant="outlined"
@@ -683,14 +636,14 @@ const ExperimentDesigner = () => {
               startIcon={<AutoFixHighIcon />}
               onClick={handleStopStitch}
             >
-              Stop Stitching
+              {t("Stop Stitching")}
             </Button>
           </Tooltip>
         )}
         {!ashlarRunning &&
           experimentState.parameterValue.ome_write_ashlar_stitch &&
           experimentState.parameterValue.ome_write_individual_tiffs && (
-            <Tooltip title="Run Ashlar over the last experiment's tiles. It does not start on its own.">
+            <Tooltip title={t("Run Ashlar over the last experiment's tiles. It does not start on its own.")}>
               <Button
                 size="small"
                 variant="outlined"
@@ -698,7 +651,7 @@ const ExperimentDesigner = () => {
                 startIcon={<AutoFixHighIcon />}
                 onClick={handleRunAshlar}
               >
-                {ashlarInterrupted ? "Restart Stitching" : "Stitch Now"}
+                {ashlarInterrupted ? t("Restart Stitching") : t("Stitch Now")}
               </Button>
             </Tooltip>
           )}
@@ -711,9 +664,9 @@ const ExperimentDesigner = () => {
             py: 0.5,
             borderRadius: 1,
             backgroundColor: alpha(
-              experimentStatus.status === Status.RUNNING
+              runStatus === Status.RUNNING
                 ? theme.palette.success.main
-                : experimentStatus.status === Status.PAUSED
+                : runStatus === Status.PAUSED
                   ? theme.palette.warning.main
                   : theme.palette.grey[500],
               0.15,
@@ -721,66 +674,33 @@ const ExperimentDesigner = () => {
             fontWeight: 500,
           }}
         >
-          {experimentStatus.status}
+          {t(runStatus)}
         </Typography>
 
         {/* Said here too: a tooltip on a greyed-out button is not seen on touch */}
-        {showStart && noneChecked && (
-          <Typography variant="caption" color="warning.main">
-            {noneCheckedReason}
-          </Typography>
+        {showStart && startBlockers.length > 0 && (
+          <Link
+            component="button"
+            variant="caption"
+            color="warning.main"
+            onClick={() => openStep(startBlockers[0].step)}
+            sx={{ flexBasis: "100%", lineHeight: 1.3, textAlign: "left" }}
+          >
+            {t("Before you start:")} {startBlockers[0].text}
+            {startBlockers.length > 1 ? ` (${t("+{n} more", { n: startBlockers.length - 1 })})` : ""}
+          </Link>
         )}
       </Box>
 
-      {/* Progress: its own full-width row so the step name and bar are readable */}
-      {hasProgress && (
-        <Box
-          sx={{
-            px: 1.5,
-            py: 1,
-            borderBottom: `1px solid ${theme.palette.divider}`,
-            backgroundColor: alpha(theme.palette.background.paper, 0.8),
-          }}
-        >
-          <Box sx={{ display: "flex", alignItems: "baseline", gap: 1, mb: 0.5 }}>
-            <Typography
-              variant="body2"
-              sx={{
-                flex: 1,
-                minWidth: 0,
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
-              }}
-              title={cachedStepName}
-            >
-              {cachedStepName}
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: "nowrap" }}>
-              {stepsDone} / {cachedTotalSteps} steps
-            </Typography>
-            <Typography variant="body2" sx={{ fontWeight: 600, minWidth: 40, textAlign: "right" }}>
-              {progress}%
-            </Typography>
-          </Box>
-          <LinearProgress
-            variant="determinate"
-            value={progress}
-            color={experimentStatus.status === Status.PAUSED ? "warning" : "primary"}
-            sx={{ height: 8, borderRadius: 4 }}
-          />
-        </Box>
-      )}
+      <RunProgress status={runStatus} />
 
-      {/* Stitched images written in the background, and waits for the writer */}
-      <WriterStatusLine writer={experimentStatus.writer} />
-      <RecordingStatusLine status={experimentStatus.burst} sx={{ px: 1.5 }} />
+      <RunLines />
 
       {/* The newest run, to open its image or folder once nothing runs */}
-      <LastScanBar status={experimentStatus.status} />
+      <LastScanBar status={runStatus} onPace={setPace} />
 
       {/* Dimension Bar */}
-      <DimensionBar />
+      <DimensionBar missing={showStart ? startBlockers.map((b) => b.step) : []} />
 
       {/* Active Dimension Panel */}
       <Box
@@ -804,17 +724,17 @@ const ExperimentDesigner = () => {
             }}
           >
             <Typography variant="body1" sx={{ mb: 1 }}>
-              This dimension is disabled
+              {t("This dimension is disabled")}
             </Typography>
             <Typography variant="caption">
-              Click on the dimension tab to enable it
+              {t("Click on the dimension tab to enable it")}
             </Typography>
           </Box>
         )}
       </Box>
 
       {/* Experiment Summary */}
-      <ExperimentSummary />
+      <ExperimentSummary pace={pace} />
 
       <InfoPopup ref={infoPopupRef} />
     </Box>

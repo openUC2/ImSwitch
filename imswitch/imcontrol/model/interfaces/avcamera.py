@@ -459,6 +459,9 @@ class CameraAV:
         if self.is_streaming:
             return
         self.flushBuffer()
+        # The camera numbers its pictures from the start again: a second run of one picture
+        # would otherwise wait for a number other than the one it already has.
+        self.frameNumber = -1
         self._streamStats = self._newStreamStats()
         kwargs = dict(handler=self._frame_handler, buffer_count=5)
         if AllocationMode is not None:

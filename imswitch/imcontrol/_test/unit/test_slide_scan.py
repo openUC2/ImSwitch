@@ -1,4 +1,6 @@
 """Slide scanner plan: found sections -> a run the experiment engine accepts."""
+from dataclasses import replace
+
 import pytest
 
 from imswitch.imcontrol.model import slide_scan as ss
@@ -56,6 +58,20 @@ def test_the_focus_map_measures_each_sections_own_points():
                                                  "group_id": exp.scanAreas[0].areaId}]
 
 
+@pytest.mark.parametrize("w, h, columns, rows", [
+    (1000, 400, 1, 1),            # a small area: its centre
+    (9000, 5000, 3, 2),
+    (25000, 55000, 3, 5),         # a whole slide: never more than 15 points
+])
+def test_an_area_without_tissue_points_gets_a_focus_grid(w, h, columns, rows):
+    points = ss.focus_grid({"minX": 100.0, "maxX": 100.0 + w, "minY": 0.0, "maxY": float(h)})
+    xs, ys = sorted({p["x"] for p in points}), sorted({p["y"] for p in points})
+    assert (len(xs), len(ys), len(points)) == (columns, rows, columns * rows)
+    # half a step from the edges, so no point lies on the border of the area
+    assert xs[0] == pytest.approx(100 + w / columns / 2)
+    assert ys[-1] == pytest.approx(h - h / rows / 2)
+
+
 def test_no_focus_map_and_no_shading_when_switched_off():
     plan = ss.build_plan(_request(focus="none", shading=False), INST, "T")
     exp = Experiment(**plan["experiment"])
@@ -79,6 +95,34 @@ def test_a_drawn_area_is_tiled_to_cover_its_bounds():
     assert min(ys) - FOV[1] / 2 <= 0 and max(ys) + FOV[1] / 2 >= 1000
     assert [t["iX"] for t in tiles if t["iY"] == 1] == sorted(
         (t["iX"] for t in tiles if t["iY"] == 1), reverse=True)   # serpentine
+
+
+def _focused(slot2_focus, inst=INST, **profile):
+    request = _request(**profile)
+    request.slides[0].focus = ss.SlideFocus(**slot2_focus)
+    return Experiment(**ss.build_plan(request, inst, "T")["experiment"])
+
+
+def test_a_slide_focused_on_its_own_starts_there_and_the_others_at_the_current_z():
+    inst = replace(INST, slot=1, focus_z={0: 5500.0, 1: 15400.0})
+    exp = _focused({"z": 15480.0, "objectiveSlot": 1}, inst)
+    a, b, other = exp.scanAreas
+    assert exp.focusMap.start_z == {a.areaId: 15480.0, b.areaId: 15480.0}
+    assert (a.centerPosition.z, other.centerPosition.z) == (15480.0, INST.z)
+    # without a focus map its own focus is the Z it is scanned at
+    exp = _focused({"z": 15480.0, "objectiveSlot": 1}, inst, focus="none")
+    assert exp.focusMap is None and exp.scanAreas[0].centerPosition.z == 15480.0
+
+
+def test_a_focus_measured_with_the_other_objective_moves_by_their_difference():
+    inst = replace(INST, slot=1, focus_z={0: 5500.0, 1: 15400.0})
+    exp = _focused({"z": 5520.0, "objectiveSlot": 0}, inst)     # 20 µm above the 4x's stored focus
+    assert exp.scanAreas[0].centerPosition.z == 15420.0
+
+
+def test_a_focus_from_before_z_was_reset_is_refused():
+    with pytest.raises(ValueError, match="slot 2 .* Focus that slide again"):
+        _focused({"z": 5520.0, "objectiveSlot": 0}, replace(INST, z=0.0))
 
 
 def test_nothing_to_scan_is_refused():

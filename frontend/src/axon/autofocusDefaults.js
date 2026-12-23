@@ -4,6 +4,8 @@
 // needs tens of µm per plane and a few hundred µm of range, a 20x/0.75 half a µm
 // and ±10 µm; one setting for both is too slow for the one or misses the other.
 
+import { english } from "../i18n";
+
 const NICE_STEPS = [0.25, 0.5, 1, 2, 5, 10, 20, 25, 50, 100];
 const LAMBDA_UM = 0.55; // green, transmitted light
 const CAMERA_PIXEL_UM = 2.4; // IMX178 (FRAME)
@@ -17,9 +19,12 @@ export const autofocusForObjective = ({ magnification, NA } = {}) => {
 };
 
 /** "Set by the objective (4x/0.10: depth of field 61 µm): ±360 µm in 30 µm steps." */
-export const autofocusHint = (objective, suggestion) =>
+export const autofocusHint = (objective, suggestion, t = english) =>
   suggestion
-    ? `${objective.magnification}x/${Number(objective.NA).toFixed(2)}: depth of field ` +
-      `${suggestion.dof < 10 ? suggestion.dof.toFixed(1) : Math.round(suggestion.dof)} µm, so ` +
-      `±${suggestion.range} µm in ${suggestion.step} µm steps.`
+    ? t("{objective}: depth of field {dof} µm, so ±{range} µm in {step} µm steps.", {
+        objective: `${objective.magnification}x/${Number(objective.NA).toFixed(2)}`,
+        dof: suggestion.dof < 10 ? suggestion.dof.toFixed(1) : Math.round(suggestion.dof),
+        range: suggestion.range,
+        step: suggestion.step,
+      })
     : "";

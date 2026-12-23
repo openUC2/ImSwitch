@@ -13,6 +13,7 @@ import OpticalFlowTab from "./FRAMESettings/OpticalFlowTab";
 import CollisionDetectionTab from "./FRAMESettings/CollisionDetectionTab";
 import EncoderAxesTab from "./FRAMESettings/EncoderAxesTab";
 import { selectHasController } from "../state/slices/BackendCapabilitiesSlice";
+import { useT } from "../i18n";
 
 /**
  * FRAMESettings - Main component for pixel calibration and frame setup
@@ -28,6 +29,7 @@ import { selectHasController } from "../state/slices/BackendCapabilitiesSlice";
 const INITIAL_TAB_KEY = "frameSettings.initialTab";
 
 const FRAMESettings = () => {
+  const t = useT();
   const [selectedTab, setSelectedTab] = useState(() => {
     const requested = localStorage.getItem(INITIAL_TAB_KEY);
     if (requested) {
@@ -59,19 +61,19 @@ const FRAMESettings = () => {
         scrollButtons="auto"
         sx={{ borderBottom: 1, borderColor: "divider", mb: 3 }}
       >
-        <Tab value="autoPixel" label="Automatic Pixel Calibration" />
-        <Tab value="manualPixel" label="Manual Pixel Calibration" />
-        <Tab value="verifyCalibration" label="Verify Calibration" />
-        <Tab value="readNoise" label="Read Noise Calibration" />
-        <Tab value="setLasers" label="Set Lasers" />
-        <Tab value="frameHoming" label="Frame Homing & Transport" />
-        <Tab value="zStageSync" label="Z-Stage Sync" />
+        <Tab value="autoPixel" label={t("Automatic Pixel Calibration")} />
+        <Tab value="manualPixel" label={t("Manual Pixel Calibration")} />
+        <Tab value="verifyCalibration" label={t("Verify Calibration")} />
+        <Tab value="readNoise" label={t("Read Noise Calibration")} />
+        <Tab value="setLasers" label={t("Set Lasers")} />
+        <Tab value="frameHoming" label={t("Frame Homing & Transport")} />
+        <Tab value="zStageSync" label={t("Z-Stage Sync")} />
         {hasObjectiveController && (
-          <Tab value="objective" label="Objective Controller" />
+          <Tab value="objective" label={t("Objective Controller")} />
         )}
-        <Tab value="opticalFlow" label="Optical Flow Alignment" />
-        <Tab value="collision" label="Collision Detection" />
-        <Tab value="encoders" label="Encoder Axes" />
+        <Tab value="opticalFlow" label={t("Optical Flow Alignment")} />
+        <Tab value="collision" label={t("Collision Detection")} />
+        <Tab value="encoders" label={t("Encoder Axes")} />
       </Tabs>
 
       <Box sx={{ mt: 2 }}>

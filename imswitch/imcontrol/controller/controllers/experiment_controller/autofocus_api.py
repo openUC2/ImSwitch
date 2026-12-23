@@ -154,14 +154,17 @@ class AutofocusMixin:
         budget = 3.0 * steps * per_step_s * (2.0 if two_stage else 1.0)
         return min(120.0, max(10.0, budget))
 
-    def _light_for_autofocus(self, channel: str = "") -> str:
+    def _light_for_autofocus(self, channel: Optional[str] = "") -> str:
         """Switch on the light autofocus looks through; returns its name ("" = none).
 
+        ``None``: the caller has lit the sample, nothing is switched.
         Without a channel of its own, autofocus uses the run's first light
         that is on (at the run's intensity), and none in a passthrough run. The focus-map phase runs before any tile
         has switched a light on, and focusing on dark frames rejected nearly
         every point of a FRAME slide scan (the rest were noise picks).
         """
+        if channel is None:
+            return ""
         sources = list(getattr(self, "_illuminationSources", None) or [])
         intensities = list(getattr(self, "_illuminationIntensities", None) or [])
         if not channel:

@@ -32,6 +32,8 @@ import apiPositionerControllerMovePositionerXYZ from '../../backendapi/apiPositi
 import apiPixelCalibrationControllerGetAvailableDetectors from '../../backendapi/apiPixelCalibrationControllerGetAvailableDetectors';
 import apiPixelCalibrationControllerGetCalibrationData from '../../backendapi/apiPixelCalibrationControllerGetCalibrationData';
 import apiLiveViewControllerGetStreamParameters from '../../backendapi/apiLiveViewControllerGetStreamParameters';
+import { InfoTitle } from '../InfoHint';
+import { useT } from "../../i18n";
 
 /**
  * VerifyCalibrationTab – visually sanity-check the *current* pixel-size calibration.
@@ -44,6 +46,7 @@ import apiLiveViewControllerGetStreamParameters from '../../backendapi/apiLiveVi
  * If the calibration is correct the feature lands on the predicted marker / ring.
  */
 const VerifyCalibrationTab = () => {
+  const t = useT();
   const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
 
   const [detectorName, setDetectorName] = useState('');
@@ -132,8 +135,8 @@ const VerifyCalibrationTab = () => {
     if (!imageDims) setImageDims({ width: w, height: h });
     setMarkedPoint({ x: pixelX, y: pixelY });
     setNetMove({ dx: 0, dy: 0 });
-    setStatus(`Marked (${Math.round(pixelX)}, ${Math.round(pixelY)}). Nudge the stage to check the calibration.`);
-  }, [imageDims]);
+    setStatus(t("Marked ({pixelX}, {pixelY}). Nudge the stage to check the calibration.", { pixelX: Math.round(pixelX), pixelY: Math.round(pixelY) }));
+  }, [imageDims, t]);
 
   const nudge = async (dx, dy) => {
     if (dx === 0 && dy === 0) return;
@@ -148,9 +151,9 @@ const VerifyCalibrationTab = () => {
         isBlocking: true,
       });
       setNetMove((p) => ({ dx: p.dx + dx, dy: p.dy + dy }));
-      setStatus('Stage moved. Compare the feature to the predicted marker / ring.');
+      setStatus(t("Stage moved. Compare the feature to the predicted marker / ring."));
     } catch (err) {
-      setError(`Stage move failed: ${err.message}`);
+      setError(t("Stage move failed: {message}", { message: err.message }));
     } finally {
       setLoading(false);
     }
@@ -160,7 +163,7 @@ const VerifyCalibrationTab = () => {
     if (netMove.dx === 0 && netMove.dy === 0) return;
     await nudge(-netMove.dx, -netMove.dy);
     setNetMove({ dx: 0, dy: 0 });
-    setStatus('Returned to the marked position.');
+    setStatus(t("Returned to the marked position."));
   };
 
   const clearMark = () => {
@@ -248,9 +251,9 @@ const VerifyCalibrationTab = () => {
         <Grid item xs={12} md={7}>
           <Box sx={{ position: { xs: 'static', md: 'sticky' }, top: { md: 16 } }}>
             <Paper sx={{ p: 2 }}>
-              <Typography variant="h6" gutterBottom>Detector Camera</Typography>
+              <Typography variant="h6" gutterBottom>{t("Detector Camera")}</Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-                {markedPoint ? 'Nudge the stage and watch the feature vs. the yellow ring/marker.' : 'Click a recognisable feature to mark it.'}
+                {markedPoint ? t("Nudge the stage and watch the feature vs. the yellow ring/marker.") : t("Click a recognisable feature to mark it.")}
               </Typography>
               <Box sx={{ border: '1px solid #ddd', borderRadius: 2, overflow: 'hidden', minHeight: 400, maxHeight: 520, backgroundColor: '#000', position: 'relative' }}>
                 <LiveViewControlWrapper
@@ -263,10 +266,10 @@ const VerifyCalibrationTab = () => {
                 />
               </Box>
               <Box sx={{ mt: 1, display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-                {markedPoint && <Chip size="small" color="info" label={`Mark: (${Math.round(markedPoint.x)}, ${Math.round(markedPoint.y)})`} />}
-                {(netMove.dx !== 0 || netMove.dy !== 0) && <Chip size="small" color="warning" label={`Net move: X ${netMove.dx} µm, Y ${netMove.dy} µm`} />}
-                {predicted && <Chip size="small" variant="outlined" label={`Expected shift: ${predicted.radius.toFixed(1)} px`} />}
-                {subsamplingFactor > 1 && <Chip size="small" variant="outlined" label={`Subsampling ×${subsamplingFactor}`} />}
+                {markedPoint && <Chip size="small" color="info" label={t("Mark: ({x}, {y})", { x: Math.round(markedPoint.x), y: Math.round(markedPoint.y) })} />}
+                {(netMove.dx !== 0 || netMove.dy !== 0) && <Chip size="small" color="warning" label={t("Net move: X {dx} µm, Y {dy} µm", { dx: netMove.dx, dy: netMove.dy })} />}
+                {predicted && <Chip size="small" variant="outlined" label={t("Expected shift: {radius} px", { radius: predicted.radius.toFixed(1) })} />}
+                {subsamplingFactor > 1 && <Chip size="small" variant="outlined" label={t("Subsampling ×{subsamplingFactor}", { subsamplingFactor })} />}
               </Box>
             </Paper>
           </Box>
@@ -278,45 +281,48 @@ const VerifyCalibrationTab = () => {
           {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
 
           <Paper sx={{ p: 2, mb: 2 }}>
-            <Typography variant="h6" gutterBottom>Verify Calibration</Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              A visual sanity check of the stored pixel size: mark a feature, move
-              the stage a known distance, and confirm the feature lands on the
-              predicted marker (yellow) and the expected-distance ring.
-            </Typography>
+            <InfoTitle
+              info={
+                <>
+                  {t("A visual sanity check of the stored pixel size: mark a feature, move the stage a known distance, and confirm the feature lands on the predicted marker (yellow) and the expected-distance ring.")}
+                </>
+              }
+            >
+              {t("Verify Calibration")}
+            </InfoTitle>
 
             <FormControl fullWidth sx={{ mb: 2 }}>
-              <InputLabel>Detector</InputLabel>
-              <Select value={detectorName} label="Detector" onChange={(e) => setDetectorName(e.target.value)}>
-                {availableDetectors.length === 0 && <MenuItem value="" disabled><em>(no detectors)</em></MenuItem>}
+              <InputLabel>{t("Detector")}</InputLabel>
+              <Select value={detectorName} label={t("Detector")} onChange={(e) => setDetectorName(e.target.value)}>
+                {availableDetectors.length === 0 && <MenuItem value="" disabled><em>{t("(no detectors)")}</em></MenuItem>}
                 {availableDetectors.map((n) => <MenuItem key={n} value={n}>{n}</MenuItem>)}
               </Select>
             </FormControl>
 
             <FormControl fullWidth sx={{ mb: 2 }}>
-              <InputLabel>Objective</InputLabel>
-              <Select value={objectiveId} label="Objective" onChange={(e) => setObjectiveId(e.target.value)}>
-                <MenuItem value="current">Current</MenuItem>
-                <MenuItem value="0">Objective 0</MenuItem>
-                <MenuItem value="1">Objective 1</MenuItem>
+              <InputLabel>{t("Objective")}</InputLabel>
+              <Select value={objectiveId} label={t("Objective")} onChange={(e) => setObjectiveId(e.target.value)}>
+                <MenuItem value="current">{t("Current")}</MenuItem>
+                <MenuItem value="0">{t("Objective 0")}</MenuItem>
+                <MenuItem value="1">{t("Objective 1")}</MenuItem>
               </Select>
             </FormControl>
 
             {calib ? (
               <Alert severity={calib.pixelSizeUm ? 'success' : 'warning'} sx={{ mb: 2 }}>
                 {calib.pixelSizeUm
-                  ? <>Pixel size to verify: <strong>{calib.pixelSizeUm.toFixed(4)} µm/px</strong>
-                      {(calib.scaleX < 0 || calib.scaleY < 0) && ' (flipped)'}</>
-                  : 'Calibration found but has no pixel size.'}
+                  ? <>{t("Pixel size to verify:")} <strong>{calib.pixelSizeUm.toFixed(4)} µm/px</strong>
+                      {(calib.scaleX < 0 || calib.scaleY < 0) && t(" (flipped)")}</>
+                  : t("Calibration found but has no pixel size.")}
               </Alert>
             ) : (
               <Alert severity="warning" sx={{ mb: 2 }}>
-                No calibration stored for this detector / objective — run a calibration first.
+                {t("No calibration stored for this detector / objective — run a calibration first.")}
               </Alert>
             )}
 
             <TextField
-              label="Move distance (µm)"
+              label={t("Move distance (µm)")}
               type="number"
               value={moveDistanceUm}
               onChange={(e) => setMoveDistanceUm(parseFloat(e.target.value) || 0)}
@@ -326,36 +332,34 @@ const VerifyCalibrationTab = () => {
 
             {/* D-pad */}
             <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', mb: 1 }}>
-              {dirBtn(<ArrowUpward />, `Move -${moveDistanceUm} µm in Y`, 0, -moveDistanceUm)}
+              {dirBtn(<ArrowUpward />, t("Move −{um} µm in Y", { um: moveDistanceUm }), 0, -moveDistanceUm)}
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                {dirBtn(<ArrowBack />, `Move +${moveDistanceUm} µm in X`, moveDistanceUm, 0)}
-                {dirBtn(<ArrowForward />, `Move ${moveDistanceUm} µm in X`, -moveDistanceUm, 0)}
+                {dirBtn(<ArrowBack />, t("Move +{um} µm in X", { um: moveDistanceUm }), moveDistanceUm, 0)}
+                {dirBtn(<ArrowForward />, t("Move −{um} µm in X", { um: moveDistanceUm }), -moveDistanceUm, 0)}
               </Box>
-              {dirBtn(<ArrowDownward />, `Move +${moveDistanceUm} µm in Y`, 0, moveDistanceUm)}
+              {dirBtn(<ArrowDownward />, t("Move +{um} µm in Y", { um: moveDistanceUm }), 0, moveDistanceUm)}
             </Box>
 
             <Divider sx={{ my: 1.5 }} />
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Button variant="outlined" startIcon={<ResetIcon />} onClick={returnToStart}
                 disabled={loading || (netMove.dx === 0 && netMove.dy === 0)} fullWidth>
-                Return to start
+                {t("Return to start")}
               </Button>
               <Button variant="outlined" color="secondary" startIcon={<ClearIcon />} onClick={clearMark}
                 disabled={!markedPoint} fullWidth>
-                Clear mark
+                {t("Clear mark")}
               </Button>
             </Box>
           </Paper>
 
           <Paper sx={{ p: 2, backgroundColor: (theme) => theme.palette.mode === 'dark' ? 'rgba(144,202,249,0.08)' : '#f0f7ff' }}>
-            <Typography variant="subtitle2" gutterBottom>How to read it</Typography>
+            <Typography variant="subtitle2" gutterBottom>{t("How to read it")}</Typography>
             <Typography variant="body2">
-              <span style={{ color: '#00b8d4' }}>●</span> Cyan crosshair = where you marked the feature.<br />
-              <span style={{ color: '#c8b900' }}>●</span> Yellow ring = expected distance for the move (= move ÷ pixel size).<br />
-              <span style={{ color: '#c8b900' }}>✛</span> Yellow crosshair = predicted feature position (direction from the affine).<br /><br />
-              If the calibration is correct, after the move the feature sits on the
-              yellow marker. If it falls short / overshoots the ring, the pixel size
-              is off; if it lands off-axis, the rotation/flip is off.
+              <span style={{ color: '#00b8d4' }}>●</span> {t("Cyan crosshair = where you marked the feature.")}<br />
+              <span style={{ color: '#c8b900' }}>●</span> {t("Yellow ring = expected distance for the move (= move ÷ pixel size).")}<br />
+              <span style={{ color: '#c8b900' }}>✛</span> {t("Yellow crosshair = predicted feature position (direction from the affine).")}<br /><br />
+              {t("If the calibration is correct, after the move the feature sits on the yellow marker. If it falls short / overshoots the ring, the pixel size is off; if it lands off-axis, the rotation/flip is off.")}
             </Typography>
           </Paper>
         </Grid>

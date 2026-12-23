@@ -4,15 +4,18 @@ Mixed into ExperimentController; the methods keep their state on ``self``.
 """
 import json
 import os
+import re
+import threading
 import time
 from fastapi import HTTPException
 import numpy as np
-from typing import Optional, Dict, Any
+from typing import Any, Callable, Dict, List, Optional
 
 
 from imswitch.imcontrol.model.managers.WorkflowManager import WorkflowContext
 from imswitch.imcommon.model import dirtools, APIExport
 
+from imswitch.imcontrol.model.slide_scan import scan_pace
 from imswitch.imcontrol.model.io import OMEWriter, OMEWriterConfig, OMEFileStorePaths
 from imswitch.imcontrol.model.io.burst import BurstRecorder
 
@@ -93,9 +96,11 @@ class FrameSavingMixin:
 
         Per run: ``id`` (folder name, the start time), ``name``, ``images``
         (``path`` below the data folder, as the file manager and the OME-Zarr
-        viewer take it; ``kind`` zarr | tiff), ``tiles``, ``flatField`` (was the
-        stitched image corrected), ``wallS`` / ``sPerFrame`` once finished, and
-        ``running`` for the run in progress.
+        viewer take it; ``kind`` zarr | tiff; ``area``: the slide or area it
+        shows), ``tiles``, ``flatField`` (was the stitched image corrected),
+        ``wallS`` / ``sPerFrame`` of the imaging once finished, and ``running``
+        for the run in progress. ``pace``: how fast it scanned lately
+        (``slide_scan.scan_pace``), to estimate the next run; None before the first.
         """
         data_root = dirtools.UserFileDirs.getValidatedDataPath()
         base = os.path.join(data_root, "ExperimentController")
@@ -108,17 +113,36 @@ class FrameSavingMixin:
             folder = os.path.join(base, name)
             if os.path.isdir(folder):
                 runs.append(self._runSummary(folder, data_root, folder == running_dir))
-        return {"runs": runs}
+        return {"runs": runs, "pace": self._scanPace([os.path.join(base, n) for n in names[:10]])}
+
+    PACE_IMAGES = 50     # a shorter run is mostly its start and its end
+
+    @classmethod
+    def _scanPace(cls, folders: List[str]) -> Optional[Dict[str, Any]]:
+        """``scan_pace`` of the newest of these runs that took PACE_IMAGES images, else of the
+        newest that has one."""
+        newest = None
+        for folder in folders:
+            try:
+                with open(os.path.join(folder, "step_timings.json"), encoding="utf-8") as f:
+                    pace = scan_pace(json.load(f))
+            except (OSError, ValueError):
+                continue
+            if pace and pace["images"] >= cls.PACE_IMAGES:
+                return pace
+            newest = newest or pace
+        return newest
 
     @staticmethod
     def _runSummary(folder: str, data_root: str, running: bool) -> Dict[str, Any]:
         files = sorted(os.listdir(folder))
         rel = "/" + os.path.relpath(folder, data_root).replace(os.sep, "/")
-        images = [{"name": f, "path": f"{rel}/{f}",
-                   "kind": "zarr" if f.endswith(".ome.zarr") else "tiff"}
-                  for f in files if f.endswith((".ome.zarr", ".ome.tif", ".ome.tiff"))
-                  and not f.startswith(".")]
-        run = {"id": os.path.basename(folder), "dir": rel, "name": "", "images": images,
+        # The OME-Zarr of an area lies in the run's folder, its OME-TIFF in the area's own
+        found = [f for f in files if f.endswith(".ome.zarr") and not f.startswith(".")]
+        found += [f for f in files if f.endswith((".ome.tif", ".ome.tiff")) and not f.startswith(".")]
+        found += [f"{f}/stitched.ome.tif" for f in files
+                  if os.path.isfile(os.path.join(folder, f, "stitched.ome.tif"))]
+        run = {"id": os.path.basename(folder), "dir": rel, "name": "", "images": [],
                "tiles": None, "flatField": None, "running": running}
         protocol = next((f for f in files if f.endswith("_protocol.json")), None)
         for fname, read in ((protocol, "protocol"), ("step_timings.json", "timing")):
@@ -136,6 +160,18 @@ class FrameSavingMixin:
             else:
                 summary = data.get("summary", {})
                 run["wallS"], run["sPerFrame"] = summary.get("wall_s"), summary.get("s_per_frame")
+
+        def area(path: str) -> str:
+            """The area's name in "<run>_<name><i>_<t>_<name>_<i>_<area>" (one image per time point)."""
+            stem = re.sub(r"\.ome\.(zarr|tiff?)$", "", path.split("/")[0])
+            name = re.escape(run["name"])
+            found = re.fullmatch(rf"{re.escape(run['id'])}_{name}(\d+)_(\d+)_{name}_\1_(.+)", stem)
+            if not found:
+                return stem
+            return found[3] + (f" t{found[2]}" if int(found[2]) else "")
+
+        run["images"] = [{"name": f, "path": f"{rel}/{f}", "area": area(f),
+                          "kind": "zarr" if f.endswith(".ome.zarr") else "tiff"} for f in found]
         return run
 
     @APIExport()
@@ -429,7 +465,9 @@ class FrameSavingMixin:
         is_performance_mode: bool = True,  # New parameter to distinguish modes
         nTimePoints: int = 1,
         nZ_planes: int = 1,
-        nIlluminations: int = 1
+        nIlluminations: int = 1,
+        on_frame: Optional[Callable[[int], None]] = None,
+        frames_taken: Optional[threading.Event] = None,
     ):
         """
         Bulk-writer for both fast stage scan (performance mode) and normal stage scan.
@@ -445,7 +483,12 @@ class FrameSavingMixin:
         metadata_list   list with x, y, illuminationChannel, … for each frame-id
         x_start … ny    grid geometry (needed to locate each tile in the canvas)
         is_performance_mode  whether using hardware triggering or workflow-based acquisition
+        on_frame        called with the number of frames saved so far, after each one
+        frames_taken    set once no more frames are read from the camera
+
+        ``_stop_writer_evt`` ends the scan: what the camera still holds is saved, then no more.
         """
+        stop = self._stop_writer_evt        # this scan's own; the next scan may bring a new one
         # Set up unified OME writer
         tile_shape = (self.mDetector._shape[-1], self.mDetector._shape[-2])  # (height, width)
         grid_shape = (nx, ny)
@@ -480,32 +523,40 @@ class FrameSavingMixin:
 
         if is_performance_mode:
             # Performance mode: get frames from camera buffer
-            while saved < n_expected and not self._stop_writer_evt.is_set(): # TODO: we have that already checked in the exerpiment_performance_mode
-                frames, ids = self.mDetector.getChunk()  # empties camera buffer
+            try:
+                while saved < n_expected:
+                    last = stop.is_set()
+                    frames, ids = self.mDetector.getChunk()  # empties camera buffer
 
-                if frames.size == 0:
-                    time.sleep(0.005)
-                    continue
+                    for frame, fid in zip(frames, ids):
+                        meta = metadata_list[fid] if fid < len(metadata_list) else None
+                        if not meta:
+                            self._logger.warning(f"missing metadata for frame-id {fid}")
+                            last = True
+                            break # end experiment - TODO: should send a signal?
 
-                for frame, fid in zip(frames, ids):
-                    meta = metadata_list[fid] if fid < len(metadata_list) else None
-                    if not meta:
-                        self._logger.warning(f"missing metadata for frame-id {fid}")
-                        self._stop_writer_evt.set()
-                        break # end experiment - TODO: should send a signal?
+                        # Write frame using unified writer
+                        chunk_info = ome_writer.write_frame(frame, meta)
+                        saved += 1
+                        if on_frame is not None:
+                            on_frame(saved)
 
-                    # Write frame using unified writer
-                    chunk_info = ome_writer.write_frame(frame, meta)
-                    saved += 1
+                        # emit signal to tell frontend about the new chunk
+                        if chunk_info and "rel_chunk" in chunk_info:
+                            sigZarrDict = {
+                                "event": "zarr_chunk",
+                                "path": chunk_info["rel_chunk"],
+                                "zarr": str(self.getOmeZarrUrl())  # e.g. /files/…/FastStageScan.ome.zarr
+                            }
+                            self.sigUpdateOMEZarrStore.emit(sigZarrDict)
 
-                    # emit signal to tell frontend about the new chunk
-                    if chunk_info and "rel_chunk" in chunk_info:
-                        sigZarrDict = {
-                            "event": "zarr_chunk",
-                            "path": chunk_info["rel_chunk"],
-                            "zarr": str(self.getOmeZarrUrl())  # e.g. /files/…/FastStageScan.ome.zarr
-                        }
-                        self.sigUpdateOMEZarrStore.emit(sigZarrDict)
+                    if last:
+                        break
+                    if frames.size == 0:
+                        time.sleep(0.005)
+            finally:
+                if frames_taken is not None:
+                    frames_taken.set()
         else:
             # Normal mode: frames are provided via external queue or workflow
             # This is a placeholder - actual implementation depends on how frames are provided

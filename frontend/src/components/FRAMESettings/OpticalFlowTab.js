@@ -24,6 +24,8 @@ import Plot from "react-plotly.js";
 import * as opticalFlowSlice from "../../state/slices/OpticalFlowSlice.js";
 import createAxiosInstance from "../../backendapi/createAxiosInstance.js";
 import LiveViewControlWrapper from "../../axon/LiveViewControlWrapper";
+import { InfoTitle } from "../InfoHint";
+import { useT } from "../../i18n";
 
 const STATE_COLORS = {
   idle: "default",
@@ -35,6 +37,7 @@ const STATE_COLORS = {
 };
 
 const OpticalFlowTab = () => {
+  const t = useT();
   const dispatch = useDispatch();
   const {
     distanceUm,
@@ -115,12 +118,12 @@ const OpticalFlowTab = () => {
       if (payload.status === "started") {
         dispatch(opticalFlowSlice.setState("running"));
       } else if (payload.status === "error") {
-        dispatch(opticalFlowSlice.setErrorMessage(payload.message || "Start failed"));
+        dispatch(opticalFlowSlice.setErrorMessage(payload.message || t("Start failed")));
       }
     } catch (error) {
       dispatch(
         opticalFlowSlice.setErrorMessage(
-          `Failed to start measurement: ${error.message}`,
+          t("Failed to start measurement: {message}", { message: error.message }),
         ),
       );
     }
@@ -139,7 +142,7 @@ const OpticalFlowTab = () => {
     } catch (error) {
       dispatch(
         opticalFlowSlice.setErrorMessage(
-          `Failed to abort measurement: ${error.message}`,
+          t("Failed to abort measurement: {message}", { message: error.message }),
         ),
       );
     }
@@ -168,8 +171,8 @@ const OpticalFlowTab = () => {
   const plotLayout = useMemo(
     () => ({
       margin: { t: 20, r: 20, b: 40, l: 60 },
-      xaxis: { title: "Time (s)", autorange: true },
-      yaxis: { title: "Flow angle (\u00b0)", autorange: true },
+      xaxis: { title: t("Time (s)"), autorange: true },
+      yaxis: { title: t("Flow angle (°)"), autorange: true },
       height: 320,
       uirevision: "opticalflow-plot",
       datarevision: plotRevision,
@@ -187,7 +190,7 @@ const OpticalFlowTab = () => {
           ]
         : [],
     }),
-    [plotRevision, result],
+    [plotRevision, result, t],
   );
 
   // Hold the trace object in a ref so we can mutate x/y in place; Plotly will
@@ -206,23 +209,18 @@ const OpticalFlowTab = () => {
 
   return (
     <Paper sx={{ padding: 2 }}>
-      <Typography variant="h6" gutterBottom>
-        Camera &harr; Stage Rotation Alignment
-      </Typography>
-      <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
-        Moves the stage in a straight line at a constant slow velocity and
-        reports the angle between the stage axis and the apparent motion seen
-        by the camera. Rotate the camera until the mean angle is ~0&deg; so
-        stitching does not need to compensate for rotation. Use a feature-rich
-        sample for stable tracking and make sure the camera delivers at least
-        5 fps at the chosen speed.
-      </Typography>
+      <InfoTitle
+        info={
+          <>
+            {t("Moves the stage in a straight line at a constant slow velocity and reports the angle between the stage axis and the apparent motion seen by the camera. Rotate the camera until the mean angle is ~0° so stitching does not need to compensate for rotation. Use a feature-rich sample for stable tracking and make sure the camera delivers at least 5 fps at the chosen speed.")}
+          </>
+        }
+      >
+        {t("Camera ↔ Stage Rotation Alignment")}
+      </InfoTitle>
 
       <Alert severity="info" sx={{ mb: 2 }}>
-        Configure your illumination (laser / LED / brightfield) manually before
-        starting &mdash; this controller does not toggle any light source. The
-        camera must show a high-contrast, feature-rich image throughout the
-        sweep for the optical flow to lock on.
+        {t("Configure your illumination (laser / LED / brightfield) manually before starting — this controller does not toggle any light source. The camera must show a high-contrast, feature-rich image throughout the sweep for the optical flow to lock on.")}
       </Alert>
 
       <Box sx={{ mb: 2, border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden" }}>
@@ -234,7 +232,7 @@ const OpticalFlowTab = () => {
       <Grid container spacing={2} sx={{ mb: 2 }}>
         <Grid item xs={12} sm={6} md={3}>
           <TextField
-            label="Distance (\u00b5m)"
+            label={t("Distance (µm)")}
             type="number"
             value={distanceUm}
             onChange={(e) =>
@@ -249,7 +247,7 @@ const OpticalFlowTab = () => {
         </Grid>
         <Grid item xs={12} sm={6} md={3}>
           <TextField
-            label="Speed (\u00b5m/s)"
+            label={t("Speed (µm/s)")}
             type="number"
             value={speedUmS}
             onChange={(e) =>
@@ -262,10 +260,10 @@ const OpticalFlowTab = () => {
         </Grid>
         <Grid item xs={12} sm={6} md={2}>
           <FormControl fullWidth disabled={isRunning}>
-            <InputLabel>Axis</InputLabel>
+            <InputLabel>{t("Axis")}</InputLabel>
             <Select
               value={axis}
-              label="Axis"
+              label={t("Axis")}
               onChange={(e) => dispatch(opticalFlowSlice.setAxis(e.target.value))}
             >
               <MenuItem value="X">X</MenuItem>
@@ -275,7 +273,7 @@ const OpticalFlowTab = () => {
         </Grid>
         <Grid item xs={12} sm={6} md={2}>
           <TextField
-            label="Warmup frames"
+            label={t("Warmup frames")}
             type="number"
             value={warmupFrames}
             onChange={(e) =>
@@ -286,12 +284,12 @@ const OpticalFlowTab = () => {
             inputProps={{ step: 1, min: 0 }}
             fullWidth
             disabled={isRunning}
-            helperText="Frames skipped after move start"
+            helperText={t("Frames skipped after move start")}
           />
         </Grid>
         <Grid item xs={12} sm={6} md={2}>
           <TextField
-            label="Min displ. (px)"
+            label={t("Min displ. (px)")}
             type="number"
             value={minDisplacementPx}
             onChange={(e) =>
@@ -308,7 +306,7 @@ const OpticalFlowTab = () => {
         </Grid>
         <Grid item xs={12} sm={6} md={2}>
           <TextField
-            label="Smoothing"
+            label={t("Smoothing")}
             type="number"
             value={smoothingWindow}
             onChange={(e) =>
@@ -321,7 +319,7 @@ const OpticalFlowTab = () => {
             inputProps={{ step: 1, min: 1 }}
             fullWidth
             disabled={isRunning}
-            helperText="Rolling-mean window (samples)"
+            helperText={t("Rolling-mean window (samples)")}
           />
         </Grid>
       </Grid>
@@ -333,7 +331,7 @@ const OpticalFlowTab = () => {
           onClick={handleStart}
           disabled={isRunning}
         >
-          Start
+          {t("Start")}
         </Button>
         <Button
           variant="outlined"
@@ -341,10 +339,10 @@ const OpticalFlowTab = () => {
           onClick={handleAbort}
           disabled={!canAbort}
         >
-          Abort
+          {t("Abort")}
         </Button>
         <Typography variant="body2" color={`${stateColor}.main`} sx={{ ml: 2 }}>
-          State: {state}
+          {t("State: {state}", { state })}
         </Typography>
       </Box>
 
@@ -356,9 +354,9 @@ const OpticalFlowTab = () => {
 
       {result && (
         <Alert severity={state === "error" ? "error" : "success"} sx={{ mb: 2 }}>
-          Mean angle: <strong>{result.meanAngle?.toFixed(2)}&deg;</strong>
-          &nbsp;&plusmn; {result.std?.toFixed(2)}&deg; ({result.n}/
-          {result.nTotal} samples)
+          {t("Mean angle:")} <strong>{result.meanAngle?.toFixed(2)}&deg;</strong>
+          &nbsp;&plusmn; {result.std?.toFixed(2)}&deg;{" "}
+          {t("({n}/{total} samples)", { n: result.n, total: result.nTotal })}
         </Alert>
       )}
 
@@ -374,7 +372,7 @@ const OpticalFlowTab = () => {
           />
         ) : (
           <Typography variant="body2" color="textSecondary">
-            Plot will appear here once the first samples arrive.
+            {t("Plot will appear here once the first samples arrive.")}
           </Typography>
         )}
       </Box>

@@ -125,7 +125,7 @@ const OverviewCameraDialog = ({ info, onClose }) => {
                   px ? (
                     <Box
                       key={i}
-                      title={targets[i].label}
+                      title={t(targets[i].label, { n: targets[i].slot })}
                       sx={{
                         position: "absolute",
                         left: `${(px[0] / snap.width) * 100}%`,
@@ -166,7 +166,7 @@ const OverviewCameraDialog = ({ info, onClose }) => {
             <Box>
               <Label>{t("Or click in the picture")}</Label>
               <Box sx={{ fontSize: 14, fontWeight: 500, mt: 0.5 }}>
-                {target ? t(target.label) : t("All corners done.")}
+                {target ? t(target.label, { n: target.slot }) : t("All corners done.")}
               </Box>
               <Note sx={{ mt: 0.5 }}>
                 {t("The red ring on the tray shows the corner of the slot pocket. Skip it when the camera does not see it.")}

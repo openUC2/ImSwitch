@@ -17,6 +17,7 @@ import experimentReducer from "./slices/ExperimentSlice";
 import experimentStatusReducer from "./slices/ExperimentStatusSlice";
 import parameterRangeReducer from "./slices/ParameterRangeSlice";
 import liveStreamReducer from "./slices/LiveStreamSlice";
+import liveFrameReducer from "./slices/LiveFrameSlice";
 import tileStreamReducer from "./slices/TileStreamSlice";
 import objectiveReducer from "./slices/ObjectiveSlice";
 import LEDMatrixReducer from "./slices/LEDMatrixSlice";
@@ -38,7 +39,6 @@ import uiPreferencesReducer from "./slices/UIPreferencesSlice";
 import notificationReducer from "./slices/NotificationSlice";
 import autofocusReducer from "./slices/AutofocusSlice";
 import opticalFlowReducer from "./slices/OpticalFlowSlice";
-import socketDebugReducer from "./slices/SocketDebugSlice";
 import appManagerReducer from "./slices/appManagerSlice";
 import canOtaReducer from "./slices/canOtaSlice";
 import usbFlashReducer from "./slices/usbFlashSlice";
@@ -82,7 +82,7 @@ const liveStreamPersistConfig = {
     "isLegacyBackend",
     "backendCapabilities",
   ],
-  // Don't persist: histogramX, histogramY, showHistogram, zoom, translateX, translateY, stats
+  // Don't persist: showHistogram, zoom, translateX, translateY
 };
 
 //#####################################################################################
@@ -166,6 +166,7 @@ const rootReducer = combineReducers({
   experimentState: experimentReducer,
   experimentStatusState: experimentStatusReducer,
   liveStreamState: persistReducer(liveStreamPersistConfig, liveStreamReducer), // Nested persist
+  liveFrame: liveFrameReducer, // changes with every picture (not persisted)
   tileStreamState: tileStreamReducer,
   parameterRangeState: parameterRangeReducer,
   wellSelectorState: wellSelectorReducer,
@@ -192,7 +193,6 @@ const rootReducer = combineReducers({
   notification: notificationReducer,
   autofocusState: autofocusReducer,
   opticalFlowState: opticalFlowReducer,
-  socketDebugState: socketDebugReducer,
   appManager: appManagerReducer,
   canOtaState: canOtaReducer,
   usbFlash: usbFlashReducer,

@@ -30,6 +30,11 @@ class _Stage:
         self.moves.append((axis, value, is_absolute, is_blocking))
 
 
+class _Stages(dict):
+    def getAllDeviceNames(self):
+        return list(self)
+
+
 def _controller(stage, zs=(6820.0, 17200.0)):
     c = ObjectiveController.__new__(ObjectiveController)
     c._logger = logging.getLogger("test")
@@ -117,3 +122,18 @@ def test_while_homing_is_locked_the_turret_stays_where_it_is():
     # homed, but between the slots (29000 and 0): the nearest one
     stage.getPosition = lambda: {"A": 20000.0}
     assert c._slotAtStart() == 0 and not c._turretUnknown() and stage.moves == []
+
+
+def test_a_stage_without_an_a_axis_has_no_turret():
+    """miniFRAME: nothing is homed or driven, the objective is changed by hand."""
+    def turret(axes, active=True, name="ESP32Stage"):
+        c = _controller(None)
+        stage = types.SimpleNamespace(axes=axes)
+        c._configManager = types.SimpleNamespace(isActive=active)
+        c._master = types.SimpleNamespace(positionersManager=_Stages({name: stage}))
+        return c._turretStage() is stage
+
+    assert turret(["X", "Y", "Z", "A"])
+    assert not turret(["X", "Y", "Z"])
+    assert not turret(["X", "Y", "Z", "A"], active=False)
+    assert not turret(["X", "Y", "Z", "A"], name="ASIStage")

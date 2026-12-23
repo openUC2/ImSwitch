@@ -47,15 +47,67 @@ export const Value = ({ children, sx, title }) => (
   </Box>
 );
 
-/** A block of the side panel: hairline above, its label, then its content. */
-export const Section = ({ title, aside, children, sx }) => (
+/** The number of a step, green once it is done. */
+const Step = ({ n, done }) => (
+  <Box
+    component="span"
+    data-testid={`step-${n}`}
+    data-done={!!done}
+    sx={{
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      width: 18,
+      height: 18,
+      mr: 1,
+      borderRadius: "50%",
+      fontFamily: SANS,
+      fontSize: 11,
+      fontWeight: 600,
+      background: done ? C.green : C.sunken,
+      color: done ? "#fff" : C.ink,
+    }}
+  >
+    {done ? "✓" : n}
+  </Box>
+);
+
+/** A block of the side panel: hairline above, its label, then its content. ``step`` numbers it
+ * as a step of the work, ``done`` ticks it off. */
+export const Section = ({ title, aside, step, done, children, sx }) => (
   <Box sx={{ borderTop: `1px solid ${C.line}`, px: 2, py: 1.5, ...sx }}>
     {(title || aside) && (
-      <Box sx={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", mb: 1 }}>
-        <Label>{title}</Label>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1 }}>
+        <Box sx={{ display: "flex", alignItems: "center" }}>
+          {step && <Step n={step} done={done} />}
+          <Label>{title}</Label>
+        </Box>
         {aside}
       </Box>
     )}
+    {children}
+  </Box>
+);
+
+/** A button that reads like a link in a sentence. */
+export const TextBtn = ({ children, sx, ...props }) => (
+  <Box
+    component="button"
+    type="button"
+    sx={{
+      border: 0,
+      p: 0,
+      background: "none",
+      color: C.accent,
+      cursor: "pointer",
+      font: "inherit",
+      textAlign: "left",
+      "&:hover:not(:disabled)": { textDecoration: "underline" },
+      "&:disabled": { opacity: 0.45, cursor: "default" },
+      ...sx,
+    }}
+    {...props}
+  >
     {children}
   </Box>
 );
@@ -121,7 +173,7 @@ export const Input = ({ sx, ...props }) => (
   <Box component="input" sx={{ ...fieldSx, width: "100%", ...sx }} {...props} />
 );
 
-/** <select> over ``options`` [{value, label}]; values are kept as strings by the DOM. */
+/** <select> over ``options`` [{value, label, disabled?}]; values are kept as strings by the DOM. */
 export const Select = ({ value, onChange, options, sx, ...props }) => (
   <Box
     component="select"
@@ -131,7 +183,7 @@ export const Select = ({ value, onChange, options, sx, ...props }) => (
     {...props}
   >
     {options.map((o) => (
-      <option key={String(o.value)} value={o.value}>
+      <option key={String(o.value)} value={o.value} disabled={o.disabled}>
         {o.label}
       </option>
     ))}

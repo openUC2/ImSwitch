@@ -11,6 +11,8 @@ import {
 import SpeedIcon from "@mui/icons-material/Speed";
 import TouchAppIcon from "@mui/icons-material/TouchApp";
 import RotateRightIcon from "@mui/icons-material/RotateRight";
+import useStageAxes from "../hooks/useStageAxes";
+import { useT } from "../i18n";
 
 /**
  * VirtualJoystickControl - On-screen joystick for stage control
@@ -25,6 +27,8 @@ import RotateRightIcon from "@mui/icons-material/RotateRight";
  * - Simultaneous X/Y control
  */
 export default function VirtualJoystickControl({ hostIP, hostPort }) {
+  const t = useT();
+  const hasA = useStageAxes().axes.includes("A");
   const [speedMultiplier, setSpeedMultiplier] = useState(100);
   const [currentSpeed, setCurrentSpeed] = useState({ x: 0, y: 0, a: 0, z: 0 });
   const [isMoving, setIsMoving] = useState(false);
@@ -239,14 +243,14 @@ export default function VirtualJoystickControl({ hostIP, hostPort }) {
         onClick={stopAllMovement}
         sx={{ mb: 2, py: 1.5, fontSize: "1.1rem", fontWeight: "bold" }}
       >
-        🛑 EMERGENCY STOP
+        {t("🛑 EMERGENCY STOP")}
       </Button>
 
       {/* Speed Multiplier Controls */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Box display="flex" alignItems="center" gap={1} mb={2}>
           <SpeedIcon />
-          <Typography variant="subtitle1">Speed Multiplier</Typography>
+          <Typography variant="subtitle1">{t("Speed Multiplier")}</Typography>
         </Box>
         <ButtonGroup fullWidth size="small">
           <Button
@@ -280,7 +284,7 @@ export default function VirtualJoystickControl({ hostIP, hostPort }) {
       <Paper sx={{ p: 2, mb: 2 }}>
         <Box display="flex" alignItems="center" gap={1} mb={2}>
           <TouchAppIcon />
-          <Typography variant="subtitle1">X/Y Control</Typography>
+          <Typography variant="subtitle1">{t("X/Y Control")}</Typography>
         </Box>
         
         <Box
@@ -383,48 +387,50 @@ export default function VirtualJoystickControl({ hostIP, hostPort }) {
       </Paper>
 
       {/* A Axis Control */}
-      <Paper sx={{ p: 2, mb: 2 }}>
-        <Box display="flex" alignItems="center" gap={1} mb={2}>
-          <RotateRightIcon />
-          <Typography variant="subtitle1">A Axis (Rotation)</Typography>
-        </Box>
-        <Box sx={{ px: 2 }}>
-          <Slider
-            value={aAxisSpeed}
-            onChange={(_, value) => setAAxisSpeed(value)}
-            onChangeCommitted={() => {
-              if (aAxisSpeed === 0) {
-                // Send stop when slider returns to zero
-                const speeds = {
-                  x: currentSpeed.x,
-                  y: currentSpeed.y,
-                  z: currentSpeed.z,
-                  a: 0,
-                };
-                sendMovementCommand(speeds, currentSpeed.x === 0 && currentSpeed.y === 0 && currentSpeed.z === 0);
-              }
-            }}
-            min={-1}
-            max={1}
-            step={0.01}
-            marks={[
-              { value: -1, label: "←" },
-              { value: 0, label: "0" },
-              { value: 1, label: "→" },
-            ]}
-            valueLabelDisplay="auto"
-            valueLabelFormat={(value) => Math.round(value * speedMultiplier)}
-          />
-          <Typography variant="body2" color="text.secondary" align="center">
-            Speed: {Math.round(aAxisSpeed * speedMultiplier)}
-          </Typography>
-        </Box>
-      </Paper>
+      {hasA && (
+        <Paper sx={{ p: 2, mb: 2 }}>
+          <Box display="flex" alignItems="center" gap={1} mb={2}>
+            <RotateRightIcon />
+            <Typography variant="subtitle1">{t("A Axis")}</Typography>
+          </Box>
+          <Box sx={{ px: 2 }}>
+            <Slider
+              value={aAxisSpeed}
+              onChange={(_, value) => setAAxisSpeed(value)}
+              onChangeCommitted={() => {
+                if (aAxisSpeed === 0) {
+                  // Send stop when slider returns to zero
+                  const speeds = {
+                    x: currentSpeed.x,
+                    y: currentSpeed.y,
+                    z: currentSpeed.z,
+                    a: 0,
+                  };
+                  sendMovementCommand(speeds, currentSpeed.x === 0 && currentSpeed.y === 0 && currentSpeed.z === 0);
+                }
+              }}
+              min={-1}
+              max={1}
+              step={0.01}
+              marks={[
+                { value: -1, label: "←" },
+                { value: 0, label: "0" },
+                { value: 1, label: "→" },
+              ]}
+              valueLabelDisplay="auto"
+              valueLabelFormat={(value) => Math.round(value * speedMultiplier)}
+            />
+            <Typography variant="body2" color="text.secondary" align="center">
+              {t("Speed: {aAxisSpeed}", { aAxisSpeed: Math.round(aAxisSpeed * speedMultiplier) })}
+            </Typography>
+          </Box>
+        </Paper>
+      )}
 
       {/* Z Axis Control */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Box display="flex" alignItems="center" gap={1} mb={2}>
-          <Typography variant="subtitle1">Z Axis (Focus)</Typography>
+          <Typography variant="subtitle1">{t("Z Axis (Focus)")}</Typography>
         </Box>
         <Box sx={{ px: 2 }}>
           <Slider
@@ -454,7 +460,7 @@ export default function VirtualJoystickControl({ hostIP, hostPort }) {
             valueLabelFormat={(value) => Math.round(value * speedMultiplier)}
           />
           <Typography variant="body2" color="text.secondary" align="center">
-            Speed: {Math.round(zAxisSpeed * speedMultiplier)}
+            {t("Speed: {zAxisSpeed}", { zAxisSpeed: Math.round(zAxisSpeed * speedMultiplier) })}
           </Typography>
         </Box>
       </Paper>
@@ -462,29 +468,31 @@ export default function VirtualJoystickControl({ hostIP, hostPort }) {
       {/* Current Speed Display */}
       <Paper sx={{ p: 2, mb: 2 }}>
         <Typography variant="subtitle1" mb={1}>
-          Current Speed
+          {t("Current Speed")}
         </Typography>
         <Box display="grid" gridTemplateColumns="1fr 1fr" gap={2}>
           <Box>
-            <Typography variant="body2" color="text.secondary">X Axis</Typography>
+            <Typography variant="body2" color="text.secondary">{t("X Axis")}</Typography>
             <Typography variant="h6">{currentSpeed.x}</Typography>
           </Box>
           <Box>
-            <Typography variant="body2" color="text.secondary">Y Axis</Typography>
+            <Typography variant="body2" color="text.secondary">{t("Y Axis")}</Typography>
             <Typography variant="h6">{currentSpeed.y}</Typography>
           </Box>
+          {hasA && (
+            <Box>
+              <Typography variant="body2" color="text.secondary">{t("A Axis")}</Typography>
+              <Typography variant="h6">{currentSpeed.a}</Typography>
+            </Box>
+          )}
           <Box>
-            <Typography variant="body2" color="text.secondary">A Axis</Typography>
-            <Typography variant="h6">{currentSpeed.a}</Typography>
-          </Box>
-          <Box>
-            <Typography variant="body2" color="text.secondary">Z Axis</Typography>
+            <Typography variant="body2" color="text.secondary">{t("Z Axis")}</Typography>
             <Typography variant="h6">{currentSpeed.z}</Typography>
           </Box>
         </Box>
         {isMoving && (
           <Chip
-            label="Moving"
+            label={t("Moving")}
             color="warning"
             size="small"
             sx={{ mt: 2 }}
@@ -495,19 +503,22 @@ export default function VirtualJoystickControl({ hostIP, hostPort }) {
       {/* Instructions */}
       <Paper sx={{ p: 2, bgcolor: "action.hover" }}>
         <Typography variant="subtitle2" mb={1}>
-          Instructions
+          {t("Instructions")}
         </Typography>
         <Typography variant="body2" color="text.secondary">
-          • <strong>X/Y:</strong> Click and drag the joystick handle
-          <br />
-          • <strong>A/Z:</strong> Use the sliders for rotation and focus
-          <br />
-          • Distance from center = movement speed
-          <br />
-          • Release joystick to stop X/Y movement
-          <br />
-          • Return sliders to center (0) to stop A/Z movement
-          <br />• Use emergency stop to halt all axes immediately
+          {[
+            t("X/Y: drag the joystick handle; let go to stop."),
+            hasA
+              ? t("Z and A: use the sliders; back to the centre (0) stops the axis.")
+              : t("Z: use the slider; back to the centre (0) stops the axis."),
+            t("The further from the centre, the faster."),
+            t("Emergency stop halts all axes at once."),
+          ].map((line) => (
+            <span key={line}>
+              • {line}
+              <br />
+            </span>
+          ))}
         </Typography>
       </Paper>
     </Box>

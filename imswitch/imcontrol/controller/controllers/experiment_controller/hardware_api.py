@@ -309,6 +309,7 @@ class HardwareMixin:
         trigger mode; False when the camera does not support it (graceful
         degradation — callers fall back to the frame-number polling path).
         """
+        self._cameraCounts = False      # a start may begin the camera's count again (_grabNewFrame)
         if not hasattr(self.mDetector, "setTriggerSource") or not hasattr(self.mDetector, "snapSync"):
             self._useTriggeredGrab = False
             return False
@@ -433,14 +434,67 @@ class HardwareMixin:
             if settle > 0:
                 time.sleep(settle)
             try:
-                frame = self.grabCameraFrame(frameSync=frameSync)
+                frame = self._grabNewFrame(frameSync)
             finally:
                 self._setBusPower(True)
                 if settle > 0:
                     time.sleep(settle)
             return frame
 
-        return self.grabCameraFrame(frameSync=frameSync)
+        return self._grabNewFrame(frameSync)
+
+    GRAB_ATTEMPTS = 3       # a camera silent this many times in a row ends the run
+
+    def _grabNewFrame(self, frameSync: int = 0):
+        """A picture taken now, or an error: never none, and never the last one again.
+
+        grabCameraFrame() hands out what it has when the camera stays silent (stopped by
+        somebody, a hiccup on USB). In a scan that was a black field, or the previous field's
+        picture for every field to come. Here the camera is started again, twice; then the run
+        ends and says why.
+        """
+        for attempt in range(self.GRAB_ATTEMPTS):
+            if attempt:
+                self._restartCamera()
+            before = self._frameNumber()
+            frame = self.grabCameraFrame(frameSync=frameSync)
+            new = self._frameNumber() != before
+            self._cameraCounts = getattr(self, "_cameraCounts", False) or new
+            if frame is not None and (new or not self._cameraCounts):
+                return frame
+            self._logger.warning(f"No new picture from the camera (attempt {attempt + 1} of {self.GRAB_ATTEMPTS})")
+        raise RuntimeError("The camera sends no pictures. Check its cable, then restart ImSwitch.")
+
+    def _frameNumber(self):
+        """The camera's picture counter; None if it has none (or took no picture yet)."""
+        count = getattr(self.mDetector, "getFrameNumber", None)
+        number = count() if callable(count) else None
+        return None if number == -1 else number
+
+    def _restartCamera(self) -> None:
+        self.mDetector.stopAcquisition()
+        self.mDetector.startAcquisition()
+        if getattr(self, "_useTriggeredGrab", False):
+            self._beginTriggeredAcquisition()
+
+    def _startCameraForRun(self) -> None:
+        """Start the camera unless somebody streams it; _stopCameraAfterRun() stops it again."""
+        self._startedAcquisitionForRun = not self.mDetector._running
+        if self._startedAcquisitionForRun:
+            self.mDetector.startAcquisition()
+
+    def _stopCameraAfterRun(self) -> None:
+        """Stop the camera if the run started it, or it would pull 6 MP at 60 fps over USB
+        forever. Not under a live view opened meanwhile: closing that stops the camera."""
+        if not getattr(self, "_startedAcquisitionForRun", False):
+            return
+        self._startedAcquisitionForRun = False
+        try:
+            live = self._master.getController("LiveView")
+            if live is None or not live.isStreaming(self.mDetector.name):
+                self.mDetector.stopAcquisition()
+        except Exception as err:
+            self._logger.warning(f"Could not stop the camera after the run: {err}")
 
     def _setBusPower(self, enable: bool) -> None:
         """Enable/disable the high-current CAN-bus power that feeds the slaves.

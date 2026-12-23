@@ -14,7 +14,7 @@ from fastapi import HTTPException
 
 from .experiment_mode_base import ExperimentModeBase
 from .scan_plan import stage_scan_frame_table, stage_scan_frame_count, stage_scan_channel_sequence
-from imswitch.imcontrol.model.io import OMEWriter, OMEFileStorePaths
+from imswitch.imcontrol.model.io import OMEFileStorePaths
 from imswitch.imcommon.model import dirtools
 
 
@@ -22,10 +22,14 @@ from imswitch.imcommon.model import dirtools
 SCAN_TIMEOUT_MULTIPLIER = 1.25
 # Default margin for exposure time calculations
 EXPOSURE_TIME_MARGIN = 1.25
-# Frame timeout - if no frames received within this time, abort scan (only for hardware trigger)
-FRAME_TIMEOUT_SECONDS = 10.0
-# Default stagescan completion timeout in seconds
-STAGESCAN_COMPLETION_TIMEOUT = 300.0
+# No picture for this long ends the scan (a stalled SD card holds the writer for a few seconds)
+FRAME_TIMEOUT_SECONDS = 20.0
+# How long the writer may take for the pictures still in the camera when a scan is over
+WRITER_DRAIN_SECONDS = 120.0
+NO_TRIGGER_SIGNAL = ("The camera sent no pictures: it gets no trigger signal. "
+                     "Check the trigger cable, or turn performance mode off.")
+NO_TRIGGER_MESSAGES = ("No pictures were taken: the stage controller sends no trigger messages. "
+                       "Update its firmware, or turn performance mode off.")
 
 
 class ExperimentPerformanceMode(ExperimentModeBase):
@@ -43,11 +47,13 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         self._scan_running = False
         self._last_frame_time = None
         self._frame_count = 0
+        self._frames_saved = 0
         self._expected_frames = 0
         self._use_software_trigger = False  # Option to use software trigger via callback
         self._camera_trigger_callback_registered = False
         self._stagescan_callback_registered = False
         self._stagescan_complete_event = threading.Event()
+        self._stop_requested = threading.Event()
 
     def execute_experiment(self,
                          snake_tiles: List[List[Dict]] = None,
@@ -105,6 +111,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             args=(snake_tiles, illumination_intensities, experiment_params),
             daemon=True
         )
+        self._stop_requested.clear()
         self._scan_running = True
         self._scan_thread.start()
 
@@ -126,18 +133,13 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             t_period = experiment_params.get('tPeriod', 1)
             n_times = experiment_params.get('nTimes', 1)
 
-            # Check if single TIFF writing is enabled
-            is_single_tiff_mode = getattr(self.controller, '_ome_write_single_tiff', False)
-            file_writers = []
-
-            if is_single_tiff_mode:
-                # Set up OME writers similar to normal mode for single TIFF output
-                file_writers = self._setup_ome_writers(
-                    snake_tiles, illumination_intensities, experiment_params
-                )
+            self.write_plate_sidecar(snake_tiles, experiment_params.get("region_meta") or {},
+                                     experiment_params["dirPath"])
 
             protocol_saved = False  # Ensure protocol is written only once per experiment
             for region_index, snake_tile in enumerate(snake_tiles):
+                if self._stop_requested.is_set():
+                    break
                 # Multi-region runs need one output per region: with a shared
                 # name each region reopened the same zarr store in "w" mode.
                 experiment_params["region_suffix"] = (
@@ -153,8 +155,8 @@ class ExperimentPerformanceMode(ExperimentModeBase):
 
                 # Validate scan parameters
                 if scan_params['nx'] > 100 or scan_params['ny'] > 100:
-                    self._logger.error("Too many points in X/Y direction. Please reduce the number of points.")
-                    return
+                    raise ValueError("Performance mode scans at most 100 fields per row and column; "
+                                     f"this area has {scan_params['nx']} x {scan_params['ny']}.")
 
                 # Switch off all illumination levels before starting scan
                 self.controller._switch_off_all_illumination()
@@ -169,10 +171,6 @@ class ExperimentPerformanceMode(ExperimentModeBase):
                     self._save_performance_protocol(scan_params, experiment_params, zarr_url)
                     protocol_saved = True
 
-            # Finalize OME writers if they were created
-            if file_writers:
-                self._finalize_ome_writers(file_writers)
-
             # Reset camera to software triggering after scan
             self._reset_camera_to_continous_trigger()
 
@@ -181,11 +179,14 @@ class ExperimentPerformanceMode(ExperimentModeBase):
 
         except Exception as e:
             self._logger.error(f"Error in performance mode scan: {str(e)}")
+            self.controller._runError = str(e)
             # Set LED status to error
             self.controller.set_led_status("error")
             # Ensure camera is reset on error
             self._reset_camera_to_continous_trigger()
         finally:
+            self.controller._stopCameraAfterRun()
+            self.controller.fastStageScanIsRunning = False
             self._scan_running = False
 
     def _calculate_scan_timeout(self,
@@ -470,13 +471,6 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         self.controller.fastStageScanIsRunning = True
         self.controller._stop()  # Ensure all prior runs are stopped
         
-        # Move to initial position first
-        self.controller.move_stage_xy(
-            posX=scan_params['xstart'],
-            posY=scan_params['ystart'],
-            relative=False
-        )
-
         self.controller._switch_off_all_illumination()
 
         # Get illumination list from scan params
@@ -490,7 +484,9 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         nx, ny, nz = scan_params['nx'], scan_params['ny'], scan_params['nz']
         xstart, ystart = scan_params['xstart'], scan_params['ystart']
         xstep, ystep, zstep = scan_params['xstep'], scan_params['ystep'], scan_params['zstep']
-        zstart = scan_params.get('zstart', 0)
+        zstart = scan_params.get('zstart', 0)       # µm from the current focus, like the plan's offsets
+        focus = self.controller.mStage.getPosition().get("Z", 0)
+        stack = nz > 1 or zstart != 0
 
         total_frames = stage_scan_frame_count(nx, ny, nz, illumination_list, led_value)
         self._logger.info(f"Stage-scan: {nx}×{ny}×{nz} ({total_frames} frames)")
@@ -501,23 +497,32 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             illumination_list, led_value,
         )
 
-        # Reset frame tracking
-        self._last_frame_time = time.time()
-        self._frame_count = 0
-        self._expected_frames = total_frames
-        
-        # Configure camera trigger source based on mode
-        if self._use_software_trigger:
-            # Software trigger: camera uses internal trigger, we send software triggers
-            self._register_camera_trigger_callback()
-        else:
-            # Hardware trigger: camera receives external TTL signal from firmware
-            self._configure_camera_for_hardware_trigger()
+        frame_timeout = max(FRAME_TIMEOUT_SECONDS,
+                            3 * (scan_params["tsettle"] + scan_params["tExposure"]) / 1000)
 
         t_exposure = scan_params["tExposure"]
 
         # Execute timelapse loop # TODO: check if we have the outer loop for different wells/areas .. should actually come AFTER time points
         for iTime in range(n_times):
+            if self._stop_requested.is_set():
+                break
+            # The firmware takes a start of 0 as "from here" and any other as an absolute place, and
+            # it stays where the last field was: go to the start of each time point first.
+            self.controller.move_stage_xy(posX=xstart, posY=ystart, relative=False)
+            if stack:
+                self.controller.move_stage_z(focus + zstart, relative=False)
+            # Started anew each time: the pictures are placed by the camera's frame number, which
+            # counts from the start of the acquisition.
+            if self._use_software_trigger:
+                # Software trigger: camera uses internal trigger, we send software triggers
+                self._register_camera_trigger_callback()
+            else:
+                # Hardware trigger: camera receives external TTL signal from firmware
+                self._configure_camera_for_hardware_trigger()
+            # Reset frame tracking
+            self._last_frame_time = time.time()
+            self._frame_count = self._frames_saved = 0
+            self._expected_frames = total_frames
             # Set up OME-Zarr writer for this time point
             self.controller.mFilePath = os.path.join(
                 experiment_params["dirPath"],
@@ -528,7 +533,8 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             self.controller.setOmeZarrUrl(self.controller.mFilePath.split(data_path)[-1] + ".ome.zarr")
             
             # Start writer thread
-            self.controller._stop_writer_evt.clear()
+            self.controller._stop_writer_evt = threading.Event()
+            frames_taken = threading.Event()
             self.controller._writer_thread_ome = threading.Thread(
                 target=self.controller._writer_loop_ome,
                 # Keywords: the positional form shifted these into
@@ -542,7 +548,8 @@ class ExperimentPerformanceMode(ExperimentModeBase):
                             is_tiff=getattr(self.controller, "_ome_write_tiff", False),
                             write_stitched_tiff=getattr(self.controller, "_ome_write_stitched_tiff", True),
                             nTimePoints=1, nZ_planes=nz,
-                            nIlluminations=nIlluminations),
+                            nIlluminations=nIlluminations,
+                            on_frame=self._on_frame_saved, frames_taken=frames_taken),
                 daemon=True
             )
             self.controller._writer_thread_ome.start()
@@ -554,30 +561,36 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             # Reset stagescan completion flag and register callback
             self._register_stagescan_callback()
             
-            # Execute stage scan (non-blocking call to firmware)
-            self.controller.mStage.start_stage_scanning(
-                xstart=0, xstep=xstep, nx=nx,  # Use 0 as we start from current position
-                ystart=0, ystep=ystep, ny=ny,
-                zstart=zstart, zstep=zstep, nz=nz,
-                tsettle=scan_params['tsettle'],
-                tExposure=t_exposure,
-                illumination=illumination_tuple,
-                led=led_value,
-                tTrig=scan_params.get('tTrig'),
-            )
+            scan_completed = False
+            try:
+                # Execute stage scan (non-blocking call to firmware)
+                self.controller.mStage.start_stage_scanning(
+                    xstart=0, xstep=xstep, nx=nx,  # Use 0 as we start from current position
+                    ystart=0, ystep=ystep, ny=ny,
+                    zstart=0, zstep=zstep, nz=nz,
+                    tsettle=scan_params['tsettle'],
+                    tExposure=t_exposure,
+                    illumination=illumination_tuple,
+                    led=led_value,
+                    tTrig=scan_params.get('tTrig'),
+                )
+                scan_completed = self._wait_for_scan_completion(total_frames, frame_timeout)
+            finally:
+                if not scan_completed:      # stopped, or no pictures: the firmware would go on alone
+                    self.controller.mStage.stop_stage_scanning()
+                self._end_writer(self.controller._writer_thread_ome, frames_taken)
+                self._unregister_stagescan_callback()
+                if stack:
+                    self.controller.move_stage_z(focus, relative=False)
 
-            # Wait for stagescan completion with timeout
-            scan_completed = self._wait_for_scan_completion(total_frames, t_period)
-            
-            if not scan_completed:
-                self._logger.warning(f"Scan timeout or incomplete at time point {iTime+1}/{n_times}")
-            
-            # Unregister stagescan callback
-            self._unregister_stagescan_callback()
-            
+            missing = total_frames - self._frames_saved
+            if scan_completed and missing > 0:
+                self.controller._runError = f"{missing} of {total_frames} pictures are missing."
+                self._logger.error(self.controller._runError)
+
             # If timelapse with multiple time points, wait for period
             if n_times > 1 and iTime < n_times - 1:
-                time.sleep(max(0, t_period))
+                self._stop_requested.wait(max(0, t_period))
 
         self.controller.fastStageScanIsRunning = False
         return self.controller.getOmeZarrUrl()
@@ -646,61 +659,44 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         time.sleep(0.5)  # let the last frame reach the writer before we finish
         self._stagescan_complete_event.set()
 
-    def _wait_for_scan_completion(self, expected_frames: int, timeout: float) -> bool:
+    def _end_writer(self, writer: threading.Thread, frames_taken: threading.Event) -> None:
+        """Let the writer save what the camera still holds, then read no more frames.
+
+        To be done before the camera runs free again: after missed triggers the writer went on
+        waiting, took every live picture (the live view stood still) and saved them as pictures
+        of the scan (FRAME, 2026-12-22).
         """
-        Wait for scan completion using stagescan callback.
-        
-        In software trigger mode, we rely on the stagescan completion callback.
-        In hardware trigger mode, we also monitor frame count as backup.
-        
-        Args:
-            expected_frames: Number of frames expected
-            timeout: Maximum wait time in seconds (ignored for software trigger)
-            
-        Returns:
-            True if scan completed successfully, False if timeout
+        self.controller._stop_writer_evt.set()
+        deadline = time.time() + WRITER_DRAIN_SECONDS
+        while writer.is_alive() and not frames_taken.wait(0.05):
+            if time.time() > deadline:
+                self._logger.warning("The writer is still busy with the pictures of the scan")
+                return
+
+    def _on_frame_saved(self, saved: int) -> None:
+        """A picture is in the file: with a hardware trigger the only count of frames there is."""
+        self._frames_saved = saved
+        self._last_frame_time = time.time()
+        if not self._use_software_trigger:
+            self._frame_count = saved
+
+    def _wait_for_scan_completion(self, expected_frames: int, frame_timeout: float) -> bool:
+        """Until the firmware says the scan is over or every frame is in; False after a stop.
+
+        Raises TimeoutError when no frame came for ``frame_timeout`` seconds.
         """
-        # Calculate a reasonable timeout based on expected frames
-        # For software trigger mode, use a longer timeout since we actively trigger # TODO or stop if we have collected all the frames 
-        '''
-        if self._use_software_trigger:
-            # Software trigger: wait for stagescan completion signal only
-            max_timeout = STAGESCAN_COMPLETION_TIMEOUT
-            self._logger.debug(f"Waiting for stagescan completion (software trigger mode, timeout={max_timeout}s)")
-            
-            completed = self._stagescan_complete_event.wait(timeout=max_timeout)
-            return completed
-        else:
-        '''
-        if 1:
-            # Hardware trigger mode: wait for stagescan completion OR frame timeout
-            max_timeout = max(STAGESCAN_COMPLETION_TIMEOUT, timeout * 2)
-            start_time = time.time()
-            
-            self._logger.debug(f"Waiting for stagescan completion (hardware trigger mode)")
-            self._stagescan_complete_event.clear()
-            while not self._stagescan_complete_event.is_set():  # TODO: We need to set this event from the ExperimentController when a new experiment is started or stopped
-                elapsed = time.time() - start_time
-                
-                # Check for overall timeout
-                if elapsed > max_timeout:
-                    self._logger.warning(f"Stagescan timeout after {elapsed:.1f}s")
-                    return False
-                # TODO: We need to listen to the stop flag from the Experimentcontroller here, too
-                # Check for frame timeout (no frames received for too long)
-                if self._last_frame_time and (time.time() - self._last_frame_time > FRAME_TIMEOUT_SECONDS):
-                    self._logger.warning(f"No frames received for {FRAME_TIMEOUT_SECONDS}s - possible hardware issue")
-                    # Don't abort yet, wait for completion signal
-                
-                # Check if we received all expected frames
-                if self._frame_count >= expected_frames:
-                    time.sleep(0.5)  # Small delay to ensure all processing is done # TODO: We should rather count stored frames not camera triggers? 
-                    self._logger.info(f"All {expected_frames} frames received")
-                    return True
-                
-                time.sleep(0.1)
-            
-            return True
+        while not self._stagescan_complete_event.wait(0.1):
+            if self._stop_requested.is_set():
+                return False
+            if self._frame_count >= expected_frames:
+                self._logger.info(f"All {expected_frames} frames received")
+                # The firmware refuses a new scan until it has ended this one, and with a software
+                # trigger the last picture is still on its way
+                self._stagescan_complete_event.wait(2.0)
+                return True
+            if time.time() - self._last_frame_time > frame_timeout:
+                raise TimeoutError(NO_TRIGGER_MESSAGES if self._use_software_trigger else NO_TRIGGER_SIGNAL)
+        return not self._stop_requested.is_set()
 
     def _configure_camera_for_hardware_trigger(self) -> None:
         """
@@ -805,48 +801,6 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         else:
             self._unregister_camera_trigger_callback()
 
-    def _setup_ome_writers(self,
-                          snake_tiles: List[List[Dict]],
-                          illumination_intensities: List[float],
-                          experiment_params: Dict[str, Any]) -> List[OMEWriter]:
-        """One writer over all positions, single-TIFF mode only (the fast scan writes its own zarr)."""
-        if not getattr(self.controller, "_ome_write_single_tiff", False):
-            return []
-        dir_path, m_file_name = experiment_params["dirPath"], experiment_params["mFileName"]
-        grid_shape, grid_geometry = self.calculate_grid_parameters([tile for tiles in snake_tiles for tile in tiles])
-        n_channels, channel_names = self.channel_layout(
-            illumination_intensities, getattr(self.controller, "_illuminationSources", None), None)
-        writer_config = self.create_writer_config(
-            write_tiff=False, write_zarr=getattr(self.controller, "_ome_write_zarr", True),
-            write_stitched_tiff=False, write_tiff_single=True,
-            write_individual_tiffs=getattr(self.controller, "_ome_write_individual_tiffs", False),
-            pyramid=getattr(self.controller, "_ome_pyramid", False),
-            min_period=0.1, n_time_points=experiment_params.get("nTimes", 1),
-            n_z_planes=self._extract_z_stack_parameters(experiment_params)["nz"],
-            n_channels=n_channels, channel_names=channel_names,
-        )
-        writer = OMEWriter(
-            file_paths=self.create_ome_file_paths(os.path.join(dir_path, f"{m_file_name}_0_performance_scan"), None),
-            tile_shape=self.tile_shape(), grid_shape=grid_shape, grid_geometry=grid_geometry,
-            config=writer_config, logger=self._logger, isRGB=getattr(self.controller, "isRGB", False),
-        )
-        self.write_plate_sidecar(snake_tiles, experiment_params.get("region_meta", {}), dir_path)
-        return [writer]
-
-    def _finalize_ome_writers(self, file_writers: List[OMEWriter]) -> None:
-        """
-        Finalize OME writers after scan completion.
-        
-        Args:
-            file_writers: List of OMEWriter instances to finalize
-        """
-        for writer in file_writers:
-            try:
-                writer.finalize()
-                self._logger.debug("OME writer finalized successfully")
-            except Exception as e:
-                self._logger.error(f"Error finalizing OME writer: {str(e)}")
-
     def is_hardware_capable(self) -> bool:
         """
         Check if hardware supports performance mode execution.
@@ -873,7 +827,8 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         Returns:
             Dictionary with scan status information
         """
-        status = "running" if self._scan_running else "idle"
+        status = "idle" if not self._scan_running else (
+            "stopping" if self._stop_requested.is_set() else "running")
         return {
             "status": status,
             "running": self._scan_running,
@@ -891,23 +846,19 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             Dictionary with stop result
         """
         if self._scan_running:
-            self._scan_running = False
-            
+            self._stop_requested.set()      # no further area or time point
+
             # Stop hardware scan
             try:
                 self.controller.mStage.stop_stage_scanning()
             except Exception as e:
                 self._logger.warning(f"Error stopping stage scan: {e}")
-            
-            if self._scan_thread and self._scan_thread.is_alive():
-                self._scan_thread.join(timeout=5.0)  # Wait up to 5 seconds for thread to finish
 
-            # Reset camera to software trigger
-            self._reset_camera_to_continous_trigger()
-
-            # Set LED status to idle
-            self.controller.set_led_status("idle")
-
+            # The scan's thread saves what the camera still holds and gives the camera back
+            if self._scan_thread:
+                self._scan_thread.join(timeout=5.0)
+            if self._scan_running:
+                return {"status": "stopping", "message": "Performance mode scan is stopping"}
             return {"status": "stopped", "message": "Performance mode scan stopped"}
         else:
             return {"status": "not_running", "message": "No performance mode scan is running"}
@@ -919,6 +870,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         Returns:
             Dictionary with force stop result
         """
+        self._stop_requested.set()
         self._scan_running = False
         
         # Force stop hardware

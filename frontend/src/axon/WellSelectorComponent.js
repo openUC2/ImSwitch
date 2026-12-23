@@ -9,7 +9,7 @@ import InfoPopup from "./InfoPopup.js";
 
 import * as wellSelectorSlice from "../state/slices/WellSelectorSlice.js";
 import * as experimentSlice from "../state/slices/ExperimentSlice.js";
-import * as positionSlice from "../state/slices/PositionSlice.js";
+import useReadPosition from "../hooks/useReadPosition";
 import * as overviewRegSlice from "../state/slices/OverviewRegistrationSlice.js";
 import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as stageMapSlice from "../state/slices/StageMapSlice.js";
@@ -36,6 +36,7 @@ import {
 } from "./plateLayout.js";
 import StrobeSettingsButton from "../components/StrobeSettingsButton.jsx";
 import FindSampleButton from "../components/FindSampleButton.jsx";
+import TrayOverviewButton from "./TrayOverviewButton.js";
 import useDeviceProfile from "../hooks/useDeviceProfile";
 
 import {
@@ -49,13 +50,13 @@ import {
   InputLabel,
   ListSubheader,
   Checkbox,
-  FormControlLabel,
   Menu,
   Divider,
   ToggleButton,
   ToggleButtonGroup,
   Tooltip as MuiTooltip,
   InputAdornment,
+  IconButton,
 } from "@mui/material";
 import PlaceIcon from "@mui/icons-material/Place";
 import HighlightAltIcon from "@mui/icons-material/HighlightAlt";
@@ -68,6 +69,7 @@ import AddLocationIcon from "@mui/icons-material/AddLocation";
 import BlurLinearIcon from "@mui/icons-material/BlurLinear";
 import BiotechIcon from "@mui/icons-material/Biotech";
 import LayersIcon from "@mui/icons-material/Layers";
+import MoreVertIcon from "@mui/icons-material/MoreVert";
 import {
   apiStageMapClear,
   apiStageMapDetectTissue,
@@ -85,6 +87,7 @@ import {
   slotFieldOfView,
   prescanLight,
 } from "./prescanSettings.js";
+import { useT } from "../i18n";
 
 // The tool buttons wrap into several rows and some tips are long, so a tip
 // must not pop up while the pointer merely crosses a button, must close as soon
@@ -111,29 +114,33 @@ const LEGEND = [
   { label: "Glass", sx: { width: 9, height: 9, borderRadius: "50%", border: `1.5px solid ${MAP_COLORS.glass}` } },
 ];
 
-const PlateMapLegend = () => (
-  <Box
-    sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, mt: 0.5, alignItems: "center" }}
-    aria-label="Plate map legend"
-  >
-    {LEGEND.map((item) => (
-      <Box key={item.label} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
-        {item.text ? (
-          <Typography variant="caption" sx={{ fontWeight: 700, lineHeight: 1 }}>
-            {item.text}
+const PlateMapLegend = () => {
+  const t = useT();
+  return (
+    <Box
+      sx={{ display: "flex", flexWrap: "wrap", gap: 1.5, mt: 0.5, alignItems: "center" }}
+      aria-label={t("Plate map legend")}
+    >
+      {LEGEND.map((item) => (
+        <Box key={item.label} sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+          {item.text ? (
+            <Typography variant="caption" sx={{ fontWeight: 700, lineHeight: 1 }}>
+              {item.text}
+            </Typography>
+          ) : (
+            <Box component="span" sx={{ flexShrink: 0, ...item.sx }} />
+          )}
+          <Typography variant="caption" color="text.secondary">
+            {t(item.label)}
           </Typography>
-        ) : (
-          <Box component="span" sx={{ flexShrink: 0, ...item.sx }} />
-        )}
-        <Typography variant="caption" color="text.secondary">
-          {item.label}
-        </Typography>
-      </Box>
-    ))}
-  </Box>
-);
+        </Box>
+      ))}
+    </Box>
+  );
+};
 
 const WellSelectorComponent = () => {
+  const t = useT();
   // Plates and slides the backend knows (labware), listed in the layout picker
   const [labwareList, setLabwareList] = useState([]);
   // Typed wells for the Well tool ("A1:P24, C, 12")
@@ -153,14 +160,16 @@ const WellSelectorComponent = () => {
   // Access global Redux state
   const wellSelectorState = useSelector(wellSelectorSlice.getWellSelectorState);
   const experimentState = useSelector(experimentSlice.getExperimentState);
-  const positionState = useSelector(positionSlice.getPositionState);
+  const readPosition = useReadPosition();
   const overviewRegState = useSelector(
     overviewRegSlice.getOverviewRegistrationState,
   );
   const stageMapState = useSelector(stageMapSlice.getStageMapState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   const parameterRange = useSelector(getParameterRangeState);
-  const scannedTiles = useSelector(experimentStateSlice.getExperimentState)?.scannedTiles || [];
+  const hasScannedTiles = useSelector(
+    (state) => (experimentStateSlice.getExperimentState(state)?.scannedTiles || []).length > 0,
+  );
 
   // The backend says whether a prescan is running (status over the socket);
   // the local flag only bridges the click until that first status arrives.
@@ -173,9 +182,24 @@ const WellSelectorComponent = () => {
     if (stageMapState?.status?.prescanRunning !== undefined) setPrescanPending(false);
   }, [stageMapState?.status?.prescanRunning]);
 
+  // A finished prescan lines the overview up with itself (backend); show the
+  // overview where it lies now.
+  const prescanWasRunning = useRef(false);
+  useEffect(() => {
+    const running = Boolean(stageMapState?.status?.prescanRunning);
+    if (prescanWasRunning.current && !running && overviewRegState.overlayEnabled) {
+      apiGetOverviewOverlayData(overviewRegState.cameraName || "", overviewRegState.layoutName || "Heidstar 4x Histosample")
+        .then((data) => dispatch(overviewRegSlice.setOverlayData(data)))
+        .catch(() => {});
+    }
+    prescanWasRunning.current = running;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageMapState?.status?.prescanRunning]);
+
   // Strobed prescan: one firmware-timed LED flash per frame. Same setting as
   // "Strobed sweep" in the stage map settings; read once so both agree.
   const [prescanStrobe, setPrescanStrobe] = useState(false);
+  const [prescanOptionsAnchor, setPrescanOptionsAnchor] = useState(null);
   // Objective the prescan sweeps with; null = the lowest magnification.
   const [prescanSlotChoice, setPrescanSlotChoice] = useState(null);
   useEffect(() => {
@@ -215,7 +239,7 @@ const WellSelectorComponent = () => {
           dispatch(stageMapSlice.setTiles(data.tiles));
         } else if (infoPopupRef.current) {
           infoPopupRef.current.showMessage(
-            "No stage map tiles collected yet — record a scan in the Stage Map app first.",
+            t("No stage map tiles collected yet — record a scan in the Stage Map app first."),
           );
         }
       } catch (e) {
@@ -303,7 +327,7 @@ const WellSelectorComponent = () => {
   const handleConvertFreehandToPoints = () => {
     if (!childRef.current || !childRef.current.generateFreehandScanPositions) {
       if (infoPopupRef.current) {
-        infoPopupRef.current.showMessage("Freehand drawing not available.");
+        infoPopupRef.current.showMessage(t("Freehand drawing not available."));
       }
       return;
     }
@@ -312,7 +336,7 @@ const WellSelectorComponent = () => {
     if (!positions || positions.length === 0) {
       if (infoPopupRef.current) {
         infoPopupRef.current.showMessage(
-          "Draw a closed freehand region first (FREEHAND mode, click+drag).",
+          t("Draw a closed freehand region first (FREEHAND mode, click+drag)."),
         );
       }
       return;
@@ -333,7 +357,7 @@ const WellSelectorComponent = () => {
       : [];
     // The current focus, like every other tool: without it the region was
     // scanned at Z = 0, far out of focus.
-    const z = positionState?.z ?? 0;
+    const z = readPosition().z ?? 0;
     dispatch(
       experimentSlice.createPoint({
         x: cx,
@@ -357,7 +381,7 @@ const WellSelectorComponent = () => {
     childRef.current.clearFreehand && childRef.current.clearFreehand();
     if (infoPopupRef.current) {
       infoPopupRef.current.showMessage(
-        `Created 1 freehand region with ${positions.length} scan position(s).`,
+        t("Created 1 freehand region with {positions} scan position(s).", { positions: positions.length }),
       );
     }
   };
@@ -415,7 +439,7 @@ const WellSelectorComponent = () => {
     if (!value) return;
     if (value.startsWith(LABWARE_PREFIX)) {
       loadPlate(value.slice(LABWARE_PREFIX.length)).catch((e) =>
-        infoPopupRef.current?.showMessage(`Could not load the plate: ${e?.message || e}`),
+        infoPopupRef.current?.showMessage(t("Could not load the plate: {message}", { message: e?.message || e })),
       );
       return;
     }
@@ -436,7 +460,7 @@ const WellSelectorComponent = () => {
       const r = await apiExperimentControllerSetPlateMapRotation(next);
       dispatch(wellSelectorSlice.setMapRotationDeg(r?.degrees ?? next));
     } catch (e) {
-      infoPopupRef.current?.showMessage(`Could not turn the map: ${e?.message || e}`);
+      infoPopupRef.current?.showMessage(t("Could not turn the map: {message}", { message: e?.message || e }));
     }
   };
 
@@ -454,7 +478,7 @@ const WellSelectorComponent = () => {
           wellPoint(well, {
             mode: wellSelectorState.wellScanMode || "whole",
             grid: wellSelectorState.wellGridFields || 2,
-            z: positionState?.z ?? 0,
+            z: readPosition().z ?? 0,
             condition: wellSelectorState.wellCondition || "",
             loadName: layout.labwareLoadName,
             cupShape: wellSelectorState.cupSelectShape,
@@ -464,16 +488,14 @@ const WellSelectorComponent = () => {
       dispatch(experimentSlice.appendPoints(points));
       infoPopupRef.current?.showMessage(`${points.length} well(s) added`);
     } catch (e) {
-      infoPopupRef.current?.showMessage(e?.response?.data?.detail || `No wells: ${e?.message || e}`);
+      infoPopupRef.current?.showMessage(e?.response?.data?.detail || t("No wells: {message}", { message: e?.message || e }));
     }
   };
 
   //##################################################################################
   const handleAddCurrentPosition = () => {
     // Get current position from Redux state
-    const currentX = positionState.x;
-    const currentY = positionState.y;
-    const currentZ = positionState.z;
+    const { x: currentX, y: currentY, z: currentZ } = readPosition();
     // Create a new point with current position
     dispatch(
       experimentSlice.createPoint({
@@ -488,7 +510,7 @@ const WellSelectorComponent = () => {
     // Show confirmation message
     if (infoPopupRef.current) {
       infoPopupRef.current.showMessage(
-        `Added position: X=${currentX}, Y=${currentY}`,
+        t("Added position: X={currentX}, Y={currentY}", { currentX, currentY }),
       );
     }
   };
@@ -546,7 +568,7 @@ const WellSelectorComponent = () => {
     const bounds = selectionBounds();
     if (!bounds) {
       infoPopupRef.current?.showMessage(
-        "Select an area or place positions first — the prescan sweeps their bounding box.",
+        t("Select an area or place positions first — the prescan sweeps their bounding box."),
       );
       return;
     }
@@ -576,22 +598,22 @@ const WellSelectorComponent = () => {
           let mode = "";
           if (prescanStrobe) {
             mode = res.strobe
-              ? ", strobed"
-              : `, not strobed: ${res.strobeReason || "strobe unavailable"}`;
+              ? `, ${t("strobed")}`
+              : `, ${t("not strobed: {reason}", { reason: res.strobeReason || t("strobe unavailable") })}`;
           }
-          const lit = light.illumination ? `, ${light.illumination} on` : ", lights as they are";
-          const map = res.stoppedLiveMap ? " (live stage map stopped)" : "";
+          const lit = `, ${light.illumination ? t("{light} on", { light: light.illumination }) : t("lights as they are")}`;
+          const map = res.stoppedLiveMap ? ` (${t("live stage map stopped")})` : "";
           infoPopupRef.current?.showMessage(
-            `Prescan running — ${res.lines} line(s)${lit}${mode}${map}`,
+            `${t("Prescan running — {n} line(s)", { n: res.lines })}${lit}${mode}${map}`,
           );
         } else {
           setPrescanPending(false);
-          infoPopupRef.current?.showMessage(res?.error || "Prescan failed to start");
+          infoPopupRef.current?.showMessage(res?.error || t("Prescan failed to start"));
         }
       })
       .catch(() => {
         setPrescanPending(false);
-        infoPopupRef.current?.showMessage("Prescan failed to start");
+        infoPopupRef.current?.showMessage(t("Prescan failed to start"));
       });
   };
 
@@ -604,8 +626,8 @@ const WellSelectorComponent = () => {
   const handleClearPrescan = () => {
     dispatch(stageMapSlice.clearTiles());
     apiStageMapClear()
-      .then(() => infoPopupRef.current?.showMessage("Prescan overlay cleared"))
-      .catch(() => infoPopupRef.current?.showMessage("Could not clear the overlay"));
+      .then(() => infoPopupRef.current?.showMessage(t("Prescan overlay cleared")))
+      .catch(() => infoPopupRef.current?.showMessage(t("Could not clear the overlay")));
   };
 
   // ── Tissue on the prescan ─────────────────────────────────────────────
@@ -624,12 +646,12 @@ const WellSelectorComponent = () => {
     setDetectingTissue(true);
     apiStageMapDetectTissue({ slides: slots, overlap, includeOverview: false })
       .then((res) => {
-        if (!res?.success) throw new Error(res?.error || "no answer");
+        if (!res?.success) throw new Error(res?.error || t("no answer"));
         const { points, ink, blank, warnings } = tissueAreaPoints(res, {
           fovX: objectiveState?.fovX,
           fovY: objectiveState?.fovY,
           overlap,
-          z: positionState?.z ?? 0,
+          z: readPosition().z ?? 0,
           stamp: Date.now(),
         });
         // Earlier tissue areas, and the slide-wide selection the prescan was
@@ -639,49 +661,45 @@ const WellSelectorComponent = () => {
         points.forEach((p) => dispatch(experimentSlice.createPoint(p)));
         // The clear-glass spot is remembered for a shading reference; taking one
         // (9 fields there before the scan) is the operator's choice, in the
-        // positions list or Output → Flat-field.
+        // positions list or Output → Even brightness.
         if (blank) dispatch(experimentSlice.setFlatFieldSpot(blank));
         // The regions' focus points only count with the focus map on.
         const focusPoints = points.reduce((n, p) => n + (p.focusPoints?.length || 0), 0);
         if (focusPoints) dispatch(focusMapSlice.setFocusMapEnabled(true));
         const lit = (experimentState.parameterValue?.illuIntensities || []).some((v) => v > 0);
-        const parts = [`${points.length} tissue region(s) added`];
-        if (focusPoints) parts.push(`focus map on, ${focusPoints} focus point(s) on the tissue`);
-        if (!lit) parts.push("no light is set under Channels: the scan keeps the light as it is now");
-        if (ink) parts.push(`${ink} pen mark(s) left out`);
-        if (!res.colour) parts.push("greyscale prescan: pen marks look like tissue, delete those areas");
-        if (blank) parts.push("shading correction on, reference on clear glass");
+        const parts = [t("{points} tissue region(s) added", { points: points.length })];
+        if (focusPoints) parts.push(t("focus map on, {focusPoints} focus point(s) on the tissue", { focusPoints }));
+        if (!lit) parts.push(t("no light is set under Channels: the scan keeps the light as it is now"));
+        if (ink) parts.push(t("{ink} pen mark(s) left out", { ink }));
+        if (!res.colour) parts.push(t("greyscale prescan: pen marks look like tissue, delete those areas"));
+        if (blank) parts.push(t("clear glass found, for “Even brightness” in the Output step"));
         if (warnings.length) parts.push(warnings.join("; "));
         infoPopupRef.current?.showMessage(parts.join(". ") + ".");
       })
-      .catch((e) => infoPopupRef.current?.showMessage(`Tissue detection failed: ${e.message || e}`))
+      .catch((e) => infoPopupRef.current?.showMessage(t("Tissue detection failed: {message}", { message: e.message || e })))
       .finally(() => setDetectingTissue(false));
   };
 
   // ── Boundary from dropped points (freehand mode) ─────────────────────
   const handleAddCurrentAsVertex = () => {
-    childRef.current?.addFreehandVertex?.({
-      x: positionState.x,
-      y: positionState.y,
-    });
-    infoPopupRef.current?.showMessage(
-      `Vertex at X=${positionState.x}, Y=${positionState.y}`,
-    );
+    const { x, y } = readPosition();
+    childRef.current?.addFreehandVertex?.({ x, y });
+    infoPopupRef.current?.showMessage(t("Vertex at X={x}, Y={y}", { x, y }));
   };
 
   const handleCloseFreehand = () => {
     const closed = childRef.current?.closeFreehand?.();
     infoPopupRef.current?.showMessage(
-      closed ? "Region closed — press Convert to tile it."
-             : "Need at least 3 vertices to close a region.",
+      closed ? t("Region closed — press Convert to tile it.")
+             : t("Need at least 3 vertices to close a region."),
     );
   };
 
   const handleWrapPoints = () => {
     const n = childRef.current?.wrapPointsIntoFreehand?.() || 0;
     infoPopupRef.current?.showMessage(
-      n ? `Wrapped ${n} boundary vertices around the existing positions.`
-        : "Need at least 3 positions to wrap.",
+      n ? t("Wrapped {n} boundary vertices around the existing positions.", { n })
+        : t("Need at least 3 positions to wrap."),
     );
   };
 
@@ -706,94 +724,94 @@ const WellSelectorComponent = () => {
   const MAP_TOOLS = [
     {
       mode: Mode.SINGLE_SELECT,
-      label: "Single",
+      label: t("Single"),
       icon: <PlaceIcon fontSize="small" />,
-      tip: "Click the map to add an imaging position.",
+      tip: t("Click the map to add an imaging position."),
     },
     {
       mode: Mode.AREA_SELECT,
-      label: "Area",
+      label: t("Area"),
       icon: <HighlightAltIcon fontSize="small" />,
-      tip: "Drag a rectangle to tile-scan a region.",
+      tip: t("Drag a rectangle to tile-scan a region."),
     },
     {
       mode: Mode.CUP_SELECT,
-      label: "Well",
+      label: t("Well"),
       icon: <RadioButtonCheckedIcon fontSize="small" />,
-      tip: "Click or drag over wells: each becomes its centre, a grid of fields around it or the whole well (options under the map).",
+      tip: t("Click or drag over wells: each becomes its centre, a grid of fields around it or the whole well (options under the map)."),
     },
     {
       mode: Mode.FREEHAND_DRAW,
-      label: "Freehand",
+      label: t("Freehand"),
       icon: <GestureIcon fontSize="small" />,
-      tip: "Draw a closed region (or tap out vertices at the stage position), then Convert it to scan points.",
+      tip: t("Draw a closed region (or tap out vertices at the stage position), then Convert it to scan points."),
     },
     {
       mode: Mode.BRUSH,
-      label: "Brush",
+      label: t("Brush"),
       icon: <BrushIcon fontSize="small" />,
-      tip: "Paint over an area: Add grows it, Erase cuts it away (Alt swaps while painting). On detected tissue you paint the tissue and the scan outline keeps its margin; painting clear of every area adds a new one.",
+      tip: t("Paint over an area: Add grows it, Erase cuts it away (Alt swaps while painting). On detected tissue you paint the tissue and the scan outline keeps its margin; painting clear of every area adds a new one."),
     },
     {
       mode: Mode.MOVE_CAMERA,
-      label: "Move",
+      label: t("Move"),
       icon: <PanToolIcon fontSize="small" />,
-      tip: "Click the map to drive the stage there.",
+      tip: t("Click the map to drive the stage there."),
     },
   ];
   const activeTool = MAP_TOOLS.find((t) => t.mode === wellSelectorState.mode);
   const navHint = touchUI
-    ? "Pinch to zoom, two fingers to pan, long-press to remove a point or set “We are here”."
-    : "Ctrl+wheel to zoom, Ctrl+drag to pan, right-click to remove a point or set “We are here”.";
+    ? t("Pinch to zoom, two fingers to pan, long-press to remove a point or set “We are here”.")
+    : t("Ctrl+wheel to zoom, Ctrl+drag to pan, right-click to remove a point or set “We are here”.");
 
   // What the map draws, in one menu instead of a row of checkboxes and toggles.
   const LAYERS = [
     {
-      label: "Detected tissue",
+      label: t("Detected tissue"),
       swatch: { bgcolor: MAP_COLORS.tissueFill, border: `1.5px solid ${MAP_COLORS.tissue}` },
       on: wellSelectorState.showTissue !== false,
       toggle: () =>
         dispatch(wellSelectorSlice.setShowTissue(wellSelectorState.showTissue === false)),
     },
     {
-      label: "Scanned tiles",
+      label: t("Scanned tiles"),
       swatch: { bgcolor: MAP_COLORS.scanned },
       on: wellSelectorState.showScanned !== false,
       toggle: () =>
         dispatch(wellSelectorSlice.setShowScanned(wellSelectorState.showScanned === false)),
     },
     {
-      label: "Stage trail",
+      label: t("Stage trail"),
       swatch: { borderBottom: `2px solid ${MAP_COLORS.trail}`, height: 6 },
       on: wellSelectorState.showTrail === true,
       toggle: () =>
         dispatch(wellSelectorSlice.setShowTrail(wellSelectorState.showTrail !== true)),
     },
     {
-      label: "Tile overlap",
+      label: t("Tile overlap"),
       on: wellSelectorState.showOverlap,
       toggle: () =>
         dispatch(wellSelectorSlice.setShowOverlap(!wellSelectorState.showOverlap)),
     },
     {
-      label: "Area outlines (rectangles, circles)",
+      label: t("Area outlines (rectangles, circles)"),
       swatch: { border: `1.5px dashed ${MAP_COLORS.scanArea}` },
       on: wellSelectorState.showShape,
       toggle: () =>
         dispatch(wellSelectorSlice.setShowShape(!wellSelectorState.showShape)),
     },
     {
-      label: "Turned round: stage origin at the bottom right",
+      label: t("Turned round: stage origin at the bottom right"),
       on: wellSelectorState.mapRotationDeg === 180,
       toggle: handleToggleMapRotation,
     },
     {
-      label: "Overview camera image",
+      label: t("Overview camera image"),
       on: overviewRegState.overlayEnabled,
       toggle: handleToggleOverviewOverlay,
     },
     {
-      label: "Stage map / prescan tiles",
+      label: t("Stage map / prescan tiles"),
       on: stageMapState.showOnWellplate,
       toggle: handleToggleStageMapOverlay,
     },
@@ -818,8 +836,9 @@ const WellSelectorComponent = () => {
 
   // What a whole-well scan covers at the coverage set: its size and how many
   // fields the objective in place now takes for it (the first well of the layout).
-  const wellCoverageSize = (() => {
-    const well = (experimentState.wellLayout?.wells || [])[0];
+  const firstWell = (experimentState.wellLayout?.wells || [])[0];
+  const wellCoverageSize = useMemo(() => {
+    const well = firstWell;
     if (!well) return " ";
     const point = wellPoint(well, {
       mode: "whole",
@@ -840,7 +859,15 @@ const WellSelectorComponent = () => {
       ? wsUtils.calculateRasterOval(point, sx, sy, point.circleRadiusX, point.circleRadiusY).length
       : wsUtils.calculateRasterRect(point, sx, sy, point.rectPlusX, point.rectMinusX, point.rectPlusY, point.rectMinusY).length;
     return `${size}, ${fields} field${fields === 1 ? "" : "s"}`;
-  })();
+  }, [
+    firstWell,
+    wellSelectorState.cupSelectShape,
+    wellSelectorState.wellCoverage,
+    objectiveState?.fovX,
+    objectiveState?.fovY,
+    experimentState.parameterValue?.overlapWidth,
+    experimentState.parameterValue?.overlapHeight,
+  ]);
 
   //##################################################################################
   return (
@@ -860,7 +887,7 @@ const WellSelectorComponent = () => {
           size="small"
           value={wellSelectorState.mode}
           onChange={(_, mode) => mode !== null && handleModeChange(mode)}
-          aria-label="Map tool"
+          aria-label={t("Map tool")}
         >
           {MAP_TOOLS.map((t) => (
             <ToggleButton key={t.mode} value={t.mode} sx={{ gap: 0.5, px: 1.25 }}>
@@ -871,20 +898,20 @@ const WellSelectorComponent = () => {
         </ToggleButtonGroup>
 
         <FormControl size="small" sx={{ ml: "auto", minWidth: 180 }}>
-          <InputLabel id="wp-layout-label">Layout</InputLabel>
+          <InputLabel id="wp-layout-label">{t("Layout")}</InputLabel>
           <Select
             labelId="wp-layout-label"
-            label="Layout"
+            label={t("Layout")}
             value={layoutPickerValue(experimentState.wellLayout)}
             renderValue={() => experimentState.wellLayout?.name || ""}
             onChange={handleLayoutChange}
           >
-            <ListSubheader>Holders</ListSubheader>
-            <MenuItem value="Blank">Blank</MenuItem>
-            <MenuItem value="Heidstar 4x Histosample">4 Slide Heidstar</MenuItem>
-            <MenuItem value="Ropod">Ropod</MenuItem>
-            <MenuItem value="DEP Chip">DEP Chip (8x6)</MenuItem>
-            <ListSubheader>Plates and slides</ListSubheader>
+            <ListSubheader>{t("Holders")}</ListSubheader>
+            <MenuItem value="Blank">{t("Blank")}</MenuItem>
+            <MenuItem value="Heidstar 4x Histosample">{t("4 Slide Heidstar")}</MenuItem>
+            <MenuItem value="Ropod">{t("Ropod")}</MenuItem>
+            <MenuItem value="DEP Chip">{t("DEP Chip (8x6)")}</MenuItem>
+            <ListSubheader>{t("Plates and slides")}</ListSubheader>
             {labwareList.map((lw) => (
               <MenuItem key={lw.load_name} value={`${LABWARE_PREFIX}${lw.load_name}`}>
                 {lw.display_name}
@@ -906,7 +933,7 @@ const WellSelectorComponent = () => {
           onClick={(e) => setLayersAnchor(e.currentTarget)}
           sx={{ height: 40 }}
         >
-          Layers
+          {t("Layers")}
         </Button>
         <Menu
           anchorEl={layersAnchor}
@@ -928,7 +955,7 @@ const WellSelectorComponent = () => {
             </MenuItem>
           ))}
           <Divider />
-          {scannedTiles.length > 0 && (
+          {hasScannedTiles && (
             <MenuItem
               dense
               onClick={() => {
@@ -936,7 +963,7 @@ const WellSelectorComponent = () => {
                 setLayersAnchor(null);
               }}
             >
-              Clear scanned tiles
+              {t("Clear scanned tiles")}
             </MenuItem>
           )}
           <MenuItem
@@ -946,7 +973,7 @@ const WellSelectorComponent = () => {
               setLayersAnchor(null);
             }}
           >
-            Clear stage trail
+            {t("Clear stage trail")}
           </MenuItem>
           {(stageMapState?.tiles?.length || 0) > 0 && (
             <MenuItem
@@ -957,7 +984,7 @@ const WellSelectorComponent = () => {
                 setLayersAnchor(null);
               }}
             >
-              Clear prescan tiles
+              {t("Clear prescan tiles")}
             </MenuItem>
           )}
         </Menu>
@@ -975,13 +1002,15 @@ const WellSelectorComponent = () => {
       <PlateMapLegend />
       {joinedAreas.length > 0 && (
         <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-          Overlapping areas are scanned as one, each field once:{" "}
-          {joinedAreas.map((g) => `${g.names.join(" + ")} (${g.tiles} tiles)`).join("; ")}
+          {t("Overlapping areas are scanned as one, each field once:")}{" "}
+          {joinedAreas.map((g) => `${g.names.join(" + ")} (${t("{n} tiles", { n: g.tiles })})`).join("; ")}
         </Typography>
       )}
 
-      {/* Under the map: the active tool's options on the left, actions that
-          work in any tool on the right. */}
+      {/* Under the map: the active tool's options, and the steps of a slide
+          scan in the order they are done (numbered by a CSS counter, so a
+          step that is not there, such as an overview without an overview
+          camera, leaves no gap). */}
       <Box
         sx={{
           display: "flex",
@@ -994,7 +1023,7 @@ const WellSelectorComponent = () => {
         {wellSelectorState.mode === Mode.MOVE_CAMERA && (
           <>
             <TextField
-              label="XY speed"
+              label={t("XY speed (steps/s)")}
               type="number"
               size="small"
               value={wellSelectorState.moveCameraSpeedXY ?? 20000}
@@ -1006,14 +1035,12 @@ const WellSelectorComponent = () => {
               }}
               error={xySpeedTooHigh}
               helperText={
-                xySpeedTooHigh
-                  ? `Faster than this instrument was tested at (${instrumentSpeed})`
-                  : "Stage units (UC2: steps/s)"
+                xySpeedTooHigh ? t("Faster than this instrument was tested at ({instrumentSpeed})", { instrumentSpeed }) : undefined
               }
-              sx={{ width: 160 }}
+              sx={{ width: 170 }}
             />
             <TextField
-              label="Z speed (µm/s)"
+              label={t("Z speed (µm/s)")}
               type="number"
               size="small"
               value={wellSelectorState.moveCameraSpeedZ ?? 1000}
@@ -1035,15 +1062,15 @@ const WellSelectorComponent = () => {
               exclusive
               value={wellSelectorState.wellScanMode || "whole"}
               onChange={(e, value) => value && dispatch(wellSelectorSlice.setWellScanMode(value))}
-              aria-label="Per well"
+              aria-label={t("Per well")}
             >
-              <ToggleButton value="centre" sx={{ px: 1.5 }}>Centre</ToggleButton>
-              <ToggleButton value="grid" sx={{ px: 1.5 }}>Grid</ToggleButton>
-              <ToggleButton value="whole" sx={{ px: 1.5 }}>Whole well</ToggleButton>
+              <ToggleButton value="centre" sx={{ px: 1.5 }}>{t("Centre")}</ToggleButton>
+              <ToggleButton value="grid" sx={{ px: 1.5 }}>{t("Grid")}</ToggleButton>
+              <ToggleButton value="whole" sx={{ px: 1.5 }}>{t("Whole well")}</ToggleButton>
             </ToggleButtonGroup>
             {wellSelectorState.wellScanMode === "grid" && (
               <TextField
-                label="Fields per side"
+                label={t("Fields per side")}
                 type="number"
                 size="small"
                 value={wellSelectorState.wellGridFields ?? 2}
@@ -1055,7 +1082,7 @@ const WellSelectorComponent = () => {
             )}
             {(wellSelectorState.wellScanMode || "whole") === "whole" && (
               <TextField
-                label="Coverage"
+                label={t("Coverage")}
                 type="number"
                 size="small"
                 value={wellSelectorState.wellCoverage ?? 100}
@@ -1063,12 +1090,12 @@ const WellSelectorComponent = () => {
                 inputProps={{ min: 1, max: 100, step: 5, "data-keypad-presets": "10,25,50,75,100" }}
                 InputProps={{ endAdornment: <InputAdornment position="end">%</InputAdornment> }}
                 helperText={wellCoverageSize}
-                title="Share of each well's area to scan, centred in the well (100 % = the whole well)"
+                title={t("Share of each well's area to scan, centred in the well (100 % = the whole well)")}
                 sx={{ width: 170 }}
               />
             )}
             <TextField
-              label="Condition (optional)"
+              label={t("Condition (optional)")}
               size="small"
               value={wellSelectorState.wellCondition || ""}
               onChange={(e) => dispatch(wellSelectorSlice.setWellCondition(e.target.value))}
@@ -1077,7 +1104,7 @@ const WellSelectorComponent = () => {
             {isLabwareLayout(experimentState.wellLayout) && (
               <>
                 <TextField
-                  label="Wells"
+                  label={t("Wells")}
                   size="small"
                   placeholder="A1:P24, C, 12"
                   value={wellPattern}
@@ -1086,7 +1113,7 @@ const WellSelectorComponent = () => {
                   sx={{ width: 170 }}
                 />
                 <Button size="small" variant="outlined" onClick={handleAddTypedWells}>
-                  Add wells
+                  {t("Add wells")}
                 </Button>
               </>
             )}
@@ -1104,14 +1131,14 @@ const WellSelectorComponent = () => {
               }
             >
               <ToggleButton value="add" sx={{ px: 1.5 }}>
-                Add
+                {t("Add")}
               </ToggleButton>
               <ToggleButton value="erase" sx={{ px: 1.5 }}>
-                Erase
+                {t("Erase")}
               </ToggleButton>
             </ToggleButtonGroup>
             <TextField
-              label="Brush radius (µm)"
+              label={t("Brush radius (µm)")}
               type="number"
               size="small"
               value={wellSelectorState.brushRadiusUm ?? 300}
@@ -1125,7 +1152,7 @@ const WellSelectorComponent = () => {
         {wellSelectorState.mode === Mode.FREEHAND_DRAW && (
           <>
             <Tooltip
-              title="Add the current stage XY as a boundary vertex — drive to a tissue edge, tap, repeat."
+              title={t("Add the current stage XY as a boundary vertex — drive to a tissue edge, tap, repeat.")}
               arrow
             >
               <Button
@@ -1134,24 +1161,24 @@ const WellSelectorComponent = () => {
                 startIcon={<AddLocationIcon />}
                 onClick={handleAddCurrentAsVertex}
               >
-                Add vertex
+                {t("Add vertex")}
               </Button>
             </Tooltip>
-            <Tooltip title="Close the boundary you have been tapping out." arrow>
+            <Tooltip title={t("Close the boundary you have been tapping out.")} arrow>
               <Button size="small" variant="outlined" onClick={handleCloseFreehand}>
-                Close region
+                {t("Close region")}
               </Button>
             </Tooltip>
             <Tooltip
-              title="Wrap the existing positions in a boundary (convex hull)."
+              title={t("Wrap the existing positions in a boundary (convex hull).")}
               arrow
             >
               <Button size="small" variant="outlined" onClick={handleWrapPoints}>
-                Wrap points
+                {t("Wrap points")}
               </Button>
             </Tooltip>
             <Tooltip
-              title="Convert the drawn freehand region into tiled scan points."
+              title={t("Convert the drawn freehand region into tiled scan points.")}
               arrow
             >
               <Button
@@ -1160,50 +1187,82 @@ const WellSelectorComponent = () => {
                 startIcon={<ScatterPlotIcon />}
                 onClick={handleConvertFreehandToPoints}
               >
-                Convert
+                {t("Convert")}
               </Button>
             </Tooltip>
           </>
         )}
 
-        <Box
-          sx={{
-            ml: "auto",
-            display: "flex",
+        <Tooltip title={t("Add the position the microscope is at now (X, Y and Z) to the list.")} arrow>
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<AddLocationIcon />}
+            onClick={() => handleAddCurrentPosition()}
+            sx={{ ml: "auto" }}
+          >
+            {t("Add current position")}
+          </Button>
+        </Tooltip>
+      </Box>
+
+      <Box
+        aria-label={t("Slide scan steps")}
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          flexWrap: "wrap",
+          columnGap: 2,
+          rowGap: 1,
+          mt: 1,
+          pt: 1,
+          borderTop: 1,
+          borderColor: "divider",
+          counterReset: "step",
+          "& > .wp-step": { display: "flex", alignItems: "center", gap: 0.75 },
+          "& > .wp-step:empty": { display: "none" },
+          "& > .wp-step:not(:empty)::before": {
+            counterIncrement: "step",
+            content: "counter(step)",
+            display: "inline-flex",
             alignItems: "center",
-            flexWrap: "wrap",
-            gap: 1,
-          }}
-        >
-          <Tooltip title="Add the current stage XYZ as a new position." arrow>
-            <Button
-              size="small"
-              variant="outlined"
-              startIcon={<AddLocationIcon />}
-              onClick={() => handleAddCurrentPosition()}
-            >
-              Add current
-            </Button>
-          </Tooltip>
-          {/* A slide whose focus is unknown: find it before the prescan, with
-              the run's first lit channel as light. */}
+            justifyContent: "center",
+            width: 20,
+            height: 20,
+            flexShrink: 0,
+            borderRadius: "50%",
+            bgcolor: "action.selected",
+            color: "text.primary",
+            fontSize: 12,
+            fontWeight: 600,
+          },
+        }}
+      >
+        <Box className="wp-step">
+          <TrayOverviewButton disabled={prescanRunning} />
+        </Box>
+        {/* A slide whose focus is unknown: find it before the prescan, with
+            the run's first lit channel as light. */}
+        <Box className="wp-step">
           <FindSampleButton
             light={prescanLight(experimentState.parameterValue, parameterRange?.illuSources)}
             disabled={prescanRunning}
           />
+        </Box>
+        <Box className="wp-step">
           {prescanObjectives.length > 1 && (
             <Tooltip
-              title="Objective for the prescan. The turret switches to it with its saved focus and camera exposure, and switches back afterwards."
+              title={t("Objective for the prescan. The turret switches to it with its saved focus and camera exposure, and switches back afterwards.")}
               arrow
             >
               <TextField
                 select
                 size="small"
-                label="Prescan with"
+                label={t("Prescan with")}
                 value={prescanSlot ?? ""}
                 disabled={prescanRunning}
                 onChange={(e) => setPrescanSlotChoice(Number(e.target.value))}
-                sx={{ minWidth: 120 }}
+                sx={{ minWidth: 110 }}
               >
                 {prescanObjectives.map((c) => (
                   <MenuItem key={c.slot} value={c.slot}>
@@ -1214,7 +1273,7 @@ const WellSelectorComponent = () => {
             </Tooltip>
           )}
           <Tooltip
-            title={`Sweep the selected slides fast and lay the result under the map, so you can see the tissue. Lines every ${prescanDy} µm at ${prescanSpeed} steps/s; the first lit channel of the run is switched on for it. Objective, light and position are restored afterwards.`}
+            title={t("Sweep the selected slides fast and lay the result under the map, so you can see the tissue. Lines every {prescanDy} µm at {prescanSpeed} steps/s; the first lit channel of the run is switched on for it. Objective, light and position are restored afterwards.", { prescanDy, prescanSpeed })}
             arrow
           >
             <Button
@@ -1224,11 +1283,52 @@ const WellSelectorComponent = () => {
               startIcon={<BlurLinearIcon />}
               onClick={prescanRunning ? handleStopPrescan : handleStartPrescan}
             >
-              {prescanRunning ? "Stop prescan" : "Prescan"}
+              {prescanRunning ? t("Stop prescan") : t("Prescan")}
             </Button>
           </Tooltip>
+          <Tooltip title={t("Prescan options")} arrow>
+            <span>
+              <IconButton
+                size="small"
+                aria-label={t("Prescan options")}
+                disabled={prescanRunning}
+                onClick={(e) => setPrescanOptionsAnchor(e.currentTarget)}
+              >
+                <MoreVertIcon fontSize="small" />
+              </IconButton>
+            </span>
+          </Tooltip>
+          <Menu
+            anchorEl={prescanOptionsAnchor}
+            open={Boolean(prescanOptionsAnchor)}
+            onClose={() => setPrescanOptionsAnchor(null)}
+          >
+            <MenuItem
+              dense
+              onClick={() => {
+                const on = !prescanStrobe;
+                setPrescanStrobe(on);
+                // Saved right away so it survives a restart, not only on the next start.
+                apiStageMapGetParams()
+                  .then((p) => apiStageMapSetParams({ ...p, prescanStrobe: on }))
+                  .catch(() => {});
+              }}
+              sx={{ alignItems: "flex-start", maxWidth: 340, whiteSpace: "normal" }}
+            >
+              <Checkbox size="small" checked={prescanStrobe} sx={{ p: 0, mr: 1, mt: 0.25 }} />
+              <Box>
+                <Typography variant="body2">{t("Strobed prescan")}</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  {t("The firmware triggers the camera and flashes the LED once per frame, so frames are sharp and placed where they were taken. Needs strobe-capable firmware; otherwise the prescan runs as usual and says why.")}
+                </Typography>
+              </Box>
+            </MenuItem>
+          </Menu>
+          {prescanStrobe && <StrobeSettingsButton disabled={prescanRunning} />}
+        </Box>
+        <Box className="wp-step">
           <Tooltip
-            title="Find the tissue on the prescanned slides and add each section as a scan area, with autofocus points on the tissue. Pen marks are left out (colour prescan), and clear glass is used as the shading reference."
+            title={t("Find the tissue on the prescanned slides and add each section as a scan area, with autofocus points on the tissue. Pen marks are left out (colour prescan), and a clear place on the glass is found for an even brightness.")}
             arrow
           >
             <span>
@@ -1240,36 +1340,14 @@ const WellSelectorComponent = () => {
                 disabled={!prescanTiles.length || prescanRunning || detectingTissue}
                 onClick={handleDetectTissue}
               >
-                {detectingTissue ? "Detecting…" : "Detect tissue"}
+                {detectingTissue ? t("Detecting…") : t("Detect tissue")}
               </Button>
             </span>
           </Tooltip>
-          <Tooltip
-            title="Strobed prescan: the firmware triggers the camera and flashes the LED once per frame, so frames are sharp and placed where they were taken. Needs strobe-capable firmware; otherwise the prescan runs as usual and says why."
-            arrow
-          >
-            <FormControlLabel
-              sx={{ ml: 0, mr: 0 }}
-              control={
-                <Checkbox
-                  size="small"
-                  checked={prescanStrobe}
-                  disabled={prescanRunning}
-                  onChange={(e) => {
-                    const on = e.target.checked;
-                    setPrescanStrobe(on);
-                    // Saved right away so it survives a restart, not only on the next start.
-                    apiStageMapGetParams()
-                      .then((p) => apiStageMapSetParams({ ...p, prescanStrobe: on }))
-                      .catch(() => {});
-                  }}
-                />
-              }
-              label={<Typography variant="body2">Strobe</Typography>}
-            />
-          </Tooltip>
-          {prescanStrobe && <StrobeSettingsButton disabled={prescanRunning} />}
         </Box>
+        <Typography variant="caption" color="text.secondary">
+          {t("then Start the experiment")}
+        </Typography>
       </Box>
 
       <Typography

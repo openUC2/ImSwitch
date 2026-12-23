@@ -2,9 +2,11 @@ import React, { useRef, useEffect, useState, useCallback } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Box, Typography } from "@mui/material";
 import * as liveViewSlice from "../state/slices/LiveStreamSlice.js";
+import * as liveFrameSlice from "../state/slices/LiveFrameSlice.js";
 import { sharpnessGrid } from "../utils/sharpnessMap";
 import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import apiPositionerControllerMovePositionerXYZ from "../backendapi/apiPositionerControllerMovePositionerXYZ.js";
+import { useT } from "../i18n";
 
 /**
  * LiveViewComponent - Unified image viewer with intensity scaling
@@ -28,6 +30,7 @@ const LiveViewComponent = ({
   overlayContent,
   fill = false,
 }) => {
+  const t = useT();
   // redux dispatcher
   const dispatch = useDispatch();
 
@@ -53,7 +56,7 @@ const LiveViewComponent = ({
       const elapsed = now - counter.lastTime;
       if (elapsed >= 1000) {
         const fps = Math.round((counter.frames * 1000) / elapsed);
-        dispatch(liveViewSlice.setStats({ fps, bps: 0 })); // bps not available for JPEG
+        dispatch(liveFrameSlice.setStats({ fps, bps: 0 })); // bps not available for JPEG
         counter.frames = 0;
         counter.lastTime = now;
       }
@@ -101,14 +104,9 @@ const LiveViewComponent = ({
         histogram[lum]++;
       }
 
-      console.log("JPEG Histogram computed:", {
-        bins: binCount,
-        totalPixels: canvas.width * canvas.height,
-      });
-
       // Update Redux
       dispatch(
-        liveViewSlice.setHistogramData({
+        liveFrameSlice.setHistogramData({
           x: histogramX,
           y: histogram,
         }),
@@ -130,7 +128,7 @@ const LiveViewComponent = ({
       const rows = 6;
       const stride = Math.max(1, Math.round(canvas.width / 640)); // ~640 samples per line
       const values = sharpnessGrid(data, canvas.width, canvas.height, cols, rows, stride);
-      dispatch(liveViewSlice.setSharpnessGrid({ cols, rows, values }));
+      dispatch(liveFrameSlice.setSharpnessGrid({ cols, rows, values }));
     } catch (error) {
       console.warn("Sharpness map failed:", error);
     }
@@ -359,15 +357,15 @@ const LiveViewComponent = ({
     return () => window.removeEventListener("uc2:jpeg-frame", onFrame);
   }, []);
 
-  // Reset the canvas when the stream stops (Redux liveViewImage cleared). The
-  // Redux mirror is throttled, but this only needs to fire on stop.
+  // Reset the canvas when the stream's state was reset.
+  const hasImage = useSelector((state) => Boolean(liveFrameSlice.getLiveFrame(state).image));
   useEffect(() => {
-    if (!liveStreamState.liveViewImage) {
+    if (!hasImage) {
       latestB64Ref.current = null;
       setImageLoaded(false);
       setCanvasStyle({});
     }
-  }, [liveStreamState.liveViewImage]);
+  }, [hasImage]);
 
   // Re-apply responsive sizing when the container resizes — no re-decode needed.
   useEffect(() => {
@@ -545,7 +543,8 @@ const LiveViewComponent = ({
   // canvas pixel size labelled the bar 2-4x too short.
   const adaptivePixelSize = getAdaptivePixelSize();
   const canvasEl = canvasRef.current;
-  const shownWidth = canvasEl ? canvasEl.getBoundingClientRect().width : 0;
+  // without the zoom: the bar lies inside the zoomed picture and grows with it
+  const shownWidth = canvasEl ? canvasEl.offsetWidth : 0;
   const umPerScreenPx =
     adaptivePixelSize && canvasEl && canvasEl.width > 0 && shownWidth > 0
       ? (adaptivePixelSize * canvasEl.width) / shownWidth
@@ -596,7 +595,7 @@ const LiveViewComponent = ({
             height: "100%",
           }}
         >
-          <Typography>Loading image...</Typography>
+          <Typography>{t("Loading image...")}</Typography>
         </Box>
       )}
 

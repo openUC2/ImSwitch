@@ -9,7 +9,9 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pytest
 
+from imswitch.imcontrol.controller.controllers import FrameCalibrationController as fc
 from imswitch.imcontrol.controller.controllers import frame_calibration_tools as fct
 from imswitch.imcontrol.controller.controllers.FrameCalibrationController import FrameCalibrationController
 
@@ -81,6 +83,7 @@ class Camera:
         self.parameters = {"exposure": SimpleNamespace(value=40.0),
                            "gain": SimpleNamespace(value=1.0, valueMin=1.0, valueMax=GAIN_MAX)}
         self.key = self.scene = None
+        self.flip = (False, False)      # (Y, X), as setFlipImage
         self.log = []          # every setParameter (name, value)
         self.bright = 1.0      # light level of the scene
         # per objective, position-independent: each pixel's stage-frame offset from the optical
@@ -106,6 +109,8 @@ class Camera:
         noise = np.random.default_rng(self.n).standard_normal((H, W))
         img = self.scene * scale + 8 + 3 * noise if self.slides else self.scene * scale + 20 * noise
         img = np.clip(img, 0, 4095)
+        flip_y, flip_x = self.flip
+        img = img[::-1 if flip_y else 1, ::-1 if flip_x else 1]
         return (img, self.n) if returnFrameNumber else img
 
     def _render(self):
@@ -172,6 +177,7 @@ class Objective:
             for i, ax in enumerate("XY"):
                 self.stage.move(self.info.xyOffsets[slot][i] - self.info.xyOffsets[cur][i], ax, is_absolute=False)
         self.cam.slot = self._currentObjective = slot
+        self.changed(slot)
         self.req += 1
         return {"accepted": True, "requestId": self.req}
 
@@ -212,7 +218,9 @@ def _answer_when_asked(ctrl, answer):
 
 
 def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCUS, tilt=(0.0, 0.0),
-                   settings=None, stage_cls=Stage, answer=None, expect="finished"):
+                   settings=None, stage_cls=Stage, answer=None, expect="finished", stored_flip=None):
+    """``stored_flip``: {slot: (Y, X)}, the flips of earlier calibrations, which the pixel
+    calibration puts on the camera at every objective change, as on the rig."""
     stage = stage_cls(z_in, z_focus, tilt)
     stage.name = "S"
     props = {}
@@ -220,9 +228,19 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
     stored = {}                                       # objective id -> setCalibrationData kwargs
     pc = SimpleNamespace(
         _defaultDetectorName=lambda: "Cam", _validateCameraIntensity=lambda n: (True, ""),
-        _resetDetectorFlip=lambda n: None, _restoreAppliedFlip=lambda n: None,
+        _restoreAppliedFlip=lambda n: None, raw=False,
         getPixelSize=lambda det, obj: (PS, PS), applyBacklash=lambda **kw: None,
         setCalibrationData=lambda **kw: stored.update({kw["objectiveId"]: kw}))
+
+    def keep_raw(name, on):
+        pc.raw = on
+        if on:
+            cam.flip = (False, False)
+
+    def objective_changed(slot):
+        if stored_flip and not pc.raw:
+            cam.flip = stored_flip[slot]
+    pc.keepRaw = keep_raw
 
     def set_offset(knownPosition, axis, currentDevicePosition=None):
         # the controller must pass the device position it verified itself: a fresh read can
@@ -248,6 +266,7 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
                  SimpleNamespace(magnifications=[4], zPositions=[0], pixelsizes=[PS], xyOffsets=[[0, 0], [0, 0]]))
     if two_objectives:
         controllers["Objective"] = Objective(stage, cam, objective)
+        controllers["Objective"].changed = objective_changed
     ctrl._setupInfo = SimpleNamespace(
         frameCalibration={"settings": {"settleS": 0.0, "secondObjective": two_objectives, "target": target,
                                        "manualFocusFallback": False,       # fail, don't wait for a user
@@ -333,6 +352,39 @@ def test_frame_calibration_with_pinhole_slides():
     exposures = [v for n, v in cam.log if n == "exposure"]
     assert min(exposures[:-1]) >= 2.0 and exposures[-1] == 40.0, exposures
     assert min(v for n, v in cam.log if n == "gain") < GAIN_MAX and cam.parameters["gain"].value == 1.0
+
+
+def test_the_second_objective_is_measured_without_its_old_flip():
+    """FRAME, 2026-12-08: the turret change put the 20x's stored flip back on the camera in the
+    middle of the run; its matrix came out mirrored against the 4x's."""
+    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True,
+                                              stored_flip={0: (True, True), 1: (True, False)})
+    assert {x["name"]: x["status"] for x in ctrl._status["steps"]}["objective1"] in ("ok", "warn")
+    for k in (0, 1):
+        A = np.array(stored[str(k)]["affineMatrix"])[:, :2]
+        assert np.allclose(A, -np.linalg.inv(MAG[k] * J_TRUE), rtol=0, atol=2e-3), (k, A)
+
+
+def test_nothing_of_a_failed_second_objective_is_stored():
+    """The same run lost the pinhole at the 20x, said so, and stored its matrix as valid."""
+    def lost(self, *args):
+        raise fc.StepError("lost the via")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(FrameCalibrationController, "_storeParfocal", lost)
+        ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True)
+    res = ctrl._status["result"]
+    assert "failed: Second objective" in ctrl._status["message"]
+    assert list(stored) == ["0"] and list(res["objectives"]) == ["0"] and "xyOffsets" not in res
+    assert ctrl._setupInfo.objective.xyOffsets == [[0, 0], [0, 0]]
+
+
+def test_a_second_objective_that_cannot_be_is_refused():
+    J0 = np.array([[1.68, 0.02], [-0.02, 1.67]])
+    assert fct.second_objective_problems(J0, 5 * J0) == []
+    assert "mirrored" in fct.second_objective_problems(J0, 5 * J0 @ np.diag([1, -1]))[0]
+    assert "square" in fct.second_objective_problems(J0, 5 * J0 @ np.diag([1, 1.055]))[0]
+    turned = np.array([[0.0, -1.0], [1.0, 0.0]]) @ J0 * 5
+    assert "turned by 90" in fct.second_objective_problems(J0, turned)[0]
 
 
 def test_parfocal_offset_from_one_spot_on_a_tilted_stage():
@@ -638,3 +690,15 @@ def test_an_old_focus_ceiling_does_not_stop_the_new_focus_search():
     stage.focusCeilingZ = 8421.0                           # the save step's new ceiling stays
     ctrl._restoreFocusCeiling()
     assert stage.focusCeilingZ == 8421.0
+
+
+def test_an_objective_the_run_skips_keeps_its_stored_focus_under_the_ceiling():
+    """FRAME, 2026-12-22: a run with the second objective switched off set the ceiling 300 µm
+    past the 4x focus, and the 20x (its focus 14.5 mm further) could not reach its own."""
+    ctrl, *_ = _run_simulated(two_objectives=True, settings={"focusCeilingMarginUm": 300,
+                                                            "secondObjective": False})
+    result = ctrl._status["result"]
+    oc = ctrl._master.getController("Objective")
+    assert list(result["objectives"]) == ["0"]
+    nearest = min(result["objectives"]["0"]["z"], oc._zPositions[1])     # z_in = -1
+    assert abs(result["focusGuard"]["focusCeilingZ"] - (nearest - 300)) < 0.2

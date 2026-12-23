@@ -444,13 +444,15 @@ def find_datasets(directory: Path, base_path: Path, limit: int = 2000) -> List[D
     """Every *.zarr folder and *.ome.tif(f) file below ``directory``, newest first.
 
     It never walks into a zarr store, so it stays fast on a data folder with millions of
-    chunk files.
+    chunk files. Hidden names are left out: the canvas a running scan still fills, and
+    the "._" files macOS leaves on a USB drive.
     """
     found = []
     for root, dirs, files in os.walk(directory):
         root_path = Path(root)
-        for name in [d for d in dirs if d.endswith(".zarr")] + \
-                [f for f in files if f.lower().endswith(_IMAGE_SUFFIXES[1:])]:
+        names = [d for d in dirs if d.endswith(".zarr")]
+        names += [f for f in files if f.lower().endswith(_IMAGE_SUFFIXES[1:])]
+        for name in [n for n in names if not n.startswith(".")]:
             path = root_path / name
             found.append({
                 "name": name,

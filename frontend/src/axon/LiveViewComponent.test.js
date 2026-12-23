@@ -1,74 +1,61 @@
-import React from 'react';
-import { render, screen } from '@testing-library/react';
-import { Provider } from 'react-redux';
-import { configureStore } from '@reduxjs/toolkit';
-import LiveViewComponent from './LiveViewComponent';
-import liveStreamReducer from '../state/slices/LiveStreamSlice';
+import { configureStore } from "@reduxjs/toolkit";
+import { act, render, screen } from "@testing-library/react";
+import { Provider } from "react-redux";
 
-// Create a mock store for testing
-const createMockStore = (initialState = {}) => {
-  return configureStore({
+import languageReducer from "../state/slices/LanguageSlice";
+import liveFrameReducer from "../state/slices/LiveFrameSlice";
+import liveStreamReducer from "../state/slices/LiveStreamSlice";
+import objectiveReducer from "../state/slices/ObjectiveSlice";
+import LiveViewComponent from "./LiveViewComponent";
+
+const show = (objective) => {
+  const store = configureStore({
     reducer: {
-      liveStreamState: liveStreamReducer,
+      liveStreamState: liveStreamReducer, liveFrame: liveFrameReducer,
+      objectiveState: objectiveReducer, languageState: languageReducer,
     },
-    preloadedState: {
-      liveStreamState: {
-        liveViewImage: "",
-        minVal: 0,
-        maxVal: 255,
-        pixelSize: null,
-        histogramX: [],
-        histogramY: [],
-        showHistogram: false,
-        ...initialState,
-      },
-    },
+    preloadedState: { objectiveState: { ...objectiveReducer(undefined, { type: "" }), ...objective } },
+  });
+  render(<Provider store={store}><LiveViewComponent /></Provider>);
+};
+
+/** A JPEG frame as WebSocketHandler hands it over; decoded it is 100 x 75 px. */
+const frame = async () => {
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("uc2:jpeg-frame", { detail: { image: btoa("jpeg") } }));
+    await new Promise((done) => setTimeout(done, 50));
   });
 };
 
-describe('LiveViewComponent', () => {
-  test('renders loading message when no image is available', () => {
-    const store = createMockStore();
-    
-    render(
-      <Provider store={store}>
-        <LiveViewComponent />
-      </Provider>
-    );
-    
-    expect(screen.getByText('Loading image...')).toBeInTheDocument();
-  });
+beforeEach(() => {
+  global.createImageBitmap = async () => ({ width: 100, height: 75, close() {} });
+  global.ResizeObserver = class { observe() {} disconnect() {} };
+  jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ drawImage() {}, getImageData: () => ({ data: [] }), putImageData() {} });
+  // shown 500 px wide, and zoomed twice by the shell around it
+  jest.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockReturnValue(500);
+  jest.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue({ width: 1000, height: 750, left: 0, top: 0 });
+});
+afterEach(() => {
+  delete global.createImageBitmap;
+  delete global.ResizeObserver;
+  jest.restoreAllMocks();
+});
 
-  test('renders intensity slider with correct range', () => {
-    const store = createMockStore({
-      liveViewImage: "test-base64-image-data",
-      minVal: 50,
-      maxVal: 200,
-    });
-    
-    render(
-      <Provider store={store}>
-        <LiveViewComponent />
-      </Provider>
-    );
-    
-    // Check if intensity label is present
-    expect(screen.getByText('Intensity')).toBeInTheDocument();
-  });
+test("says that it waits until the first picture arrives", async () => {
+  show({ fovX: 400 });
+  screen.getByText("Loading image...");
+  await frame();
+  expect(screen.queryByText("Loading image...")).toBe(null);
+});
 
-  test('renders scale bar when pixelSize is available', () => {
-    const store = createMockStore({
-      liveViewImage: "test-base64-image-data",
-      pixelSize: 0.2,
-    });
-    
-    render(
-      <Provider store={store}>
-        <LiveViewComponent />
-      </Provider>
-    );
-    
-    // Check if scale bar text is present
-    expect(screen.getByText('10.00 µm')).toBeInTheDocument();
-  });
+test("the scale bar is right, also in a zoomed picture", async () => {
+  show({ fovX: 400 }); // µm over 500 px: 100 px are 80 µm
+  await frame();
+  expect(screen.getByText("50 µm").previousSibling).toHaveStyle({ width: "62.5px" });
+});
+
+test("no scale bar without a known field of view", async () => {
+  show({ fovX: 0, pixelsize: 0 });
+  await frame();
+  expect(screen.queryByText(/µm/)).toBe(null);
 });

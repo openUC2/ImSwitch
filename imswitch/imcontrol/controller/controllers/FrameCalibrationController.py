@@ -21,6 +21,7 @@ lifts disagree. The parfocal offset always comes from both objectives on the sam
 Geometry, detectors and fits: frame_calibration_tools.py. Plan:
 docs/FRAME_AUTOCALIBRATION_PLAN.md
 """
+import copy
 import io
 import json
 import math
@@ -350,6 +351,8 @@ class FrameCalibrationController(ImConWidgetController):
         except Exception:
             pass
         pc = self._master.getController("PixelCalibration")
+        if pc is not None and self._ctx.get("flipReset"):
+            pc.keepRaw(self._ctx["det"], False)
         if pc is not None and not self._ctx.get("saved") and self._ctx.get("flipReset"):
             try:
                 pc._restoreAppliedFlip(self._ctx["det"])
@@ -403,7 +406,7 @@ class FrameCalibrationController(ImConWidgetController):
                 # over an opaque pinhole slide a black frame is expected, no warning
                 if self._T()["focusTexture"]:
                     self._warn(f"{self._ctx['det']}: {why} at the start position - continuing")
-            pc._resetDetectorFlip(self._ctx["det"])     # measure on the raw sensor; flips are re-applied on save
+            pc.keepRaw(self._ctx["det"], True)     # measure on the raw sensor; flips are re-applied on save
             self._ctx["flipReset"] = True
         out = [f"{self._ctx['det']} {img.shape[1]}x{img.shape[0]}"]
         if self._ctx["ov"]:
@@ -462,9 +465,10 @@ class FrameCalibrationController(ImConWidgetController):
         probe = float(s["zProbeUm"])
         self._move(z=top + zin * probe)
         answer = self._askUser(
-            f"Z moved {probe:.0f} µm off its end switch ({'+' if zin > 0 else '-'}Z). Look at the objective: "
+            "Z moved {um} µm off its end switch ({direction}). Look at the objective: "
             "did it move towards the sample holder (up on the inverted FRAME) or away from it?",
-            ["towards the sample", "away from the sample"])
+            ["towards the sample", "away from the sample"],
+            um=f"{probe:.0f}", direction="+Z" if zin > 0 else "-Z")
         self._move(z=top)
         if answer != "towards the sample":
             self._ctx["zAsked"] = -zin
@@ -474,10 +478,12 @@ class FrameCalibrationController(ImConWidgetController):
         self._ctx["zAsked"] = zin
         return f"towards the sample = {'+' if zin > 0 else '-'}Z (operator)"
 
-    def _askUser(self, text, choices):
-        """Wait for answerFrameCalibrationQuestion; the answer, one of ``choices``."""
+    def _askUser(self, template, choices, **values):
+        """Wait for answerFrameCalibrationQuestion; the answer, one of ``choices``.
+        The status carries the filled-in text and its parts, which the UI translates."""
+        text = template.format(**values)
         self._answer = None
-        self._status["question"] = {"text": text, "choices": list(choices)}
+        self._status["question"] = {"text": text, "template": template, "values": values, "choices": list(choices)}
         try:
             self._waitUser(text)
         finally:
@@ -508,6 +514,18 @@ class FrameCalibrationController(ImConWidgetController):
             if s["setFocusGuard"]:
                 self._warn("Z direction or focus not measured: focus guard left as it was")
             return None
+        if self._ctx.get("secondObjectiveFailed") and self._ctx.get("ceiling0") is not None:
+            self._warn("second objective not calibrated: the focus ceiling stays as it was "
+                       f"(Z {self._ctx['ceiling0']:.0f} µm, device frame)")
+            return None
+        # An objective the run was told to leave out (secondObjective off) keeps its stored
+        # focus, shifted with the first one's (_saveZ): it counts too. Without it the ceiling
+        # sat 300 µm past the 4x focus and refused the 20x's (FRAME, 2026-12-22). A failed one
+        # does not: its focus is not known.
+        if not s["secondObjective"]:
+            oc = self._master.getController("Objective")
+            stored = list(getattr(oc, "_zPositions", None) or [])
+            foci += [float(z) for k, z in enumerate(stored) if k not in self._ctx["obj"] and z is not None]
         stage = self._stageManager()
         off = float(stage.getStageOffsetAxis(axis="Z"))
         nearest = max(foci, key=lambda z: z * sign)
@@ -873,6 +891,35 @@ class FrameCalibrationController(ImConWidgetController):
         return f"X {out['X']:.1f} µm, Y {out['Y']:.1f} µm" + (" (applied)" if s["applyBacklash"] else "")
 
     def _step_objective1(self, s):
+        """Second objective. When any part of it fails, nothing of it is kept: its matrix,
+        focus and offsets go back to what they were before the run."""
+        oc = self._master.getController("Objective")
+        before = copy.deepcopy(getattr(self._setupInfo.objective, "xyOffsets", None))
+        z_before = list(getattr(oc, "_zPositions", None) or [])    # with the first one's new focus in it
+        try:
+            return self._secondObjective(s)
+        except Exception:
+            k0 = self._ctx["slot0"]
+            for k in [k for k in self._ctx["obj"] if k != k0]:
+                del self._ctx["obj"][k]
+            for key in ("xyOffsets", "parfocal", "switchBackUm"):
+                self._ctx.pop(key, None)
+            self._ctx["secondObjectiveFailed"] = True
+            if before is not None:
+                self._setupInfo.objective.xyOffsets = before
+            for k, z in enumerate(z_before):
+                if k != k0:
+                    oc._zPositions[k] = z
+                    oc._configManager.setObjectiveParameters(slot=k, zPosition=z, emitSignal=True)
+            if oc._currentObjective != k0 and not self._abort.is_set():
+                # the steps after this one work with the first objective; Z clear of the sample first
+                z = self._ctx["obj"][k0]["z"]
+                self._move(z=self._ctx.get("zTop", z - self._zIn() * s["zRetreatUm"]))
+                self._selectObjective(k0)
+                self._move(z=z)
+            raise
+
+    def _secondObjective(self, s):
         slots = self._slots()
         if not s["secondObjective"] or len(slots) < 2:
             return "skipped"
@@ -1004,6 +1051,7 @@ class FrameCalibrationController(ImConWidgetController):
         self._ctx["verifyUm"] = self._residualUm(self._ctx["obj"][k0])
         self._viaFigure("Via re-found by its plate coordinates", self._ctx["obj"][k0], self._ctx["verifyUm"], 20)
         pc = self._master.getController("PixelCalibration")
+        pc.keepRaw(self._ctx["det"], False)
         for slot, r in self._ctx["obj"].items():
             m = fct.J_metrics(np.asarray(r["J"]))
             m.update(method="frame_calibration_via_grid", n_inliers=9, rmse_px=r["rmsPx"],
@@ -1096,6 +1144,10 @@ class FrameCalibrationController(ImConWidgetController):
              "gain": gain[0] if gain else None}
         nominal = ps0 if slot == k0 else self._ctx["obj"][k0]["metrics"]["scale_x_um_per_pixel"] * f
         measured = r["metrics"]["scale_x_um_per_pixel"]
+        if slot != k0:
+            problems = fct.second_objective_problems(self._ctx["obj"][k0]["J"], J)
+            if problems:
+                raise StepError(f"objective {slot} not calibrated: {'; '.join(problems)}")
         if not 0.67 < measured / nominal < 1.5:
             self._warn(f"objective {slot}: {measured:.3f} µm/px is far from the expected {nominal:.3f} µm/px - "
                        "wrong objective in the slot or wrong magnification in the config?")
@@ -1995,6 +2047,8 @@ class FrameCalibrationController(ImConWidgetController):
                 img = np.asarray(img)
                 if img.dtype not in (np.uint8, np.uint16):
                     img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+                if img.ndim == 3:      # camera frames are RGB, OpenCV writes BGR
+                    img = cv2.cvtColor(np.ascontiguousarray(img[..., :3]), cv2.COLOR_RGB2BGR)
                 cv2.imwrite(os.path.join(d, f"{name}.png"), img)      # raw counts (16-bit PNG for 12-bit cameras)
             self._status["reportDir"] = d
             meta = []

@@ -17,12 +17,18 @@ import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import * as parameterRangeSlice from "../../state/slices/ParameterRangeSlice";
 import * as objectiveSlice from "../../state/slices/ObjectiveSlice";
 import * as wellSelectorSlice from "../../state/slices/WellSelectorSlice";
+import { getFocusMapState } from "../../state/slices/FocusMapSlice";
 import { getDetectorParameters } from "../../state/slices/DetectorParametersSlice";
 import { getStorageState } from "../../state/slices/StorageSlice";
 import apiExperimentControllerGetFocusMapSummary from "../../backendapi/apiExperimentControllerGetFocusMapSummary";
 import { DIMENSIONS, Z_FOCUS_MODES } from "../../state/slices/ExperimentUISlice";
 import * as coordinateCalculator from "../CoordinateCalculator";
 import { burstOf } from "./burst";
+import { channelsOf, isFastScan, isStepOn, zPlanesOf } from "./experimentSteps";
+import { durationLabel } from "./LastScanBar";
+import { filterRemovedPlannedPoints, plannedPointsForAreas } from "./plannedFocusGrid";
+import { FOCUS_S, roundSeconds } from "./scanDuration";
+import { useT } from "../../i18n";
 
 const formatSize = (megabytes) =>
   megabytes < 1024
@@ -79,6 +85,9 @@ const SummaryStat = ({ icon: Icon, label, value, color = "primary" }) => {
   );
 };
 
+/** Shown instead of a number for a burst that runs until Stop. */
+const UNTIL_STOPPED = "until stopped";
+
 /**
  * Does this run fit on the drive it will be written to? Returns null when we
  * have no free-space reading. The estimate was always shown but never compared
@@ -96,21 +105,30 @@ export const checkFitsOnDrive = (dataSizeMB, device) => {
   };
 };
 
+/** How many points the focus map measures before the scan. */
+const focusPointsOf = (focusMap, scanAreas, pointList) => {
+  if (!focusMap?.config?.enabled) return 0;
+  if (focusMap.config.use_manual_map) return (focusMap.manualPoints || []).filter((p) => p.z == null).length;
+  const planned = plannedPointsForAreas(scanAreas, coordinateCalculator.scannedPoints(pointList), focusMap.config);
+  return filterRemovedPlannedPoints(planned, focusMap.plannedRemovedKeys || []).length;
+};
+
 /**
- * Positions x channels x Z planes x timepoints, and what that costs in time and
+ * Fields x channels x Z planes x timepoints, and what that costs in time and
  * bytes. Exported so the Start guard can check the same number the summary bar
  * shows instead of estimating it a second way.
  */
 export const computeSummary = ({
   experimentState, experimentUI, parameterRange, objectiveState, wellSelectorState,
-  cameraExposureMs = null,
+  cameraExposureMs = null, focusMap = null, pace = null,
 }) => {
     const dimensions = experimentUI.dimensions;
     const params = experimentState.parameterValue;
     
-    // Positions – use coordinate calculator to count all tiles, not just
+    // Fields – use coordinate calculator to count all tiles, not just
     // the raw pointList length (which is the number of scan areas).
     let totalPositions = 0;
+    let scanAreas = [];
     try {
       const scanConfig = coordinateCalculator.calculateScanCoordinates(
         experimentState,
@@ -118,28 +136,27 @@ export const computeSummary = ({
         wellSelectorState
       );
       totalPositions = scanConfig.metadata.totalPositions || 0;
+      scanAreas = scanConfig.scanAreas;
     } catch {
       // Fallback: the number of checked rows
       totalPositions = coordinateCalculator.scannedPoints(experimentState.pointList).length;
     }
+    // An empty list is a run at the current place
+    if (!experimentState.pointList?.length) totalPositions = 1;
     
-    // Channels – count only those enabled for the experiment
+    // Channels – only those turned on; while none is, time and size are those of one
     const channelEnabled = params.channelEnabledForExperiment || [];
-    const allChannelCount = params.illumination?.length || parameterRange.illuSources?.length || 0;
-    const enabledChannels = dimensions[DIMENSIONS.CHANNELS]?.enabled
-      ? (channelEnabled.filter(Boolean).length || allChannelCount)
-      : 1; // Single channel when dimension disabled
+    const channels = channelsOf(parameterRange);
+    const exposuresMs = channelEnabled.flatMap((on, i) =>
+      on ? Array(channels[i]?.images || 1).fill(params.exposureTimes?.[i] ?? cameraExposureMs) : []);
+    if (!exposuresMs.length) exposuresMs.push(cameraExposureMs);
+    const enabledChannels = channelEnabled.filter(Boolean).length;
     
     // Z planes
-    let zPlanes = 1;
-    const zFocusEnabled = dimensions[DIMENSIONS.Z_FOCUS]?.enabled;
+    const zOn = isStepOn(DIMENSIONS.Z_FOCUS, experimentUI);
     const zFocusMode = dimensions[DIMENSIONS.Z_FOCUS]?.mode;
-    
-    if (zFocusEnabled && (zFocusMode === Z_FOCUS_MODES.Z_STACK || zFocusMode === Z_FOCUS_MODES.Z_STACK_AUTOFOCUS)) {
-      const zRange = params.zStackMax - params.zStackMin;
-      const zStep = params.zStackStepSize || 1;
-      zPlanes = Math.max(1, Math.ceil(zRange / zStep) + 1);
-    }
+    const stack = [Z_FOCUS_MODES.Z_STACK, Z_FOCUS_MODES.Z_STACK_AUTOFOCUS].includes(zFocusMode);
+    const zPlanes = zOn && stack ? zPlanesOf(params) : 1;
     
     // Timepoints
     const timeEnabled = dimensions[DIMENSIONS.TIME]?.enabled;
@@ -149,34 +166,22 @@ export const computeSummary = ({
       ? burstOf(params, timeEnabled, exposureOfBurst) : null;
     const timepoints = burst ? burst.frames : timeEnabled ? (params.numberOfImages || 1) : 1;
     
-    // Calculate estimates
-    const avgExposureMs = Array.isArray(params.exposureTimes) && params.exposureTimes.length
-      ? params.exposureTimes.reduce((a, b) => a + (b ?? 100), 0) / params.exposureTimes.length
-      : params.exposureTimes || 100;
-    
-    const moveTimePerPositionMs = 500; // Estimated stage move time
-    const timeLapseIntervalS = params.timeLapsePeriod || 0;
-    
-    // Total acquisition time estimation
-    const acquisitionsPerPosition = enabledChannels * zPlanes;
-    const timePerPositionMs = acquisitionsPerPosition * (avgExposureMs + 50) + moveTimePerPositionMs;
-    const singleCycleTimeMs = totalPositions * timePerPositionMs;
-    const totalTimeMs = burst ? 1000 * burst.seconds : timepoints > 1
-      ? singleCycleTimeMs + (timepoints - 1) * Math.max(singleCycleTimeMs, timeLapseIntervalS * 1000)
-      : singleCycleTimeMs;
-    
-    // Convert to human readable
-    const totalMinutes = totalTimeMs / 1000 / 60;
-    let durationStr;
-    if (totalMinutes < 1) {
-      durationStr = `${Math.round(totalTimeMs / 1000)}s`;
-    } else if (totalMinutes < 60) {
-      durationStr = `${totalMinutes.toFixed(1)} min`;
-    } else {
-      const hours = Math.floor(totalMinutes / 60);
-      const mins = Math.round(totalMinutes % 60);
-      durationStr = `${hours}h ${mins}m`;
-    }
+    // Duration: the focus map once, then every round, at the measured pace. Performance mode
+    // focuses nowhere, and the hardware keeps the time.
+    const fast = isFastScan(params, parameterRange);
+    const focusPoints = fast ? 0 : focusPointsOf(focusMap, scanAreas, experimentState.pointList);
+    const roundS = roundSeconds({
+      fields: totalPositions,
+      planes: zPlanes,
+      exposuresMs,
+      focusEvery: !fast && zOn && params.autoFocus ? params.autoFocusEveryNFovs || 1 : 0,
+      fixedImageS: fast
+        ? ((params.performanceTPreMs || 90) + (params.performanceTPostMs || 50)) / 1000 : null,
+    }, pace);
+    const seconds = burst
+      ? burst.seconds
+      : focusPoints * FOCUS_S + roundS
+        + (timepoints - 1) * Math.max(roundS, params.timeLapsePeriod || 0);
     
     // Estimate data size using FOV and pixel size to derive sensor dimensions.
     // objectiveState.fovX / fovY are in µm; pixelsize is µm/px.
@@ -189,7 +194,7 @@ export const computeSummary = ({
       : 2048;
     const bytesPerPixel = 2; // 16-bit
     const imageSizeMB = (pixelWidth * pixelHeight * bytesPerPixel) / (1024 * 1024);
-    const totalImages = totalPositions * enabledChannels * zPlanes * timepoints;
+    const totalImages = totalPositions * exposuresMs.length * zPlanes * timepoints;
     const totalDataMB = totalImages * imageSizeMB;
     
     const dataSizeStr = formatSize(totalDataMB);
@@ -198,9 +203,11 @@ export const computeSummary = ({
       positions: totalPositions,
       channels: enabledChannels,
       zPlanes,
-      timepoints: timepoints ?? "until stopped",
-      duration: burst?.stop === "manual" ? "until stopped" : durationStr,
-      dataSize: burst?.stop === "manual" ? `${formatSize((60000 / exposureOfBurst) * imageSizeMB)} per min` : dataSizeStr,
+      timepoints: timepoints ?? UNTIL_STOPPED,
+      focusPoints,
+      seconds,
+      duration: burst?.stop === "manual" ? UNTIL_STOPPED : durationLabel(seconds && Math.max(1, seconds)),
+      dataSize: burst?.stop === "manual" ? `${formatSize((60000 / exposureOfBurst) * imageSizeMB)}/min` : dataSizeStr,
       dataSizeMB: totalDataMB,
       totalImages,
   };
@@ -210,7 +217,7 @@ export const computeSummary = ({
  * ExperimentSummary - Always-visible compact summary panel
  * 
  * Shows:
- * - Number of positions
+ * - Number of fields (positions of the stage)
  * - Channels count
  * - Z planes
  * - Timepoints
@@ -222,15 +229,16 @@ export const computeSummary = ({
 // map's move speed. Stage units: UC2/ESP32 steps/s, 80000 = 25 mm/s at 0.3125 µm/step.
 const SCAN_SPEEDS = [10000, 20000, 40000, 60000, 80000, 100000];
 const ScanSpeedSelect = () => {
+  const t = useT();
   const dispatch = useDispatch();
   const speed = useSelector((s) => Number(s.experimentState?.parameterValue?.speed) || 0);
   const options = SCAN_SPEEDS.includes(speed) || speed === 0 ? SCAN_SPEEDS : [...SCAN_SPEEDS, speed].sort((a, b) => a - b);
   return (
-    <Tooltip title="XY speed between tiles (stage steps/s; 80000 = 25 mm/s on a FRAME). Faster scans, more vibration at each stop.">
+    <Tooltip title={t("XY speed between tiles (stage steps/s; 80000 = 25 mm/s on a FRAME). Faster scans, more vibration at each stop.")}>
       <TextField
         select
         size="small"
-        label="XY speed"
+        label={t("XY speed")}
         value={speed}
         onChange={(e) => {
           const v = Number(e.target.value);
@@ -240,7 +248,7 @@ const ScanSpeedSelect = () => {
         sx={{ minWidth: 120 }}
         InputProps={{ sx: { fontSize: "0.8rem" } }}
       >
-        <MenuItem value={0}>instrument</MenuItem>
+        <MenuItem value={0}>{t("instrument")}</MenuItem>
         {options.map((v) => (
           <MenuItem key={v} value={v}>{v.toLocaleString()}</MenuItem>
         ))}
@@ -249,7 +257,9 @@ const ScanSpeedSelect = () => {
   );
 };
 
-const ExperimentSummary = () => {
+/** `pace`: what the last scan took per field (scanDuration.js), null before one was measured. */
+const ExperimentSummary = ({ pace = null }) => {
+  const t = useT();
   const theme = useTheme();
   
   // Get experiment state
@@ -259,6 +269,7 @@ const ExperimentSummary = () => {
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   const wellSelectorState = useSelector(wellSelectorSlice.getWellSelectorState);
   const storageState = useSelector(getStorageState);
+  const focusMap = useSelector(getFocusMapState);
   const cameraExposureMs = Number(useSelector(getDetectorParameters).exposure) || null;
 
   // Which focus map each region would actually run on. Refreshed on the same
@@ -281,9 +292,10 @@ const ExperimentSummary = () => {
   const summaryData = useMemo(
     () => computeSummary({
       experimentState, experimentUI, parameterRange, objectiveState, wellSelectorState,
-      cameraExposureMs,
+      cameraExposureMs, focusMap, pace,
     }),
-    [experimentState, experimentUI, parameterRange, objectiveState, wellSelectorState, cameraExposureMs],
+    [experimentState, experimentUI, parameterRange, objectiveState, wellSelectorState, cameraExposureMs,
+      focusMap, pace],
   );
 
   const storage = useMemo(
@@ -315,7 +327,7 @@ const ExperimentSummary = () => {
           mr: 1,
         }}
       >
-        Summary
+        {t("Summary")}
       </Typography>
       
       <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
@@ -323,29 +335,29 @@ const ExperimentSummary = () => {
       {/* Stats */}
       <SummaryStat
         icon={LocationOnIcon}
-        label="Positions"
+        label={t("Fields")}
         value={summaryData.positions}
         color="primary"
       />
       
       <SummaryStat
         icon={TuneIcon}
-        label="Channels"
+        label={t("Channels")}
         value={summaryData.channels}
         color="secondary"
       />
       
       <SummaryStat
         icon={LayersIcon}
-        label="Z Planes"
+        label={t("Z Planes")}
         value={summaryData.zPlanes}
         color="info"
       />
       
       <SummaryStat
         icon={AccessTimeIcon}
-        label="Timepoints"
-        value={summaryData.timepoints}
+        label={t("Timepoints")}
+        value={summaryData.timepoints === UNTIL_STOPPED ? t(UNTIL_STOPPED) : summaryData.timepoints}
         color="warning"
       />
       
@@ -353,19 +365,32 @@ const ExperimentSummary = () => {
       
       <ScanSpeedSelect />
 
-      <SummaryStat
-        icon={TimerIcon}
-        label="Est. Duration"
-        value={summaryData.duration}
-        color="success"
-      />
+      <Tooltip
+        title={[
+          pace
+            ? t("At the pace of the last scan ({move} s to the next field, {image} s per image).", {
+                move: pace.moveS.toFixed(2), image: pace.imageS.toFixed(2) })
+            : t("A rough guess: no scan was timed on this microscope yet."),
+          summaryData.focusPoints > 0 && t("With {n} focus points of about {s} s.", { n: summaryData.focusPoints, s: FOCUS_S }),
+          t("Large images are written for a while afterwards, in the background."),
+        ].filter(Boolean).join(" ")}
+      >
+        <Box>
+          <SummaryStat
+            icon={TimerIcon}
+            label={t("Est. Duration")}
+            value={summaryData.duration === UNTIL_STOPPED ? t(UNTIL_STOPPED) : summaryData.duration}
+            color="success"
+          />
+        </Box>
+      </Tooltip>
       
       <SummaryStat
         icon={StorageIcon}
-        label="Est. Size"
+        label={t("Est. Size")}
         value={
           storage
-            ? `${summaryData.dataSize} / ${storage.freeText} free`
+            ? t("{dataSize} / {freeText} free", { dataSize: summaryData.dataSize, freeText: storage.freeText })
             : summaryData.dataSize
         }
         color={storage && !storage.fits ? "error" : "success"}
@@ -373,13 +398,13 @@ const ExperimentSummary = () => {
 
       {storage && !storage.fits && (
         <Tooltip
-          title={`This run needs about ${summaryData.dataSize}, but only ${storage.freeText} is free on ${storage.name}.`}
+          title={t("This run needs about {dataSize}, but only {freeText} is free on {name}.", { dataSize: summaryData.dataSize, freeText: storage.freeText, name: t(storage.name) })}
         >
           <Chip
             size="small"
             icon={<WarningAmberIcon />}
             color="error"
-            label="Will not fit"
+            label={t("Will not fit")}
             sx={{ fontSize: "0.7rem", height: "22px" }}
           />
         </Tooltip>
@@ -393,7 +418,7 @@ const ExperimentSummary = () => {
                 .map(
                   (r) =>
                     `${r.region_name} [${r.region_id}]: ${
-                      r.has_map ? `${r.method}, n=${r.n_points}` : "no map"
+                      r.has_map ? `${r.method}, n=${r.n_points}` : t("no map")
                     } — ${r.quality}`,
                 )
                 .join("\n")}
@@ -409,9 +434,7 @@ const ExperimentSummary = () => {
                 : "warning"
             }
             variant="outlined"
-            label={`Focus map: ${
-              focusMaps.regions.filter((r) => r.has_map).length
-            }/${focusMaps.regions.length} regions`}
+            label={t("Focus map: {regions}/{regionsB} regions", { regions: focusMaps.regions.filter((r) => r.has_map).length, regionsB: focusMaps.regions.length })}
             sx={{ fontSize: "0.7rem", height: "22px" }}
           />
         </Tooltip>
@@ -420,7 +443,7 @@ const ExperimentSummary = () => {
       {/* Total images chip */}
       <Chip
         size="small"
-        label={summaryData.timepoints === "until stopped" ? "all frames" : `${summaryData.totalImages} images`}
+        label={summaryData.timepoints === UNTIL_STOPPED ? t("all frames") : summaryData.totalImages === 1 ? t("1 image") : t("{n} images", { n: summaryData.totalImages })}
         sx={{
           ml: "auto",
           fontSize: "0.7rem",

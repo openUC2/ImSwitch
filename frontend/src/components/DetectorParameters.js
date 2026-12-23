@@ -13,6 +13,8 @@ import {
 } from "@mui/material";
 import * as detectorParametersSlice from "../state/slices/DetectorParametersSlice.js";
 import { normalizeGainValue } from "../constants/cameraGainValues.js";
+import WhiteBalanceButton from "./WhiteBalanceButton";
+import { useT } from "../i18n";
 
 const AUTO_ONCE_RESET_DELAY_MS = 1500;
 const AUTO_ONCE_UI_HOLD_MS = AUTO_ONCE_RESET_DELAY_MS + 300;
@@ -27,6 +29,7 @@ const AUTO_ONCE_UI_HOLD_MS = AUTO_ONCE_RESET_DELAY_MS + 300;
  * may have changed them).
  */
 export default function DetectorParameters({ hostIP, hostPort, refreshKey = 0 }) {
+  const t = useT();
   const dispatch = useDispatch();
 
   // Get detector parameters from Redux (updated via WebSocket)
@@ -293,8 +296,8 @@ export default function DetectorParameters({ hostIP, hostPort, refreshKey = 0 })
     gainMin !== undefined &&
     gainMax !== null &&
     gainMax !== undefined
-      ? `Gain (${gainMin}–${gainMax})`
-      : "Gain";
+      ? `${t("Gain")} (${gainMin}–${gainMax})`
+      : t("Gain");
   const isAuto = detectorParams.mode === "auto";
 
   const stepExposure = (delta) => {
@@ -315,7 +318,7 @@ export default function DetectorParameters({ hostIP, hostPort, refreshKey = 0 })
       }}
     >
       <TextField
-        label="Exposure (ms)"
+        label={t("Exposure (ms)")}
         type="text"
         inputProps={{ inputMode: "decimal" }}
         value={localExposure}
@@ -332,7 +335,7 @@ export default function DetectorParameters({ hostIP, hostPort, refreshKey = 0 })
               <IconButton
                 size="small"
                 sx={{ p: 0, height: 18 }}
-                aria-label="Increment exposure"
+                aria-label={t("Increment exposure")}
                 onClick={() => stepExposure(1)}
                 disabled={isAuto}
               >
@@ -341,7 +344,7 @@ export default function DetectorParameters({ hostIP, hostPort, refreshKey = 0 })
               <IconButton
                 size="small"
                 sx={{ p: 0, height: 18 }}
-                aria-label="Decrement exposure"
+                aria-label={t("Decrement exposure")}
                 onClick={() => stepExposure(-1)}
                 disabled={isAuto}
               >
@@ -355,25 +358,25 @@ export default function DetectorParameters({ hostIP, hostPort, refreshKey = 0 })
       <Tooltip
         arrow
         placement="top-start"
-        title="Manual: you set the exposure. Auto: the camera keeps adapting it. Auto once: one adjustment, then back to manual. Gain is never auto-adjusted here."
+        title={t("Manual: you set the exposure. Auto: the camera keeps adapting it. Auto once: one adjustment, then back to manual. Gain is never auto-adjusted here.")}
       >
         <FormControl size="small" sx={{ width: 120 }}>
-          <InputLabel id="detector-mode-label">Mode</InputLabel>
+          <InputLabel id="detector-mode-label">{t("Mode")}</InputLabel>
           <Select
             labelId="detector-mode-label"
             id="detector-mode-select"
             value={detectorParams.mode}
-            label="Mode"
+            label={t("Mode")}
             onChange={(e) => handleParamChange("mode", e.target.value)}
           >
-            <MenuItem value="manual">Manual</MenuItem>
-            <MenuItem value="auto">Auto</MenuItem>
+            <MenuItem value="manual">{t("Manual")}</MenuItem>
+            <MenuItem value="auto">{t("Auto")}</MenuItem>
           </Select>
         </FormControl>
       </Tooltip>
 
       <Tooltip
-        title="Run a single auto-exposure pass and then return to manual mode."
+        title={t("Run a single auto-exposure pass and then return to manual mode.")}
         arrow
       >
         <span>
@@ -384,10 +387,12 @@ export default function DetectorParameters({ hostIP, hostPort, refreshKey = 0 })
             disabled={detectorParams.mode !== "manual" || autoOncePending}
             sx={{ whiteSpace: "nowrap", height: 40 }}
           >
-            Auto once
+            {t("Auto once")}
           </Button>
         </span>
       </Tooltip>
+
+      {detectorParams.isRGB && <WhiteBalanceButton hostIP={hostIP} hostPort={hostPort} />}
 
       <TextField
         label={gainLabel}
@@ -404,18 +409,18 @@ export default function DetectorParameters({ hostIP, hostPort, refreshKey = 0 })
 
       <Tooltip
         arrow
-        title="Combines neighbouring pixels: smaller, brighter and less noisy images at lower resolution."
+        title={t("Combines neighbouring pixels: smaller, brighter and less noisy images at lower resolution.")}
       >
         <FormControl
           size="small"
           sx={{ width: 110 }}
           disabled={supportedBinnings.length < 2}
         >
-          <InputLabel id="detector-binning-label">Binning</InputLabel>
+          <InputLabel id="detector-binning-label">{t("Binning")}</InputLabel>
           <Select
             labelId="detector-binning-label"
             id="detector-binning-select"
-            label="Binning"
+            label={t("Binning")}
             value={
               supportedBinnings.length
                 ? Number(detectorParams.binning) || supportedBinnings[0]

@@ -67,6 +67,11 @@ export function describeImage(ngff, levelShapes, dtype) {
   const xAxis = ms.axes?.[xi];
   const nC = size("c");
   const omeroChannels = ngff.omero?.channels || [];
+  // A colour camera's r, g, b: shown as they are. Stretching each one alone would change the
+  // colours of a stained slide.
+  const colour =
+    dtype === "uint8" && nC > 0 && nC % 3 === 0 && omeroChannels.length === nC &&
+    omeroChannels.every((ch, i) => (ch.color || "").toUpperCase() === ["FF0000", "00FF00", "0000FF"][i % 3]);
   const allWhite = omeroChannels.every((ch) => (ch.color || "").toUpperCase() === "FFFFFF");
   const max = dtypeMax(dtype);
   const channels = Array.from({ length: nC }, (_, i) => {
@@ -79,7 +84,7 @@ export function describeImage(ngff, levelShapes, dtype) {
       visible: o.active !== false && (nC <= 4 || i < 4),
       start: full ? 0 : win.start,
       end: full ? max ?? 1 : win.end,
-      auto: full, // the stored window says nothing; replace it from the data once loaded
+      auto: full && !colour, // the stored window says nothing; replace it from the data once loaded
     };
   });
   return {
@@ -89,6 +94,7 @@ export function describeImage(ngff, levelShapes, dtype) {
     pixelSize: scale ? scale.scale[xi] : null,
     unit: (typeof xAxis === "object" && xAxis.unit) || "",
     channels,
+    colour,
   };
 }
 
@@ -125,6 +131,99 @@ export function tilesInView(level, chunkYX, view, width, height) {
     }
   }
   return tiles;
+}
+
+const VIEW_PIXELS = 48e6; // at most drawn from one level at once ...
+const VIEW_BYTES = 200e6; // ... and at most read for it
+
+/** Pixels of one level that may be loaded at once, for an image of this many channels. */
+export function viewBudget(channels, dtype) {
+  const bytes = Number(/(8|16|32|64)$/.exec(dtype || "")?.[1] || 16) / 8;
+  return Math.min(VIEW_PIXELS, VIEW_BYTES / (Math.max(1, channels) * bytes));
+}
+
+const area = (tiles) => tiles.reduce((sum, tile) => sum + tile.w * tile.h, 0);
+
+/**
+ * What to draw for a view: [{level, tiles}], coarse first, each at most `budget` pixels.
+ *
+ * The coarsest level lies below, so panning shows no holes; on top the level that suits the zoom,
+ * or the next coarser one that is not too much to load: a slide is 2000 megapixels at full
+ * resolution. `partial`: even the coarsest is too much here (a file without small levels, zoomed
+ * out), so only the middle of the view is drawn.
+ */
+export function planView(levels, chunksOf, view, width, height, budget) {
+  const tiles = (i) => tilesInView(levels[i], chunksOf(i), view, width, height);
+  const byFactor = levels.map((_, i) => i).sort((a, b) => levels[a].factor - levels[b].factor);
+  const coarsest = byFactor[byFactor.length - 1];
+  const below = tiles(coarsest);
+  if (area(below) > budget) {
+    const cx = (view.x + width / view.zoom / 2) / levels[coarsest].factor;
+    const cy = (view.y + height / view.zoom / 2) / levels[coarsest].factor;
+    const far = (tile) => Math.hypot(tile.x0 + tile.w / 2 - cx, tile.y0 + tile.h / 2 - cy);
+    let left = budget;
+    const middle = below
+      .sort((a, b) => far(a) - far(b))
+      .filter((tile) => (left -= tile.w * tile.h) >= 0);
+    return { layers: [{ level: coarsest, tiles: middle }], partial: true };
+  }
+  const layers = [{ level: coarsest, tiles: below }];
+  for (let k = byFactor.indexOf(pickLevel(levels, view.zoom)); byFactor[k] !== coarsest; k++) {
+    const fine = tiles(byFactor[k]);
+    if (area(fine) <= budget) {
+      layers.push({ level: byFactor[k], tiles: fine });
+      break;
+    }
+  }
+  return { layers, partial: false };
+}
+
+/** The middle of a level, at most size x size pixels: enough to choose the contrast. */
+export function sampleBlock([h, w], size = 2048) {
+  const from = (n) => Math.max(0, Math.floor((n - size) / 2));
+  return { y0: from(h), y1: Math.min(h, from(h) + size), x0: from(w), x1: Math.min(w, from(w) + size) };
+}
+
+/** Values by key; beyond `limit` bytes the ones not asked for longest go. */
+export class ByteCache {
+  constructor(limit) {
+    this.limit = limit;
+    this.clear();
+  }
+
+  clear() {
+    this.items = new Map();
+    this.bytes = 0;
+  }
+
+  get(key) {
+    const item = this.items.get(key);
+    if (!item) return undefined;
+    this.items.delete(key);
+    this.items.set(key, item);
+    return item.value;
+  }
+
+  set(key, value, bytes = 0) {
+    this.bytes += bytes - (this.items.get(key)?.bytes || 0);
+    this.items.delete(key);
+    this.items.set(key, { value, bytes });
+    for (const [old, item] of this.items) {
+      if (this.bytes <= this.limit || old === key) break;
+      this.items.delete(old);
+      this.bytes -= item.bytes;
+    }
+  }
+}
+
+/** View to open an image with: all of it, or its middle when all of it is too much to load. */
+export function firstView(sizes, levels, width, height, budget) {
+  const all = fitView(sizes.x, sizes.y, width, height);
+  const [h, w] = levels[levels.length - 1].shape.slice(-2);
+  if (h * w <= budget) return all;
+  const factor = levels[levels.length - 1].factor;
+  const zoom = Math.sqrt((width * height) / (budget / 3)) / factor; // chunks reach beyond the view
+  return { zoom, x: sizes.x / 2 - width / zoom / 2, y: sizes.y / 2 - height / zoom / 2 };
 }
 
 /** View that fits a w x h image into the canvas, centred. */
@@ -185,16 +284,39 @@ export function compositeRGBA(planes, channels, out) {
   return out;
 }
 
-/** Datasets from /FileManager/datasets grouped by run folder, newest folder first. */
+/**
+ * Where an image is listed, and as what. Everything a run wrote is under the run, whose folder starts
+ * with its start time; the areas of a scan have their own name: "<run>_<scan>0_<time point>_<scan>_0_<area>"
+ * is the OME-Zarr of an area, or the folder with its "stitched.ome.tif".
+ */
+export function placeOf({ name = "", folder = "" }) {
+  const parts = folder.split("/");
+  const at = parts.findIndex((part) => /^\d{8}_\d{6}/.test(part));
+  const inside = at < 0 ? [] : parts.slice(at + 1);
+  const file = name.replace(/(\.ome)?\.(zarr|tiff?)$/i, "");
+  const stem = inside.length && file === "stitched" ? inside.join("/") : [...inside, file].join("/");
+  const area = /^\d{8}_\d{6}_(.+?)(\d+)_(\d+)_\1_\2_(.+)$/.exec(at < 0 ? "" : stem);
+  return {
+    folder: at < 0 ? folder : parts.slice(0, at + 1).join("/"),
+    label: area ? area[4] + (Number(area[3]) ? ` t${area[3]}` : "") : stem,
+  };
+}
+
+/** Images from /FileManager/datasets grouped by run, newest run first. */
 export function groupByFolder(datasets) {
   const groups = new Map();
   for (const d of datasets) {
-    const g = groups.get(d.folder) || { folder: d.folder, modifiedTime: 0, items: [] };
-    g.items.push(d);
+    const { folder, label } = placeOf(d);
+    const g = groups.get(folder) || { folder, modifiedTime: 0, items: [] };
+    g.items.push({ ...d, label });
     g.modifiedTime = Math.max(g.modifiedTime, d.modifiedTime);
-    groups.set(d.folder, g);
+    groups.set(folder, g);
   }
   const list = [...groups.values()];
-  list.forEach((g) => g.items.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })));
+  const order = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+  const extra = (d) => Number(d.label.includes("/")); // in a folder of its own, such as the flat field: last
+  list.forEach((g) =>
+    g.items.sort((a, b) => extra(a) - extra(b) || order(a.label, b.label) || order(a.path || "", b.path || "")),
+  );
   return list.sort((a, b) => b.modifiedTime - a.modifiedTime);
 }

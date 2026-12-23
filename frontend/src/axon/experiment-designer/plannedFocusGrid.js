@@ -77,6 +77,74 @@ export function generateGridForBounds(
 }
 
 /**
+ * Mirror of backend keep_grid_on_fields: move grid points that lie off the
+ * scanned fields onto them.
+ *
+ * A hand-drawn area does not fill its bounding box: a grid over the box puts
+ * points on bare glass, where there is nothing to focus on. As soon as one point
+ * misses the fields, every point that is not on an inner field (one with scanned
+ * fields on all four sides) goes to the nearest inner field; without inner
+ * fields (a strip one field wide) to the nearest field. A filled rectangle keeps
+ * its grid.
+ *
+ * @param grid - [x, y] pairs
+ * @param positions - the area's scanned fields {x, y, iX, iY}
+ */
+export function keepGridOnFields(grid, positions) {
+  if (!grid.length || !positions?.length) return grid;
+  const range = (key) => {
+    let lo = Infinity;
+    let hi = -Infinity;
+    positions.forEach((p) => {
+      const v = p[key] ?? 0;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    });
+    return hi - lo;
+  };
+  // 0.6 of a step: on a field or in the overlap between two, no farther
+  const reachOf = (axis, index) => (range(index) > 0 ? (0.6 * range(axis)) / range(index) : 1) + 1e-6;
+  const reachX = reachOf("x", "iX");
+  const reachY = reachOf("y", "iY");
+  const onFields = ([x, y], fields) =>
+    fields.some((p) => Math.abs(p.x - x) <= reachX && Math.abs(p.y - y) <= reachY);
+  if (grid.every((g) => onFields(g, positions))) return grid;
+
+  const key = (ix, iy) => `${ix}|${iy}`;
+  const taken = new Set(positions.map((p) => key(p.iX ?? 0, p.iY ?? 0)));
+  const inner = positions.filter((p) => {
+    const ix = p.iX ?? 0;
+    const iy = p.iY ?? 0;
+    return (
+      taken.has(key(ix + 1, iy)) && taken.has(key(ix - 1, iy)) &&
+      taken.has(key(ix, iy + 1)) && taken.has(key(ix, iy - 1))
+    );
+  });
+  const fields = inner.length ? inner : positions;
+  const seen = new Set();
+  return grid
+    .map(([x, y]) => {
+      if (onFields([x, y], fields)) return [x, y];
+      let best = fields[0];
+      let bestD = Infinity;
+      fields.forEach((p) => {
+        const d = (p.x - x) ** 2 + (p.y - y) ** 2;
+        if (d < bestD) {
+          bestD = d;
+          best = p;
+        }
+      });
+      return [best.x, best.y];
+    })
+    .filter(([x, y]) => {
+      const k = `${x.toFixed(3)}|${y.toFixed(3)}`;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+}
+
+/**
  * Autofocus points that areas bring along, by area id (a point's groupId, else
  * its areaId) — e.g. the points "Detect tissue" spreads over a section, where
  * a grid over the bounding box would land on glass.
@@ -94,7 +162,7 @@ export function ownFocusPoints(pointList) {
 
 /**
  * The planned focus points of these scan areas: an area's own points when it
- * has them, else a rows×cols grid over its bounds.
+ * has them, else a rows×cols grid over its bounds, kept on its scanned fields.
  *
  * @returns Array of { x, y, groupId, groupName }.
  */
@@ -104,11 +172,14 @@ export function plannedPointsForAreas(scanAreas, pointList, focusMapConfig) {
   (scanAreas || []).forEach((area) => {
     const xy = own[area.areaId]
       ? own[area.areaId].map((p) => [p.x, p.y])
-      : generateGridForBounds(
-          area.bounds,
-          focusMapConfig.rows,
-          focusMapConfig.cols,
-          focusMapConfig.add_margin,
+      : keepGridOnFields(
+          generateGridForBounds(
+            area.bounds,
+            focusMapConfig.rows,
+            focusMapConfig.cols,
+            focusMapConfig.add_margin,
+          ),
+          area.positions,
         );
     xy.forEach(([x, y]) => {
       points.push({ x, y, groupId: area.areaId, groupName: area.areaName || area.areaId });

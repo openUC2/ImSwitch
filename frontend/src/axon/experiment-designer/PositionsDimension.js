@@ -24,10 +24,10 @@ import apiPositionerControllerMovePositionerXYZ from "../../backendapi/apiPositi
 
 import { isScanned } from "../CoordinateCalculator";
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
-import * as positionSlice from "../../state/slices/PositionSlice";
+import useReadPosition from "../../hooks/useReadPosition";
 import * as wellSelectorSlice from "../../state/slices/WellSelectorSlice";
 import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
-import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
+import { useT } from "../../i18n";
 
 /**
  * One line of the position list: scan checkbox, #, name, X, Y, Z, then the
@@ -68,6 +68,7 @@ const PositionRow = ({ fields, actions = null, sx }) => (
  * single position editor — the old standalone "Points" tab was merged into it.
  */
 const PositionsDimension = () => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
 
@@ -80,7 +81,7 @@ const PositionsDimension = () => {
     flatPv.flatFieldX != null && flatPv.flatFieldY != null
       ? { x: flatPv.flatFieldX, y: flatPv.flatFieldY }
       : null;
-  const positionState = useSelector(positionSlice.getPositionState);
+  const readPosition = useReadPosition();
   // Goto drives at the plate map's XY speed (the XY speed selector), like a click in Move mode
   const moveSpeedXY = useSelector(
     (s) => Number(wellSelectorSlice.getWellSelectorState(s)?.moveCameraSpeedXY) || 20000,
@@ -92,27 +93,6 @@ const PositionsDimension = () => {
   const pointList = useMemo(() => experimentState.pointList || [], [experimentState.pointList]);
   // Rows checked for the scan; unchecked ones stay listed and on the plate map.
   const checkedCount = pointList.filter(isScanned).length;
-
-  // Keep the dimension summary / configured flag in sync with the point count.
-  React.useEffect(() => {
-    const pointCount = pointList.length;
-    const summary =
-      pointCount === 0
-        ? "No positions defined"
-        : checkedCount < pointCount
-          ? `${checkedCount} of ${pointCount} positions`
-          : pointCount === 1
-            ? "1 position"
-            : `${pointCount} positions`;
-
-    dispatch(experimentUISlice.setDimensionSummary({ dimension: DIMENSIONS.POSITIONS, summary }));
-    dispatch(
-      experimentUISlice.setDimensionConfigured({
-        dimension: DIMENSIONS.POSITIONS,
-        configured: checkedCount > 0,
-      }),
-    );
-  }, [pointList, checkedCount, dispatch]);
 
   // One row, or every row when index is null, in or out of the scan.
   const handleScanChecked = useCallback(
@@ -128,17 +108,18 @@ const PositionsDimension = () => {
 
   // Add the current stage XY as a new point.
   const handleAddCurrentPosition = useCallback(() => {
+    const { x, y, z } = readPosition();
     dispatch(
       experimentSlice.createPoint({
-        x: positionState.x,
-        y: positionState.y,
-        z: positionState.z,
+        x,
+        y,
+        z,
         name: `Position ${pointList.length + 1}`,
         shape: "",
       }),
     );
-    infoPopupRef.current?.showMessage(`Added position: X=${positionState.x}, Y=${positionState.y}`);
-  }, [dispatch, positionState.x, positionState.y, positionState.z, pointList.length]);
+    infoPopupRef.current?.showMessage(t("Added position: X={x}, Y={y}", { x, y }));
+  }, [dispatch, readPosition, pointList.length, t]);
 
   // Inline-edit a single field of a point (name / x / y / z).
   const handlePointChanged = useCallback(
@@ -173,9 +154,11 @@ const PositionsDimension = () => {
       speed: moveSpeedXY,
     }).catch((e) => console.error("Goto failed", e));
     infoPopupRef.current?.showMessage(
-      `Moving stage to ${point.name || "position"}${includeZ ? " (incl. Z)" : " (XY only)"}`,
+      includeZ
+        ? t("Moving stage to {name} (incl. Z)", { name: point.name || t("position") })
+        : t("Moving stage to {name} (XY only)", { name: point.name || t("position") }),
     );
-  }, [moveSpeedXY]);
+  }, [moveSpeedXY, t]);
 
   const handleRemovePosition = useCallback(
     (index) => dispatch(experimentSlice.removePoint(index)),
@@ -184,8 +167,8 @@ const PositionsDimension = () => {
 
   const handleClearAll = useCallback(() => {
     dispatch(experimentSlice.setPointList([]));
-    infoPopupRef.current?.showMessage("All positions cleared");
-  }, [dispatch]);
+    infoPopupRef.current?.showMessage(t("All positions cleared"));
+  }, [dispatch, t]);
 
   const handleClearAllClick = useCallback(() => {
     if (skipClearConfirm) {
@@ -207,7 +190,7 @@ const PositionsDimension = () => {
   // Save positions to CSV (name + xyz + well/area so they round-trip).
   const handleSavePositions = useCallback(() => {
     if (pointList.length === 0) {
-      infoPopupRef.current?.showMessage("No positions to save");
+      infoPopupRef.current?.showMessage(t("No positions to save"));
       return;
     }
     const header = "name,x,y,z,wellId,areaType";
@@ -223,8 +206,8 @@ const PositionsDimension = () => {
     link.download = "positions.csv";
     link.click();
     URL.revokeObjectURL(url);
-    infoPopupRef.current?.showMessage(`Saved ${pointList.length} positions to CSV`);
-  }, [pointList]);
+    infoPopupRef.current?.showMessage(t("Saved {pointList} positions to CSV", { pointList: pointList.length }));
+  }, [pointList, t]);
 
   const handleLoadPositions = useCallback(() => fileInputRef.current?.click(), []);
 
@@ -238,7 +221,7 @@ const PositionsDimension = () => {
         try {
           const lines = e.target.result.split("\n").filter((l) => l.trim().length > 0);
           if (lines.length < 2) {
-            infoPopupRef.current?.showMessage("CSV file is empty or has no data rows");
+            infoPopupRef.current?.showMessage(t("CSV file is empty or has no data rows"));
             return;
           }
           const header = lines[0].split(",").map((h) => h.trim().toLowerCase());
@@ -250,7 +233,7 @@ const PositionsDimension = () => {
           const areaIdx = header.indexOf("areatype");
 
           if (xIdx === -1 || yIdx === -1) {
-            infoPopupRef.current?.showMessage("CSV must have 'x' and 'y' columns");
+            infoPopupRef.current?.showMessage(t("CSV must have 'x' and 'y' columns"));
             return;
           }
 
@@ -274,17 +257,17 @@ const PositionsDimension = () => {
           // Append imported positions to the existing list (don't replace).
           dispatch(experimentSlice.setPointList([...pointList, ...newPoints]));
           infoPopupRef.current?.showMessage(
-            `Imported ${newPoints.length} position(s) — appended to ${pointList.length} existing.`,
+            t("Imported {newPoints} position(s) — appended to {pointList} existing.", { newPoints: newPoints.length, pointList: pointList.length }),
           );
         } catch (err) {
           console.error("Failed to parse CSV:", err);
-          infoPopupRef.current?.showMessage("Failed to parse CSV file");
+          infoPopupRef.current?.showMessage(t("Failed to parse CSV file"));
         }
       };
       reader.readAsText(file);
       event.target.value = "";
     },
-    [dispatch, pointList],
+    [dispatch, pointList, t],
   );
 
   return (
@@ -300,9 +283,7 @@ const PositionsDimension = () => {
         }}
       >
         <Typography variant="body2" color="textSecondary">
-          📍 Select positions on the <strong>Plate Map</strong> viewport. They appear here
-          instantly — edit the name and X/Y/Z below, or drive the stage to a row. Only
-          checked rows are scanned.
+          📍 {t("Select positions on the Plate Map. They appear here at once: edit the name and X/Y/Z below, or drive the stage to a row. Only checked rows are scanned.")}
         </Typography>
       </Box>
 
@@ -315,12 +296,12 @@ const PositionsDimension = () => {
         fullWidth
         sx={{ mb: 2 }}
       >
-        Add Current Stage Position
+        {t("Add Current Stage Position")}
       </Button>
 
       {/* Save / Load CSV */}
       <Box sx={{ display: "flex", gap: 1, mb: 2 }}>
-        <Tooltip title="Export all positions to a CSV file on disc">
+        <Tooltip title={t("Export all positions to a CSV file on disc")}>
           <span style={{ flex: 1, display: "flex" }}>
             <Button
               size="small"
@@ -330,11 +311,11 @@ const PositionsDimension = () => {
               onClick={handleSavePositions}
               disabled={pointList.length === 0}
             >
-              Export (CSV)
+              {t("Export (CSV)")}
             </Button>
           </span>
         </Tooltip>
-        <Tooltip title="Import positions from a CSV file and append them to the current list">
+        <Tooltip title={t("Import positions from a CSV file and append them to the current list")}>
           <Button
             size="small"
             variant="outlined"
@@ -343,7 +324,7 @@ const PositionsDimension = () => {
             onClick={handleLoadPositions}
             sx={{ flex: 1 }}
           >
-            Import (append)
+            {t("Import (append)")}
           </Button>
         </Tooltip>
         <input
@@ -362,14 +343,14 @@ const PositionsDimension = () => {
         <Box sx={{ mb: 2 }}>
           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
             <Typography variant="subtitle2" sx={{ fontWeight: 600 }}>
-              Positions (
+              {t("Positions")} (
               {checkedCount < pointList.length
-                ? `${checkedCount} of ${pointList.length} to scan`
+                ? t("{checkedCount} of {pointList} to scan", { checkedCount, pointList: pointList.length })
                 : pointList.length}
               )
             </Typography>
             <Button size="small" color="error" variant="text" onClick={handleClearAllClick}>
-              Clear All
+              {t("Clear All")}
             </Button>
           </Box>
           {glassSpot && (
@@ -397,23 +378,25 @@ const PositionsDimension = () => {
                 }
                 label={
                   <Typography variant="body2">
-                    Shading reference on clear glass before the scan, at X {Math.round(glassSpot.x)},
-                    Y {Math.round(glassSpot.y)} µm (9 fields)
+                    {t("Even brightness: picture of clear glass before the scan, at X {x}, Y {y} µm (9 fields)", { x: Math.round(glassSpot.x), y: Math.round(glassSpot.y) })}
                   </Typography>
                 }
               />
-              <Tooltip title="Move the stage to the glass spot (XY)">
-                <IconButton size="small" onClick={() => handleGoto({ ...glassSpot, name: "the glass spot" })}>
+              <Tooltip title={t("Move the stage to the glass spot (XY)")}>
+                <IconButton size="small" onClick={() => handleGoto({ ...glassSpot, name: t("the glass spot") })}>
                   <MyLocationIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
-              <Tooltip title="Take the glass spot here, where the stage is">
+              <Tooltip title={t("Take the glass spot here, where the stage is")}>
                 <IconButton size="small"
-                  onClick={() => dispatch(experimentSlice.setFlatFieldSpot({ x: positionState.x, y: positionState.y }))}>
+                  onClick={() => {
+                    const { x, y } = readPosition();
+                    dispatch(experimentSlice.setFlatFieldSpot({ x, y }));
+                  }}>
                   <AddLocationIcon fontSize="small" />
                 </IconButton>
               </Tooltip>
-              <Tooltip title="Forget the glass spot">
+              <Tooltip title={t("Forget the glass spot")}>
                 <IconButton size="small" onClick={() => dispatch(experimentSlice.setFlatFieldSpot(null))}>
                   <DeleteIcon fontSize="small" />
                 </IconButton>
@@ -440,18 +423,18 @@ const PositionsDimension = () => {
                 "& > div > span": { typography: "caption", fontWeight: 600 },
               }}
               fields={[
-                <Tooltip key="scan" title="Scan all / none">
+                <Tooltip key="scan" title={t("Scan all / none")}>
                   <Checkbox
                     size="small"
                     sx={{ p: 0 }}
                     checked={checkedCount === pointList.length}
                     indeterminate={checkedCount > 0 && checkedCount < pointList.length}
                     onChange={() => handleScanChecked(null, checkedCount < pointList.length)}
-                    inputProps={{ "aria-label": "Scan all or none" }}
+                    inputProps={{ "aria-label": t("Scan all or none") }}
                   />
                 </Tooltip>,
                 <span key="n">#</span>,
-                <span key="name">Name</span>,
+                <span key="name">{t("Name")}</span>,
                 ...["X", "Y", "Z"].map((axis) => (
                   <span key={axis} style={{ textAlign: "right", paddingRight: 16 }}>
                     {axis} (µm)
@@ -478,7 +461,7 @@ const PositionsDimension = () => {
                     sx={{ p: 0 }}
                     checked={isScanned(point)}
                     onChange={(e) => handleScanChecked(idx, e.target.checked)}
-                    inputProps={{ "aria-label": `Scan ${point.name || `row ${idx + 1}`}` }}
+                    inputProps={{ "aria-label": t("Scan {name}", { name: point.name || t("row {idx}", { idx: idx + 1 }) }) }}
                   />,
                   <Typography key="n" variant="body2">
                     {idx + 1}
@@ -509,17 +492,17 @@ const PositionsDimension = () => {
                 ]}
                 actions={
                   <>
-                    <Tooltip title="Move stage here — XY only (keeps current focus)">
+                    <Tooltip title={t("Move stage here — XY only (keeps current focus)")}>
                       <IconButton size="small" onClick={() => handleGoto(point, false)}>
                         <MyLocationIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
-                    <Tooltip title="Move stage here — including Z">
+                    <Tooltip title={t("Move stage here — including Z")}>
                       <IconButton size="small" onClick={() => handleGoto(point, true)}>
                         <HeightIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
-                    <Tooltip title="Remove position">
+                    <Tooltip title={t("Remove position")}>
                       <IconButton size="small" onClick={() => handleRemovePosition(idx)} sx={{ ml: 1 }}>
                         <DeleteIcon fontSize="small" />
                       </IconButton>
@@ -535,9 +518,9 @@ const PositionsDimension = () => {
       <ConfirmDialog
         open={clearDialogOpen}
         danger
-        title="Clear all positions?"
-        text={`This removes all ${pointList.length} positions and areas from the experiment. This cannot be undone.`}
-        confirmLabel="Clear All"
+        title={t("Clear all positions?")}
+        text={t("This removes all {pointList} positions and areas from the experiment. This cannot be undone.", { pointList: pointList.length })}
+        confirmLabel={t("Clear All")}
         onCancel={() => setClearDialogOpen(false)}
         onConfirm={handleClearConfirm}
       >
@@ -549,7 +532,7 @@ const PositionsDimension = () => {
               onChange={(e) => setDontAskAgain(e.target.checked)}
             />
           }
-          label="Don't ask me again"
+          label={t("Don't ask me again")}
         />
       </ConfirmDialog>
 

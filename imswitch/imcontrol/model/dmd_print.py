@@ -15,6 +15,7 @@ import re
 import struct
 from typing import List, Tuple
 
+import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
 
@@ -81,6 +82,19 @@ def slice_layer(tris: np.ndarray, z: float, to_px: np.ndarray, size: Tuple[int, 
     flips = np.bincount(row * (w + 1) + col, minlength=h * (w + 1)).reshape(h, w + 1)
     inside = np.cumsum(flips[:, :w], axis=1) & 1
     return (inside * int(value)).astype(np.uint8)
+
+
+def raft_shape(layer: np.ndarray, margin_px: float) -> np.ndarray:
+    """The raft under a part: ``layer``, its lowest cross-section, ``margin_px`` wider all
+    around and without holes."""
+    lit = (layer > 0).astype(np.uint8)
+    out = np.zeros_like(layer)
+    if lit.any():
+        wider = cv2.distanceTransform(1 - lit, cv2.DIST_L2, cv2.DIST_MASK_PRECISE) <= margin_px
+        outlines = cv2.findContours(wider.astype(np.uint8), cv2.RETR_EXTERNAL,
+                                    cv2.CHAIN_APPROX_NONE)[-2]
+        cv2.drawContours(out, outlines, -1, int(layer.max()), cv2.FILLED)
+    return out
 
 
 MAX_TILES = 100

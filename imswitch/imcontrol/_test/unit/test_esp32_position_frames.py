@@ -89,3 +89,21 @@ def test_blind_homing_puts_the_user_position_one_offset_below_zero():
     assert stage.position["X"] == -60000               # device 0
     push(parent, 2, 42000)                              # the next push of Y keeps X there
     assert emitted[-1]["ESP32Stage"]["X"] == -60000
+
+
+def test_an_axis_given_the_position_of_another_is_read_again():
+    """FRAME, 2026-12-17: 5 of 170 replies had the turret's steps as X or Y."""
+    stage, _, _ = frame_stage()
+    right = stage._motor.get_position
+
+    def board(*a, **kw):
+        out = right(*a, **kw)
+        if board.wrong:
+            board.wrong -= 1
+            out[2] = out[1]
+        return out
+    board.wrong = 1
+    stage._motor.get_position = board
+    assert stage.getPosition() == {"X": 3909, "Y": 2025, "Z": 5000, "A": 0}
+    board.wrong = 99                                    # it stays so: then it is true
+    assert stage.getPosition()["Y"] == 63909 - 40000

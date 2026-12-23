@@ -26,8 +26,10 @@ import { useSelector } from "react-redux";
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice.js";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
 import * as liveViewSlice from "../state/slices/LiveViewSlice.js";
+import { useT } from "../i18n";
 
 const MJPEGViewer = ({ onClick, onDoubleClick, onImageLoad, overlayContent }) => {
+  const t = useT();
   const connectionSettings = useSelector(
     connectionSettingsSlice.getConnectionSettingsState,
   );
@@ -129,7 +131,7 @@ const MJPEGViewer = ({ onClick, onDoubleClick, onImageLoad, overlayContent }) =>
           color: "text.disabled",
         }}
       >
-        <Typography variant="body2">MJPEG stream not active</Typography>
+        <Typography variant="body2">{t("MJPEG stream not active")}</Typography>
       </Box>
     );
   }
@@ -157,7 +159,7 @@ const MJPEGViewer = ({ onClick, onDoubleClick, onImageLoad, overlayContent }) =>
       <img
         ref={imgRef}
         src={src}
-        alt="MJPEG live stream"
+        alt={t("MJPEG live stream")}
         onLoad={handleLoad}
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}

@@ -83,6 +83,7 @@ def _assess_focus_curve(zs, fvals, x0_fit, fit_y, popt, step):
       - is_valid: overall verdict; False means the result should not be
         trusted (flat curve or focus outside the scanned range)
       - r_squared, contrast, sigma, z_argmax, peak_at_edge, fit_argmax_delta
+      - flat: nothing to focus on; where the peak of a flat curve lies says nothing
       - warnings: human-readable list of everything that was flagged
     """
     zs = np.asarray(zs, dtype=float)
@@ -181,6 +182,7 @@ def _assess_focus_curve(zs, fvals, x0_fit, fit_y, popt, step):
         "is_valid": bool(not flat_curve and not peak_at_edge and not spike_like),
         "r_squared": None if r_squared is None else float(r_squared),
         "contrast": float(contrast),
+        "flat": bool(flat_curve),
         "sigma": None if sigma is None else float(sigma),
         "z_argmax": z_argmax,
         "peak_at_edge": bool(peak_at_edge),
@@ -498,7 +500,7 @@ class AutofocusController(ImConWidgetController):
 
 
     @APIExport(runOnUIThread=True)
-    def autoFocus(self, rangez: int = 100, resolutionz: int = 10, defocusz: int = 0, tSettle:float=0.1, isDebug:bool=False,
+    def autoFocus(self, rangez: float = 100.0, resolutionz: float = 10.0, defocusz: float = 0.0, tSettle:float=0.1, isDebug:bool=False,
                                nGauss:int=0, nCropsize:int=2048, focusAlgorithm:str="LAPE", static_offset:float=0.0, twoStage:bool=False, twoStageDivisor:int=10):
         """ #TODO: we should perhaps also pass through the z-position?
         Step-scan autofocus with Gaussian peak fit.
@@ -506,7 +508,7 @@ class AutofocusController(ImConWidgetController):
         Args:
             rangez: Full width of the Z scan in µm, centred on the current Z
                 (scans current ± rangez/2)
-            resolutionz: Step size in Z
+            resolutionz: Step size in Z (µm); a 20x needs fractions, e.g. 0.5
             defocusz: Defocus offset (currently unused)
             tSettle: Settling time between steps (seconds)
             isDebug: Save debug images if True
@@ -553,7 +555,7 @@ class AutofocusController(ImConWidgetController):
         return {"status": "started", "rangez": adjusted_rangez, "centerZ": current_z}
 
     @APIExport(runOnUIThread=True)
-    def autoFocusFast(self, sweep_range: float = 150.0, speed: float = None, defocusz: int = 0, axis: str = gAxis,
+    def autoFocusFast(self, sweep_range: float = 150.0, speed: float = None, defocusz: float = 0.0, axis: str = gAxis,
                       nCropsize: int = 2048, focusAlgorithm: str = "LAPE", static_offset: float = 0.0):
         """
         Continuous fast-sweep autofocus WITHOUT continuous Z-readback:
@@ -1196,6 +1198,12 @@ class AutofocusController(ImConWidgetController):
                 self._startedAcquisition = True
             except Exception as e:
                 self.__logger.warning(f"Could not start the camera for autofocus: {e}")
+        # Part of a scan: its camera is in this mode already, and has to stay in it. Switched to
+        # free running here, the scan's later pictures began before the stage stood still.
+        self._partOfScan = self._scanTriggers(cam)
+        if self._partOfScan:
+            self._useTriggeredGrab = True
+            return True
         if cam is None or not hasattr(cam, "snapSync") or not hasattr(cam, "setTriggerSource"):
             self._useTriggeredGrab = False
             return False
@@ -1209,9 +1217,17 @@ class AutofocusController(ImConWidgetController):
             self.__logger.info("Autofocus: camera in software-trigger mode (in-sync grabs)")
         return ok
 
+    def _scanTriggers(self, cam) -> bool:
+        """Whether a scan (or an Aufgaben job) has this camera in software-trigger mode."""
+        scan = getattr(self._master, "getController", lambda name: None)("Experiment")
+        return cam is not None and getattr(scan, "mDetector", None) is cam \
+            and bool(getattr(scan, "_useTriggeredGrab", False))
+
     def _endTriggeredAcquisition(self):
-        """Restore continuous (free-run) acquisition for the live view."""
-        if getattr(self, "_useTriggeredGrab", False):
+        """Restore continuous (free-run) acquisition for the live view; a scan does it itself."""
+        if getattr(self, "_partOfScan", False):
+            self._partOfScan = self._useTriggeredGrab = False
+        elif getattr(self, "_useTriggeredGrab", False):
             self._useTriggeredGrab = False
             try:
                 if getattr(self, "camera", None) is not None and hasattr(self.camera, "setTriggerSource"):
@@ -1230,7 +1246,7 @@ class AutofocusController(ImConWidgetController):
         # Deterministic path: during a triggered scan, fire a software trigger and
         # return the frame it produces — guaranteed exposed after the move/settle.
         if getattr(self, "_useTriggeredGrab", False) and hasattr(self.camera, "snapSync"):
-            mFrame = self.camera.snapSync(timeout=2.0)
+            mFrame = self.camera.snapSync(timeout=max(2.0, 4 * self._exposureTimeSeconds() + 1.0))
             if returnFrameNumber:
                 getFN = getattr(self.camera, "getFrameNumber", None)
                 return mFrame, (getFN() if callable(getFN) else -1)

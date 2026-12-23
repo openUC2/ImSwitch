@@ -102,6 +102,7 @@ class ImSwitchRESTStageManager(PositionerManager):
             self.home_a(isBlocking)
 
     def home_x(self, isBlocking=False):
+        self.checkHoming()
         if abs(self.homeStepsX)>0:
             self.move(value=self.homeStepsX, speed=self.homeSpeedX, axis="X", is_absolute=False, is_blocking=True)
             self.move(value=-np.sign(self.homeStepsX)*np.abs(self.homeEndposReleaseX), speed=self.homeSpeedX, axis="X", is_absolute=False, is_blocking=True)
@@ -115,6 +116,7 @@ class ImSwitchRESTStageManager(PositionerManager):
         self.setPosition(axis="X", value=0)
 
     def home_y(self,isBlocking=False):
+        self.checkHoming()
         if abs(self.homeStepsY)>0:
             self.move(value=self.homeStepsY, speed=self.homeSpeedY, axis="Y", is_absolute=False, is_blocking=True)
             self.move(value=-np.sign(self.homeStepsY)*np.abs(self.homeEndposReleaseY), speed=self.homeSpeedY, axis="Y", is_absolute=False, is_blocking=True)
@@ -128,6 +130,7 @@ class ImSwitchRESTStageManager(PositionerManager):
         self.setPosition(axis="Y", value=0)
 
     def home_z(self,isBlocking=False):
+        self.checkHoming()
         if abs(self.homeStepsZ)>0:
             self.move(value=self.homeStepsZ, speed=self.homeSpeedZ, axis="Z", is_absolute=False, is_blocking=True)
             self.move(value=-np.sign(self.homeStepsZ)*np.abs(self.homeEndposReleaseZ), speed=self.homeSpeedZ, axis="Z", is_absolute=False, is_blocking=True)
@@ -141,6 +144,7 @@ class ImSwitchRESTStageManager(PositionerManager):
         self.setPosition(axis="Z", value=0)
 
     def home_a(self,isBlocking=False):
+        self.checkHoming()
         if abs(self.homeStepsA)>0:
             self.move(value=self.homeStepsA, speed=self.homeSpeedA, axis="A", is_absolute=False, is_blocking=True)
             self.move(value=-np.sign(self.homeStepsA)*np.abs(self.homeEndposReleaseA), speed=self.homeSpeedA, axis="A", is_absolute=False, is_blocking=True)
@@ -154,6 +158,7 @@ class ImSwitchRESTStageManager(PositionerManager):
         self.setPosition(axis="A", value=0)
 
     def home_xyz(self):
+        self.checkHoming()
         if self.homeXenabled and self.homeYenabled and self.homeZenabled:
             for iAxis in ("X", "Y", "Z"):
                 self._imswitch_client.positionersManager.homeAxis(positioner_name=self.positioner_name, axis=iAxis, is_blocking=1)

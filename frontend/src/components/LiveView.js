@@ -9,7 +9,6 @@ import {
   Typography,
   IconButton,
   Drawer,
-  Tooltip,
   useMediaQuery,
 } from "@mui/material";
 import MenuIcon from "@mui/icons-material/Menu";
@@ -18,7 +17,7 @@ import CenterFocusStrongIcon from "@mui/icons-material/CenterFocusStrong";
 import LightModeIcon from "@mui/icons-material/LightMode";
 import VisibilityIcon from "@mui/icons-material/Visibility";
 import SensorsIcon from "@mui/icons-material/Sensors";
-import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
+import GridOnIcon from "@mui/icons-material/GridOn";
 import ControlCameraIcon from "@mui/icons-material/ControlCamera";
 import PhotoCameraIcon from "@mui/icons-material/PhotoCamera";
 import TuneIcon from "@mui/icons-material/Tune";
@@ -36,6 +35,7 @@ import AutofocusController from "./AutofocusController";
 import StreamControls from "./StreamControls";
 import IlluminationController from "./IlluminationController";
 import CanPowerControl from "./CanPowerControl.jsx";
+import FunctionPanel from "./FunctionPanel.jsx";
 import apiLiveViewControllerStartLiveView from "../backendapi/apiLiveViewControllerStartLiveView";
 import apiViewControllerGetLiveViewActive from "../backendapi/apiViewControllerGetLiveViewActive";
 import apiLiveViewControllerGetLongExposureInfo from "../backendapi/apiLiveViewControllerGetLongExposureInfo";
@@ -59,6 +59,7 @@ import TravelLimitsNote from "./TravelLimitsNote";
 import CameraHealthBanner from "./CameraHealthBanner";
 import DetectorStreamToggle from "./DetectorStreamToggle.jsx";
 import { stopLiveStreams } from "../utils/liveDetector";
+import { useT } from "../i18n";
 
 /*
 <ImageViewport
@@ -81,6 +82,7 @@ import { stopLiveStreams } from "../utils/liveDetector";
           />*/
 
 export default function LiveView({ setFileManagerInitialPath }) {
+  const t = useT();
   // Redux dispatcher
   const dispatch = useDispatch();
 
@@ -91,7 +93,9 @@ export default function LiveView({ setFileManagerInitialPath }) {
 
   // Access global Redux state
   const liveViewState = useSelector(liveViewSlice.getLiveViewState);
-  const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
+  // only these two: this page holds every panel and is drawn again with what it reads
+  const imageFormat = useSelector((state) => liveStreamSlice.getLiveStreamState(state).imageFormat);
+  const perDetectorSettings = useSelector((state) => liveStreamSlice.getLiveStreamState(state).perDetectorSettings);
   const hasObjectiveController = useSelector(
     selectHasController("ObjectiveController"),
   );
@@ -105,8 +109,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
   // Debug log to verify persisted stream format (only on mount)
   useEffect(() => {
     console.log("[LiveView] Mounted with stream state:", {
-      imageFormat: liveStreamState.imageFormat,
-      streamSettings: liveStreamState.streamSettings,
+      imageFormat,
       isStreamRunning: liveViewState.isStreamRunning,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -197,7 +200,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
         if (!isActive && !exposureInfo.isLongExposure) {
           console.log("[LiveView] Stream not active, auto-starting...");
           try {
-            const protocol = liveStreamState.imageFormat || "jpeg";
+            const protocol = imageFormat || "jpeg";
             await apiLiveViewControllerStartLiveView(
               detectors[activeTab] || null,
               protocol,
@@ -223,7 +226,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
     detectors,
     activeTab,
     dispatch,
-    liveStreamState.imageFormat,
+    imageFormat,
   ]);
 
   /* Track exposure changes so long-exposure mode follows the user's edits.
@@ -264,7 +267,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
     if (crossedIntoLongExposure && isStreamRunning) {
       dispatch(liveViewSlice.setIsStreamRunning(false));
       showNotification(
-        `Exposure ${nextExposureMs} ms exceeds ${longExposureThresholdMs} ms — live stream stopped. Use Snap to capture.`,
+        t("Exposure {nextExposureMs} ms exceeds {longExposureThresholdMs} ms — live stream stopped. Use Snap to capture.", { nextExposureMs, longExposureThresholdMs }),
         "info",
       );
     }
@@ -281,15 +284,15 @@ export default function LiveView({ setFileManagerInitialPath }) {
 
     try {
       if (shouldStart) {
-        const protocol = liveStreamState.imageFormat || "jpeg";
+        const protocol = imageFormat || "jpeg";
 
         console.log(
-          `Starting ${protocol} stream (imageFormat: ${liveStreamState.imageFormat})`,
+          `Starting ${protocol} stream (imageFormat: ${imageFormat})`,
         );
 
         const detectorName = detectors[activeTab] || null;
         const savedParams =
-          detectorName && liveStreamState.perDetectorSettings[detectorName];
+          detectorName && perDetectorSettings[detectorName];
         const overrideParams =
           savedParams && savedParams.protocol === protocol ? savedParams : null;
 
@@ -307,7 +310,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
         if (result?.status === "long_exposure") {
           // Only reachable if the backend refused despite force (older backend)
           showNotification(
-            result.message || "Live streaming is disabled at this exposure.",
+            result.message || t("Live streaming is disabled at this exposure."),
             "warning",
           );
           dispatch(liveViewSlice.setIsStreamRunning(false));
@@ -390,12 +393,12 @@ export default function LiveView({ setFileManagerInitialPath }) {
       if (wantPreview && data.previewImage) {
         showSnapPreview(data.previewImage);
       }
-      const label = formatLabels[format] || "Unknown";
-      showNotification(`Image saved (${label})`, "success");
+      const label = formatLabels[format] || t("Unknown");
+      showNotification(t("Image saved ({label})", { label }), "success");
       return data;
     } catch (error) {
       console.error("Snap failed:", error);
-      showNotification("Snap failed", "error");
+      showNotification(t("Snap failed"), "error");
       return null;
     } finally {
       dispatch(liveViewSlice.finishSnap());
@@ -424,11 +427,11 @@ export default function LiveView({ setFileManagerInitialPath }) {
 
       if (state.status === "done") return state.result || {};
       if (state.status === "cancelled") {
-        showNotification("Capture cancelled", "info");
+        showNotification(t("Capture cancelled"), "info");
         return null;
       }
       if (state.status === "error" || state.status === "unknown") {
-        showNotification(state.error || "Snap failed", "error");
+        showNotification(state.error || t("Snap failed"), "error");
         return null;
       }
     }
@@ -442,7 +445,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
       await apiRecordingControllerCancelSnap(liveViewState.snapJobId);
     } catch (error) {
       console.error("Failed to cancel snap:", error);
-      showNotification("Could not cancel the capture", "error");
+      showNotification(t("Could not cancel the capture"), "error");
       dispatch(liveViewSlice.setSnapCancelling(false));
     }
   }
@@ -466,8 +469,8 @@ export default function LiveView({ setFileManagerInitialPath }) {
     link.click();
     document.body.removeChild(link);
 
-    const label = formatLabels[format] || "Unknown";
-    showNotification(`Image downloaded (${label})`, "success");
+    const label = formatLabels[format] || t("Unknown");
+    showNotification(t("Image downloaded ({label})", { label }), "success");
   }
 
   function triggerDownload(filePath, fallbackFileName = "capture") {
@@ -514,11 +517,11 @@ export default function LiveView({ setFileManagerInitialPath }) {
         throw new Error(reason?.detail || `HTTP ${response.status}`);
       }
       setIsRecording(true);
-      const label = formatLabels[format] || "Unknown";
-      showNotification(`Recording started (${label})`, "info");
+      const label = formatLabels[format] || t("Unknown");
+      showNotification(t("Recording started ({label})", { label }), "info");
     } catch (error) {
       console.error("Start recording failed:", error);
-      showNotification(`Recording start failed: ${error.message}`, "error");
+      showNotification(t("Recording start failed: {message}", { message: error.message }), "error");
     }
   };
   const stopRec = async () => {
@@ -527,7 +530,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
         `${hostIP}:${hostPort}/imswitch/api/RecordingController/stopRecording`,
       );
       if (!response.ok) {
-        throw new Error(`Stop recording failed: ${response.status}`);
+        throw new Error(t("Stop recording failed: {status}", { status: response.status }));
       }
 
       let data = null;
@@ -545,11 +548,11 @@ export default function LiveView({ setFileManagerInitialPath }) {
         dispatch(liveViewSlice.setLastCapturePath(filePath));
       }
 
-      showNotification("Recording saved", "success");
+      showNotification(t("Recording saved"), "success");
       return data;
     } catch (error) {
       console.error("Stop recording failed:", error);
-      showNotification("Recording stop failed", "error");
+      showNotification(t("Recording stop failed"), "error");
       return null;
     }
   };
@@ -561,7 +564,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
     const filePath = data.relativeFilePath || null;
     if (!filePath) {
       showNotification(
-        "Recording stopped, but no downloadable file was returned",
+        t("Recording stopped, but no downloadable file was returned"),
         "warning",
       );
       return;
@@ -569,7 +572,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
 
     const downloaded = triggerDownload(filePath, "recording.mp4");
     if (downloaded) {
-      showNotification("Recording downloaded", "success");
+      showNotification(t("Recording downloaded"), "success");
     }
   };
 
@@ -589,10 +592,10 @@ export default function LiveView({ setFileManagerInitialPath }) {
         throw new Error(reason?.detail || `HTTP ${response.status}`);
       }
       setIsRecording(true);
-      showNotification(`Recording ${seconds}s…`, "info");
+      showNotification(t("Recording {seconds}s…", { seconds }), "info");
     } catch (error) {
       console.error("Timed recording failed to start:", error);
-      showNotification(`Recording start failed: ${error.message}`, "error");
+      showNotification(t("Recording start failed: {message}", { message: error.message }), "error");
       return;
     }
 
@@ -628,7 +631,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
     const sections = [
       {
         key: "stage",
-        label: "Stage",
+        label: t("Stage"),
         icon: <ControlCameraIcon fontSize="small" />,
         render: () => (
           <>
@@ -639,7 +642,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
       },
       {
         key: "light",
-        label: "Light",
+        label: t("Light"),
         icon: <LightModeIcon fontSize="small" />,
         render: () => (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -652,7 +655,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
       },
       {
         key: "camera",
-        label: "Camera",
+        label: t("Camera"),
         icon: <PhotoCameraIcon fontSize="small" />,
         render: () => (
           <>
@@ -663,7 +666,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
       },
       {
         key: "focus",
-        label: "Focus",
+        label: t("Focus"),
         icon: <CenterFocusStrongIcon fontSize="small" />,
         render: () => (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -674,32 +677,35 @@ export default function LiveView({ setFileManagerInitialPath }) {
       },
       hasObjectiveController && {
         key: "objective",
-        label: "Lens",
+        label: t("Lens"),
         icon: <VisibilityIcon fontSize="small" />,
         render: () => <ObjectiveSwitcher hostIP={hostIP} hostPort={hostPort} />,
       },
       {
         key: "more",
-        label: "More",
+        label: t("More"),
         icon: <TuneIcon fontSize="small" />,
         render: () => (
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
             <AufgabenMacros
-              header={
-                <Typography variant="subtitle2" gutterBottom>
-                  Macros
-                </Typography>
-              }
+              wrap={(macros) => (
+                <Box>
+                  <Typography variant="subtitle2" gutterBottom>
+                    {t("Macros")}
+                  </Typography>
+                  {macros}
+                </Box>
+              )}
             />
             <Box>
               <Typography variant="subtitle2" gutterBottom>
-                All axes · homing · absolute moves
+                {t("All axes · homing · absolute moves")}
               </Typography>
               <AxisControl hostIP={hostIP} hostPort={hostPort} />
             </Box>
             <Box>
               <Typography variant="subtitle2" gutterBottom>
-                Detector trigger
+                {t("Detector trigger")}
               </Typography>
               <DetectorTriggerController hostIP={hostIP} hostPort={hostPort} />
             </Box>
@@ -753,7 +759,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
               onClick={toggleStream}
               sx={{ flex: 1 }}
             >
-              {isStreamRunning ? "Stop" : "Live"}
+              {isStreamRunning ? t("Stop") : t("Live")}
             </Button>
             <Button
               variant="contained"
@@ -763,7 +769,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
               disabled={isSnapping}
               sx={{ flex: 1 }}
             >
-              {isSnapping ? "Saving…" : "Snap"}
+              {isSnapping ? t("Saving…") : t("Snap")}
             </Button>
           </Box>
         </Box>
@@ -824,7 +830,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
         >
           {/* Detector picker: hides itself unless there is a choice. */}
           <DetectorStreamToggle
-            label="Detectors:"
+            label={t("Detectors:")}
             data-tour="detector-tabs"
             sx={{ mt: 1 }}
           />
@@ -841,7 +847,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
                 backgroundColor: "primary.dark",
               },
             }}
-            title={rightPanelOpen ? "Hide Controls" : "Show Controls"}
+            title={rightPanelOpen ? t("Hide Controls") : t("Show Controls")}
           >
             <MenuIcon />
           </IconButton>
@@ -850,7 +856,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
         {/* Exposure, gain, binning right above the image: on a large screen the
             Camera card below the image is out of view while you watch it. */}
         <CameraHealthBanner sx={{ mb: 1 }} />
-        <Box data-tour="camera-controls" sx={{ mb: 1 }}>
+        <Box data-tour="camera-controls" sx={{ mt: 1.5, mb: 1 }}>
           <DetectorParameters hostIP={hostIP} hostPort={hostPort} />
         </Box>
 
@@ -896,7 +902,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
               borderColor: "divider",
             }}
           >
-            <Typography variant="h6">Controls</Typography>
+            <Typography variant="h6">{t("Controls")}</Typography>
             <IconButton onClick={() => setRightPanelOpen(false)}>
               <ChevronRightIcon />
             </IconButton>
@@ -958,7 +964,7 @@ export default function LiveView({ setFileManagerInitialPath }) {
   );
 }
 
-// Extracted right panel content as a separate component for reuse
+// The functions beside the image (or in the drawer of a phone), each one foldable
 function RightPanelContent({
   stageControlTab,
   setStageControlTab,
@@ -967,24 +973,27 @@ function RightPanelContent({
   hasObjectiveController,
   hasLEDMatrixController,
 }) {
+  const t = useT();
   return (
     <>
       <AufgabenMacros
-        sx={{ mb: 3 }}
-        header={
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-            <PlaylistPlayIcon fontSize="small" color="action" />
-            <Typography variant="h6">Macros</Typography>
-          </Box>
-        }
+        wrap={(macros) => (
+          <FunctionPanel
+            id="macros"
+            icon={<PlaylistPlayIcon fontSize="small" color="action" />}
+            title={t("Macros")}
+          >
+            {macros}
+          </FunctionPanel>
+        )}
       />
 
-      <Box mb={3} data-tour="stage-control">
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <ControlCameraIcon fontSize="small" color="action" />
-          <Typography variant="h6">Stage Control</Typography>
-        </Box>
-
+      <FunctionPanel
+        id="stage"
+        icon={<ControlCameraIcon fontSize="small" color="action" />}
+        title={t("Stage Control")}
+        data-tour="stage-control"
+      >
         {/* Stage Control Tabs */}
         <Tabs
           value={stageControlTab}
@@ -993,9 +1002,9 @@ function RightPanelContent({
           variant="scrollable"
           scrollButtons="auto"
         >
-          <Tab label="Axis View" />
-          <Tab label="Joystick" />
-          <Tab label="Virtual Joystick" />
+          <Tab label={t("Axis View")} />
+          <Tab label={t("Joystick")} />
+          <Tab label={t("Virtual Joystick")} />
         </Tabs>
 
         {/* Multiple Axis View */}
@@ -1013,60 +1022,59 @@ function RightPanelContent({
         {stageControlTab === 2 && (
           <VirtualJoystickControl hostIP={hostIP} hostPort={hostPort} />
         )}
-      </Box>
+      </FunctionPanel>
 
-      <Box mb={3} data-tour="autofocus">
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <CenterFocusStrongIcon fontSize="small" color="action" />
-          <Typography variant="h6">Autofocus</Typography>
-        </Box>
+      <FunctionPanel
+        id="autofocus"
+        icon={<CenterFocusStrongIcon fontSize="small" color="action" />}
+        title={t("Autofocus")}
+        data-tour="autofocus"
+      >
         <AutofocusController hostIP={hostIP} hostPort={hostPort} />
-      </Box>
+      </FunctionPanel>
 
       <Box mb={3}>
         <CanPowerControl />
       </Box>
 
-      <Box mb={3} data-tour="illumination">
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <LightModeIcon fontSize="small" color="action" />
-          <Typography variant="h6">Illumination</Typography>
-          <Tooltip
-            title="Laser power and enabled state are updated in real-time via WebSocket. Adjust laser intensity and observe the color change on the detector stream."
-            arrow
-          >
-            <IconButton size="small" sx={{ ml: -0.5 }}>
-              <InfoOutlinedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        </Box>
+      <FunctionPanel
+        id="illumination"
+        icon={<LightModeIcon fontSize="small" color="action" />}
+        title={t("Illumination")}
+        info={t("Laser power and enabled state are updated in real-time via WebSocket. Adjust laser intensity and observe the color change on the detector stream.")}
+        data-tour="illumination"
+      >
         <IlluminationController hostIP={hostIP} hostPort={hostPort} />
-      </Box>
+      </FunctionPanel>
 
       {hasObjectiveController && (
-        <Box mb={3} data-tour="objective">
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-            <VisibilityIcon fontSize="small" color="action" />
-            <Typography variant="h6">Objective</Typography>
-          </Box>
+        <FunctionPanel
+          id="objective"
+          icon={<VisibilityIcon fontSize="small" color="action" />}
+          title={t("Objective")}
+          data-tour="objective"
+        >
           <ObjectiveSwitcher hostIP={hostIP} hostPort={hostPort} />
-        </Box>
+        </FunctionPanel>
       )}
 
       {hasLEDMatrixController && (
-        <Box mb={3}>
-          <Typography variant="h6">Extended LED Matrix</Typography>
+        <FunctionPanel
+          id="ledMatrix"
+          icon={<GridOnIcon fontSize="small" color="action" />}
+          title={t("Extended LED Matrix")}
+        >
           <ExtendedLEDMatrixController hostIP={hostIP} hostPort={hostPort} />
-        </Box>
+        </FunctionPanel>
       )}
 
-      <Box mb={3}>
-        <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <SensorsIcon fontSize="small" color="action" />
-          <Typography variant="h6">Detector Trigger</Typography>
-        </Box>
+      <FunctionPanel
+        id="detectorTrigger"
+        icon={<SensorsIcon fontSize="small" color="action" />}
+        title={t("Detector Trigger")}
+      >
         <DetectorTriggerController hostIP={hostIP} hostPort={hostPort} />
-      </Box>
+      </FunctionPanel>
     </>
   );
 }

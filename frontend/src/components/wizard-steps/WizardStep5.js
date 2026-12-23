@@ -20,8 +20,10 @@ import * as positionSlice from "../../state/slices/PositionSlice.js";
 import apiObjectiveControllerMoveToObjective from "../../backendapi/apiObjectiveControllerMoveToObjective.js";
 import apiPositionerControllerGetPositions from "../../backendapi/apiPositionerControllerGetPositions.js";
 import apiObjectiveControllerSetPositions from "../../backendapi/apiObjectiveControllerSetPositions.js";
+import { useT } from "../../i18n";
 
 const WizardStep5 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   const positionState = useSelector(positionSlice.getPositionState);
@@ -110,7 +112,7 @@ const WizardStep5 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
   const handleSaveZ1Position = () => {
     const zVal = currentPositions.Z ?? positionState.z;
     if (zVal == null) return;
-    if (!window.confirm(`Save Z1 focus position as ${zVal}?`)) return;
+    if (!window.confirm(t("Save Z1 focus position as {zVal}?", { zVal }))) return;
     apiObjectiveControllerSetPositions({
       z1: zVal,
       isBlocking: false,
@@ -126,12 +128,11 @@ const WizardStep5 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
   return (
     <Box sx={{ p: 2 }}>
       <Typography variant="h5" gutterBottom>
-        Step 5: Calibrate Focus Position Z1
+        {t("Step 5: Calibrate Focus Position Z1")}
       </Typography>
       
       <Alert severity="info" sx={{ mb: 3 }}>
-        Switch to objective 2, find the same feature (or a similar one), 
-        achieve sharp focus, and save the Z1 focus position.
+        {t("Switch to objective 2, find the same feature (or a similar one), achieve sharp focus, and save the Z1 focus position.")}
       </Alert>
 
       <Grid container spacing={3}>
@@ -139,7 +140,7 @@ const WizardStep5 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
         <Grid item xs={12} md={6}>
           <Paper elevation={2} sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Live View with XYZ Controls
+              {t("Live View with XYZ Controls")}
             </Typography>
             <Box sx={{ height: '400px', border: '1px solid #ccc' }}>
               <LiveViewControlWrapper />
@@ -155,10 +156,10 @@ const WizardStep5 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
         <Grid item xs={12} md={6}>
           <Paper elevation={2} sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
-              1. Switch to Objective 2
+              {t("1. Switch to Objective 2")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 2 }}>
-              Switch to the second objective to calibrate its focus position.
+              {t("Switch to the second objective to calibrate its focus position.")}
             </Typography>
             <Button
               variant="contained"
@@ -166,36 +167,36 @@ const WizardStep5 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
               onClick={handleSwitchToObjective2}
               disabled={movedToObjective2}
             >
-              {movedToObjective2 ? "On Objective 2 ✓" : "Switch to Objective 2"}
+              {movedToObjective2 ? t("On Objective 2 ✓") : t("Switch to Objective 2")}
             </Button>
           </Paper>
 
           <Paper elevation={2} sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
               <FocusIcon sx={{ mr: 1, verticalAlign: 'middle' }} />
-              2. Find Focus
+              {t("2. Find Focus")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 2 }}>
-              Use the XYZ joystick controls to:
+              {t("Use the XYZ joystick controls to:")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 1 }}>
-              • Navigate to the same feature you used for Z0 calibration (or a similar feature)
+              {t("• Navigate to the same feature you used for Z0 calibration (or a similar feature)")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 1 }}>
-              • Adjust the Z position to achieve sharp focus with objective 2
+              {t("• Adjust the Z position to achieve sharp focus with objective 2")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 2 }}>
-              • The focus position may be different due to objective variations
+              {t("• The focus position may be different due to objective variations")}
             </Typography>
           </Paper>
 
           <Paper elevation={2} sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
               <SaveIcon sx={{ mr: 1, verticalAlign: 'middle' }} />
-              3. Save Z1 Focus Position
+              {t("3. Save Z1 Focus Position")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 2 }}>
-              Current Positions:
+              {t("Current Positions:")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 1 }}>
               X: <strong>{positionState.x ?? currentPositions.X ?? "—"}</strong>,
@@ -212,34 +213,34 @@ const WizardStep5 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
               disabled={!movedToObjective2 || (currentPositions.Z == null && positionState.z == null)}
               startIcon={<SaveIcon />}
             >
-              Save Current Z as Z1
+              {t("Save Current Z as Z1")}
             </Button>
           </Paper>
 
           {/* Summary of calibrated positions */}
           <Paper elevation={1} sx={{ p: 2, mt: 2, backgroundColor: "secondary.main" }}>
             <Typography variant="h6" gutterBottom>
-              Calibration Summary
+              {t("Calibration Summary")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 1 }}>
-              X0 (Slot 1): <strong>{objectiveState.posX0 || "Not set"}</strong>
+              {t("X0 (Slot 1):")} <strong>{objectiveState.posX0 || t("Not set")}</strong>
             </Typography>
             <Typography variant="body2" sx={{ mb: 1 }}>
-              X1 (Slot 2): <strong>{objectiveState.posX1 || "Not set"}</strong>
+              {t("X1 (Slot 2):")} <strong>{objectiveState.posX1 || t("Not set")}</strong>
             </Typography>
             <Typography variant="body2" sx={{ mb: 1 }}>
-              Z0 (Focus 1): <strong>{objectiveState.posZ0 || "Not set"}</strong>
+              {t("Z0 (Focus 1):")} <strong>{objectiveState.posZ0 || t("Not set")}</strong>
             </Typography>
             <Typography variant="body2">
-              Z1 (Focus 2): <strong>{objectiveState.posZ1 || "Not set"}</strong>
+              {t("Z1 (Focus 2):")} <strong>{objectiveState.posZ1 || t("Not set")}</strong>
             </Typography>
           </Paper>
         </Grid>
       </Grid>
 
       <Alert severity="success" sx={{ mt: 3 }}>
-        <strong>Almost Done!</strong> Once you save the Z1 position, 
-        you'll have completed the full objective calibration process.
+        <strong>{t("Almost Done!")}</strong>{" "}
+        {t("Once you save the Z1 position, you'll have completed the full objective calibration process.")}
       </Alert>
     </Box>
   );

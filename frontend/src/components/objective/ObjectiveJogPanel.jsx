@@ -7,6 +7,7 @@ import { Box, Button, ToggleButton, ToggleButtonGroup, Typography } from "@mui/m
 import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import { fmt } from "./objectiveSlots";
+import { useT } from "../../i18n";
 
 const A_STEPS = [10, 100, 1000];
 const Z_STEPS = [1, 10, 100, 1000];
@@ -61,6 +62,7 @@ function JogRow({ label, hint, value, steps, step, onStep, onJog, minusLabel, pl
 }
 
 export default function ObjectiveJogPanel({ position, hasMotor, onJog }) {
+  const t = useT();
   const [aStep, setAStep] = useState(100);
   const [zStep, setZStep] = useState(10);
 
@@ -68,27 +70,27 @@ export default function ObjectiveJogPanel({ position, hasMotor, onJog }) {
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
       {hasMotor && (
         <JogRow
-          label="Turret (A)"
-          hint="slides the revolver"
+          label={t("Turret (A)")}
+          hint={t("slides the revolver")}
           value={position.a}
           steps={A_STEPS}
           step={aStep}
           onStep={setAStep}
           onJog={(d) => onJog("A", d)}
-          minusLabel={`Move turret by -${aStep} µm`}
-          plusLabel={`Move turret by +${aStep} µm`}
+          minusLabel={t("Move turret by {um} µm", { um: `-${aStep}` })}
+          plusLabel={t("Move turret by {um} µm", { um: `+${aStep}` })}
         />
       )}
       <JogRow
-        label="Focus (Z)"
-        hint="+ moves towards the sample"
+        label={t("Focus (Z)")}
+        hint={t("+ moves towards the sample")}
         value={position.z}
         steps={Z_STEPS}
         step={zStep}
         onStep={setZStep}
         onJog={(d) => onJog("Z", d)}
-        minusLabel={`Move focus by -${zStep} µm`}
-        plusLabel={`Move focus by +${zStep} µm`}
+        minusLabel={t("Move focus by {um} µm", { um: `-${zStep}` })}
+        plusLabel={t("Move focus by {um} µm", { um: `+${zStep}` })}
       />
     </Box>
   );

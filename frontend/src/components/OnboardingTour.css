@@ -20,7 +20,7 @@
 
 /* Group chip at the top of every tooltip body */
 .imswitch-tour-group {
-  display: inline-block;
+  display: table; /* a line of its own, as wide as its text */
   margin-bottom: 8px;
   padding: 2px 8px;
   border-radius: 10px;

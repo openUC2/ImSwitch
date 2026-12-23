@@ -143,32 +143,34 @@ cd ~/ImSwitch   # adjust path as needed
 pip install -e .
 
 # Run (Rosetta translates automatically when subdir=osx-64)
-python main.py --headless --http-port 8001
+python -m imswitch --no-ssl --http-port 8001 --config-file <setup.json>
 ```
 
-#### Option B: uv venv with python.org universal2 installer
+#### Option B: uv with an x86_64 Python (second venv next to `.venv`)
+
+uv installs an x86_64-only CPython; it runs under Rosetta by itself, no `arch -x86_64` needed.
+The arm64 `.venv` stays as it is.
 
 ```bash
-# Download the universal2 installer (contains both x86_64 and arm64)
-# https://www.python.org/ftp/python/3.11.11/python-3.11.11-macos11.pkg
-# Install it, then:
-
 cd ~/ImSwitch
-uv venv --python /usr/local/bin/python3.11 .venv_x86_311
+# Install the locked dependencies into .venv-x86 with an x86_64 Python
+UV_PROJECT_ENVIRONMENT=.venv-x86 uv sync --frozen --python cpython-3.13-macos-x86_64
 
-# Verify architecture
-arch -x86_64 .venv_x86_311/bin/python3.11 -c "import platform; print(platform.machine())"
-uv run main.py --venv .venv_x86_311 --headless --http-port 8001
+# Check: prints "x86_64 4.13.0"
+.venv-x86/bin/python -c "import platform, cv2; print(platform.machine(), cv2.__version__)"
+
+# Run
+.venv-x86/bin/python -m imswitch --no-ssl --http-port 8001 --config-file <setup.json>
 ```
-# → x86_64
 
-source .venv_x86_311/bin/activate
-uv pip install -e .
-
-# Always launch under x86_64 so Rosetta uses the x86_64 dylibs
-source .venv_x86_311/bin/activate
-arch -x86_64 python main.py --headless --http-port 8001
-```
+- `--frozen` keeps `uv.lock` as committed (an older uv otherwise rewrites it).
+- After pulling, run the same `uv sync` line again. A plain `uv sync` with `.venv-x86` activated
+  updates `.venv`, not `.venv-x86` (uv warns: `VIRTUAL_ENV ... will be ignored`).
+- Do not use `uv pip install -e .` here. It ignores `uv.lock`, picks an OpenCV without an x86_64
+  macOS wheel and builds it from source, which fails at import with
+  `symbol not found in flat namespace '__ZN3fLI7FLAGS_vE'`.
+- VS Code: the launch configuration "Python: Aktuelle Datei x86" runs `.vscode/python-x86.sh`,
+  which starts `.venv-x86/bin/python`.
 
 ### Running
 

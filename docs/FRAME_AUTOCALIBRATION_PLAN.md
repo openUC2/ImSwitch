@@ -200,6 +200,16 @@ Measured on the Pi rig (2026-11-04, slides in slots 1 and 4, reports `20261104_1
 - **Metered on the hole** (`spot_core_level`): the exposure on the pinhole is set from the inner
   half of the light spot nearest the image centre, not from the frame's brightest pixels. A bright
   rim or a lit edge elsewhere in the frame had set an exposure too short for the hole.
+- **The second objective's image flip** (2026-12-17): a turret change puts the new objective's
+  stored flip on the camera. In the run of 2026-12-08 that happened in the middle of the
+  calibration, so the 20x was measured on a mirrored image and its matrix came out with one sign
+  wrong. The flip now stays off until the results are saved (`PixelCalibrationController.keepRaw`).
+- **A failed second objective leaves nothing behind** (2026-12-17): the same run lost the pinhole
+  at the 20x, reported the step as failed and still stored its matrix (0.131 x 0.138 µm/px,
+  mirrored) as valid. Now its matrix, focus and X/Y offset go back to what they were, the turret
+  returns to the first objective, and the old focus ceiling stays. A second matrix that is
+  mirrored or turned against the first one's, or whose pixels are not square (> 3 %), fails the
+  step. A FRAME calibrated before this needs its second objective calibrated again.
 - **Same-spot parfocal offset:** on the slides, the second objective works on slot 1's 0.2 mm
   pinhole, 19 mm from the via. The first objective is now focused there too, and the stored offset
   is `z1(spot) - z0(spot)`, stored against `z0(via)`. Before, it was `z1(spot) - z0(via)`: on a

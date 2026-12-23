@@ -41,6 +41,15 @@ import apiPositionerControllerMovePositioner from "../backendapi/apiPositionerCo
 import { useSelector, useDispatch } from "react-redux";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
 import * as liveViewSlice from "../state/slices/LiveViewSlice.js";
+import { useT } from "../i18n";
+
+// the viewer does not report these here
+const NO_HUD = {
+  featureSupport: { webgl2: false, lz4: false },
+  isWebGL: false,
+  imageSize: { width: 0, height: 0 },
+  viewTransform: { scale: 1, translateX: 0, translateY: 0 },
+};
 
 export default function StreamControls({
   hostIP,
@@ -63,6 +72,7 @@ export default function StreamControls({
   onGoToFolder,
   lastCapturePath,
 }) {
+  const t = useT();
   const dispatch = useDispatch();
 
   // Redux state
@@ -130,15 +140,15 @@ export default function StreamControls({
 
   // Separate format options for snap and record
   const snapFormatOptions = [
-    { value: 1, label: "TIFF (Default)" },
+    { value: 1, label: t("TIFF (Default)") },
     { value: 5, label: "PNG" },
-    { value: 6, label: "JPG" },
+    { value: 6, label: t("JPG") },
   ];
 
   const recordFormatOptions = [
-    { value: 4, label: "MP4 (Default)" },
-    { value: 1, label: "TIFF (every frame)" },
-    { value: 3, label: "ZARR (every frame)" },
+    { value: 4, label: t("MP4 (Default)") },
+    { value: 1, label: t("TIFF (every frame)") },
+    { value: 3, label: t("ZARR (every frame)") },
   ];
 
   // Get stream stats from Redux (includes fps which indicates active frames)
@@ -267,26 +277,6 @@ export default function StreamControls({
       dispatch(liveViewSlice.setRecordFormat(4));
     }
   }, [dispatch, liveViewState.snapFormat, liveViewState.recordFormat]);
-
-  // State for HUD data for overlay display
-  const [hudData, setHudData] = useState({
-    stats: { fps: 0, bps: 0 },
-    featureSupport: { webgl2: false, lz4: false },
-    isWebGL: false,
-    imageSize: { width: 0, height: 0 },
-    viewTransform: { scale: 1, translateX: 0, translateY: 0 },
-  });
-
-  // Sync hudData stats with Redux stats for overlay display
-  useEffect(() => {
-    setHudData((prevData) => ({
-      ...prevData,
-      stats: {
-        fps: liveStreamState.stats.fps || 0,
-        bps: liveStreamState.stats.bps || 0,
-      },
-    }));
-  }, [liveStreamState.stats.fps, liveStreamState.stats.bps]);
 
   // Periodic status check to keep Redux in sync with backend
   // This catches cases where backend state changes without frontend knowledge
@@ -432,7 +422,7 @@ export default function StreamControls({
         >
           <PhotoCamera fontSize="small" sx={{ color: "text.secondary" }} />
           <Typography variant="subtitle1" sx={{ fontWeight: "medium" }}>
-            Camera
+            {t("Camera")}
           </Typography>
         </Box>
 
@@ -443,12 +433,13 @@ export default function StreamControls({
             arrow
             title={
               isLongExposure && !isLiveViewActive
-                ? `Exposure is ${Math.round(exposureMs)} ms (> ${longExposureThresholdMs} ms). ` +
-                  `A live stream would deliver a frame slower than it times out — use Snap instead. ` +
-                  `Starting anyway is allowed but will be very slow.`
+                ? t("Exposure is {exposureMs} ms (> {longExposureThresholdMs} ms), too long for a live stream: use Snap instead. Starting anyway works, but very slowly.", {
+                    exposureMs: Math.round(exposureMs),
+                    longExposureThresholdMs,
+                  })
                 : isLiveViewActive
-                  ? "Stop the live stream"
-                  : "Start the live stream"
+                  ? t("Stop the live stream")
+                  : t("Start the live stream")
             }
           >
             <span>
@@ -467,10 +458,10 @@ export default function StreamControls({
                 sx={{ width: 150, whiteSpace: "nowrap" }}
               >
                 {isLiveViewActive
-                  ? "Stop stream"
+                  ? t("Stop stream")
                   : isLongExposure
-                    ? "Start anyway"
-                    : "Start stream"}
+                    ? t("Start anyway")
+                    : t("Start stream")}
               </Button>
             </span>
           </Tooltip>
@@ -486,11 +477,11 @@ export default function StreamControls({
                 color="success"
               />
             }
-            label="Histogram"
+            label={t("Histogram")}
             sx={{ ml: 1 }}
           />
 
-          <Tooltip arrow title="Heat map of the sharpness across the field, with a guide through the FRAME's alignment screws (JPEG stream)">
+          <Tooltip arrow title={t("Heat map of the sharpness across the field, with a guide through the FRAME's alignment screws (JPEG stream)")}>
             <FormControlLabel
               control={
                 <Switch
@@ -502,13 +493,13 @@ export default function StreamControls({
                   color="success"
                 />
               }
-              label="Alignment"
+              label={t("Alignment")}
             />
           </Tooltip>
 
           <Tooltip
             arrow
-            title="All camera parameters (black level, trigger, cooling, …) and the live-stream format, compression and display range"
+            title={t("All camera parameters (black level, trigger, cooling, …) and the live-stream format, compression and display range")}
           >
             <Button
               variant="outlined"
@@ -518,7 +509,7 @@ export default function StreamControls({
               startIcon={<Settings />}
               data-tour="stream-settings-button"
             >
-              Settings
+              {t("Settings")}
             </Button>
           </Tooltip>
         </Box>
@@ -563,15 +554,15 @@ export default function StreamControls({
         >
           <Videocam fontSize="small" sx={{ color: "text.secondary" }} />
           <Typography variant="subtitle1" sx={{ fontWeight: "medium" }}>
-            Capture
+            {t("Capture")}
           </Typography>
         </Box>
         {/* Common Description field - in the capture box, above Snap and Record */}
         <FormControl fullWidth size="small" sx={{ gridColumn: "1 / -1" }}>
           <TextField
-            label="Description (Snap & Recording)"
+            label={t("Description (Snap & Recording)")}
             size="small"
-            placeholder="e.g., sample-001, z-stack-start"
+            placeholder={t("e.g., sample-001, z-stack-start")}
             value={snapFileName}
             onChange={(e) => {
               // Only allow alphanumeric, underscore, hyphen, and dot
@@ -586,8 +577,7 @@ export default function StreamControls({
             fullWidth
           />
           <FormHelperText>
-            Optional. Applies to both snapshots and recordings. Format:
-            ISO8601_DetectorName_Description
+            {t("Optional. Applies to both snapshots and recordings. Format: ISO8601_DetectorName_Description")}
           </FormHelperText>
         </FormControl>
 
@@ -607,15 +597,15 @@ export default function StreamControls({
             variant="body2"
             sx={{ fontWeight: "medium", minWidth: 60 }}
           >
-            Snap:
+            {t("Snap:")}
           </Typography>
           <FormControl size="small" sx={{ width: 160 }}>
-            <InputLabel id="snap-format-label">Format</InputLabel>
+            <InputLabel id="snap-format-label">{t("Format")}</InputLabel>
             <Select
               labelId="snap-format-label"
               id="snap-format-select"
               value={snapFormat}
-              label="Format"
+              label={t("Format")}
               onChange={(e) =>
                 dispatch(liveViewSlice.setSnapFormat(e.target.value))
               }
@@ -644,7 +634,7 @@ export default function StreamControls({
             disabled={isSnapping}
             sx={{ whiteSpace: "nowrap", height: 40, minHeight: 40, width: 150 }}
           >
-            {isSnapping ? "Capturing…" : "Snap"}
+            {isSnapping ? t("Capturing…") : t("Snap")}
           </Button>
 
           {/* Cancel appears only while a capture is running, so it never adds
@@ -659,7 +649,7 @@ export default function StreamControls({
               disabled={snapCancelling}
               sx={{ whiteSpace: "nowrap", height: 40, minHeight: 40 }}
             >
-              {snapCancelling ? "Cancelling…" : "Cancel"}
+              {snapCancelling ? t("Cancelling…") : t("Cancel")}
             </Button>
           )}
 
@@ -671,7 +661,7 @@ export default function StreamControls({
                 size="small"
               />
             }
-            label="Download when finished"
+            label={t("Download when finished")}
             sx={{ ml: 0.5 }}
           />
         </Box>
@@ -691,15 +681,15 @@ export default function StreamControls({
             variant="body2"
             sx={{ fontWeight: "medium", minWidth: 60 }}
           >
-            Record:
+            {t("Record:")}
           </Typography>
           <FormControl size="small" sx={{ width: 160 }}>
-            <InputLabel id="record-format-label">Format</InputLabel>
+            <InputLabel id="record-format-label">{t("Format")}</InputLabel>
             <Select
               labelId="record-format-label"
               id="record-format-select"
               value={recordFormat}
-              label="Format"
+              label={t("Format")}
               onChange={(e) =>
                 dispatch(liveViewSlice.setRecordFormat(e.target.value))
               }
@@ -717,12 +707,12 @@ export default function StreamControls({
             arrow
             title={
               !isLiveViewActive
-                ? "Recording needs a running live stream"
+                ? t("Recording needs a running live stream")
                 : isRecording
-                  ? "Stop the recording"
+                  ? t("Stop the recording")
                   : Number(clipSeconds) > 0
-                    ? `Record a ${Math.round(Number(clipSeconds))} s clip and stop automatically`
-                    : "Record until you press Stop"
+                    ? t("Record a {clipSeconds} s clip and stop automatically", { clipSeconds: Math.round(Number(clipSeconds)) })
+                    : t("Record until you press Stop")
             }
           >
             <span>
@@ -747,23 +737,23 @@ export default function StreamControls({
                 }}
               >
                 {clipRemaining > 0
-                  ? `Recording ${clipRemaining}s`
+                  ? t("Recording {clipRemaining}s", { clipRemaining })
                   : isRecording
-                    ? "Stop"
-                    : "Record"}
+                    ? t("Stop")
+                    : t("Record")}
               </Button>
             </span>
           </Tooltip>
 
           <TextField
-            label="Auto-stop (s)"
+            label={t("Auto-stop (s)")}
             type="number"
             size="small"
             value={clipSeconds}
             onChange={(e) => setClipSeconds(e.target.value)}
             inputProps={{ min: 0, max: 600, step: 1 }}
             disabled={isRecording || clipRemaining > 0}
-            helperText="0 = manual"
+            helperText={t("0 = manual")}
             sx={{ width: 120 }}
           />
 
@@ -775,7 +765,7 @@ export default function StreamControls({
                 size="small"
               />
             }
-            label="Download when finished"
+            label={t("Download when finished")}
             sx={{ ml: 0.5 }}
           />
         </Box>
@@ -808,11 +798,11 @@ export default function StreamControls({
             sx={{ flex: 1, minWidth: 220 }}
           >
             {isSnapping
-              ? "Capturing… the camera is armed on demand; progress and Cancel are shown on the image above."
+              ? t("Capturing… the camera is armed on demand; progress and Cancel are shown on the image above.")
               : isLongExposure
-                ? `Long-exposure mode: exposure is ${Math.round(exposureMs)} ms (> ${longExposureThresholdMs} ms), so live streaming is off. Snap arms the camera, waits one full exposure and shows the frame above.`
+                ? t("Long-exposure mode: exposure is {exposureMs} ms (> {longExposureThresholdMs} ms), so live streaming is off. Snap arms the camera, waits one full exposure and shows the frame above.", { exposureMs: Math.round(exposureMs), longExposureThresholdMs })
                 : !isLiveViewActive
-                  ? "Stream is off — Snap still arms the camera on demand and captures a single frame."
+                  ? t("Stream is off — Snap still arms the camera on demand and captures a single frame.")
                   : ""}
           </Typography>
           <Button
@@ -821,7 +811,7 @@ export default function StreamControls({
             disabled={!lastCapturePath}
             onClick={onGoToFolder}
           >
-            Open capture folder
+            {t("Open capture folder")}
           </Button>
         </Box>
       </Box>
@@ -829,15 +819,13 @@ export default function StreamControls({
       {/* Stream Control Overlay as Dialog */}
       {/* One-time Fiji info dialog shown on first TIFF snap & download */}
       <Dialog open={fijiInfoOpen} onClose={() => setFijiInfoOpen(false)}>
-        <DialogTitle>Open TIFF files with Fiji / ImageJ</DialogTitle>
+        <DialogTitle>{t("Open TIFF files with Fiji / ImageJ")}</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            The downloaded TIFF image is 16-bit. Most operating system viewers
-            will display it as a black or washed-out image because they cannot
-            scale 16-bit data correctly.
+            {t("The downloaded TIFF image has 16 bits. Most picture viewers show it black or washed out because they cannot scale 16-bit data.")}
             <br />
             <br />
-            Please open the file with{" "}
+            {t("Open it with")}{" "}
             <strong>
               <a
                 href="https://fiji.sc"
@@ -846,14 +834,13 @@ export default function StreamControls({
               >
                 Fiji / ImageJ
               </a>
-            </strong>{" "}
-            — it handles 16-bit images properly and applies the correct
-            brightness/contrast scaling automatically.
+            </strong>
+            {t(", which scales brightness and contrast for you.")}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setFijiInfoOpen(false)} variant="contained">
-            Got it
+            {t("Got it")}
           </Button>
         </DialogActions>
       </Dialog>
@@ -866,11 +853,10 @@ export default function StreamControls({
         }}
         streamPanel={
           <StreamControlOverlay
-            stats={hudData.stats}
-            featureSupport={hudData.featureSupport}
-            isWebGL={hudData.isWebGL}
-            imageSize={hudData.imageSize}
-            viewTransform={hudData.viewTransform}
+            featureSupport={NO_HUD.featureSupport}
+            isWebGL={NO_HUD.isWebGL}
+            imageSize={NO_HUD.imageSize}
+            viewTransform={NO_HUD.viewTransform}
             forceExpanded={true}
           />
         }

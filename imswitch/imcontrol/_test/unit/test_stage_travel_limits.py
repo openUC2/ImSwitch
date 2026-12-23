@@ -95,8 +95,19 @@ def test_unlimited_axis_still_jogs_forever():
 
 def test_startup_dummy_move_bypasses_limits():
     # a stage parked exactly on its min limit must still start (the ±1 µm nudge)
-    stage, _, _ = stage_with_signal(minX=0, maxX=10, limitXenabled=True)
+    stage, _, _ = stage_with_signal(minX=0, maxX=10, limitXenabled=True, nudgeOnStart=True)
     assert stage.limitEnabled["X"]
+
+
+def test_nothing_moves_at_start_unless_the_nudge_is_asked_for():
+    _, parent, _ = stage_with_signal()
+    assert sent_moves(parent) == []
+    _, parent, _ = stage_with_signal(nudgeOnStart=True)
+    nudges = [(s["stepperid"], s["position"]) for p in sent_moves(parent) for s in p["motor"]["steppers"]]
+    assert len(nudges) == 8                          # out and back on each of the 4 axes
+    for sid in {i for i, _ in nudges}:
+        out, back = [v for i, v in nudges if i == sid]
+        assert out < 0 < back and out == -back
 
 
 def test_probe_reports_where_the_end_switch_stopped_the_axis():

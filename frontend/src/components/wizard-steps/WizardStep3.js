@@ -21,8 +21,10 @@ import apiPositionerControllerGetPositions from "../../backendapi/apiPositionerC
 import apiObjectiveControllerSetPositions from "../../backendapi/apiObjectiveControllerSetPositions.js";
 import apiObjectiveControllerSetObjectiveParameters from "../../backendapi/apiObjectiveControllerSetObjectiveParameters.js";
 import fetchObjectiveControllerGetStatus from "../../middleware/fetchObjectiveControllerGetStatus.js";
+import { useT } from "../../i18n";
 
 const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   
@@ -136,7 +138,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
 
   const handleSaveX1Position = () => {
     if (currentPosition == null) return;
-    if (!window.confirm(`Save X1 position as ${currentPosition}?`)) return;
+    if (!window.confirm(t("Save X1 position as {currentPosition}?", { currentPosition }))) return;
     apiObjectiveControllerSetPositions({
       x1: currentPosition,
       isBlocking: false,
@@ -181,25 +183,24 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
         .then(() => {
           setCurrentPosition(pos);
           dispatch(objectiveSlice.setCurrentA(pos));
-          alert(`Moved to custom position: ${pos}`);
+          alert(t("Moved to custom position: {pos}", { pos }));
         })
         .catch((err) => {
           console.error("Error moving to custom position:", err);
         });
     } else {
-      alert("Invalid position value");
+      alert(t("Invalid position value"));
     }
   };
 
   return (
     <Box sx={{ p: 2 }}>
       <Typography variant="h5" gutterBottom>
-        Step 3: Calibrate Slot 2 (X1 Position)
+        {t("Step 3: Calibrate Slot 2 (X1 Position)")}
       </Typography>
       
       <Alert severity="info" sx={{ mb: 3 }}>
-        The objective will now move to slot 2 position. Adjust the position to center 
-        the beam spot with the crosshair center, then save the X1 position.
+        {t("The objective will now move to slot 2 position. Adjust the position to center the beam spot with the crosshair center, then save the X1 position.")}
       </Alert>
 
       <Grid container spacing={3}>
@@ -207,7 +208,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
         <Grid item xs={12} md={6}>
           <Paper elevation={2} sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Live View
+              {t("Live View")}
             </Typography>
             <Box sx={{ height: '400px', border: '1px solid #ccc' }}>
               <LiveViewControlWrapper />
@@ -219,7 +220,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
         <Grid item xs={12} md={6}>
           <Paper elevation={2} sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
-              1. Move to Slot 2 or Custom Position
+              {t("1. Move to Slot 2 or Custom Position")}
             </Typography>
             <Button
               variant="contained"
@@ -228,12 +229,12 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
               disabled={false}
               sx={{ mr: 2 }}
             >
-              {isMovedToSlot2 ? "Move to Slot 2 Again" : "Move to Slot 2"}
+              {isMovedToSlot2 ? t("Move to Slot 2 Again") : t("Move to Slot 2")}
             </Button>
             {/* Custom position input and go button */}
             <Box sx={{ display: 'inline-flex', alignItems: 'center', ml: 2 }}>
               <TextField
-                label="Custom Position"
+                label={t("Custom Position")}
                 type="number"
                 size="small"
                 value={customPosition}
@@ -246,7 +247,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
                 onClick={() => handleMoveToCustomPosition(customPosition)}
                 disabled={customPosition === ''}
               >
-                Go
+                {t("Go")}
               </Button>
             </Box>
           </Paper>
@@ -254,13 +255,13 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
           <Paper elevation={2} sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
               <CenterIcon sx={{ mr: 1, verticalAlign: 'middle' }} />
-              2. Adjust Position
+              {t("2. Adjust Position")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 2 }}>
-              Current Position: <strong>{currentPosition ?? "Unknown"}</strong>
+              {t("Current Position:")} <strong>{currentPosition ?? t("Unknown")}</strong>
             </Typography>
             <Typography variant="body2" sx={{ mb: 2 }}>
-              Use the buttons below to align the beam spot with the crosshair center:
+              {t("Use the buttons below to align the beam spot with the crosshair center:")}
             </Typography>
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
               <Button variant="outlined" onClick={() => movePositioner(-100)}>
@@ -281,7 +282,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
           <Paper elevation={2} sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
               <SaveIcon sx={{ mr: 1, verticalAlign: 'middle' }} />
-              3. Save X1 Position
+              {t("3. Save X1 Position")}
             </Typography>
             <Button
               variant="contained"
@@ -290,7 +291,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
               disabled={currentPosition == null}
               startIcon={<SaveIcon />}
             >
-              Save Current Position as X1
+              {t("Save Current Position as X1")}
             </Button>
           </Paper>
         </Grid>
@@ -299,12 +300,12 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
         <Grid item xs={12}>
           <Paper elevation={2} sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Objective 2 Information
+              {t("Objective 2 Information")}
             </Typography>
             <Grid container spacing={2}>
               <Grid item xs={6} sm={3}>
                 <TextField
-                  label="Magnification"
+                  label={t("Magnification")}
                   value={objectiveInfo.magnification}
                   onChange={(e) => handleObjectiveInfoChange('magnification', e.target.value)}
                   size="small"
@@ -313,7 +314,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
               </Grid>
               <Grid item xs={6} sm={3}>
                 <TextField
-                  label="Name"
+                  label={t("Name")}
                   value={objectiveInfo.name}
                   onChange={(e) => handleObjectiveInfoChange('name', e.target.value)}
                   size="small"
@@ -322,7 +323,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
               </Grid>
               <Grid item xs={6} sm={3}>
                 <TextField
-                  label="Pixel Size"
+                  label={t("Pixel Size")}
                   value={objectiveInfo.pixelsize}
                   onChange={(e) => handleObjectiveInfoChange('pixelsize', e.target.value)}
                   size="small"
@@ -331,7 +332,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
               </Grid>
               <Grid item xs={6} sm={3}>
                 <TextField
-                  label="NA"
+                  label={t("NA")}
                   value={objectiveInfo.NA}
                   onChange={(e) => handleObjectiveInfoChange('NA', e.target.value)}
                   size="small"
@@ -344,7 +345,7 @@ const WizardStep3 = ({ hostIP, hostPort, onNext, onBack, activeStep, totalSteps 
                   onClick={commitObjectiveInfo}
                   sx={{ mt: 1 }}
                 >
-                  Commit Changes
+                  {t("Commit Changes")}
                 </Button>
               </Grid>
             </Grid>

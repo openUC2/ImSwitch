@@ -1,73 +1,51 @@
 // Test for histogram functionality implementation
 import { configureStore } from '@reduxjs/toolkit';
-import liveStreamSlice, * as liveStreamActions from '../state/slices/LiveStreamSlice.js';
+import liveFrameReducer, * as liveFrameActions from '../state/slices/LiveFrameSlice.js';
+import liveStreamReducer, * as liveStreamActions from '../state/slices/LiveStreamSlice.js';
 
-describe('LiveStreamSlice Histogram Functionality', () => {
+describe('what changes with every picture', () => {
   let store;
+  const frame = () => liveFrameActions.getLiveFrame(store.getState());
+  const settings = () => liveStreamActions.getLiveStreamState(store.getState());
 
   beforeEach(() => {
-    store = configureStore({
-      reducer: {
-        liveStreamState: liveStreamSlice,
-      },
-    });
+    store = configureStore({ reducer: { liveStreamState: liveStreamReducer, liveFrame: liveFrameReducer } });
   });
 
-  test('should have initial histogram state', () => {
-    const state = store.getState().liveStreamState;
-    
-    expect(state.histogramX).toEqual([]);
-    expect(state.histogramY).toEqual([]);
-    expect(state.showHistogram).toBe(false);
+  test('does not touch the settings of the stream, which every panel reads', () => {
+    const before = settings();
+    store.dispatch(liveFrameActions.setFrame({ image: 'abc', frameId: 7, latencyMs: 40 }));
+    store.dispatch(liveFrameActions.setStats({ fps: 12, bps: 0 }));
+    store.dispatch(liveFrameActions.setHistogramData({ x: [0, 1], y: [5, 6] }));
+    expect(settings()).toBe(before);
+    expect(frame().image).toBe('abc');
+    expect(frame().stats).toMatchObject({ currentFrameId: 7, fps: 12, latency_ms: 40, avg_latency_ms: 40, frameCount: 1 });
+    expect(frame().histogramY).toEqual([5, 6]);
   });
 
-  test('should set histogram data correctly', () => {
-    const histogramData = {
-      x: [0, 50, 100, 150, 200, 255],
-      y: [10, 20, 30, 25, 15, 5]
-    };
-
-    store.dispatch(liveStreamActions.setHistogramData(histogramData));
-    
-    const state = store.getState().liveStreamState;
-    expect(state.histogramX).toEqual(histogramData.x);
-    expect(state.histogramY).toEqual(histogramData.y);
+  test('a frame without a picture or a time keeps the last ones', () => {
+    store.dispatch(liveFrameActions.setFrame({ image: 'abc', frameId: 7, latencyMs: 40 }));
+    store.dispatch(liveFrameActions.setFrame({ frameId: 8 }));
+    store.dispatch(liveFrameActions.setFrame({ frameId: 9, latencyMs: 140 }));
+    expect(frame().image).toBe('abc');
+    expect(frame().stats).toMatchObject({ currentFrameId: 9, latency_ms: 140, avg_latency_ms: 50, frameCount: 2 });
   });
 
   test('should toggle histogram visibility', () => {
-    // Initially false
-    expect(store.getState().liveStreamState.showHistogram).toBe(false);
-    
-    // Set to true
+    expect(settings().showHistogram).toBe(false);
     store.dispatch(liveStreamActions.setShowHistogram(true));
-    expect(store.getState().liveStreamState.showHistogram).toBe(true);
-    
-    // Set back to false
-    store.dispatch(liveStreamActions.setShowHistogram(false));
-    expect(store.getState().liveStreamState.showHistogram).toBe(false);
+    expect(settings().showHistogram).toBe(true);
   });
 
-  test('should reset state including histogram data', () => {
-    // Set some histogram data
-    store.dispatch(liveStreamActions.setHistogramData({
-      x: [1, 2, 3],
-      y: [10, 20, 30]
-    }));
-    store.dispatch(liveStreamActions.setShowHistogram(true));
-    
-    // Verify data is set
-    let state = store.getState().liveStreamState;
-    expect(state.histogramX).toEqual([1, 2, 3]);
-    expect(state.showHistogram).toBe(true);
-    
-    // Reset state
+  test('is forgotten when the stream is reset, the sharpness map when it is hidden', () => {
+    store.dispatch(liveFrameActions.setHistogramData({ x: [1, 2, 3], y: [10, 20, 30] }));
+    store.dispatch(liveStreamActions.setShowSharpnessMap(true));
+    store.dispatch(liveFrameActions.setSharpnessGrid({ cols: 1, rows: 1, values: [1] }));
+    store.dispatch(liveStreamActions.setShowSharpnessMap(false));
+    expect(frame().sharpnessGrid).toBe(null);
     store.dispatch(liveStreamActions.resetState());
-    
-    // Verify state is reset
-    state = store.getState().liveStreamState;
-    expect(state.histogramX).toEqual([]);
-    expect(state.histogramY).toEqual([]);
-    expect(state.showHistogram).toBe(false);
+    expect(frame().histogramX).toEqual([]);
+    expect(frame().histogramY).toEqual([]);
   });
 });
 

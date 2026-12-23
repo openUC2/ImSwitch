@@ -201,7 +201,7 @@ const useFileList = (onRefresh, enableFilePreview, triggerAction, onFileOpen, on
       divider: !canOpenWithVizarr(lastSelectedFile),
     },
     {
-      title: "Open in OME-Zarr Viewer",
+      title: "Open in Image Viewer",
       icon: <ViewInArOutlined fontSize="small" />,
       onClick: handleOpenWithVizarr,
       hidden: !canOpenWithVizarr(lastSelectedFile) || selectedFiles.length > 1 || !onOpenWithVizarr,

@@ -63,6 +63,8 @@ import apiListSessions from "../../backendapi/apiReadNoiseCalibrationControllerL
 import apiGetSession from "../../backendapi/apiReadNoiseCalibrationControllerGetSession";
 import apiSaveComment from "../../backendapi/apiReadNoiseCalibrationControllerSaveComment";
 import apiDeleteSession from "../../backendapi/apiReadNoiseCalibrationControllerDeleteSession";
+import { InfoTitle } from "../InfoHint";
+import { useT } from "../../i18n";
 
 const STEPS = ["Setup", "Bright frames", "Dark frames", "Compute", "Notes"];
 
@@ -76,6 +78,7 @@ const binMids = (edges) =>
 // Interactive result charts (shared by the Compute step and the browse view) //
 // -------------------------------------------------------------------------- //
 const CalibrationCharts = ({ charts }) => {
+  const t = useT();
   if (!charts) return null;
   const ptc = charts.ptc || {};
   const lin = charts.linearity || {};
@@ -89,7 +92,7 @@ const CalibrationCharts = ({ charts }) => {
       type: "scattergl",
       mode: "markers",
       marker: { color: "#1f77b4", size: 5 },
-      name: "Brightness bins",
+      name: t("Brightness bins"),
     });
   }
   if (ptc.fitX && ptc.fitY) {
@@ -99,7 +102,7 @@ const CalibrationCharts = ({ charts }) => {
       type: "scatter",
       mode: "lines",
       line: { color: "#d62728", width: 2 },
-      name: "Gain fit",
+      name: t("Gain fit"),
     });
   }
   if (ptc.fitX && ptc.errUpper) {
@@ -109,7 +112,7 @@ const CalibrationCharts = ({ charts }) => {
       type: "scatter",
       mode: "lines",
       line: { color: "#d62728", width: 1, dash: "dash" },
-      name: "Error",
+      name: t("Error"),
     });
   }
   if (ptc.fitX && ptc.errLower) {
@@ -119,7 +122,7 @@ const CalibrationCharts = ({ charts }) => {
       type: "scatter",
       mode: "lines",
       line: { color: "#d62728", width: 1, dash: "dash" },
-      name: "Error (lower)",
+      name: t("Error (lower)"),
       showlegend: false,
     });
   }
@@ -133,7 +136,7 @@ const CalibrationCharts = ({ charts }) => {
       mode: "lines",
       fill: "tozeroy",
       line: { color: "#7f7f7f" },
-      name: "Dark",
+      name: t("Dark"),
     });
   }
   if (hist.brightEdges && hist.brightCounts) {
@@ -144,7 +147,7 @@ const CalibrationCharts = ({ charts }) => {
       mode: "lines",
       fill: "tozeroy",
       line: { color: "#2ca02c" },
-      name: "Bright",
+      name: t("Bright"),
     });
   }
 
@@ -155,14 +158,14 @@ const CalibrationCharts = ({ charts }) => {
       {ptcTraces.length > 0 && (
         <Grid item xs={12} md={6}>
           <Typography variant="subtitle2" gutterBottom>
-            Photon transfer curve
+            {t("Photon transfer curve")}
           </Typography>
           <Plot
             data={ptcTraces}
             layout={{
               margin: { t: 10, r: 10, b: 45, l: 60 },
-              xaxis: { title: "Pixel brightness / ADU" },
-              yaxis: { title: "Pixel variance / ADU²" },
+              xaxis: { title: t("Pixel brightness / ADU") },
+              yaxis: { title: t("Pixel variance / ADU²") },
               height: 300,
               legend: { orientation: "h", y: -0.25 },
             }}
@@ -173,7 +176,7 @@ const CalibrationCharts = ({ charts }) => {
       {lin.x && lin.devPercent && (
         <Grid item xs={12} md={6}>
           <Typography variant="subtitle2" gutterBottom>
-            Deviation from linearity
+            {t("Deviation from linearity")}
           </Typography>
           <Plot
             data={[
@@ -183,13 +186,13 @@ const CalibrationCharts = ({ charts }) => {
                 type: "scatter",
                 mode: "lines",
                 line: { color: "#9467bd" },
-                name: "Deviation",
+                name: t("Deviation"),
               },
             ]}
             layout={{
               margin: { t: 10, r: 10, b: 45, l: 60 },
-              xaxis: { title: "Pixel brightness / ADU" },
-              yaxis: { title: "Deviation / %" },
+              xaxis: { title: t("Pixel brightness / ADU") },
+              yaxis: { title: t("Deviation / %") },
               height: 300,
             }}
             {...common}
@@ -199,14 +202,14 @@ const CalibrationCharts = ({ charts }) => {
       {histTraces.length > 0 && (
         <Grid item xs={12}>
           <Typography variant="subtitle2" gutterBottom>
-            Dark &amp; bright histograms
+            {t("Dark & bright histograms")}
           </Typography>
           <Plot
             data={histTraces}
             layout={{
               margin: { t: 10, r: 10, b: 45, l: 60 },
-              xaxis: { title: "Signal intensity / ADU" },
-              yaxis: { title: "Counts / frame", type: "log" },
+              xaxis: { title: t("Signal intensity / ADU") },
+              yaxis: { title: t("Counts / frame"), type: "log" },
               height: 300,
               legend: { orientation: "h", y: -0.25 },
             }}
@@ -251,10 +254,11 @@ const MetricsTable = ({ metrics, definitions }) => {
 // Live tuning histogram                                                       //
 // -------------------------------------------------------------------------- //
 const LiveHistogram = ({ histogram, title }) => {
+  const t = useT();
   if (!histogram || histogram.status !== "ok") {
     return (
       <Typography variant="body2" color="textSecondary">
-        Waiting for camera frames&hellip;
+        {t("Waiting for camera frames…")}
       </Typography>
     );
   }
@@ -275,8 +279,8 @@ const LiveHistogram = ({ histogram, title }) => {
         ]}
         layout={{
           margin: { t: 10, r: 10, b: 35, l: 50 },
-          xaxis: { title: title || "Pixel value / ADU" },
-          yaxis: { title: "Count" },
+          xaxis: { title: title || t("Pixel value / ADU") },
+          yaxis: { title: t("Count") },
           height: 220,
           bargap: 0,
         }}
@@ -285,20 +289,19 @@ const LiveHistogram = ({ histogram, title }) => {
         useResizeHandler
       />
       <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, mt: 1 }}>
-        <Chip size="small" label={`min ${histogram.min?.toFixed(0)}`} />
-        <Chip size="small" label={`mean ${histogram.mean?.toFixed(1)}`} />
-        <Chip size="small" label={`max ${histogram.max?.toFixed(0)}`} />
-        <Chip size="small" label={`std ${histogram.std?.toFixed(1)}`} />
+        <Chip size="small" label={t("min {min}", { min: histogram.min?.toFixed(0) })} />
+        <Chip size="small" label={t("mean {mean}", { mean: histogram.mean?.toFixed(1) })} />
+        <Chip size="small" label={t("max {max}", { max: histogram.max?.toFixed(0) })} />
+        <Chip size="small" label={t("std {std}", { std: histogram.std?.toFixed(1) })} />
         <Chip
           size="small"
           color={satPct > 0.5 ? "error" : "default"}
-          label={`saturated ${satPct.toFixed(2)}%`}
+          label={t("saturated {satPct}%", { satPct: satPct.toFixed(2) })}
         />
       </Box>
       {clipPct > 1 && satPct > 0.5 && (
         <Alert severity="warning" sx={{ mt: 1 }}>
-          {satPct.toFixed(1)}% of pixels are saturated &mdash; reduce exposure or gain so the
-          bright peak stays below the detector maximum.
+          {t("{satPct}% of pixels are saturated — reduce exposure or gain so the bright peak stays below the detector maximum.", { satPct: satPct.toFixed(1) })}
         </Alert>
       )}
     </Box>
@@ -309,6 +312,7 @@ const LiveHistogram = ({ histogram, title }) => {
 // Main wizard                                                                 //
 // -------------------------------------------------------------------------- //
 const ReadNoiseCalibrationTab = () => {
+  const t = useT();
   const conn = useSelector(connectionSettingsSlice.getConnectionSettingsState);
   const dataUrl = useCallback(
     (relPath, fname) => `${conn.ip}:${conn.apiPort}/imswitch/data/${relPath}/${fname}`,
@@ -506,7 +510,7 @@ const ReadNoiseCalibrationTab = () => {
         setSettingDrafts((d) => ({ ...d, ...(r.settings || {}) }));
       }
     } catch (e) {
-      setActionError(`Could not set ${name}: ${e.message}`);
+      setActionError(t("Could not set {name}: {message}", { name, message: e.message }));
     }
   };
 
@@ -527,10 +531,10 @@ const ReadNoiseCalibrationTab = () => {
         setNoteSaved(false);
         setActiveStep(1);
       } else {
-        setActionError(r.message || "Could not start session");
+        setActionError(r.message || t("Could not start session"));
       }
     } catch (e) {
-      setActionError(`Could not start session: ${e.message}`);
+      setActionError(t("Could not start session: {message}", { message: e.message }));
     }
   };
 
@@ -540,12 +544,12 @@ const ReadNoiseCalibrationTab = () => {
       const r = await apiAcquireFrames(kind);
       if (r.status === "started") {
         setAcquiring(true);
-        setAcqProgress({ running: true, phase: kind, step: 0, total: r.count, message: "Starting…" });
+        setAcqProgress({ running: true, phase: kind, step: 0, total: r.count, message: t("Starting…") });
       } else {
-        setActionError(r.message || "Capture failed");
+        setActionError(r.message || t("Capture failed"));
       }
     } catch (e) {
-      setActionError(`Capture failed: ${e.message}`);
+      setActionError(t("Capture failed: {message}", { message: e.message }));
     }
   };
 
@@ -565,7 +569,7 @@ const ReadNoiseCalibrationTab = () => {
       const st = await apiGetStatus();
       setIllumination(st.illumination || []);
     } catch (e) {
-      setActionError(`Illumination ${state} failed: ${e.message}`);
+      setActionError(t("Could not switch the light: {message}", { message: e.message }));
     }
   };
 
@@ -583,10 +587,10 @@ const ReadNoiseCalibrationTab = () => {
       if (r.status === "ok") {
         setResult(r.result);
       } else {
-        setComputeError(r.message || "Computation failed");
+        setComputeError(r.message || t("Computation failed"));
       }
     } catch (e) {
-      setComputeError(`Computation failed: ${e.message}`);
+      setComputeError(t("Computation failed: {message}", { message: e.message }));
     } finally {
       setComputing(false);
     }
@@ -599,7 +603,7 @@ const ReadNoiseCalibrationTab = () => {
       setNoteSaved(true);
       refreshSessions();
     } catch (e) {
-      setActionError(`Could not save note: ${e.message}`);
+      setActionError(t("Could not save note: {message}", { message: e.message }));
     }
   };
 
@@ -638,7 +642,7 @@ const ReadNoiseCalibrationTab = () => {
       }
       refreshSessions();
     } catch (e) {
-      setActionError(`Could not delete: ${e.message}`);
+      setActionError(t("Could not delete: {message}", { message: e.message }));
     }
   };
 
@@ -647,11 +651,10 @@ const ReadNoiseCalibrationTab = () => {
     return (
       <Paper sx={{ p: 2 }}>
         <Typography variant="h6" gutterBottom>
-          Read Noise Calibration
+          {t("Read Noise Calibration")}
         </Typography>
         <Alert severity="warning">
-          The ReadNoiseCalibrationController is not available on this backend. Make sure the
-          server was started with this controller registered.
+          {t("The ReadNoiseCalibrationController is not available on this backend. Make sure the server was started with this controller registered.")}
         </Alert>
       </Paper>
     );
@@ -662,21 +665,20 @@ const ReadNoiseCalibrationTab = () => {
 
   return (
     <Paper sx={{ p: 2 }}>
-      <Typography variant="h6" gutterBottom>
-        Read Noise Calibration
-      </Typography>
-      <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
-        Characterise the camera by fitting a photon-transfer curve: capture a series of bright
-        frames spanning the gray range plus a series of dark frames, then derive the{" "}
-        <strong>gain (e&#8315;/ADU)</strong>, <strong>read noise (e&#8315; RMS)</strong> and{" "}
-        <strong>offset (ADU)</strong>. To convert images to photoelectrons later:
-        (image &minus; offset) &times; gain.
-      </Typography>
+      <InfoTitle
+        info={
+          <>
+            {t("Characterise the camera by fitting a photon-transfer curve: capture a series of bright frames spanning the gray range plus a series of dark frames, then derive the gain (e⁻/ADU), the read noise (e⁻ RMS) and the offset (ADU). To convert images to photoelectrons later: (image − offset) × gain.")}
+          </>
+        }
+      >
+        {t("Read Noise Calibration")}
+      </InfoTitle>
 
       <Stepper activeStep={activeStep} alternativeLabel sx={{ mb: 3 }}>
         {STEPS.map((label) => (
           <Step key={label}>
-            <StepLabel>{label}</StepLabel>
+            <StepLabel>{t(label)}</StepLabel>
           </Step>
         ))}
       </Stepper>
@@ -691,26 +693,24 @@ const ReadNoiseCalibrationTab = () => {
       {activeStep === 0 && (
         <Box>
           <Alert severity="info" sx={{ mb: 2 }}>
-            Pick the camera to calibrate and how many frames to average. ~20 bright and ~20 dark
-            frames are recommended. All images and results are stored under{" "}
-            <code>recordings/readnoise_calibration/</code>.
+            {t("Pick the camera to calibrate and how many frames to average. ~20 bright and ~20 dark frames are recommended. All images and results are stored under recordings/readnoise_calibration/.")}
           </Alert>
           <Grid container spacing={2}>
             <Grid item xs={12} sm={6}>
               <TextField
-                label="Session name (optional)"
+                label={t("Session name (optional)")}
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
                 fullWidth
-                helperText="Added to the folder name, e.g. tritium_1s_gain20"
+                helperText={t("Added to the folder name, e.g. tritium_1s_gain20")}
               />
             </Grid>
             <Grid item xs={12} sm={6}>
               <FormControl fullWidth>
-                <InputLabel>Detector</InputLabel>
+                <InputLabel>{t("Detector")}</InputLabel>
                 <Select
                   value={form.detectorName}
-                  label="Detector"
+                  label={t("Detector")}
                   onChange={(e) => setForm({ ...form, detectorName: e.target.value })}
                 >
                   {detectors.map((d) => (
@@ -723,7 +723,7 @@ const ReadNoiseCalibrationTab = () => {
             </Grid>
             <Grid item xs={6} sm={4}>
               <TextField
-                label="Bright frames"
+                label={t("Bright frames")}
                 type="number"
                 value={form.nBright}
                 onChange={(e) => setForm({ ...form, nBright: parseInt(e.target.value, 10) || 1 })}
@@ -733,7 +733,7 @@ const ReadNoiseCalibrationTab = () => {
             </Grid>
             <Grid item xs={6} sm={4}>
               <TextField
-                label="Dark frames"
+                label={t("Dark frames")}
                 type="number"
                 value={form.nDark}
                 onChange={(e) => setForm({ ...form, nDark: parseInt(e.target.value, 10) || 1 })}
@@ -743,7 +743,7 @@ const ReadNoiseCalibrationTab = () => {
             </Grid>
             <Grid item xs={6} sm={4}>
               <TextField
-                label="Histogram bins"
+                label={t("Histogram bins")}
                 type="number"
                 value={form.numBins}
                 onChange={(e) => setForm({ ...form, numBins: parseInt(e.target.value, 10) || 10 })}
@@ -754,7 +754,7 @@ const ReadNoiseCalibrationTab = () => {
           </Grid>
           <Box sx={{ mt: 2 }}>
             <Button variant="contained" onClick={startSession} disabled={!form.detectorName}>
-              Start session
+              {t("Start session")}
             </Button>
           </Box>
         </Box>
@@ -764,9 +764,7 @@ const ReadNoiseCalibrationTab = () => {
       {activeStep === 1 && (
         <Box>
           <Alert severity="info" sx={{ mb: 2 }}>
-            Adjust exposure / gain so the live histogram spreads across the range (ideally many
-            gray levels populated) without saturating the bright peak. Use a smooth, slightly
-            out-of-focus bright scene. Then capture the bright stack.
+            {t("Adjust exposure / gain so the live histogram spreads across the range (ideally many gray levels populated) without saturating the bright peak. Use a smooth, slightly out-of-focus bright scene. Then capture the bright stack.")}
           </Alert>
           <Grid container spacing={2}>
             <Grid item xs={12} md={6}>
@@ -775,7 +773,7 @@ const ReadNoiseCalibrationTab = () => {
               </Box>
             </Grid>
             <Grid item xs={12} md={6}>
-              <LiveHistogram histogram={histogram} title="Bright pixel value / ADU" />
+              <LiveHistogram histogram={histogram} title={t("Bright pixel value / ADU")} />
               <Grid container spacing={1} sx={{ mt: 1 }}>
                 {["exposure", "gain"].map((key) =>
                   settings[key] !== undefined ? (
@@ -804,22 +802,22 @@ const ReadNoiseCalibrationTab = () => {
               <Typography variant="body2">{acqProgress.message}</Typography>
               <LinearProgress variant="determinate" value={progressPct} sx={{ mt: 0.5 }} />
               <Button variant="outlined" color="warning" onClick={stopCapture} sx={{ mt: 1 }}>
-                Stop
+                {t("Stop")}
               </Button>
             </Box>
           ) : (
             <Box sx={{ mt: 2, display: "flex", gap: 1, alignItems: "center" }}>
               <Button variant="contained" onClick={() => capture("bright")}>
-                Capture {form.nBright} bright frames
+                {t("Capture {nBright} bright frames", { nBright: form.nBright })}
               </Button>
-              {brightDone && <Chip color="success" label={`${session.brightCount} bright frames captured`} />}
+              {brightDone && <Chip color="success" label={t("{brightCount} bright frames captured", { brightCount: session.brightCount })} />}
             </Box>
           )}
 
           <Box sx={{ mt: 2, display: "flex", gap: 1 }}>
-            <Button onClick={() => setActiveStep(0)}>Back</Button>
+            <Button onClick={() => setActiveStep(0)}>{t("Back")}</Button>
             <Button variant="contained" onClick={() => setActiveStep(2)} disabled={!brightDone}>
-              Next: dark frames
+              {t("Next: dark frames")}
             </Button>
           </Box>
         </Box>
@@ -829,8 +827,7 @@ const ReadNoiseCalibrationTab = () => {
       {activeStep === 2 && (
         <Box>
           <Alert severity="info" sx={{ mb: 2 }}>
-            Switch off all illumination and confirm the histogram collapses to a narrow peak near
-            the offset, then capture the dark stack with the <strong>same exposure/gain</strong>.
+            {t("Switch off all illumination and confirm the histogram collapses to a narrow peak near the offset, then capture the dark stack with the same exposure and gain.")}
           </Alert>
           <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 2, alignItems: "center" }}>
             <Button
@@ -838,10 +835,10 @@ const ReadNoiseCalibrationTab = () => {
               color="primary"
               onClick={() => toggleIllumination("off")}
             >
-              Turn off illumination
+              {t("Turn off illumination")}
             </Button>
             <Button variant="outlined" onClick={() => toggleIllumination("restore")} disabled={!illuminationOff}>
-              Restore illumination
+              {t("Restore illumination")}
             </Button>
             {illumination.map((s) => (
               <Chip
@@ -852,11 +849,10 @@ const ReadNoiseCalibrationTab = () => {
               />
             ))}
           </Box>
-          <LiveHistogram histogram={histogram} title="Dark pixel value / ADU" />
+          <LiveHistogram histogram={histogram} title={t("Dark pixel value / ADU")} />
           {histogram && histogram.status === "ok" && histogram.std > 30 && (
             <Alert severity="warning" sx={{ mt: 1 }}>
-              The dark frame still shows a wide spread (std {histogram.std?.toFixed(1)}). Make sure
-              every light source is off and the path is covered.
+              {t("The dark frame still shows a wide spread (std {std}). Make sure every light source is off and the path is covered.", { std: histogram.std?.toFixed(1) })}
             </Alert>
           )}
 
@@ -865,22 +861,22 @@ const ReadNoiseCalibrationTab = () => {
               <Typography variant="body2">{acqProgress.message}</Typography>
               <LinearProgress variant="determinate" value={progressPct} sx={{ mt: 0.5 }} />
               <Button variant="outlined" color="warning" onClick={stopCapture} sx={{ mt: 1 }}>
-                Stop
+                {t("Stop")}
               </Button>
             </Box>
           ) : (
             <Box sx={{ mt: 2, display: "flex", gap: 1, alignItems: "center" }}>
               <Button variant="contained" onClick={() => capture("dark")}>
-                Capture {form.nDark} dark frames
+                {t("Capture {nDark} dark frames", { nDark: form.nDark })}
               </Button>
-              {darkDone && <Chip color="success" label={`${session.darkCount} dark frames captured`} />}
+              {darkDone && <Chip color="success" label={t("{darkCount} dark frames captured", { darkCount: session.darkCount })} />}
             </Box>
           )}
 
           <Box sx={{ mt: 2, display: "flex", gap: 1 }}>
-            <Button onClick={() => setActiveStep(1)}>Back</Button>
+            <Button onClick={() => setActiveStep(1)}>{t("Back")}</Button>
             <Button variant="contained" onClick={() => setActiveStep(3)} disabled={!darkDone}>
-              Next: compute
+              {t("Next: compute")}
             </Button>
           </Box>
         </Box>
@@ -890,31 +886,30 @@ const ReadNoiseCalibrationTab = () => {
       {activeStep === 3 && (
         <Box>
           <Alert severity="info" sx={{ mb: 2 }}>
-            Run the photon-transfer analysis on the captured stacks. Optional advanced settings let
-            you override the histogram bins or restrict the fit range (in ADU).
+            {t("Run the photon-transfer analysis on the captured stacks. Optional advanced settings let you override the histogram bins or restrict the fit range (in ADU).")}
           </Alert>
           <Grid container spacing={2} sx={{ mb: 1 }}>
             <Grid item xs={6} sm={3}>
-              <TextField label="Bins (override)" type="number" size="small" value={advNumBins}
+              <TextField label={t("Bins (override)")} type="number" size="small" value={advNumBins}
                 onChange={(e) => setAdvNumBins(e.target.value)} fullWidth />
             </Grid>
             <Grid item xs={6} sm={3}>
-              <TextField label="Fit from (ADU)" type="number" size="small" value={advLow}
+              <TextField label={t("Fit from (ADU)")} type="number" size="small" value={advLow}
                 onChange={(e) => setAdvLow(e.target.value)} fullWidth />
             </Grid>
             <Grid item xs={6} sm={3}>
-              <TextField label="Fit to (ADU)" type="number" size="small" value={advHigh}
+              <TextField label={t("Fit to (ADU)")} type="number" size="small" value={advHigh}
                 onChange={(e) => setAdvHigh(e.target.value)} fullWidth />
             </Grid>
             <Grid item xs={6} sm={3}>
               <FormControlLabel
                 control={<Checkbox checked={advSat} onChange={(e) => setAdvSat(e.target.checked)} />}
-                label="Saturation metrics"
+                label={t("Saturation metrics")}
               />
             </Grid>
           </Grid>
           <Button variant="contained" onClick={runCompute} disabled={computing}>
-            {computing ? "Computing…" : "Compute calibration"}
+            {computing ? t("Computing…") : t("Compute calibration")}
           </Button>
           {computeError && (
             <Alert severity="error" sx={{ mt: 2 }}>
@@ -925,9 +920,9 @@ const ReadNoiseCalibrationTab = () => {
           {result && (
             <Box sx={{ mt: 2 }}>
               <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 1 }}>
-                <Chip color="primary" label={`Gain ${result.gain?.toFixed(3)} e−/ADU`} />
-                <Chip color="primary" label={`Read noise ${result.readnoise?.toFixed(2)} e−`} />
-                <Chip color="primary" label={`Offset ${result.offset?.toFixed(1)} ADU`} />
+                <Chip color="primary" label={t("Gain {gain} e−/ADU", { gain: result.gain?.toFixed(3) })} />
+                <Chip color="primary" label={t("Read noise {readnoise} e−", { readnoise: result.readnoise?.toFixed(2) })} />
+                <Chip color="primary" label={t("Offset {offset} ADU", { offset: result.offset?.toFixed(1) })} />
               </Box>
               <CalibrationCharts charts={result.charts} />
               <MetricsTable metrics={result.metrics} definitions={result.definitions} />
@@ -935,9 +930,9 @@ const ReadNoiseCalibrationTab = () => {
           )}
 
           <Box sx={{ mt: 2, display: "flex", gap: 1 }}>
-            <Button onClick={() => setActiveStep(2)}>Back</Button>
+            <Button onClick={() => setActiveStep(2)}>{t("Back")}</Button>
             <Button variant="contained" onClick={() => setActiveStep(4)} disabled={!result}>
-              Next: notes
+              {t("Next: notes")}
             </Button>
           </Box>
         </Box>
@@ -947,11 +942,10 @@ const ReadNoiseCalibrationTab = () => {
       {activeStep === 4 && (
         <Box>
           <Alert severity="info" sx={{ mb: 2 }}>
-            Add any notes about this calibration (conditions, sample, light source). They are saved
-            to <code>comment.txt</code> in the session folder.
+            {t("Add any notes about this calibration (conditions, sample, light source). They are saved to comment.txt in the session folder.")}
           </Alert>
           <TextField
-            label="Notes"
+            label={t("Notes")}
             multiline
             minRows={4}
             value={comment}
@@ -963,11 +957,11 @@ const ReadNoiseCalibrationTab = () => {
           />
           <Box sx={{ mt: 2, display: "flex", gap: 1, alignItems: "center" }}>
             <Button variant="outlined" onClick={saveNote} disabled={!session}>
-              Save note
+              {t("Save note")}
             </Button>
-            {noteSaved && <Chip color="success" label="Saved" />}
+            {noteSaved && <Chip color="success" label={t("Saved")} />}
             <Button variant="contained" onClick={finishWizard}>
-              Finish
+              {t("Finish")}
             </Button>
           </Box>
         </Box>
@@ -976,26 +970,26 @@ const ReadNoiseCalibrationTab = () => {
       {/* --------------------------- Browse section --------------------------- */}
       <Divider sx={{ my: 3 }} />
       <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1 }}>
-        <Typography variant="subtitle1">Previous calibrations</Typography>
+        <Typography variant="subtitle1">{t("Previous calibrations")}</Typography>
         <Button size="small" onClick={refreshSessions}>
-          Refresh
+          {t("Refresh")}
         </Button>
       </Box>
       {sessions.length === 0 ? (
         <Typography variant="body2" color="textSecondary">
-          No stored calibrations yet.
+          {t("No stored calibrations yet.")}
         </Typography>
       ) : (
         <TableContainer component={Paper} variant="outlined">
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell>Session</TableCell>
-                <TableCell>Detector</TableCell>
-                <TableCell>Gain</TableCell>
-                <TableCell>Read noise</TableCell>
-                <TableCell>Offset</TableCell>
-                <TableCell align="right">Actions</TableCell>
+                <TableCell>{t("Session")}</TableCell>
+                <TableCell>{t("Detector")}</TableCell>
+                <TableCell>{t("Gain")}</TableCell>
+                <TableCell>{t("Read noise")}</TableCell>
+                <TableCell>{t("Offset")}</TableCell>
+                <TableCell align="right">{t("Actions")}</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -1005,7 +999,7 @@ const ReadNoiseCalibrationTab = () => {
                     <TableCell>
                       <Typography variant="body2">{s.name || s.sessionId}</Typography>
                       <Typography variant="caption" color="textSecondary">
-                        {s.created} &middot; {s.brightCount}/{s.darkCount} frames
+                        {t("{created} · {brightCount}/{darkCount} frames", { created: s.created, brightCount: s.brightCount, darkCount: s.darkCount })}
                       </Typography>
                     </TableCell>
                     <TableCell>{s.detector}</TableCell>
@@ -1014,10 +1008,10 @@ const ReadNoiseCalibrationTab = () => {
                     <TableCell>{s.offset != null ? Number(s.offset).toFixed(1) : "—"}</TableCell>
                     <TableCell align="right">
                       <Button size="small" onClick={() => openDetail(s.sessionId)}>
-                        {expanded === s.sessionId ? "Hide" : "Details"}
+                        {expanded === s.sessionId ? t("Hide") : t("Details")}
                       </Button>
                       <Button size="small" color="error" onClick={() => removeSession(s.sessionId)}>
-                        Delete
+                        {t("Delete")}
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -1027,7 +1021,7 @@ const ReadNoiseCalibrationTab = () => {
                         <Box sx={{ py: 2 }}>
                           {!detail ? (
                             <Typography variant="body2" color="textSecondary">
-                              Loading&hellip;
+                              {t("Loading…")}
                             </Typography>
                           ) : detail.status === "error" ? (
                             <Alert severity="error">{detail.message}</Alert>
@@ -1065,14 +1059,14 @@ const ReadNoiseCalibrationTab = () => {
                                           target="_blank"
                                           rel="noreferrer"
                                         >
-                                          results.txt
+                                          {t("results.txt")}
                                         </Button>
                                       </Box>
                                     )}
                                 </>
                               ) : (
                                 <Typography variant="body2" color="textSecondary">
-                                  This session has no computed result.
+                                  {t("This session has no computed result.")}
                                 </Typography>
                               )}
                             </Box>

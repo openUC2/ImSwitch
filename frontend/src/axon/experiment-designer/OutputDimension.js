@@ -1,714 +1,301 @@
 import React, { useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import {
-  Box,
-  Typography,
-  Switch,
-  FormControlLabel,
-  Accordion,
-  AccordionSummary,
-  AccordionDetails,
-  Chip,
-  Tooltip,
-  IconButton,
-  TextField,
-  Select,
-  MenuItem,
-  FormControl,
-  InputLabel,
-  Divider,
-  Button,
-} from "@mui/material";
+import { Alert, Box, Button, Chip, MenuItem, Switch, TextField, Typography } from "@mui/material";
 import { useTheme, alpha } from "@mui/material/styles";
-import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import InfoIcon from "@mui/icons-material/Info";
-import CheckCircleIcon from "@mui/icons-material/CheckCircle";
-import SpeedIcon from "@mui/icons-material/Speed";
-import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 
+import apiExperimentControllerGetCurrentExperimentParams from "../../backendapi/apiExperimentControllerGetCurrentExperimentParams";
+import FreeNumberField from "../../components/FreeNumberField";
+import InfoHint from "../../components/InfoHint";
+import useReadPosition from "../../hooks/useReadPosition";
+import { useT } from "../../i18n";
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
-import * as positionSlice from "../../state/slices/PositionSlice";
 import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
+import { getFocusMapConfig } from "../../state/slices/FocusMapSlice";
 import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
+import { imageFormats, isStepOn, zParameters } from "./experimentSteps";
 
-/**
- * OutputDimension - Output/file format configuration interface
- *
- * Contains:
- * - File format selection (OME-TIFF, OME-Zarr, etc.)
- * - Stitching output options
- * - Compression/chunking (hidden by default)
- * - Metadata preview (optional)
- */
-const OutputDimension = () => {
+/** One choice: its switch, what it is in one line, the details behind the "i". */
+const Choice = ({ title, text, info, checked, onChange, chip, children }) => {
   const theme = useTheme();
+  return (
+    <Box
+      sx={{
+        display: "flex",
+        alignItems: "flex-start",
+        px: 1.5,
+        py: 1,
+        border: `1px solid ${checked ? theme.palette.primary.main : theme.palette.divider}`,
+        borderRadius: 1,
+        backgroundColor: checked ? alpha(theme.palette.primary.main, 0.04) : "transparent",
+      }}
+    >
+      <Switch
+        checked={Boolean(checked)}
+        onChange={(e) => onChange(e.target.checked)}
+        inputProps={{ "aria-label": title }}
+        sx={{ mr: 1 }}
+      />
+      <Box sx={{ flex: 1, minWidth: 0, pt: 0.5 }}>
+        <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, minHeight: 28 }}>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {title}
+          </Typography>
+          {chip && <Chip label={chip} size="small" color="success" variant="outlined" />}
+          <InfoHint>{info}</InfoHint>
+        </Box>
+        <Typography variant="body2" color="text.secondary">
+          {text}
+        </Typography>
+        {children}
+      </Box>
+    </Box>
+  );
+};
+
+const Group = ({ title, children }) => (
+  <Box sx={{ mb: 3 }}>
+    <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 600 }}>
+      {title}
+    </Typography>
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>{children}</Box>
+  </Box>
+);
+
+const NumberField = ({ label, unit, info, value, onChange }) => (
+  <Box sx={{ flex: "1 1 150px", display: "flex", alignItems: "center" }}>
+    <FreeNumberField
+      label={label}
+      value={value}
+      min={0}
+      onCommit={onChange}
+      InputProps={unit ? { endAdornment: <Typography variant="caption">{unit}</Typography> } : undefined}
+    />
+    <InfoHint>{info}</InfoHint>
+  </Box>
+);
+
+/** How the images are saved, corrected and put together, and the settings for speed. */
+const OutputDimension = () => {
+  const t = useT();
   const dispatch = useDispatch();
+  const params = useSelector(experimentSlice.getExperimentState).parameterValue;
+  const experimentUI = useSelector(experimentUISlice.getExperimentUIState);
+  const focusMapConfig = useSelector(getFocusMapConfig);
+  const readPosition = useReadPosition();
+  const set = (action) => (value) => dispatch(action(value));
 
-  // Redux state
-  const experimentState = useSelector(experimentSlice.getExperimentState);
-  const parameterValue = experimentState.parameterValue;
-  const positionState = useSelector(positionSlice.getPositionState);
-  const flatFieldSpot =
-    parameterValue.flatFieldX != null && parameterValue.flatFieldY != null
-      ? { x: parameterValue.flatFieldX, y: parameterValue.flatFieldY }
-      : null;
-
-  // Determine active formats
-  const activeFormats = [];
-  if (parameterValue.ome_write_zarr) activeFormats.push("OME-Zarr");
-  if (parameterValue.ome_write_tiff) activeFormats.push("OME-TIFF");
-  if (parameterValue.ome_write_stitched_tiff) activeFormats.push("Stitched TIFF");
-  if (parameterValue.ome_write_individual_tiffs) activeFormats.push("Individual TIFFs");
-  if (parameterValue.ome_write_ashlar_stitch && parameterValue.ome_write_individual_tiffs) activeFormats.push("Ashlar Stitch");
-
-  // Update summary when formats change
+  const formats = imageFormats(params, t);
+  // The same image twice: "OME-TIFF" and "Stitched OME-TIFF" were two switches for one file
+  const tiff = Boolean(params.ome_write_stitched_tiff || params.ome_write_tiff);
+  const setTiff = (on) => {
+    dispatch(experimentSlice.setOmeWriteStitchedTiff(on));
+    dispatch(experimentSlice.setOmeWriteTiff(false));
+  };
+  const wholeImage = tiff || params.ome_write_zarr;
+  const ashlar = Boolean(params.ome_write_ashlar_stitch && params.ome_write_individual_tiffs);
+  const setAshlar = (on) => {
+    dispatch(experimentSlice.setOmeWriteAshlarStitch(on));
+    if (on) dispatch(experimentSlice.setOmeWriteIndividualTiffs(true)); // it stitches these
+  };
+  // Ashlar needs the pixel size: the one of the objective, until somebody types another
   useEffect(() => {
-    const summary = activeFormats.length > 0 
-      ? `Save as ${activeFormats.join(", ")}`
-      : "Default output";
-    
-    dispatch(experimentUISlice.setDimensionSummary({
-      dimension: DIMENSIONS.OUTPUT,
-      summary,
-    }));
-    dispatch(experimentUISlice.setDimensionConfigured({
-      dimension: DIMENSIONS.OUTPUT,
-      configured: activeFormats.length > 0,
-    }));
-  }, [parameterValue, dispatch]);
-
-  // Format options with descriptions
-  const formatOptions = [
-    {
-      key: "ome_write_zarr",
-      label: "OME-Zarr",
-      description: "Cloud-optimized chunked format. Best for large datasets, remote access, and parallel processing.",
-      recommended: false,
-      value: parameterValue.ome_write_zarr,
-      onChange: (checked) => dispatch(experimentSlice.setOmeWriteZarr(checked)),
-    },
-    {
-      key: "ome_write_tiff",
-      label: "OME-TIFF",
-      description: "Single multi-dimensional hyperstack (TCZYX) with full OME metadata. Opens directly in ImageJ/FIJI via Bio-Formats.",
-      recommended: false,
-      value: parameterValue.ome_write_tiff,
-      onChange: (checked) => dispatch(experimentSlice.setOmeWriteTiff(checked)),
-    },
-    {
-      key: "ome_write_stitched_tiff",
-      label: "Stitched OME-TIFF",
-      description: "Single large stitched image combining all tiles. Warning: Can produce very large files.",
-      recommended: false,
-      value: parameterValue.ome_write_stitched_tiff,
-      onChange: (checked) => dispatch(experimentSlice.setOmeWriteStitchedTiff(checked)),
-    },
-    {
-      key: "ome_write_individual_tiffs",
-      label: "Individual TIFFs",
-      description: "Separate TIFF file per tile with position-based naming. Useful for distributed processing.",
-      recommended: true,
-      value: parameterValue.ome_write_individual_tiffs,
-      onChange: (checked) => dispatch(experimentSlice.setOmeWriteIndividualTiffs(checked)),
-    },
-    {
-      key: "ome_pyramid",
-      label: "Resolution pyramid",
-      description: "Downscaled copies (2x, 4x, 8x) of the stitched image, built when the scan ends, so viewers open it quickly. On a large slide this is the long last step, so it is off by default.",
-      recommended: false,
-      value: parameterValue.ome_pyramid === true,
-      onChange: (checked) => dispatch(experimentSlice.setOmePyramid(checked)),
-    },
-  ];
+    if (!ashlar) return;
+    apiExperimentControllerGetCurrentExperimentParams()
+      .then((res) => res?.pixel_size_um && dispatch(experimentSlice.setAshlarPixelSizeCalibrated(res.pixel_size_um)))
+      .catch(() => {});
+  }, [ashlar, dispatch]);
+  const overlap = Math.min(params.overlapWidth || 0, params.overlapHeight || 0);
+  const glass = params.flatFieldX != null && params.flatFieldY != null;
+  const notInFastScan = [
+    zParameters(params, isStepOn(DIMENSIONS.Z_FOCUS, experimentUI)).autoFocus && t("autofocus"),
+    isStepOn(DIMENSIONS.FOCUS_MAP, experimentUI, focusMapConfig) && t("focus map"),
+    params.flatField && t("even brightness"),
+  ].filter(Boolean);
 
   return (
-    <Box sx={{ display: "flex", flexDirection: "column" }}>
-      {/* Performance Mode Section */}
-      <Box sx={{ mb: 3 }}>
-        <Typography variant="subtitle2" sx={{ mb: 1.5, fontWeight: 600, display: "flex", alignItems: "center", gap: 1 }}>
-          <SpeedIcon fontSize="small" />
-          Acquisition Mode
-        </Typography>
-
-        {/* Performance Mode Toggle */}
-        <Box
-          sx={{
-            display: "flex",
-            alignItems: "flex-start",
-            p: 2,
-            border: `2px solid ${parameterValue.performanceMode ? theme.palette.warning.main : theme.palette.divider}`,
-            borderRadius: 1,
-            backgroundColor: parameterValue.performanceMode 
-              ? alpha(theme.palette.warning.main, 0.08) 
-              : "transparent",
-            mb: 2,
-          }}
-        >
-          <Switch
-            checked={parameterValue.performanceMode || false}
-            onChange={(e) => dispatch(experimentSlice.setPerformanceMode(e.target.checked))}
-            color="warning"
-            sx={{ mr: 1.5, mt: -0.5 }}
+    <Box>
+      <Group title={t("Save the images as")}>
+        <Choice
+          title="OME-TIFF"
+          chip={t("Recommended")}
+          text={t("One image per slide or area, all fields put together. Opens in the viewer here, in Fiji and in QuPath.")}
+          info={t("Compressed, with pixel size, channels, Z and time in the file. It is written after the scan, in the background: minutes for a whole slide. The next scan can start meanwhile.")}
+          checked={tiff}
+          onChange={setTiff}
+        />
+        <Choice
+          title="OME-Zarr"
+          text={t("The same image as a folder of many small files, ready when the scan ends. Opens in the viewer here and in napari.")}
+          info={t("For very large images and for servers: a program reads only the part it shows. Compressed while the scan runs.")}
+          checked={params.ome_write_zarr}
+          onChange={set(experimentSlice.setOmeWriteZarr)}
+        />
+        <Choice
+          title={t("Individual TIFFs")}
+          text={t("Every field as a file of its own, just as the camera took it.")}
+          info={t("For your own analysis, or to put the fields together later. The position is in the file name. Not compressed, so they take the most space.")}
+          checked={params.ome_write_individual_tiffs}
+          onChange={set(experimentSlice.setOmeWriteIndividualTiffs)}
+        />
+        {wholeImage && (
+          <Choice
+            title={t("Smaller copies for smooth zooming")}
+            text={t("Adds the image in 1/2, 1/4 and 1/8 of its size, for programs that zoom slowly without them.")}
+            info={t("Also called a resolution pyramid. It is made after the scan, for a whole slide this takes minutes. The viewer here works without it.")}
+            checked={params.ome_pyramid === true}
+            onChange={set(experimentSlice.setOmePyramid)}
           />
-          
-          <Box sx={{ flex: 1 }}>
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
-              <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                Performance Mode (Hardware Triggering)
-              </Typography>
-              {parameterValue.performanceMode && (
-                <Chip
-                  label="Active"
-                  size="small"
-                  color="warning"
-                  sx={{ fontSize: "0.65rem", height: "18px" }}
-                />
-              )}
-            </Box>
-            <Typography variant="caption" color="textSecondary">
-              Offloads timing-critical operations to the microcontroller for maximum speed. 
-              Stage movement, illumination switching, and camera triggering are handled by hardware.
-            </Typography>
-          </Box>
-        </Box>
-
-        {/* Performance Mode Settings (shown when enabled) */}
-        {parameterValue.performanceMode && (
-          <Box
-            sx={{
-              p: 2,
-              border: `1px solid ${theme.palette.divider}`,
-              borderRadius: 1,
-              backgroundColor: alpha(theme.palette.background.paper, 0.5),
-            }}
-          >
-            {/* Trigger Mode Selection */}
-            <Box sx={{ mb: 2 }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 1 }}>
-                <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Trigger Mode
-                </Typography>
-                <Tooltip title="Hardware trigger uses TTL signals for precise timing. Software trigger uses callbacks, offering more flexibility but slightly higher latency." arrow>
-                  <InfoIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
-                </Tooltip>
-              </Box>
-              <FormControl size="small" fullWidth>
-                <Select
-                  value={parameterValue.performanceTriggerMode || "hardware"}
-                  onChange={(e) => dispatch(experimentSlice.setPerformanceTriggerMode(e.target.value))}
-                >
-                  <MenuItem value="hardware">
-                    <Box>
-                      <Typography variant="body2">Hardware Trigger (External)</Typography>
-                      <Typography variant="caption" color="textSecondary">
-                        Camera triggered via TTL signal from microcontroller
-                      </Typography>
-                    </Box>
-                  </MenuItem>
-                  <MenuItem value="software">
-                    <Box>
-                      <Typography variant="body2">Software Trigger (Callback)</Typography>
-                      <Typography variant="caption" color="textSecondary">
-                        Camera triggered via software when receiving {"{"}"cam":1{"}"} signal
-                      </Typography>
-                    </Box>
-                  </MenuItem>
-                </Select>
-              </FormControl>
-            </Box>
-
-            {/* Warning for software trigger mode */}
-            {parameterValue.performanceTriggerMode === "software" && (
-              <Box
-                sx={{
-                  mt: 2,
-                  p: 1.5,
-                  borderRadius: 1,
-                  backgroundColor: alpha(theme.palette.info.main, 0.08),
-                  display: "flex",
-                  alignItems: "flex-start",
-                  gap: 1,
-                }}
-              >
-                <InfoIcon sx={{ fontSize: 16, color: theme.palette.info.main, mt: 0.25 }} />
-                <Typography variant="caption" color="textSecondary">
-                  Software trigger mode uses callbacks from the microcontroller to trigger the camera. 
-                  This allows for more flexibility but may have slightly higher latency than hardware triggering.
-                </Typography>
-              </Box>
-            )}
-          </Box>
         )}
+        {formats.length === 0 && (
+          <Alert severity="warning">{t("Nothing is chosen: the images would not be saved.")}</Alert>
+        )}
+        {params.ome_write_individual_tiffs && wholeImage && (
+          <Alert severity="info">
+            {t("Every field is written twice, as a file and into the whole image. The disk sets the pace of a scan: one of the two is faster.")}
+          </Alert>
+        )}
+      </Group>
 
-        {/* Timing Parameters - always visible for both normal and performance mode */}
-        <Box
-          sx={{
-            mt: 2,
-            p: 2,
-            border: `1px solid ${theme.palette.divider}`,
-            borderRadius: 1,
-            backgroundColor: alpha(theme.palette.background.paper, 0.5),
-          }}
+      <Group title={t("Improve the whole image")}>
+        <Choice
+          title={t("Even brightness")}
+          text={t("Brightens the darker corners of each field, so that no grid shows in the whole image. The colours stay natural: the middle of each field stays as the camera took it.")}
+          info={t("Each field is divided by a picture of clear glass (shading or flat-field correction), each colour for itself, so the seams have no colour cast. For transmitted light. Individual TIFFs stay as they were taken, and the picture of the glass is saved with the run.")}
+          checked={params.flatField}
+          onChange={set(experimentSlice.setFlatField)}
         >
-          <Typography variant="subtitle2" sx={{ mb: 1.5, fontWeight: 600 }}>
-            Acquisition Timing
-          </Typography>
-          <Typography variant="caption" color="textSecondary" sx={{ mb: 2, display: "block" }}>
-            Controls settle and exposure durations for both normal and performance mode.
-          </Typography>
-
-          <Box sx={{ display: "flex", gap: 2 }}>
-            <Box sx={{ flex: 1 }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.5 }}>
-                <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  tPre (Settle After Move)
-                </Typography>
-                <Tooltip title="Settle time applied AFTER the final stage move (and after illumination switching), before the exposure starts. In normal mode this now runs after the stage stops in every illumination mode — including 'keep illumination on' — to damp vibration before capture." arrow>
-                  <InfoIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
-                </Tooltip>
-              </Box>
-              <TextField
-                type="number"
-                size="small"
-                fullWidth
-                value={parameterValue.performanceTPreMs || 90}
-                onChange={(e) => dispatch(experimentSlice.setPerformanceTPreMs(Number(e.target.value)))}
-                InputProps={{
-                  endAdornment: <Typography variant="caption" sx={{ ml: 1 }}>ms</Typography>,
-                }}
-                inputProps={{ min: 0, step: 10 }}
-              />
-              <Typography variant="caption" color="textSecondary" sx={{ mt: 0.5, display: "block" }}>
-                Settle after the final move (damps vibration before exposure)
-              </Typography>
-            </Box>
-
-            <Box sx={{ flex: 1 }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.5 }}>
-                <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  tPost (Exposure / Acquisition)
-                </Typography>
-                <Tooltip title="Duration of the exposure/acquisition phase. The camera captures for this duration before moving to the next action." arrow>
-                  <InfoIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
-                </Tooltip>
-              </Box>
-              <TextField
-                type="number"
-                size="small"
-                fullWidth
-                value={parameterValue.performanceTPostMs || 50}
-                onChange={(e) => dispatch(experimentSlice.setPerformanceTPostMs(Number(e.target.value)))}
-                InputProps={{
-                  endAdornment: <Typography variant="caption" sx={{ ml: 1 }}>ms</Typography>,
-                }}
-                inputProps={{ min: 0, step: 10 }}
-              />
-              <Typography variant="caption" color="textSecondary" sx={{ mt: 0.5, display: "block" }}>
-                Exposure/acquisition time before next action
-              </Typography>
-            </Box>
-          </Box>
-        </Box>
-      </Box>
-
-      <Divider sx={{ mb: 3 }} />
-
-      {/* Format Selection */}
-      <Typography variant="subtitle2" sx={{ mb: 2, fontWeight: 600 }}>
-        Output Formats
-      </Typography>
-
-      <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
-        Select one or more output formats. Multiple formats can be saved simultaneously.
-      </Typography>
-
-      {/* Format Cards */}
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
-        {formatOptions.map((format) => (
-          <Box
-            key={format.key}
-            sx={{
-              display: "flex",
-              alignItems: "flex-start",
-              p: 2,
-              border: `1px solid ${format.value ? theme.palette.primary.main : theme.palette.divider}`,
-              borderRadius: 1,
-              backgroundColor: format.value 
-                ? alpha(theme.palette.primary.main, 0.04) 
-                : "transparent",
-              transition: "all 0.2s ease-in-out",
-            }}
-          >
-            <Switch
-              checked={format.value || false}
-              onChange={(e) => format.onChange(e.target.checked)}
-              sx={{ mr: 1.5, mt: -0.5 }}
-            />
-            
-            <Box sx={{ flex: 1 }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
-                <Typography variant="body2" sx={{ fontWeight: 600 }}>
-                  {format.label}
-                </Typography>
-                {format.recommended && (
-                  <Chip
-                    label="Recommended"
-                    size="small"
-                    color="success"
-                    variant="outlined"
-                    sx={{ fontSize: "0.65rem", height: "18px" }}
-                  />
-                )}
-                {format.value && (
-                  <CheckCircleIcon 
-                    sx={{ fontSize: 16, color: theme.palette.success.main, ml: "auto" }} 
-                  />
-                )}
-              </Box>
-              <Typography variant="caption" color="textSecondary">
-                {format.description}
-              </Typography>
-            </Box>
-          </Box>
-        ))}
-      </Box>
-
-      {/* Quick info about selected formats */}
-      {activeFormats.length > 0 && (
-        <Box
-          sx={{
-            mt: 2,
-            p: 1.5,
-            borderRadius: 1,
-            backgroundColor: alpha(theme.palette.info.main, 0.08),
-          }}
-        >
-          <Typography variant="caption" color="textSecondary">
-            <strong>Selected:</strong> {activeFormats.join(" + ")}
-          </Typography>
-        </Box>
-      )}
-
-      {/* Warning if no format selected */}
-      {activeFormats.length === 0 && (
-        <Box
-          sx={{
-            mt: 2,
-            p: 1.5,
-            borderRadius: 1,
-            backgroundColor: alpha(theme.palette.warning.main, 0.08),
-          }}
-        >
-          <Typography variant="caption" color="warning.main">
-            ⚠️ No output format selected. Images will only be displayed but not saved.
-          </Typography>
-        </Box>
-      )}
-
-      <Divider sx={{ my: 3 }} />
-
-      {/* Shading (flat-field) correction of the stitched image: a reference of
-          clear glass, taken at the start of the run where "Detect tissue"
-          found glass (or here), else the stored one of the objective. */}
-      <Typography variant="subtitle2" sx={{ mb: 1.5, fontWeight: 600 }}>
-        Shading Correction (flat-field)
-      </Typography>
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "flex-start",
-          p: 2,
-          mb: 3,
-          border: `1px solid ${
-            parameterValue.flatField ? theme.palette.primary.main : theme.palette.divider
-          }`,
-          borderRadius: 1,
-          backgroundColor: parameterValue.flatField
-            ? alpha(theme.palette.primary.main, 0.04)
-            : "transparent",
-        }}
-      >
-        <Switch
-          checked={Boolean(parameterValue.flatField)}
-          onChange={(e) => dispatch(experimentSlice.setFlatField(e.target.checked))}
-          sx={{ mr: 1.5, mt: -0.5 }}
-        />
-        <Box sx={{ flex: 1 }}>
-          <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
-            Even brightness and colour across the tiles
-          </Typography>
-          <Typography variant="caption" color="textSecondary" sx={{ display: "block" }}>
-            Divides the stitched image by a reference of clear glass, so tile corners are not
-            darker and the seams carry no colour cast. For transmitted light. Individual tiles
-            stay raw; the reference is saved with the run.
-          </Typography>
-          {parameterValue.flatField && (
-            <Typography variant="caption" sx={{ display: "block", mt: 1 }}>
-              {flatFieldSpot
-                ? `Reference taken at the start of the run on clear glass at X ${Math.round(
-                    flatFieldSpot.x,
-                  )}, Y ${Math.round(flatFieldSpot.y)} µm.`
-                : "Uses the stored reference of the current objective; without one the scan is not corrected. Detect tissue sets a clear-glass spot."}
-            </Typography>
+          {params.flatField && !wholeImage && (
+            <Alert severity="warning" sx={{ mt: 1 }}>
+              {t("Only for the whole image: choose OME-TIFF or OME-Zarr too.")}
+            </Alert>
           )}
-          {parameterValue.flatField && (
-            <Box sx={{ display: "flex", gap: 1, mt: 1, flexWrap: "wrap" }}>
-              <Button
-                size="small"
-                variant="outlined"
-                onClick={() =>
-                  dispatch(
-                    experimentSlice.setFlatFieldSpot({ x: positionState.x, y: positionState.y }),
-                  )
-                }
-              >
-                Clear glass is here
-              </Button>
-              {flatFieldSpot && (
-                <Button size="small" onClick={() => dispatch(experimentSlice.setFlatFieldSpot(null))}>
-                  Use the stored reference
+          {params.flatField && (
+            <>
+              <Typography variant="body2" sx={{ mt: 1 }}>
+                {glass
+                  ? t("The scan first takes a picture of clear glass at X {x}, Y {y} µm.", {
+                      x: Math.round(params.flatFieldX),
+                      y: Math.round(params.flatFieldY),
+                    })
+                  : t("Uses the picture of clear glass stored for this objective. Without one, nothing is corrected. “Detect tissue” also finds a clear place.")}
+              </Typography>
+              <Box sx={{ display: "flex", gap: 1, mt: 1, flexWrap: "wrap" }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  onClick={() => {
+                    const { x, y } = readPosition();
+                    dispatch(experimentSlice.setFlatFieldSpot({ x, y }));
+                  }}
+                >
+                  {t("The glass is clear here")}
                 </Button>
-              )}
-            </Box>
+                {glass && (
+                  <Button size="small" onClick={() => dispatch(experimentSlice.setFlatFieldSpot(null))}>
+                    {t("Use the stored picture")}
+                  </Button>
+                )}
+              </Box>
+            </>
           )}
+        </Choice>
+        <Choice
+          title={t("Fine stitching (Ashlar)")}
+          text={t("Fits the fields together by what they show where they overlap, like the pictures of a panorama. For when the edges do not match.")}
+          info={t("Otherwise the fields are placed where the stage was. Ashlar is a separate program that moves each field by a few µm until the overlaps match. It needs individual TIFFs and fields that overlap (Tiling step, about 10 %).")}
+          checked={ashlar}
+          onChange={setAshlar}
+        >
+          {ashlar && (
+            <>
+              <Alert severity="info" sx={{ mt: 1 }}>
+                {t("It does not start on its own: press “Stitch Now” at the top when the scan is done. It takes minutes.")}
+              </Alert>
+              {overlap < 0.05 && (
+                <Alert severity="warning" sx={{ mt: 1 }}>
+                  {t("The fields do not overlap yet: set about 10 % in the Tiling step.")}
+                </Alert>
+              )}
+              <Box sx={{ mt: 1.5, display: "flex", gap: 1, flexWrap: "wrap" }}>
+                <NumberField
+                  label={t("Pixel Size")}
+                  unit="µm/px"
+                  info={t("Turns the stage positions into pixels. It is set from the objective.")}
+                  value={params.ashlar_pixel_size ?? 1.0}
+                  onChange={set(experimentSlice.setAshlarPixelSize)}
+                />
+                <NumberField
+                  label={t("Maximum Shift")}
+                  unit="µm"
+                  info={t("How far a field may be moved at most.")}
+                  value={params.ashlar_maximum_shift ?? 50.0}
+                  onChange={set(experimentSlice.setAshlarMaximumShift)}
+                />
+                <NumberField
+                  label={t("Align Channel")}
+                  info={t("The channel to compare the fields by, counted from 0. Take one that shows a lot everywhere.")}
+                  value={params.ashlar_align_channel ?? 0}
+                  onChange={set(experimentSlice.setAshlarAlignChannel)}
+                />
+              </Box>
+            </>
+          )}
+        </Choice>
+      </Group>
+
+      <Group title={t("Speed")}>
+        <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 0.5 }}>
+          <NumberField
+            label={t("Wait after each move")}
+            unit="ms"
+            info={t("The stage still shakes a little when it stops. Blurred fields: wait longer. In a hurry: try less.")}
+            value={params.performanceTPreMs || 90}
+            onChange={set(experimentSlice.setPerformanceTPreMs)}
+          />
         </Box>
-      </Box>
-
-      {/* Post-processing: stitching. The plain "Stitched OME-TIFF" toggle above
-          composites tiles by stage coordinates on the fly; Ashlar instead runs
-          a feature-based registration after acquisition for seam-free mosaics. */}
-      <Typography variant="subtitle2" sx={{ mb: 1.5, fontWeight: 600 }}>
-        Post-Processing: Stitching
-      </Typography>
-
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: "flex-start",
-          p: 2,
-          border: `1px solid ${
-            parameterValue.ome_write_ashlar_stitch
-              ? theme.palette.primary.main
-              : theme.palette.divider
-          }`,
-          borderRadius: 1,
-          backgroundColor: parameterValue.ome_write_ashlar_stitch
-            ? alpha(theme.palette.primary.main, 0.04)
-            : "transparent",
-        }}
-      >
-        <Switch
-          checked={parameterValue.ome_write_ashlar_stitch && parameterValue.ome_write_individual_tiffs || false}
-          onChange={(e) =>
-            dispatch(experimentSlice.setOmeWriteAshlarStitch(e.target.checked))
-          }
-          sx={{ mr: 1.5, mt: -0.5 }}
-        />
-        <Box sx={{ flex: 1 }}>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
-            <Typography variant="body2" sx={{ fontWeight: 600 }}>
-              Ashlar Stitching (feature-based)
-            </Typography>
-            {parameterValue.ome_write_ashlar_stitch  && parameterValue.ome_write_individual_tiffs &&  (
-              <CheckCircleIcon
-                sx={{ fontSize: 16, color: theme.palette.success.main, ml: "auto" }}
-              />
-            )}
-          </Box>
-          <Typography variant="caption" color="textSecondary">
-            Runs Ashlar after acquisition to register overlapping tiles by image
-            features, producing a high-quality seam-free mosaic. Complements the
-            stage-coordinate "Stitched OME-TIFF" option above. Only available when 
-          "Individual TIFFs" are enabled.
-          </Typography>
-        </Box>
-      </Box>
-
-      {parameterValue.ome_write_ashlar_stitch && parameterValue.ome_write_individual_tiffs && (
-        <>
-          {/* Timing expectation — stitching runs in the background and can be
-              slow for large mosaics; make that explicit so users don't think
-              the acquisition has hung. */}
-          <Box
-            sx={{
-              mt: 1.5,
-              p: 1.5,
-              borderRadius: 1,
-              backgroundColor: alpha(theme.palette.warning.main, 0.08),
-              display: "flex",
-              alignItems: "flex-start",
-              gap: 1,
-            }}
-          >
-            <WarningAmberIcon
-              sx={{ fontSize: 16, color: theme.palette.warning.main, mt: 0.25 }}
-            />
-            <Typography variant="caption" color="textSecondary">
-              Ashlar does not run on its own. Once the tiles are written, press
-              "Stitch Now" in the experiment toolbar. Depending on the number of
-              tiles and channels it may take several minutes.
-            </Typography>
-          </Box>
-
-          {/* Ashlar parameters */}
-          <Box sx={{ mt: 2, display: "flex", gap: 2, flexWrap: "wrap" }}>
-            <Box sx={{ flex: "1 1 140px" }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.5 }}>
-                <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Pixel Size
-                </Typography>
-                <Tooltip title="Physical pixel size (µm/px) used by Ashlar to convert stage coordinates into pixel offsets." arrow>
-                  <InfoIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
-                </Tooltip>
+        <Choice
+          title={t("Performance mode")}
+          text={t("The stage controller moves, switches the light and triggers the camera on its own, without waiting for the computer. Faster for large areas. Not sure? Leave it off.")}
+          info={t("Also called hardware triggering. The camera needs a cable to the controller for it. While such a scan runs, the live image stands still. Each area is scanned as its full rectangle, at the height and exposure set now.")}
+          checked={params.performanceMode}
+          onChange={set(experimentSlice.setPerformanceMode)}
+        >
+          {params.performanceMode && (
+            <>
+              {notInFastScan.length > 0 && (
+                <Alert severity="warning" sx={{ mt: 1 }}>
+                  {t("Not used in performance mode: {what}.", { what: notInFastScan.join(", ") })}
+                </Alert>
+              )}
+              <Box sx={{ display: "flex", gap: 1, mt: 1.5, flexWrap: "wrap" }}>
+                <Box sx={{ flex: "2 1 220px", display: "flex", alignItems: "center" }}>
+                  <TextField
+                    select
+                    size="small"
+                    fullWidth
+                    label={t("Camera trigger")}
+                    value={params.performanceTriggerMode || "hardware"}
+                    onChange={(e) => dispatch(experimentSlice.setPerformanceTriggerMode(e.target.value))}
+                  >
+                    <MenuItem value="hardware">{t("By cable from the controller")}</MenuItem>
+                    <MenuItem value="software">{t("By the computer, no cable needed")}</MenuItem>
+                  </TextField>
+                  <InfoHint>
+                    {t("By cable is the most exact. Without a cable the controller tells the computer at each field, and the computer triggers the camera: a little slower.")}
+                  </InfoHint>
+                </Box>
+                <NumberField
+                  label={t("Time for each image")}
+                  unit="ms"
+                        info={t("From the trigger until the stage moves on. At least as long as the exposure.")}
+                  value={params.performanceTPostMs || 50}
+                  onChange={set(experimentSlice.setPerformanceTPostMs)}
+                />
               </Box>
-              <TextField
-                type="number"
-                size="small"
-                fullWidth
-                value={parameterValue.ashlar_pixel_size ?? 1.0}
-                onChange={(e) =>
-                  dispatch(experimentSlice.setAshlarPixelSize(Number(e.target.value)))
-                }
-                InputProps={{
-                  endAdornment: <Typography variant="caption" sx={{ ml: 1 }}>µm/px</Typography>,
-                }}
-                inputProps={{ min: 0, step: 0.01 }}
-              />
-            </Box>
-
-            <Box sx={{ flex: "1 1 140px" }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.5 }}>
-                <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Maximum Shift
-                </Typography>
-                <Tooltip title="Maximum per-tile corrective shift Ashlar is allowed to apply during alignment (ashlar -m)." arrow>
-                  <InfoIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
-                </Tooltip>
-              </Box>
-              <TextField
-                type="number"
-                size="small"
-                fullWidth
-                value={parameterValue.ashlar_maximum_shift ?? 50.0}
-                onChange={(e) =>
-                  dispatch(experimentSlice.setAshlarMaximumShift(Number(e.target.value)))
-                }
-                InputProps={{
-                  endAdornment: <Typography variant="caption" sx={{ ml: 1 }}>µm</Typography>,
-                }}
-                inputProps={{ min: 0, step: 1 }}
-              />
-            </Box>
-
-            <Box sx={{ flex: "1 1 140px" }}>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.5 }}>
-                <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Align Channel
-                </Typography>
-                <Tooltip title="Zero-based channel index Ashlar uses to align tiles (ashlar -c). Pick a channel with strong, stable features." arrow>
-                  <InfoIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
-                </Tooltip>
-              </Box>
-              <TextField
-                type="number"
-                size="small"
-                fullWidth
-                value={parameterValue.ashlar_align_channel ?? 0}
-                onChange={(e) =>
-                  dispatch(experimentSlice.setAshlarAlignChannel(Number(e.target.value)))
-                }
-                inputProps={{ min: 0, step: 1 }}
-              />
-            </Box>
-          </Box>
-        </>
-      )}
-
-      {/* Advanced Settings */}
-      <Accordion
-        disableGutters
-        sx={{
-          mt: 2,
-          boxShadow: "none",
-          border: `1px solid ${theme.palette.divider}`,
-          "&:before": { display: "none" },
-        }}
-      >
-        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Typography variant="body2">Advanced Settings</Typography>
-        </AccordionSummary>
-        <AccordionDetails>
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {/* Compression options */}
-            <Box>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 1 }}>
-                <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Compression (Zarr)
-                </Typography>
-                <Tooltip title="Blosc compression is used by default for OME-Zarr, providing fast read/write with ~2-4x size reduction." arrow>
-                  <InfoIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
-                </Tooltip>
-              </Box>
-              <Typography variant="caption" color="textSecondary">
-                OME-Zarr files use blosc compression by default for optimal balance of speed and size.
-              </Typography>
-            </Box>
-
-            {/* Chunking options */}
-            <Box>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 1 }}>
-                <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Chunking Strategy
-                </Typography>
-                <Tooltip title="Chunking splits data into tiles for efficient random access and parallel I/O. Default: 256×256 pixels per chunk." arrow>
-                  <InfoIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
-                </Tooltip>
-              </Box>
-              <Typography variant="caption" color="textSecondary">
-                Data is automatically chunked for efficient access patterns. Default chunk size: 256x256 pixels.
-              </Typography>
-            </Box>
-
-            {/* Metadata */}
-            <Box>
-              <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 1 }}>
-                <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Metadata
-                </Typography>
-                <Tooltip title="OME-XML metadata includes channel names, pixel sizes, timestamps, objective info, and full acquisition parameters for reproducibility." arrow>
-                  <InfoIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
-                </Tooltip>
-              </Box>
-              <Typography variant="caption" color="textSecondary">
-                Full OME metadata is included automatically, containing acquisition parameters, 
-                channel information, physical pixel sizes, and timestamps.
-              </Typography>
-            </Box>
-          </Box>
-        </AccordionDetails>
-      </Accordion>
-
-      {/* Metadata Preview (future feature placeholder) */}
-      <Accordion
-        disableGutters
-        disabled
-        sx={{
-          mt: 1,
-          boxShadow: "none",
-          border: `1px solid ${theme.palette.divider}`,
-          "&:before": { display: "none" },
-          opacity: 0.5,
-        }}
-      >
-        <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Typography variant="body2">Metadata Preview (Coming Soon)</Typography>
-        </AccordionSummary>
-        <AccordionDetails>
-          <Typography variant="caption" color="textSecondary">
-            Preview the metadata that will be saved with your experiment.
-          </Typography>
-        </AccordionDetails>
-      </Accordion>
+            </>
+          )}
+        </Choice>
+      </Group>
     </Box>
   );
 };

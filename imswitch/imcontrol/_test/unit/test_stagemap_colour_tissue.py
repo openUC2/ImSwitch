@@ -103,3 +103,26 @@ def test_detect_tissue_without_a_prescan_says_what_to_do():
     stub = _stub(_tilesLock=threading.Lock(), _prescanThread=None, _tiles=[])
     out = StageMapController.detectTissue(stub, TissueDetectionRequest())
     assert not out["success"] and "prescan" in out["error"]
+
+
+def test_the_microscope_picture_leaves_the_overview_camera_out():
+    from imswitch.imcontrol.model.scan_mosaic import ScanMosaic
+    stub = _stub(_tiles=[], _tilesLock=threading.Lock(), _scanLock=threading.Lock(),
+                 _scanMosaic=ScanMosaic())
+    for name in ("microscopePicture", "hasOverviewPrescan"):
+        setattr(stub, name, types.MethodType(getattr(StageMapController, name), stub))
+    assert stub.microscopePicture() is None and not stub.hasOverviewPrescan()
+    grey = lambda v, h, w: stub._makePreview(np.full((h, w, 3), v, np.uint8), size=(w, h))
+    stub._tiles.append({"id": 1, "kind": "prescan", "source": "overview", "x": 50000.0, "y": 40000.0,
+                        "widthUm": 100000.0, "heightUm": 70000.0, "preview": grey(90, 70, 100)})
+    assert stub.hasOverviewPrescan() and stub.microscopePicture() is None
+    stub._tiles.append({"id": 2, "kind": "prescan", "x": 21000.0, "y": 30000.0,       # from before the tag
+                        "widthUm": 4000.0, "heightUm": 600.0, "preview": grey(140, 12, 80)})
+    image, bounds, covered, what = stub.microscopePicture(upp=50.0)
+    assert what == "prescan" and image.shape[:2] == (12, 80) and abs(image.mean() - 140) < 3
+    assert bounds["minX"] == pytest.approx(19000.0)
+    # a scan's fields lie where the stage took them: they come first (a prescan may be combed)
+    stub._scanMosaic.paint(np.full((200, 300, 3), 170, np.uint8), 20000.0, 30000.0, 3.0)
+    image, bounds, covered, what = stub.microscopePicture()
+    assert what == "last scan" and covered.all() and image.mean() == pytest.approx(170, abs=2)
+    assert bounds["maxX"] - bounds["minX"] == pytest.approx(900, abs=20)

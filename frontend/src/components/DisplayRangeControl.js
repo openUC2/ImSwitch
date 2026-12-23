@@ -6,7 +6,9 @@ import {
   setMinVal,
   setMaxVal,
 } from "../state/slices/LiveStreamSlice";
+import { getLiveFrame } from "../state/slices/LiveFrameSlice";
 import { getDetectorParameters } from "../state/slices/DetectorParametersSlice";
+import { useT } from "../i18n";
 
 // Highest value a frame can hold: 255 for JPEG; for raw frames 2^bitDepth - 1 as
 // the backend reports it (getDetectorParameters.bitDepth). Cameras that do not
@@ -46,14 +48,15 @@ export function autoRange(histX = [], histY = [], lo = 0.001, hi = 0.999) {
  * camera records. onDark: white text for the histogram overlay on the image.
  */
 export default function DisplayRangeControl({ onDark = false }) {
+  const t = useT();
   const dispatch = useDispatch();
   const {
     minVal = 0,
     maxVal = 255,
     imageFormat,
-    histogramX = [],
-    histogramY = [],
   } = useSelector(getLiveStreamState);
+  const histogramX = useSelector((state) => getLiveFrame(state).histogramX);
+  const histogramY = useSelector((state) => getLiveFrame(state).histogramY);
   const { bitDepth } = useSelector(getDetectorParameters);
   const isJpeg = imageFormat === "jpeg";
   const top = rangeMaxFor(isJpeg, histogramX, histogramY, bitDepth);
@@ -111,7 +114,7 @@ export default function DisplayRangeControl({ onDark = false }) {
         disableSwap
         size="small"
         valueLabelDisplay="auto"
-        aria-label="Display range"
+        aria-label={t("Display range")}
         onChange={(_, [a, b]) => {
           dispatch(setMinVal(a));
           dispatch(setMaxVal(b));
@@ -122,10 +125,10 @@ export default function DisplayRangeControl({ onDark = false }) {
         {field("min", "Min")}
         {field("max", "Max")}
         <Typography variant="caption" sx={{ color: onDark ? "#bbb" : "text.secondary" }}>
-          of {top}
+          {t("of {top}", { top })}
         </Typography>
         <Button size="small" onClick={auto} sx={{ ml: "auto", minWidth: 0, color }}>
-          Auto
+          {t("Auto")}
         </Button>
       </Box>
     </Box>

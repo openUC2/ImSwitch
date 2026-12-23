@@ -34,6 +34,8 @@ class ObjectiveController(LiveUpdatedController):
     # Signal for backwards compatibility and UI updates
     sigObjectiveChanged = Signal(dict)  # pixelsize, NA, magnification, objectiveName, FOVx, FOVy
 
+    _slotAssumed = False    # the turret was not homed at start and must not be (_slotAtStart)
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._logger = initLogger(self, tryInheritParent=False)
@@ -87,23 +89,8 @@ class ObjectiveController(LiveUpdatedController):
         self._detectorHeight = self.detector._camera.SensorHeight
         self._logger.debug(f"Detector dimensions: {self._detectorWidth}x{self._detectorHeight}")
 
-        # Get ESP32Stage positioner for axis "A" motor control
-        self._positioner = None
-        self._hasMotor = False
-        try:
-            if not self._configManager.isActive:
-                raise Exception("Objective is not active in the setup, skipping motor initialization.")
-
-            positionerNames = self._master.positionersManager.getAllDeviceNames()
-            if "ESP32Stage" in positionerNames:
-                self._positioner = self._master.positionersManager["ESP32Stage"]
-                self._hasMotor = True
-                self._logger.info("ESP32Stage positioner found for objective motor control on axis A")
-            else:
-                self._logger.warning("ESP32Stage not found in positioners. Objective motor control disabled.")
-        except Exception as e:
-            self._logger.warning(f"Could not initialize objective motor control: {e}")
-            self._hasMotor = False
+        self._positioner = self._turretStage()
+        self._hasMotor = self._positioner is not None
         if self._hasMotor:
             self._checkTurretHomingConfig()
 
@@ -111,26 +98,14 @@ class ObjectiveController(LiveUpdatedController):
         if self._configManager.isActive and self._hasMotor:
             calibrateOnStart = self._configManager.calibrateOnStart
 
-            if calibrateOnStart:
+            if calibrateOnStart and not self._homingLock():
                 self._logger.info("Calibrating objective on startup...")
                 self.calibrateObjective(isBlocking=True)
                 # After calibration, move to the first objective position (slot 0)
                 self._moveMotorToSlot(0)
                 self._currentObjective = 0
             else:
-                # Take the slot the motor already sits at; otherwise home and go to slot 0.
-                # calibrateObjective() clears _currentObjective, so it must be set again
-                # here, or pixel size / FOV stay None until the user picks a slot.
-                mPositionObjective = self._positioner.getPosition().get("A", 0)
-                slotTolerance = 10  # µm, positions come back as floats
-                if abs(mPositionObjective - self._objectivePositions[0]) <= slotTolerance:
-                    self._currentObjective = 0
-                elif abs(mPositionObjective - self._objectivePositions[1]) <= slotTolerance:
-                    self._currentObjective = 1
-                else:
-                    self.calibrateObjective(isBlocking=True)
-                    self._moveMotorToSlot(0)
-                    self._currentObjective = 0
+                self._currentObjective = self._slotAtStart()
                 self._logger.info(f"Skipping calibration, objective at slot {self._currentObjective}")
         else:
             # No motor, just set default slot
@@ -141,6 +116,50 @@ class ObjectiveController(LiveUpdatedController):
         self._updatePixelSize()
         # every image file records the objective it was taken with
         storage.current_objective = self.objectiveMetadata
+
+    def _slotAtStart(self) -> int:
+        """The slot the turret sits at when ImSwitch starts; else it is homed and goes to slot 0.
+
+        While homing is locked (SLM/DMD active) nothing moves and a slot is assumed instead.
+
+        The position counts only when the board says A was homed since it started (or does
+        not say): after a board restart A counts from 0 again, the 20x's slot on the FRAME,
+        and the 4x in place was taken for the 20x - its exposure then stored as the 20x's
+        (2026-12-22). calibrateObjective() clears _currentObjective; the caller sets it.
+        """
+        position = self._positioner.getPosition().get("A", 0)
+        slotTolerance = 10  # µm, positions come back as floats
+        homed = getattr(self._positioner, "isAxisHomed", lambda axis: None)("A")
+        if homed is not False:
+            for slot in (0, 1):
+                if abs(position - self._objectivePositions[slot]) <= slotTolerance:
+                    return slot
+        lock = self._homingLock()
+        if lock:    # nothing moves: the nearest slot, or without a homed A the usual one
+            self._slotAssumed = homed is False
+            slot = 0 if self._slotAssumed else min(
+                (0, 1), key=lambda s: abs(position - self._objectivePositions[s]))
+            self._logger.warning(f"Not homing the turret: {lock} Objective slot {slot} "
+                                 f"({self._objectiveNames[slot]}) is assumed to be in place")
+            return slot
+        if homed is False:
+            self._logger.warning("The turret was not homed since the board started: homing it "
+                                 "before trusting its slot")
+        self.calibrateObjective(isBlocking=True)
+        self._moveMotorToSlot(0)
+        return 0
+
+    def _homingLock(self) -> str:
+        """Why the turret must not be homed now ("" = it may)."""
+        return getattr(self._positioner, "homingLock", "")
+
+    def _turretUnknown(self) -> bool:
+        """The slot was only assumed at start and the turret has not been homed since: its
+        position means nothing, so it must not move. Once it is homed the slot is unknown
+        until the next move, which then really moves."""
+        if self._slotAssumed and self._positioner.isAxisHomed("A") is not False:
+            self._slotAssumed, self._currentObjective = False, None
+        return self._slotAssumed
 
     # === State Property Accessors ===
 
@@ -310,6 +329,8 @@ class ObjectiveController(LiveUpdatedController):
         if not self._hasMotor or self._positioner is None:
             self._logger.error("No motor available for objective calibration")
             return
+        if self._homingLock():      # nothing moved: the slot stays known
+            self._positioner.checkHoming()
 
         self._logger.info("Starting objective calibration (homing axis A)...")
 
@@ -328,6 +349,23 @@ class ObjectiveController(LiveUpdatedController):
             self._logger.error(f"Objective homing failed: {e}", exc_info=True)
             self._isHomed = False
         self._currentObjective = None
+
+    def _turretStage(self):
+        """The stage whose A axis changes the objective, or None: the objective block is not
+        active, there is no "ESP32Stage", or that stage has no A axis (miniFRAME)."""
+        if not self._configManager.isActive:
+            self._logger.info("Objective is not active in the setup: no turret motor.")
+            return None
+        stages = self._master.positionersManager
+        if "ESP32Stage" not in stages.getAllDeviceNames():
+            self._logger.warning("ESP32Stage not found in positioners. Objective motor control disabled.")
+            return None
+        stage = stages["ESP32Stage"]
+        if "A" not in stage.axes:
+            self._logger.info("ESP32Stage has no A axis: the objective is changed by hand.")
+            return None
+        self._logger.info("ESP32Stage positioner found for objective motor control on axis A")
+        return stage
 
     def _checkTurretHomingConfig(self):
         """Warn when the setup describes the turret's home twice, differently.
@@ -376,6 +414,17 @@ class ObjectiveController(LiveUpdatedController):
             return {
                 "accepted": False,
                 "reason": "slot_not_configured",
+                "targetSlot": slot,
+                "skipZ": bool(skipZ)
+            }
+
+        if self._turretUnknown():
+            return {
+                "accepted": False,
+                "reason": "turret_not_homed",
+                "message": "The turret was not homed since the board started, so its position is "
+                           "unknown: home it first (Objective > Home turret). "
+                           + self._homingLock(),
                 "targetSlot": slot,
                 "skipZ": bool(skipZ)
             }

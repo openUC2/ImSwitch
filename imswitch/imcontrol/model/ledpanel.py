@@ -28,6 +28,7 @@ SOURCES = ("alarm", "manual", "sila", "aufgaben", "experiment", "line")
 
 MAX_TITLE, MAX_LINE, MAX_STEP, MAX_STEPS = 31, 63, 15, 16
 MAX_ADVERT_LINE, MAX_ADVERT_LINES, MAX_URL = 47, 4, 31
+MAX_NAME = 31
 
 _ASCII_FIXES = {"→": ">", "←": "<", "µ": "u", "μ": "u", "°": "deg", "–": "-", "—": "-",
                 "×": "x", "…": "...", "ß": "ss", "ä": "ae", "ö": "oe", "ü": "ue",
@@ -85,6 +86,9 @@ class LedPanelConfig:
     retryS: float = 30.0               # wait after the panel did not answer
     sources: Dict[str, bool] = field(default_factory=lambda: {s: True for s in SOURCES})
     advert: Optional[Dict[str, Any]] = None   # {text, url, scenes}; None keeps the panel's own
+    # Under the logo, as on the status OLED's title line. None: the machine's name (the controller
+    # looks it up), "": none
+    name: Optional[str] = None
 
     @classmethod
     def from_setup(cls, block: Optional[Dict[str, Any]]) -> Optional["LedPanelConfig"]:
@@ -101,6 +105,8 @@ class LedPanelConfig:
                 cfg.advert = advert_object(**value) if isinstance(value, dict) else None
             elif key == "node":
                 cfg.node = None if value is None else int(value)
+            elif key == "name":
+                cfg.name = None if value is None else str(value)
             elif key in ("enabled", "autostart", "flip"):
                 setattr(cfg, key, bool(value))
             elif hasattr(defaults, key) and key != "sources":
@@ -116,6 +122,8 @@ class LedPanelConfig:
              "flip": 1 if self.flip else 0}
         if self.advert:
             d["advert"] = dict(self.advert)
+        if self.name is not None:
+            d["name"] = to_ascii(self.name, MAX_NAME)
         return d
 
 

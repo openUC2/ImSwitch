@@ -121,3 +121,6 @@ def test_focus_point_search_starts_from_what_the_points_found_not_from_the_last_
     m._fm_found_z = [7300.0, 7400.0, 7350.0]
     assert m._focus_point_reference_z([]) == 7350.0            # new region: what the earlier ones found
     assert m._focus_point_reference_z([7517.0, 7298.0, 7310.0]) == 7310.0   # one outlier cannot drag it
+    # a slide focused on its own starts there, not at another slide's focus
+    assert m._focus_point_reference_z([], start_z=7520.0) == 7520.0
+    assert m._focus_point_reference_z([7510.0], start_z=7520.0) == 7510.0

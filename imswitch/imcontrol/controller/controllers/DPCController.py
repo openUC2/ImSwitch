@@ -110,11 +110,10 @@ class DPCController(ImConWidgetController):
         self._stop_task_event = threading.Event()
 
         # Get LEDMatrix manager
-        allLEDMatrixNames = self._master.LEDMatrixsManager.getAllDeviceNames()
-        if len(allLEDMatrixNames) == 0:
+        self.ledMatrixName = self._master.LEDMatrixsManager.lampName()
+        if self.ledMatrixName is None:
             self._logger.error("No LEDMatrix found in setup")
             return
-        self.ledMatrixName = allLEDMatrixNames[0]
         self.ledMatrix = self._master.LEDMatrixsManager[self.ledMatrixName]
 
         # select detectors

@@ -37,6 +37,7 @@ import { useTheme } from "@mui/material/styles";
 
 import * as focusMapSlice from "../../state/slices/FocusMapSlice";
 import { colorForValue } from "./FocusMapVisualization";
+import { useT } from "../../i18n";
 
 // Rows rendered per region before "show more" — these tables get long.
 const POINTS_PAGE_SIZE = 20;
@@ -59,6 +60,7 @@ const MeasuredFocusPoints = ({
   highlightPoint,
   clearHighlight,
 }) => {
+  const t = useT();
   const theme = useTheme();
   // State that exists only for this table, and now lives with it.
   const [editingPointZ, setEditingPointZ] = useState(null);
@@ -76,12 +78,12 @@ const MeasuredFocusPoints = ({
             >
               <AccordionSummary expandIcon={<ExpandMoreIcon />}>
                 <Typography variant="body2">
-                  Measured Focus Points
+                  {t("Measured Focus Points")}
                   <Chip
-                    label={`${groupEntries.reduce(
+                    label={t("{n} point(s)", { n: groupEntries.reduce(
                       (sum, [, r]) => sum + (r.points?.length || 0),
                       0
-                    )} point(s)`}
+                    ) })}
                     size="small"
                     sx={{ ml: 1 }}
                   />
@@ -93,8 +95,7 @@ const MeasuredFocusPoints = ({
                   color="text.secondary"
                   sx={{ mb: 1, display: "block" }}
                 >
-                  Points measured by autofocus during focus map computation. Use "Go To" to move
-                  the stage, edit Z to fine-tune, and "Refit" to update the surface.
+                  {t("Points measured by autofocus during focus map computation. Use \"Go To\" to move the stage, edit Z to fine-tune, and \"Refit\" to update the surface.")}
                 </Typography>
 
                 {groupEntries.map(([groupId, result]) => {
@@ -123,7 +124,7 @@ const MeasuredFocusPoints = ({
                           {result.group_name || groupId}
                         </Typography>
                         <Chip
-                          label={`${pts.length} pts`}
+                          label={t("{pts} pts", { pts: pts.length })}
                           size="small"
                           variant="outlined"
                         />
@@ -140,7 +141,7 @@ const MeasuredFocusPoints = ({
                           onClick={() => handleRefitGroup(groupId, pts)}
                           disabled={ui.isComputing}
                         >
-                          Refit
+                          {t("Refit")}
                         </Button>
                       </Box>
                       <TableContainer
@@ -155,7 +156,7 @@ const MeasuredFocusPoints = ({
                               <TableCell>X (µm)</TableCell>
                               <TableCell>Y (µm)</TableCell>
                               <TableCell>Z (µm)</TableCell>
-                              <TableCell align="right">Actions</TableCell>
+                              <TableCell align="right">{t("Actions")}</TableCell>
                             </TableRow>
                           </TableHead>
                           <TableBody>
@@ -348,7 +349,7 @@ const MeasuredFocusPoints = ({
                                   </TableCell>
                                   <TableCell align="right">
                                     <Box sx={{ display: "flex", gap: 0.25, justifyContent: "flex-end" }}>
-                                      <Tooltip title="Move stage to this XYZ position">
+                                      <Tooltip title={t("Move stage to this XYZ position")}>
                                         <span>
                                           <IconButton
                                             size="small"
@@ -366,7 +367,7 @@ const MeasuredFocusPoints = ({
                                           </IconButton>
                                         </span>
                                       </Tooltip>
-                                      <Tooltip title="Run autofocus at this XY, update Z">
+                                      <Tooltip title={t("Run autofocus at this XY, update Z")}>
                                         <span>
                                           <IconButton
                                             size="small"
@@ -380,7 +381,7 @@ const MeasuredFocusPoints = ({
                                           </IconButton>
                                         </span>
                                       </Tooltip>
-                                      <Tooltip title="Step Z up (+5 µm)">
+                                      <Tooltip title={t("Step Z up (+5 µm)")}>
                                         <span>
                                           <IconButton
                                             size="small"
@@ -393,7 +394,7 @@ const MeasuredFocusPoints = ({
                                           </IconButton>
                                         </span>
                                       </Tooltip>
-                                      <Tooltip title="Step Z down (−5 µm)">
+                                      <Tooltip title={t("Step Z down (−5 µm)")}>
                                         <span>
                                           <IconButton
                                             size="small"
@@ -406,7 +407,7 @@ const MeasuredFocusPoints = ({
                                           </IconButton>
                                         </span>
                                       </Tooltip>
-                                      <Tooltip title="Set this point's Z to current stage Z">
+                                      <Tooltip title={t("Set this point's Z to current stage Z")}>
                                         <span>
                                           <IconButton
                                             size="small"
@@ -420,7 +421,7 @@ const MeasuredFocusPoints = ({
                                           </IconButton>
                                         </span>
                                       </Tooltip>
-                                      <Tooltip title="Set this point's XYZ to current stage position">
+                                      <Tooltip title={t("Set this point's XYZ to current stage position")}>
                                         <span>
                                           <IconButton
                                             size="small"
@@ -434,7 +435,7 @@ const MeasuredFocusPoints = ({
                                           </IconButton>
                                         </span>
                                       </Tooltip>
-                                      <Tooltip title="Delete this point and refit the surface from the remaining points">
+                                      <Tooltip title={t("Delete this point and refit the surface from the remaining points")}>
                                         <span>
                                           <IconButton
                                             size="small"
@@ -460,7 +461,7 @@ const MeasuredFocusPoints = ({
                       {(hasMore || maxVisible > POINTS_PAGE_SIZE) && (
                         <Box sx={{ display: "flex", gap: 1, mt: 0.5, alignItems: "center" }}>
                           <Typography variant="caption" color="text.secondary">
-                            Showing {Math.min(maxVisible, pts.length)} of {pts.length} points
+                            {t("Showing {maxVisible} of {pts} points", { maxVisible: Math.min(maxVisible, pts.length), pts: pts.length })}
                           </Typography>
                           {hasMore && (
                             <Button
@@ -473,7 +474,7 @@ const MeasuredFocusPoints = ({
                                 }))
                               }
                             >
-                              Show More
+                              {t("Show More")}
                             </Button>
                           )}
                           {maxVisible > POINTS_PAGE_SIZE && (
@@ -487,7 +488,7 @@ const MeasuredFocusPoints = ({
                                 }))
                               }
                             >
-                              Collapse
+                              {t("Collapse")}
                             </Button>
                           )}
                         </Box>

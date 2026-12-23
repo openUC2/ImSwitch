@@ -34,6 +34,12 @@ import { DIMENSIONS, Z_FOCUS_MODES } from "../../state/slices/ExperimentUISlice"
 import apiFocusLockControllerGetCurrentFocusValue from "../../backendapi/apiFocusLockControllerGetCurrentFocusValue";
 import WarningAmberIcon from "@mui/icons-material/WarningAmber";
 import ZStackPanel from "./ZStackPanel";
+import * as objectiveSlice from "../../state/slices/ObjectiveSlice";
+import { autofocusForObjective, autofocusHint } from "../autofocusDefaults";
+import { useT } from "../../i18n";
+import { zPlanesOf } from "./experimentSteps";
+
+const AF_FOLLOW_KEY = "wp2-autofocusFollowsObjective";
 
 /**
  * ZFocusDimension - Z/Focus configuration interface
@@ -47,6 +53,7 @@ import ZStackPanel from "./ZStackPanel";
  * Only parameters relevant to selected mode are visible
  */
 const ZFocusDimension = () => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
 
@@ -61,40 +68,21 @@ const ZFocusDimension = () => {
   // Check if focus map is enabled (for mutual-exclusion warning)
   const focusMapEnabled = useSelector(focusMapSlice.isFocusMapEnabled);
 
-  // Calculate Z stack info. In "individual" mode the plane count is just the
-  // hand-picked slice list; "range" mode derives it from Start/Stop/Step.
-  const zStackRange = parameterValue.zStackMax - parameterValue.zStackMin;
-  const zStackSteps =
-    parameterValue.zStackMode === "individual"
-      ? Math.max(1, parameterValue.zStackOffsets.length)
-      : Math.max(1, Math.ceil(zStackRange / (parameterValue.zStackStepSize || 1)) + 1);
-
-  // Update summary based on mode and settings
+  // The autofocus range and step follow the objective in place (its depth of
+  // field) unless switched off; then the fields are the user's.
+  const objective = useSelector(objectiveSlice.getObjectiveState);
+  const [afFollows, setAfFollows] = React.useState(() => localStorage.getItem(AF_FOLLOW_KEY) !== "0");
+  const afSuggestion = autofocusForObjective(objective);
   useEffect(() => {
-    let summary = "Single Z";
-    
-    switch (zFocusMode) {
-      case Z_FOCUS_MODES.SINGLE_Z:
-        summary = "Single Z";
-        break;
-      case Z_FOCUS_MODES.AUTOFOCUS:
-        summary = parameterValue.autoFocusMode === "hardware" 
-          ? "Autofocus (HW)" 
-          : "Autofocus (SW)";
-        break;
-      case Z_FOCUS_MODES.Z_STACK:
-        summary = `Z-Stack (${zStackSteps} planes)`;
-        break;
-      case Z_FOCUS_MODES.Z_STACK_AUTOFOCUS:
-        summary = `Z-Stack + AF (${zStackSteps} planes)`;
-        break;
-    }
+    if (!afFollows || !afSuggestion) return;
+    if (parameterValue.autoFocusRange !== afSuggestion.range)
+      dispatch(experimentSlice.setAutoFocusRange(afSuggestion.range));
+    if (parameterValue.autoFocusResolution !== afSuggestion.step)
+      dispatch(experimentSlice.setAutoFocusResolution(afSuggestion.step));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [afFollows, afSuggestion?.range, afSuggestion?.step]);
 
-    dispatch(experimentUISlice.setDimensionSummary({
-      dimension: DIMENSIONS.Z_FOCUS,
-      summary,
-    }));
-  }, [zFocusMode, parameterValue, zStackSteps, dispatch]);
+  const zStackSteps = zPlanesOf(parameterValue);
 
   // Sync mode with experiment state
   useEffect(() => {
@@ -122,7 +110,7 @@ const ZFocusDimension = () => {
       console.log(`Polled focus value: ${focusValue}`);
     } catch (error) {
       console.error("Failed to poll current focus value:", error);
-      alert("Failed to get current focus value. Make sure FocusLock measurement is running.");
+      alert(t("Failed to get current focus value. Make sure FocusLock measurement is running."));
     }
   };
 
@@ -141,14 +129,13 @@ const ZFocusDimension = () => {
           icon={<WarningAmberIcon />}
           sx={{ mb: 2 }}
         >
-          <strong>Focus Map is enabled.</strong> Using per-position autofocus together with Focus Mapping is redundant.
-          The focus map already provides Z correction at every XY position. Consider using &quot;Single Z&quot; or &quot;Z-Stack&quot; mode instead.
+          {t("The focus map is on: it already corrects Z at every XY position, so autofocus per position on top is redundant. \"Single Z\" or \"Z-Stack\" is enough.")}
         </Alert>
       )}
 
       {/* Mode Selector */}
       <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 600 }}>
-        Select Offset
+        {t("Select Offset")}
       </Typography>
       
       <FormControl component="fieldset" sx={{ mb: 3 }}>
@@ -158,9 +145,9 @@ const ZFocusDimension = () => {
             control={<Radio size="small" />}
             label={
               <Box>
-                <Typography variant="body2">Single Z</Typography>
+                <Typography variant="body2">{t("Single Z")}</Typography>
                 <Typography variant="caption" color="textSecondary">
-                  Acquire at current Z position only
+                  {t("Acquire at current Z position only")}
                 </Typography>
               </Box>
             }
@@ -172,9 +159,9 @@ const ZFocusDimension = () => {
             control={<Radio size="small" />}
             label={
               <Box>
-                <Typography variant="body2">Autofocus</Typography>
+                <Typography variant="body2">{t("Autofocus")}</Typography>
                 <Typography variant="caption" color="textSecondary">
-                  Find optimal focus before each acquisition
+                  {t("Find optimal focus before each acquisition")}
                 </Typography>
               </Box>
             }
@@ -186,9 +173,9 @@ const ZFocusDimension = () => {
             control={<Radio size="small" />}
             label={
               <Box>
-                <Typography variant="body2">Z-Stack</Typography>
+                <Typography variant="body2">{t("Z-Stack")}</Typography>
                 <Typography variant="caption" color="textSecondary">
-                  Acquire multiple Z planes
+                  {t("Acquire multiple Z planes")}
                 </Typography>
               </Box>
             }
@@ -200,9 +187,9 @@ const ZFocusDimension = () => {
             control={<Radio size="small" />}
             label={
               <Box>
-                <Typography variant="body2">Z-Stack + Autofocus</Typography>
+                <Typography variant="body2">{t("Z-Stack + Autofocus")}</Typography>
                 <Typography variant="caption" color="textSecondary">
-                  Autofocus, then acquire Z-stack at each position
+                  {t("Autofocus, then acquire Z-stack at each position")}
                 </Typography>
               </Box>
             }
@@ -222,16 +209,15 @@ const ZFocusDimension = () => {
           }}
         >
           <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 600 }}>
-            Z-Stack Settings
+            {t("Z-Stack Settings")}
           </Typography>
 
           {/* Relative-position hint */}
           <Typography variant="caption" color="textSecondary" sx={{ display: "block", mb: 2 }}>
-            First/Last are shown as absolute Z once anchored (see below), but are always sent to
-            the backend as <strong>relative offsets</strong> from each tile's Z base.
+            {t("First/Last are shown as absolute Z once anchored (see below), but always count as offsets from each tile's own Z.")}
             {focusMapEnabled
-              ? " With Focus Map enabled, this offset is applied on top of the per-position interpolated Z."
-              : " The stack is centred on the Z origin at each scan position."}
+              ? t(" With Focus Map enabled, this offset is applied on top of the per-position interpolated Z.")
+              : t(" The stack is centred on the Z origin at each scan position.")}
           </Typography>
 
           <ZStackPanel />
@@ -250,14 +236,14 @@ const ZFocusDimension = () => {
             }}
           >
             <Typography variant="caption">
-              <strong>{zStackSteps}</strong> planes
+              {t("{n} planes", { n: zStackSteps })}
             </Typography>
             <Typography variant="caption">
-              Range: <strong>{(parameterValue.zStackMax - parameterValue.zStackMin).toFixed(1)} µm</strong>
+              {t("Range:")} <strong>{(parameterValue.zStackMax - parameterValue.zStackMin).toFixed(1)} µm</strong>
             </Typography>
             {parameterValue.zStackMode !== "individual" && (
               <Typography variant="caption">
-                Step: <strong>{Number(parameterValue.zStackStepSize).toFixed(2)} µm</strong>
+                {t("Step:")} <strong>{Number(parameterValue.zStackStepSize).toFixed(2)} µm</strong>
               </Typography>
             )}
           </Box>
@@ -276,16 +262,16 @@ const ZFocusDimension = () => {
           }}
         >
           <Typography variant="subtitle2" sx={{ mb: 2, fontWeight: 600 }}>
-            Autofocus Settings
+            {t("Autofocus Settings")}
           </Typography>
 
           {/* Autofocus Mode */}
           <Box sx={{ mb: 2 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
               <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                Autofocus Mode
+                {t("Autofocus Mode")}
               </Typography>
-              <Tooltip title="Software: Z-sweep autofocus (scans through Z positions). Hardware: One-shot autofocus using FocusLock controller.">
+              <Tooltip title={t("Software: Z-sweep autofocus (scans through Z positions). Hardware: One-shot autofocus using FocusLock controller.")}>
                 <IconButton size="small">
                   <InfoIcon fontSize="small" />
                 </IconButton>
@@ -296,8 +282,8 @@ const ZFocusDimension = () => {
                 value={parameterValue.autoFocusMode || "software"}
                 onChange={(e) => dispatch(experimentSlice.setAutoFocusMode(e.target.value))}
               >
-                <MenuItem value="software">Software</MenuItem>
-                <MenuItem value="hardware">Hardware (FocusLock One-Shot)</MenuItem>
+                <MenuItem value="software">{t("Software")}</MenuItem>
+                <MenuItem value="hardware">{t("Hardware (FocusLock One-Shot)")}</MenuItem>
               </Select>
             </FormControl>
           </Box>
@@ -306,9 +292,9 @@ const ZFocusDimension = () => {
           <Box sx={{ mb: 2 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
               <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                Autofocus every N positions
+                {t("Autofocus every N positions")}
               </Typography>
-              <Tooltip title="1 = autofocus at every XY position (most accurate, slowest, most photobleaching). Higher values autofocus at every Nth position and reuse the last measured Z offset in between — best when drift is slow or global (e.g. thermal). Set it above the total number of positions to autofocus only once per round.">
+              <Tooltip title={t("1 = autofocus at every XY position (most accurate, slowest, most photobleaching). Higher values autofocus at every Nth position and reuse the last measured Z offset in between — best when drift is slow or global (e.g. thermal). Set it above the total number of positions to autofocus only once per round.")}>
                 <IconButton size="small">
                   <InfoIcon fontSize="small" />
                 </IconButton>
@@ -341,14 +327,12 @@ const ZFocusDimension = () => {
               }
               label={
                 <Typography variant="caption">
-                  Apply focus result as global Z offset
+                  {t("Apply focus result as global Z offset")}
                 </Typography>
               }
             />
             <Typography variant="caption" color="textSecondary" sx={{ display: "block" }}>
-              When on, the measured focus updates the Z reference for the acquired
-              frames. Turn off to only move the stage during autofocus without
-              shifting the acquisition Z.
+              {t("When on, the measured focus updates the Z reference for the acquired frames. Turn off to only move the stage during autofocus without shifting the acquisition Z.")}
             </Typography>
           </Box>
 
@@ -357,9 +341,9 @@ const ZFocusDimension = () => {
             <Box sx={{ mb: 2 }}>
               <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
                 <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Software Method
+                  {t("Software Method")}
                 </Typography>
-                <Tooltip title="Z-Sweep: scans through a range of Z positions and fits a Gaussian. Hill Climbing: iteratively searches for peak contrast by gradient ascent (faster, fewer images).">
+                <Tooltip title={t("Z-Sweep: scans through a range of Z positions and fits a Gaussian. Hill Climbing: iteratively searches for peak contrast by gradient ascent (faster, fewer images).")}>
                   <IconButton size="small">
                     <InfoIcon fontSize="small" />
                   </IconButton>
@@ -370,8 +354,8 @@ const ZFocusDimension = () => {
                   value={parameterValue.autoFocusSoftwareMethod || "scan"}
                   onChange={(e) => dispatch(experimentSlice.setAutoFocusSoftwareMethod(e.target.value))}
                 >
-                  <MenuItem value="scan">Z-Sweep (Scan)</MenuItem>
-                  <MenuItem value="hillClimbing">Hill Climbing</MenuItem>
+                  <MenuItem value="scan">{t("Z-Sweep (Scan)")}</MenuItem>
+                  <MenuItem value="hillClimbing">{t("Hill Climbing")}</MenuItem>
                 </Select>
               </FormControl>
             </Box>
@@ -383,9 +367,9 @@ const ZFocusDimension = () => {
               <Box sx={{ mb: 2 }}>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
                   <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                    Max Attempts
+                    {t("Max Attempts")}
                   </Typography>
-                  <Tooltip title="Maximum number of hardware autofocus attempts before giving up. Increase if your sample has weak reflections.">
+                  <Tooltip title={t("Maximum number of hardware autofocus attempts before giving up. Increase if your sample has weak reflections.")}>
                     <IconButton size="small" sx={{ p: 0 }}>
                       <InfoIcon sx={{ fontSize: 14 }} />
                     </IconButton>
@@ -404,9 +388,9 @@ const ZFocusDimension = () => {
               <Box sx={{ mb: 2 }}>
                 <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
                   <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                    Target Focus Setpoint
+                    {t("Target Focus Setpoint")}
                   </Typography>
-                  <Tooltip title="Enter the target focus value manually or poll the current value from FocusLock controller">
+                  <Tooltip title={t("Enter the target focus value manually or poll the current value from FocusLock controller")}>
                     <IconButton size="small">
                       <InfoIcon fontSize="small" />
                     </IconButton>
@@ -426,7 +410,7 @@ const ZFocusDimension = () => {
                     size="small"
                     onClick={pollCurrentFocusValue}
                   >
-                    📊 Poll Current
+                    {t("📊 Poll Current")}
                   </Button>
                 </Box>
               </Box>
@@ -437,9 +421,9 @@ const ZFocusDimension = () => {
           <Box sx={{ mb: 2 }}>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
               <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                Illumination Channel
+                {t("Illumination Channel")}
               </Typography>
-              <Tooltip title="Select which illumination source to use during autofocus. 'Auto' uses the currently active channel.">
+              <Tooltip title={t("Select which illumination source to use during autofocus. 'Auto' uses the currently active channel.")}>
                 <IconButton size="small" sx={{ p: 0 }}>
                   <InfoIcon sx={{ fontSize: 14 }} />
                 </IconButton>
@@ -450,7 +434,7 @@ const ZFocusDimension = () => {
                 value={parameterValue.autoFocusIlluminationChannel || ""}
                 onChange={(e) => dispatch(experimentSlice.setAutoFocusIlluminationChannel(e.target.value))}
               >
-                <MenuItem value="">Auto (use active channel)</MenuItem>
+                <MenuItem value="">{t("Auto (use active channel)")}</MenuItem>
                 {(Array.isArray(parameterRange.illuSources) ? parameterRange.illuSources : []).map((source) => (
                   <MenuItem key={source} value={source}>
                     {source}
@@ -472,7 +456,7 @@ const ZFocusDimension = () => {
         }}
       >
         <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Typography variant="body2">Advanced Settings</Typography>
+          <Typography variant="body2">{t("Advanced Settings")}</Typography>
         </AccordionSummary>
         <AccordionDetails>
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -481,7 +465,7 @@ const ZFocusDimension = () => {
               <>
                 {/* Common parameters (shared by scan and hill climbing) */}
                 <TextField
-                  label="Settle Time (s)"
+                  label={t("Settle Time (s)")}
                   type="number"
                   size="small"
                   value={parameterValue.autoFocusSettleTime || 0.1}
@@ -490,7 +474,7 @@ const ZFocusDimension = () => {
                 />
 
                 <TextField
-                  label="Crop Size (px)"
+                  label={t("Crop Size (px)")}
                   type="number"
                   size="small"
                   value={parameterValue.autoFocusCropsize || 2048}
@@ -499,20 +483,20 @@ const ZFocusDimension = () => {
                 />
 
                 <FormControl size="small">
-                  <InputLabel>Focus Algorithm</InputLabel>
+                  <InputLabel>{t("Focus Algorithm")}</InputLabel>
                   <Select
                     value={parameterValue.autoFocusAlgorithm || "LAPE"}
                     onChange={(e) => dispatch(experimentSlice.setAutoFocusAlgorithm(e.target.value))}
-                    label="Focus Algorithm"
+                    label={t("Focus Algorithm")}
                   >
-                    <MenuItem value="LAPE">LAPE (Laplacian)</MenuItem>
-                    <MenuItem value="GLVA">GLVA (Variance)</MenuItem>
-                    <MenuItem value="JPEG">JPEG (Compression)</MenuItem>
+                    <MenuItem value="LAPE">{t("LAPE (Laplacian)")}</MenuItem>
+                    <MenuItem value="GLVA">{t("GLVA (Variance)")}</MenuItem>
+                    <MenuItem value="JPEG">{t("JPEG (Compression)")}</MenuItem>
                   </Select>
                 </FormControl>
 
                 <TextField
-                  label="Static Offset (μm)"
+                  label={t("Static Offset (μm)")}
                   type="number"
                   size="small"
                   value={parameterValue.autoFocusStaticOffset || 0.0}
@@ -523,20 +507,40 @@ const ZFocusDimension = () => {
                 {/* Scan-specific parameters */}
                 {(parameterValue.autoFocusSoftwareMethod || "scan") === "scan" && (
                   <>
+                    <FormControlLabel
+                      control={
+                        <Switch
+                          size="small"
+                          checked={afFollows}
+                          onChange={(e) => {
+                            setAfFollows(e.target.checked);
+                            localStorage.setItem(AF_FOLLOW_KEY, e.target.checked ? "1" : "0");
+                          }}
+                        />
+                      }
+                      label={
+                        <Typography variant="caption">
+                          {t("Range and step from the objective")}
+                          {afSuggestion ? ` (${autofocusHint(objective, afSuggestion, t)})` : ""}
+                        </Typography>
+                      }
+                    />
                     <TextField
-                      label="Range (±μm)"
+                      label={t("Range (±μm)")}
                       type="number"
                       size="small"
                       value={parameterValue.autoFocusRange || 100}
+                      disabled={afFollows && Boolean(afSuggestion)}
                       onChange={(e) => dispatch(experimentSlice.setAutoFocusRange(Number(e.target.value)))}
                       inputProps={{ step: 1, min: 1 }}
                     />
 
                     <TextField
-                      label="Resolution (μm)"
+                      label={t("Resolution (μm)")}
                       type="number"
                       size="small"
                       value={parameterValue.autoFocusResolution || 10}
+                      disabled={afFollows && Boolean(afSuggestion)}
                       onChange={(e) => dispatch(experimentSlice.setAutoFocusResolution(Number(e.target.value)))}
                       inputProps={{ step: 0.1, min: 0.1 }}
                     />
@@ -549,7 +553,7 @@ const ZFocusDimension = () => {
                           onChange={(e) => dispatch(experimentSlice.setAutoFocusTwoStage(e.target.checked))}
                         />
                       }
-                      label={<Typography variant="caption">Two-Stage Focus</Typography>}
+                      label={<Typography variant="caption">{t("Two-Stage Focus")}</Typography>}
                     />
                   </>
                 )}
@@ -558,7 +562,7 @@ const ZFocusDimension = () => {
                 {(parameterValue.autoFocusSoftwareMethod) === "hillClimbing" && (
                   <>
                     <TextField
-                      label="Initial Step (μm)"
+                      label={t("Initial Step (μm)")}
                       type="number"
                       size="small"
                       value={parameterValue.autoFocusHillClimbingInitialStep ?? 20}
@@ -567,7 +571,7 @@ const ZFocusDimension = () => {
                     />
 
                     <TextField
-                      label="Min Step (μm)"
+                      label={t("Min Step (μm)")}
                       type="number"
                       size="small"
                       value={parameterValue.autoFocusHillClimbingMinStep ?? 1}
@@ -576,7 +580,7 @@ const ZFocusDimension = () => {
                     />
 
                     <TextField
-                      label="Step Reduction Factor"
+                      label={t("Step Reduction Factor")}
                       type="number"
                       size="small"
                       value={parameterValue.autoFocusHillClimbingStepReduction ?? 0.5}
@@ -585,7 +589,7 @@ const ZFocusDimension = () => {
                     />
 
                     <TextField
-                      label="Max Iterations"
+                      label={t("Max Iterations")}
                       type="number"
                       size="small"
                       value={parameterValue.autoFocusHillClimbingMaxIterations ?? 50}
@@ -610,7 +614,7 @@ const ZFocusDimension = () => {
         }}
       >
         <Typography variant="caption" color="textSecondary" sx={{ fontStyle: "italic" }}>
-          💡 Note: Scan pattern (snake vs. raster) is configured in the Positions dimension.
+          {t("💡 Note: the scan pattern (snake or raster) is set in the Tiling step.")}
         </Typography>
       </Box>
     </Box>

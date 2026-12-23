@@ -4,9 +4,22 @@ The prescan (StageMapController) and the find-sample sweep
 (AutofocusController) light the sample with the run's first channel and
 leave the operator's lights as they found them. Lights go through
 LaserController when there is one, so the UI follows the change.
+
+The overview camera (SlideScannerController) wants its own light and no other:
+``only_light``, for laser and LED channels and for LED matrices.
 """
+import threading
 import time
-from typing import Dict, Optional
+from contextlib import contextmanager
+from functools import partial
+from typing import Dict, List, Optional
+
+# One only_light at a time, or the second one would take the first one's light for the user's.
+_only = threading.Lock()
+
+
+class LightError(RuntimeError):
+    """The light that was asked for did not switch on."""
 
 
 def set_light(master, name: str, value=None, enabled=None):
@@ -78,3 +91,83 @@ def light_back(master, before: Optional[Dict], logger=None, label: str = ""):
         if logger is not None:
             prefix = f"{label}: " if label else ""
             logger.warning(f"{prefix}could not restore {before['name']}: {e}")
+
+
+def _matrix(master, name: str):
+    """The LED matrix of this name, None when it is no LED matrix."""
+    return dict(getattr(master, "LEDMatrixsManager", None) or ()).get(name)
+
+
+def light_names(master) -> List[str]:
+    """The laser and LED channels, without those that drive a pump or a valve, and the LED
+    matrices."""
+    used = {getattr(device, "laserName", None) for group in ("pumpsManager", "valvesManager")
+            for _, device in (getattr(master, group, None) or ())}
+    return [n for n in master.lasersManager.getAllDeviceNames() if n not in used] + \
+        list(dict(getattr(master, "LEDMatrixsManager", None) or ()))
+
+
+def light_range(master, name: str) -> tuple:
+    """(min, max) of a light's value."""
+    light = _matrix(master, name) or master.lasersManager[name]
+    return getattr(light, "valueRangeMin", 0), getattr(light, "valueRangeMax", 100)
+
+
+def _is_on(master, name: str) -> bool:
+    """Whether a light is on, as far as ImSwitch knows; an LED matrix it knows nothing about
+    counts as on."""
+    matrix = _matrix(master, name)
+    if matrix is not None:
+        return matrix.rgb != (0, 0, 0)
+    return bool(getattr(master.lasersManager[name], "enabled", False))
+
+
+def _putter_back(master, name: str, logger):
+    """A function that puts the light back as it is now."""
+    matrix = _matrix(master, name)
+    if matrix is not None:
+        return partial(matrix.setState, matrix.getState())
+    laser = master.lasersManager[name]
+    return partial(light_back, master, {"name": name, "value": getattr(laser, "power", None),
+                                        "enabled": _is_on(master, name)}, logger)
+
+
+def _switch(master, name: str, value: float):
+    """Any light on at ``value`` (an LED matrix in white), or off at 0."""
+    matrix = _matrix(master, name)
+    if matrix is not None:
+        matrix.setValue(value)
+    else:
+        set_light(master, name, value=value or None, enabled=value > 0)
+
+
+def _attempt(logger, what: str, function, *args):
+    try:
+        function(*args)
+    except Exception as e:
+        logger.warning(f"Could not {what}: {e}")
+
+
+@contextmanager
+def only_light(master, name: str, value: float, logger):
+    """Light ``name`` on at ``value`` (an LED matrix in white, 0 to 255) and every other light
+    off for the time of the ``with`` block, then all as before. An LED matrix that ImSwitch has
+    not switched yet counts as on and stays off. Raises LightError when ``name`` is unknown or
+    does not switch on: the pictures would be dark."""
+    if name not in light_names(master):
+        raise LightError(f"No light {name!r} in this setup.")
+    with _only:
+        others = [n for n in light_names(master) if n != name and _is_on(master, n)]
+        back = {n: _putter_back(master, n, logger) for n in [name, *others]}
+        try:
+            try:
+                _switch(master, name, value)
+            except Exception as e:
+                raise LightError(f"The light did not switch on. {e}")
+            for n in others:
+                _attempt(logger, f"switch {n} off", _switch, master, n, 0)
+            time.sleep(0.05)  # LED settle before the first frame
+            yield
+        finally:
+            for n, put_back in back.items():
+                _attempt(logger, f"put {n} back as it was", put_back)

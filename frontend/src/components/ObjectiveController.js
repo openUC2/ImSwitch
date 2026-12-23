@@ -40,6 +40,7 @@ import ConfirmDialog from "../mobile/components/ConfirmDialog.jsx";
 import * as positionSlice from "../state/slices/PositionSlice.js";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 import useDeviceProfile from "../hooks/useDeviceProfile";
+import { useT } from "../i18n";
 
 const Section = ({ title, action, children, sx }) => (
   <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, minWidth: 0, ...sx }}>
@@ -56,6 +57,7 @@ const Section = ({ title, action, children, sx }) => (
 );
 
 const ObjectiveController = () => {
+  const t = useT();
   const { ip: hostIP, apiPort: hostPort } = useSelector(getConnectionSettingsState);
   const position = useSelector(positionSlice.getPositionState);
   const { compactLayout } = useDeviceProfile();
@@ -94,22 +96,22 @@ const ObjectiveController = () => {
       const az = await actions.readCurrentAZ();
       value = kind === "a" ? az.a : az.z;
     } catch (e) {
-      actions.notify(`Could not read the stage position: ${e.message || e}`, "error");
+      actions.notify(t("Could not read the stage position: {message}", { message: e.message || e }), "error");
       return;
     }
-    const slotLabel = `slot ${slotIndex + 1}`;
+    const slotLabel = t("slot {n}", { n: slotIndex + 1 });
     setConfirm(
       kind === "a"
         ? {
-            title: `Store turret position for ${slotLabel}?`,
-            text: `The current revolver position A = ${fmt(value)} µm becomes the position that puts ${slotLabel} in the beam.`,
-            confirmLabel: "Store A",
+            title: t("Store turret position for {slotLabel}?", { slotLabel }),
+            text: t("The current revolver position A = {value} µm becomes the position that puts {slotLabel} in the beam.", { value: fmt(value), slotLabel }),
+            confirmLabel: t("Store A"),
             onConfirm: () => actions.storePosition(`x${slotIndex}`, value),
           }
         : {
-            title: `Store focus for ${slotLabel}?`,
-            text: `The current Z = ${fmt(value)} µm becomes the par-focal focus of ${slotLabel}. With Z leveling on, switching objectives moves Z by the difference between the two stored foci.`,
-            confirmLabel: "Store Z",
+            title: t("Store focus for {slotLabel}?", { slotLabel }),
+            text: t("The current Z = {value} µm becomes the par-focal focus of {slotLabel}. With Z leveling on, switching objectives moves Z by the difference between the two stored foci.", { value: fmt(value), slotLabel }),
+            confirmLabel: t("Store Z"),
             onConfirm: () => actions.storePosition(`z${slotIndex}`, value),
           },
     );
@@ -117,9 +119,9 @@ const ObjectiveController = () => {
 
   const askHome = () =>
     setConfirm({
-      title: "Home the objective turret?",
-      text: "The revolver (A axis) drives to its endstop and re-references its position. Make sure nothing obstructs the turret.",
-      confirmLabel: "Home turret",
+      title: t("Home the objective turret?"),
+      text: t("The revolver (A axis) drives to its endstop and re-references its position. Make sure nothing obstructs the turret."),
+      confirmLabel: t("Home turret"),
       danger: true,
       onConfirm: actions.home,
     });
@@ -128,9 +130,9 @@ const ObjectiveController = () => {
   const speedValid = speedDraft !== "" && Number.isFinite(speedValue) && speedValue > 0;
   const askSpeed = () =>
     setConfirm({
-      title: "Change the switch speed?",
-      text: `The turret will move at ${fmt(speedValue, 0)} steps/s when switching objectives (currently ${fmt(moveSpeed, 0)}).`,
-      confirmLabel: "Set speed",
+      title: t("Change the switch speed?"),
+      text: t("The turret will move at {speedValue} steps/s when switching objectives (currently {moveSpeed}).", { speedValue: fmt(speedValue, 0), moveSpeed: fmt(moveSpeed, 0) }),
+      confirmLabel: t("Set speed"),
       onConfirm: async () => {
         await actions.saveMoveSpeed(speedValue);
         setSpeedDraft("");
@@ -142,15 +144,15 @@ const ObjectiveController = () => {
     <Chip
       color="warning"
       icon={<CircularProgress size={14} color="inherit" />}
-      label={`Switching to slot ${pendingSlot + 1}…`}
+      label={t("Switching to slot {pendingSlot}…", { pendingSlot: pendingSlot + 1 })}
     />
   ) : currentSlot ? (
     <Chip
       color="primary"
-      label={`${currentSlot.label} in beam · ${opticsLabel(currentSlot)}`}
+      label={t("{label} in beam · {currentSlot}", { label: t("Slot {n}", { n: currentSlot.index + 1 }), currentSlot: opticsLabel(currentSlot) })}
     />
   ) : (
-    <Chip variant="outlined" label="Objective unknown" />
+    <Chip variant="outlined" label={t("Objective unknown")} />
   );
 
   return (
@@ -168,15 +170,15 @@ const ObjectiveController = () => {
       {/* header */}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
         <Typography variant="h5" sx={{ fontWeight: 700, mr: 1 }}>
-          Objective turret
+          {t("Objective turret")}
         </Typography>
         {status}
         <Box sx={{ flex: 1 }} />
         <Button startIcon={<HelpOutlineRoundedIcon />} onClick={() => setShowHelp((v) => !v)}>
-          How it works
+          {t("How it works")}
         </Button>
         <Button startIcon={<RefreshRoundedIcon />} onClick={refresh}>
-          Refresh
+          {t("Refresh")}
         </Button>
         <Button
           variant="contained"
@@ -184,20 +186,13 @@ const ObjectiveController = () => {
           startIcon={<AutoFixHighRoundedIcon />}
           onClick={() => setWizardOpen(true)}
         >
-          Calibration wizard
+          {t("Calibration wizard")}
         </Button>
       </Box>
 
       <Collapse in={showHelp} unmountOnExit>
         <Alert severity="info" onClose={() => setShowHelp(false)}>
-          Two objectives sit on a motorised revolver. Switching slides the
-          revolver along its <strong>A axis</strong> to the slot's stored{" "}
-          <strong>turret position</strong>; with <strong>Z leveling</strong> on,
-          the focus also moves by the difference between the two stored{" "}
-          <strong>par-focal Z</strong> values, so the sample stays in focus. To
-          set them: switch to a slot, centre it with the turret controls, focus
-          on the sample, then press <em>Use current</em> for A and Z on that
-          slot's card — or let the calibration wizard walk you through it.
+          {t("Two objectives sit on a motorised revolver. Switching slides the revolver along its A axis to the slot's stored turret position; with Z leveling on, the focus also moves by the difference between the two stored par-focal Z values, so the sample stays in focus. To set them: switch to a slot, centre it with the turret controls, focus on the sample, then press “Use current” for A and Z on that slot's card — or let the calibration wizard walk you through it.")}
         </Alert>
       </Collapse>
 
@@ -212,7 +207,7 @@ const ObjectiveController = () => {
           },
         }}
       >
-        <Section title="Turret">
+        <Section title={t("Turret")}>
           {/* On a short screen the to-scale drawing would fill the view. */}
           <Box sx={{ maxWidth: compactLayout ? 420 : "none", mx: "auto" }}>
             <ObjectiveTurretView />
@@ -229,7 +224,7 @@ const ObjectiveController = () => {
           </Box>
         </Section>
 
-        <Section title="Live view">
+        <Section title={t("Live view")}>
           <Box
             sx={{
               height: compactLayout ? 240 : 340,
@@ -268,26 +263,25 @@ const ObjectiveController = () => {
       </Box>
 
       {/* maintenance */}
-      <Section title="Maintenance">
+      <Section title={t("Maintenance")}>
         <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "flex-start" }}>
           {hasMotor && (
             <Box sx={{ flex: "1 1 260px" }}>
               <Typography variant="body2" sx={{ color: "text.secondary", mb: 1 }}>
-                Re-reference the revolver against its endstop, e.g. after a
-                power cycle or a stall.
+                {t("Re-reference the revolver against its endstop, e.g. after a power cycle or a stall.")}
               </Typography>
               <Button variant="outlined" startIcon={<HomeRoundedIcon />} onClick={askHome}>
-                Home turret
+                {t("Home turret")}
               </Button>
             </Box>
           )}
           <Box sx={{ flex: "1 1 320px" }}>
             <Typography variant="body2" sx={{ color: "text.secondary", mb: 1 }}>
-              Switch speed — currently <strong>{fmt(moveSpeed, 0)}</strong> steps/s.
+              {t("Switch speed — currently {speed} steps/s.", { speed: fmt(moveSpeed, 0) })}
             </Typography>
             <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
               <TextField
-                label="New speed"
+                label={t("New speed")}
                 type="number"
                 size="small"
                 value={speedDraft}
@@ -298,7 +292,7 @@ const ObjectiveController = () => {
                   step: 1000,
                   "data-keypad-presets": "5000,10000,20000,40000",
                 }}
-                InputProps={{ endAdornment: <Typography variant="caption">steps/s</Typography> }}
+                InputProps={{ endAdornment: <Typography variant="caption">{t("steps/s")}</Typography> }}
                 sx={{ width: 200 }}
               />
               <Button
@@ -307,7 +301,7 @@ const ObjectiveController = () => {
                 onClick={askSpeed}
                 disabled={!speedValid}
               >
-                Apply
+                {t("Apply")}
               </Button>
             </Box>
           </Box>

@@ -2,7 +2,7 @@
 // Main App Manager component - provides overview and control of all ImSwitch applications
 // Inspired by BlueOS but designed for microscopy workflow management
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   Box,
@@ -11,7 +11,7 @@ import {
   CardActions,
   Typography,
   Button,
-  Switch,
+  Checkbox,
   FormControlLabel,
   TextField,
   InputAdornment,
@@ -27,6 +27,7 @@ import {
   Tooltip,
 } from "@mui/material";
 import {
+  Clear as ClearIcon,
   Search as SearchIcon,
   Apps as AppsIcon,
   Tune as TuneIcon,
@@ -42,11 +43,7 @@ import { useTheme } from "@mui/material/styles";
 // Redux imports
 import {
   selectEnabledApps,
-  selectSearchQuery,
-  selectSelectedCategory,
   toggleApp,
-  setSearchQuery,
-  setSelectedCategory,
   resetToDefaults,
   enableCategory,
   disableCategory,
@@ -57,10 +54,10 @@ import { selectAvailableControllers } from "../../state/slices/BackendCapabiliti
 import {
   APP_REGISTRY,
   APP_CATEGORIES,
-  getAppsByCategory,
   searchApps,
   filterAppsByAvailableControllers,
 } from "../../constants/appRegistry";
+import { useT } from "../../i18n";
 
 // Category metadata for UI
 const CATEGORY_INFO = {
@@ -106,6 +103,7 @@ const CATEGORY_INFO = {
  * Individual app card component
  */
 const AppCard = ({ app, isEnabled, onToggle, onLaunch }) => {
+  const t = useT();
   const theme = useTheme();
   const IconComponent = app.icon;
 
@@ -121,7 +119,6 @@ const AppCard = ({ app, isEnabled, onToggle, onLaunch }) => {
           elevation: 4,
           transform: "translateY(-2px)",
         },
-        opacity: isEnabled ? 1 : 0.7,
         borderLeft: `4px solid ${
           CATEGORY_INFO[app.category]?.color || theme.palette.primary.main
         }`,
@@ -145,17 +142,15 @@ const AppCard = ({ app, isEnabled, onToggle, onLaunch }) => {
             sx={{
               fontSize: 32,
               mr: 2,
-              color: isEnabled
-                ? CATEGORY_INFO[app.category]?.color
-                : theme.palette.text.secondary,
+              color: CATEGORY_INFO[app.category]?.color,
             }}
           />
           <Box sx={{ flexGrow: 1 }}>
             <Typography variant="h6" component="h3" gutterBottom>
-              {app.name}
+              {t(app.name)}
             </Typography>
             <Chip
-              label={CATEGORY_INFO[app.category]?.label || app.category}
+              label={t(CATEGORY_INFO[app.category]?.label || app.category)}
               size="small"
               sx={{
                 backgroundColor:
@@ -180,7 +175,7 @@ const AppCard = ({ app, isEnabled, onToggle, onLaunch }) => {
             minHeight: "4.2em", // 3 lines * 1.4 line height
           }}
         >
-          {app.description}
+          {t(app.description)}
         </Typography>
 
         {app.keywords.length > 0 && (
@@ -191,7 +186,7 @@ const AppCard = ({ app, isEnabled, onToggle, onLaunch }) => {
               gutterBottom
               display="block"
             >
-              Keywords:
+              {t("Keywords:")}
             </Typography>
             <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
               {app.keywords.slice(0, 4).map((keyword, index) => (
@@ -219,20 +214,14 @@ const AppCard = ({ app, isEnabled, onToggle, onLaunch }) => {
       <CardActions sx={{ p: 2, pt: 0 }}>
         <FormControlLabel
           control={
-            <Switch
+            <Checkbox
               checked={isEnabled}
               onChange={() => !app.essential && onToggle(app.id)}
               disabled={app.essential}
               color="primary"
             />
           }
-          label={
-            app.essential
-              ? "Essential (Always Available)"
-              : isEnabled
-                ? "Show in Navigation"
-                : "Hidden from Navigation"
-          }
+          label={app.essential ? t("Always in the side menu") : t("Show in the side menu")}
           sx={{
             flexGrow: 1,
             "& .MuiFormControlLabel-label": {
@@ -242,7 +231,7 @@ const AppCard = ({ app, isEnabled, onToggle, onLaunch }) => {
           }}
         />
 
-        <Tooltip title={`Launch ${app.name}`}>
+        <Tooltip title={t("Launch {name}", { name: t(app.name) })}>
           <IconButton
             size="small"
             onClick={(e) => {
@@ -273,12 +262,14 @@ const AppCard = ({ app, isEnabled, onToggle, onLaunch }) => {
  * Main App Manager component
  */
 const AppManager = ({ onNavigateToApp }) => {
+  const t = useT();
   const dispatch = useDispatch();
 
   // Redux state
   const enabledApps = useSelector(selectEnabledApps);
-  const searchQuery = useSelector(selectSearchQuery);
-  const selectedCategory = useSelector(selectSelectedCategory);
+  // of this visit only: a filter left on from last time looks as if apps were missing
+  const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("all");
   const availableControllers = useSelector(selectAvailableControllers);
   const availableApps = useMemo(
     () =>
@@ -306,7 +297,7 @@ const AppManager = ({ onNavigateToApp }) => {
     // Apply search filter
     if (searchQuery.trim()) {
       apps = filterAppsByAvailableControllers(
-        searchApps(searchQuery),
+        searchApps(searchQuery, t),
         availableControllers,
       );
     }
@@ -317,7 +308,7 @@ const AppManager = ({ onNavigateToApp }) => {
     }
 
     return apps;
-  }, [searchQuery, selectedCategory, availableApps, availableControllers]);
+  }, [searchQuery, selectedCategory, availableApps, availableControllers, t]);
 
   // Event handlers
   const handleToggleApp = (appId) => {
@@ -332,11 +323,11 @@ const AppManager = ({ onNavigateToApp }) => {
   };
 
   const handleSearchChange = (event) => {
-    dispatch(setSearchQuery(event.target.value));
+    setSearchQuery(event.target.value);
   };
 
   const handleCategoryChange = (event, newValue) => {
-    dispatch(setSelectedCategory(newValue));
+    setSelectedCategory(newValue);
   };
 
   const handleResetToDefaults = () => {
@@ -358,24 +349,8 @@ const AppManager = ({ onNavigateToApp }) => {
     }
   };
 
-  // Category statistics
-  const categoryStats = useMemo(() => {
-    const stats = {};
-    Object.values(APP_CATEGORIES).forEach((category) => {
-      const appsInCategory = filterAppsByAvailableControllers(
-        getAppsByCategory(category),
-        availableControllers,
-      );
-      const enabledInCategory = appsInCategory.filter((app) =>
-        enabledApps.includes(app.id),
-      );
-      stats[category] = {
-        total: appsInCategory.length,
-        enabled: enabledInCategory.length,
-      };
-    });
-    return stats;
-  }, [enabledApps, availableControllers]);
+  const appsIn = (category) =>
+    availableApps.filter((app) => category === "all" || app.category === category).length;
 
   return (
     <Box sx={{ minHeight: "100vh", display: "flex", flexDirection: "column" }}>
@@ -385,18 +360,18 @@ const AppManager = ({ onNavigateToApp }) => {
           <GridViewIcon sx={{ mr: 2 }} />
           <Box sx={{ flexGrow: 1 }}>
             <Typography variant="h6" component="h1">
-              Customize Your Workspace
+              {t("Customize Your Workspace")}
             </Typography>
             <Typography variant="body2" sx={{ opacity: 0.8 }}>
-              Choose which tools appear in your navigation drawer
+              {t("Only apps that work with this microscope are listed")}
             </Typography>
           </Box>
 
           <Typography variant="body2" sx={{ mr: 2 }}>
-            {enabledAvailableCount} of {availableApps.length} apps enabled
+            {t("{enabledAvailableCount} of {availableApps} apps in the side menu", { enabledAvailableCount, availableApps: availableApps.length })}
           </Typography>
 
-          <Tooltip title="Reset to defaults">
+          <Tooltip title={t("Reset to defaults")}>
             <IconButton color="inherit" onClick={handleResetToDefaults}>
               <RefreshIcon />
             </IconButton>
@@ -421,9 +396,7 @@ const AppManager = ({ onNavigateToApp }) => {
             variant="body2"
             sx={{ textAlign: "center", color: "text.secondary" }}
           >
-            💡 <strong>Tip:</strong> Toggle apps on/off to customize your
-            navigation drawer. Enabled apps will appear in your sidebar for
-            quick access.
+            {t("Click an app to open it: it then stays in the side menu on the left. Clear its checkbox to take it out again.")}
           </Typography>
         </Container>
       </Paper>
@@ -435,7 +408,7 @@ const AppManager = ({ onNavigateToApp }) => {
             <Grid item xs={12} md={6}>
               <TextField
                 fullWidth
-                placeholder="Search apps by name, description, or keywords..."
+                placeholder={t("Search apps by name, description, or keywords...")}
                 value={searchQuery}
                 onChange={handleSearchChange}
                 variant="outlined"
@@ -444,6 +417,18 @@ const AppManager = ({ onNavigateToApp }) => {
                   startAdornment: (
                     <InputAdornment position="start">
                       <SearchIcon />
+                    </InputAdornment>
+                  ),
+                  endAdornment: searchQuery && (
+                    <InputAdornment position="end">
+                      <IconButton
+                        size="small"
+                        edge="end"
+                        aria-label={t("Clear the search")}
+                        onClick={() => setSearchQuery("")}
+                      >
+                        <ClearIcon fontSize="small" />
+                      </IconButton>
                     </InputAdornment>
                   ),
                 }}
@@ -460,7 +445,7 @@ const AppManager = ({ onNavigateToApp }) => {
                         variant="outlined"
                         onClick={handleEnableAllInCategory}
                       >
-                        Enable All
+                        {t("Show all")}
                       </Button>
                       <Button
                         size="small"
@@ -468,7 +453,7 @@ const AppManager = ({ onNavigateToApp }) => {
                         color="error"
                         onClick={handleDisableAllInCategory}
                       >
-                        Disable All
+                        {t("Hide all")}
                       </Button>
                     </>
                   )}
@@ -489,15 +474,6 @@ const AppManager = ({ onNavigateToApp }) => {
           >
             {Object.entries(CATEGORY_INFO).map(([key, info]) => {
               const IconComponent = info.icon;
-              const count =
-                key === "all"
-                  ? availableApps.length
-                  : categoryStats[key]?.total || 0;
-              const enabled =
-                key === "all"
-                  ? enabledAvailableCount
-                  : categoryStats[key]?.enabled || 0;
-
               return (
                 <Tab
                   key={key}
@@ -524,17 +500,17 @@ const AppManager = ({ onNavigateToApp }) => {
                           textOverflow: "ellipsis",
                         }}
                       >
-                        {info.label}
+                        {t(info.label)}
                       </Typography>
                       <Chip
-                        label={`${enabled}/${count}`}
+                        label={appsIn(key)}
                         size="small"
                         color="primary"
                         variant="outlined"
                         sx={{
                           height: 20,
                           fontSize: "0.75rem",
-                          minWidth: 40,
+                          minWidth: 28,
                         }}
                       />
                     </Box>
@@ -555,12 +531,12 @@ const AppManager = ({ onNavigateToApp }) => {
                 sx={{ fontSize: 48, color: "text.secondary", mb: 2 }}
               />
               <Typography variant="h6" color="text.secondary" gutterBottom>
-                No apps found
+                {t("No apps found")}
               </Typography>
               <Typography variant="body2" color="text.secondary">
                 {searchQuery
-                  ? "Try adjusting your search terms"
-                  : "No apps available in this category"}
+                  ? t("Try adjusting your search terms")
+                  : t("No apps available in this category")}
               </Typography>
             </Paper>
           ) : (

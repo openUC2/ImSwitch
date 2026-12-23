@@ -36,7 +36,7 @@ import queue
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numcodecs
 import numpy as np
@@ -191,7 +191,8 @@ def _versioned(version: str, body: dict) -> dict:
     return {"version": version, **body} if version == "0.4" else body
 
 
-def _multiscales(spec: ImageSpec, levels: int, version: str) -> dict:
+def _multiscales(spec: ImageSpec, steps: Sequence[int], version: str) -> dict:
+    """``steps``: the levels in the file, n is 2^n times smaller and its path is "n"."""
     ox, oy, oz = spec.origin_um or (0.0, 0.0, 0.0)
     oz = oz or 0.0
     px = spec.pixel_size_um or 1.0
@@ -201,7 +202,7 @@ def _multiscales(spec: ImageSpec, levels: int, version: str) -> dict:
     datasets = [{"path": str(level), "coordinateTransformations": [
         {"type": "scale", "scale": [spec.t_step_s, 1.0, spec.z_step_um,
                                     px * 2 ** level, px * 2 ** level]},
-        {"type": "translation", "translation": [0.0, 0.0, oz, oy, ox]}]} for level in range(levels)]
+        {"type": "translation", "translation": [0.0, 0.0, oz, oy, ox]}]} for level in steps]
     return _versioned(version, {"name": spec.name, "axes": axes, "datasets": datasets})
 
 
@@ -329,16 +330,31 @@ def _is_rgb(spec: ImageSpec) -> bool:
     return all(t[k].endswith(f"_rgb_{s}") for t in triples for k, s in enumerate("rgb"))
 
 
-def _write_ome_tiff(path, levels, spec: ImageSpec, rgb: bool = False) -> Path:
+def _write_ome_tiff(path, levels, spec: ImageSpec, rgb: bool = False,
+                    progress: Optional[Callable[[float], None]] = None) -> Path:
     """Tiled, compressed OME-TIFF; levels after the first become SubIFDs (a pyramid).
 
     ``levels``: arrays indexed (t, c, z) -> plane (Y, X), or (Y, X, 3) with ``rgb``.
     Planes are streamed tile by tile, so zarr-backed levels never load whole.
+    ``progress(share)`` hears how far it is (a slide takes minutes on an SD card).
     """
     planes = list(np.ndindex(*levels[0].shape[:3]))
     samples = (3,) if rgb else ()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+
+    def count(level):
+        ty, tx = _tiff_tile(*level.shape[3:5])
+        return len(planes) * -(-level.shape[3] // ty) * -(-level.shape[4] // tx)
+    total, done = max(1, sum(count(level) for level in levels)), [0]
+
+    def counted(tiles):
+        for t in tiles:
+            done[0] += 1
+            if progress is not None and done[0] % 64 == 0:
+                progress(done[0] / total)
+            yield t
+
     with tifffile.TiffWriter(path, bigtiff=True, ome=False) as tif:
         for i, level in enumerate(levels):
             y, x = level.shape[3:5]
@@ -346,12 +362,14 @@ def _write_ome_tiff(path, levels, spec: ImageSpec, rgb: bool = False) -> Path:
             first = {"subifds": len(levels) - 1,
                      "description": ome_xml(spec, rgb=rgb).encode("utf-8")} if i == 0 \
                 else {"subfiletype": 1}
-            tif.write(_tiff_tiles(level, planes, tile), shape=(len(planes), y, x) + samples,
+            tif.write(counted(_tiff_tiles(level, planes, tile)), shape=(len(planes), y, x) + samples,
                       dtype=spec.dtype, tile=tile, metadata=None, **first,
                       maxworkers=4,     # tiles compressed in parallel (a slide is ~10^5 tiles)
                       **{**_TIFF_OPTIONS, "photometric": "rgb" if rgb else "minisblack",
                          # tifffile's float predictor needs imagecodecs: integers only
                          "predictor": np.dtype(spec.dtype).kind in "iu"})
+    if progress is not None:
+        progress(1.0)
     return path
 
 
@@ -432,21 +450,57 @@ def save_image(path, data: np.ndarray, axes: Optional[str] = None, *,
     return path
 
 
+def _overview_step(y: int, x: int) -> int:
+    """n of the 2^n times smaller copy an image of y x x pixels carries (0: small enough itself)."""
+    n = 0
+    while max(y, x) > NgffImage.OVERVIEW_PX * 2 ** n:
+        n += 1
+    return n
+
+
+def _shrink(plane: np.ndarray, factor: int, y0: int, x0: int) -> Tuple[int, int, np.ndarray]:
+    """``plane``, at (y0, x0) of a larger image, on that image's ``factor`` times coarser grid:
+    (row, column, small plane). A pixel is the mean of up to 4 x 4 samples of its block (of the
+    part of it inside the plane), so fine texture does not turn into noise."""
+    top, left = -y0 % factor, -x0 % factor
+    stride = max(1, factor // 4)
+    n = factor // stride
+    part = plane[top::stride, left::stride]
+    part = np.pad(part, ((0, -part.shape[0] % n), (0, -part.shape[1] % n)), mode="edge") \
+        if part.size else part.reshape(0, 0)
+    small = part.reshape(part.shape[0] // n, n, part.shape[1] // n, n).mean(axis=(1, 3))
+    if plane.dtype.kind in "ui":
+        small = np.rint(small)
+    return (y0 + top) // factor, (x0 + left) // factor, small.astype(plane.dtype)
+
+
 class NgffImage:
     """One OME-NGFF image in a zarr group."""
 
     BAND_ROWS = 4096   # rows read at a time when building the pyramid (bounded RAM)
+    # An image larger than this also gets a small copy ("overview") while its planes are
+    # written. A slide at 20x is 46 000 px wide: with the full resolution alone, a viewer or a
+    # thumbnail has to read all of its 6 GB to show it once.
+    OVERVIEW_PX = 4096
+    OVERVIEW_HOLD = 96      # small planes held in RAM before they are written together
 
     def __init__(self, group: zarr.Group, spec: ImageSpec, version: str = "0.4"):
         if version not in NGFF_VERSIONS:
             raise ValueError(f"NGFF version must be one of {NGFF_VERSIONS}")
         self.group, self.spec, self.version = group, spec, version
-        self.levels = 1
+        self.steps = [0]            # the levels in the file (see _multiscales)
         self.t_written = 0          # time points that received data
         _, _, _, y, x = spec.shape
         self.chunks_yx = spec.chunks_yx or (min(y, 1024), min(x, 1024))
         self.array = self._create("0", spec.shape, (spec.chunk_t, 1, 1) + tuple(self.chunks_yx))
+        self.overview = None        # the small copy, once a plane came through ``write``
+        self._overview_n = _overview_step(y, x)
+        self._small: List[Tuple] = []   # (t, c, z, row, column, small plane) not written yet
         self._write_attrs()
+
+    @property
+    def levels(self) -> int:
+        return len(self.steps)
 
     @classmethod
     def create(cls, path, spec: ImageSpec, version: str = "0.4") -> "NgffImage":
@@ -464,7 +518,7 @@ class NgffImage:
         return self.group.create_array(name, **kwargs)
 
     def _write_attrs(self):
-        body = {"multiscales": [_multiscales(self.spec, self.levels, self.version)],
+        body = {"multiscales": [_multiscales(self.spec, self.steps, self.version)],
                 "omero": _omero(self.spec, self.array.shape[1], self.version)}
         self.group.attrs.update(_group_attrs(self.version, "image", body))
         acquisition = {**_flat(self.spec.annotations),
@@ -478,6 +532,36 @@ class NgffImage:
         h, w = plane.shape[:2]
         self.array[t, c, z, y0:y0 + h, x0:x0 + w] = plane
         self.t_written = max(self.t_written, t + 1)
+        if self._overview_n:
+            self._small.append((t, c, z) + _shrink(plane, 2 ** self._overview_n, y0, x0))
+            if len(self._small) >= self.OVERVIEW_HOLD:
+                self._write_overview()
+
+    def _write_overview(self) -> None:
+        """Put the small planes held in RAM on the overview, one write per (t, c, z)."""
+        held, self._small = self._small, []
+        if not held:
+            return
+        shape = tuple(self.array.shape[:3]) + tuple(-(-n // 2 ** self._overview_n)
+                                                    for n in self.array.shape[3:])
+        if self.overview is None:
+            self.overview = self._create(str(self._overview_n), shape,
+                                         (1, 1, 1) + tuple(min(n, 512) for n in shape[3:]))
+            self.steps.append(self._overview_n)
+            self._write_attrs()     # a scan can be looked at while it runs
+        elif self.overview.shape[0] < shape[0]:
+            self.overview.resize(shape)
+        planes: Dict[Tuple[int, int, int], List[Tuple]] = {}
+        for t, c, z, *tile in held:
+            planes.setdefault((t, c, z), []).append(tile)
+        for index, tiles in planes.items():
+            y0, x0 = min(y for y, _, _ in tiles), min(x for _, x, _ in tiles)
+            box = (slice(y0, max(y + small.shape[0] for y, _, small in tiles)),
+                   slice(x0, max(x + small.shape[1] for _, x, small in tiles)))
+            region = np.array(self.overview[index + box])
+            for y, x, small in tiles:
+                region[y - y0:y - y0 + small.shape[0], x - x0:x - x0 + small.shape[1]] = small
+            self.overview[index + box] = region
 
     PYRAMID_WORKERS = 4   # planes built in parallel (zarr codecs release the GIL)
 
@@ -507,6 +591,9 @@ class NgffImage:
                  memory_budget: Optional[int] = None) -> None:
         """Trim T to what was written, add 2x levels (stride decimation, row bands).
 
+        The overview of a large image (see ``write``) stays its coarsest level, also with
+        ``max_levels`` 1.
+
         Each level is decimated from the one before ([::2] of level k-1 is [::2^k]
         of level 0, the same pixels), so the full-resolution canvas is read once,
         not once per level; the planes of a level are built in parallel.
@@ -514,11 +601,17 @@ class NgffImage:
         """
         from concurrent.futures import ThreadPoolExecutor
         source = self.array
-        if 0 < self.t_written < source.shape[0]:   # a run that ended early
-            source.resize((self.t_written,) + tuple(source.shape[1:]))
+        self._write_overview()
+        for array in (source, self.overview):      # a run that ended early
+            if array is not None and 0 < self.t_written < array.shape[0]:
+                array.resize((self.t_written,) + tuple(array.shape[1:]))
         _, _, _, y, x = source.shape
-        prev = source
+        prev, self.steps = source, [0]
         while self.levels < max_levels and min(y, x) // 2 ** self.levels >= min_size:
+            if self.overview is not None and self.levels == self._overview_n:
+                prev = self.overview               # there already
+                self.steps.append(self._overview_n)
+                continue
             step = 2 ** self.levels
             shape = source.shape[:3] + (-(-y // step), -(-x // step))
             chunks = (1, 1, 1) + tuple(min(s, c) for s, c in zip(shape[3:], self.chunks_yx))
@@ -536,21 +629,25 @@ class NgffImage:
             with ThreadPoolExecutor(max_workers=workers) as pool:
                 list(pool.map(build, planes))     # list(): re-raise a worker's error here
             prev = level
-            self.levels += 1
+            self.steps.append(self.levels)
+        if self.overview is not None and self._overview_n not in self.steps:
+            self.steps.append(self._overview_n)
         self.spec.shape = tuple(source.shape)
         self._write_attrs()
 
-    def export_ome_tiff(self, path) -> Path:
+    def export_ome_tiff(self, path, progress: Optional[Callable[[float], None]] = None) -> Path:
         """Write the image and its pyramid (as SubIFDs) to a tiled OME-TIFF.
 
         Planes are streamed from zarr, never held in memory as a whole. A colour
         camera's r, g, b channels become one interleaved RGB channel, which is how
         QuPath and other brightfield/pathology viewers expect a colour slide.
+        ``progress(share)``: how far the export is.
         """
-        levels = [self.group[str(i)] for i in range(self.levels)]
+        levels = [self.group[str(n)] for n in self.steps]
         if _is_rgb(self.spec):
-            return _write_ome_tiff(path, [_RgbLevel(level) for level in levels], self.spec, rgb=True)
-        return _write_ome_tiff(path, levels, self.spec)
+            return _write_ome_tiff(path, [_RgbLevel(level) for level in levels], self.spec, rgb=True,
+                                   progress=progress)
+        return _write_ome_tiff(path, levels, self.spec, progress=progress)
 
 
 class StackWriter:

@@ -10,11 +10,13 @@ import {
   Box,
   Button,
 } from "@mui/material";
+import { useT } from "../i18n";
 
 /**
  * JoystickControl - SVG-based joystick control for XYZ stage movement
  */
 export default function JoystickControl({ hostIP, hostPort }) {
+  const t = useT();
   // Joystick control states
   const [stepSizeXY, setStepSizeXY] = useState(100);
   const [stepSizeZ, setStepSizeZ] = useState(10);
@@ -98,11 +100,11 @@ export default function JoystickControl({ hostIP, hostPort }) {
         <Grid container spacing={2} style={{ marginBottom: "20px" }}>
           <Grid item xs={6}>
             <FormControl fullWidth>
-              <InputLabel>XY Step Size</InputLabel>
+              <InputLabel>{t("XY Step Size")}</InputLabel>
               <Select
                 value={stepSizeXY}
                 onChange={(e) => setStepSizeXY(e.target.value)}
-                label="XY Step Size"
+                label={t("XY Step Size")}
               >
                 <MenuItem value={1000}>1000 µm</MenuItem>
                 <MenuItem value={100}>100 µm</MenuItem>
@@ -113,11 +115,11 @@ export default function JoystickControl({ hostIP, hostPort }) {
           </Grid>
           <Grid item xs={6}>
             <FormControl fullWidth>
-              <InputLabel>Z Step Size</InputLabel>
+              <InputLabel>{t("Z Step Size")}</InputLabel>
               <Select
                 value={stepSizeZ}
                 onChange={(e) => setStepSizeZ(e.target.value)}
-                label="Z Step Size"
+                label={t("Z Step Size")}
               >
                 <MenuItem value={100}>100 µm</MenuItem>
                 <MenuItem value={10}>10 µm</MenuItem>
@@ -523,22 +525,22 @@ export default function JoystickControl({ hostIP, hostPort }) {
         <Grid container spacing={1} style={{ marginTop: "20px" }}>
           <Grid item xs={3}>
             <Button variant="outlined" fullWidth onClick={() => homeAxis("X")}>
-              Home X
+              {t("Home X")}
             </Button>
           </Grid>
           <Grid item xs={3}>
             <Button variant="outlined" fullWidth onClick={() => homeAxis("Y")}>
-              Home Y
+              {t("Home Y")}
             </Button>
           </Grid>
           <Grid item xs={3}>
             <Button variant="outlined" fullWidth onClick={() => homeAxis("Z")}>
-              Home Z
+              {t("Home Z")}
             </Button>
           </Grid>
           <Grid item xs={3}>
             <Button variant="contained" fullWidth onClick={() => homeAll()}>
-              Home All
+              {t("Home All")}
             </Button>
           </Grid>
         </Grid>

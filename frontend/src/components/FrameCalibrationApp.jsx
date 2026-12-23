@@ -49,6 +49,7 @@ import {
   apiFrameCalibrationStart,
   apiFrameCalibrationStop,
 } from "../backendapi/apiFrameCalibrationController";
+import { useT } from "../i18n";
 
 const STEP_COLOR = { ok: "success", warn: "warning", failed: "error", running: "info", aborted: "error" };
 const TRACE_COLOR = { tile: "#5b8def", via: "#ffd54f", edge: "#ff7043", overview: "#b39ddb", axes: "#4db6ac", tilt: "#f06292" };
@@ -192,13 +193,15 @@ const fmt = (v, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : "–");
 // numbered top to bottom on the map; the plate: via and holes), to check a calibration by
 // eye. Z stays. Positions are plate coordinates; measured ones after a placement check.
 function GoToLandmarks({ landmarks, disabled, onError }) {
+  const t = useT();
   const [moving, setMoving] = useState("");
   const names = Object.keys(landmarks || {});
   if (!names.length) return null;
   const groups = {};
   names.forEach((n) => {
     const m = /^(Left|Right) (\d+)$/.exec(n);
-    (groups[m ? m[1] : ""] ||= []).push({ name: n, label: m ? m[2] : n });
+    const side = m && (m[1] === "Left" ? t("Left:") : t("Right:"));
+    (groups[side || ""] ||= []).push({ name: n, label: m ? m[2] : t(n), title: m ? `${side} ${m[2]}` : t(n) });
   });
   const go = async (name) => {
     setMoving(name);
@@ -206,7 +209,7 @@ function GoToLandmarks({ landmarks, disabled, onError }) {
       const r = await apiFrameCalibrationMoveToLandmark(name);
       if (r && r.success === false) onError(r.error);
     } catch (e) {
-      onError(`Move to ${name} failed: ${e.response?.data?.detail || e.message || e}`);
+      onError(t("Move to {name} failed: {message}", { name, message: e.response?.data?.detail || e.message || e }));
     } finally {
       setMoving("");
     }
@@ -214,17 +217,17 @@ function GoToLandmarks({ landmarks, disabled, onError }) {
   return (
     <Box sx={{ mt: 1 }}>
       <Typography variant="caption" color="text.secondary" display="block">
-        Go to (X/Y only, Z stays). Pinholes numbered from the top of the map.
+        {t("Go to (X/Y only, Z stays). Pinholes numbered from the top of the map.")}
       </Typography>
       {Object.entries(groups).map(([group, list]) => (
         <Stack key={group || "plate"} direction="row" spacing={0.5} alignItems="center" sx={{ mt: 0.5 }} flexWrap="wrap">
-          {group && <Typography variant="body2" sx={{ width: 44 }}>{group}</Typography>}
-          {list.map(({ name, label }) => {
+          {group && <Typography variant="body2" sx={{ minWidth: 48 }}>{group}</Typography>}
+          {list.map(({ name, label, title }) => {
             const lm = landmarks[name];
-            const where = `(${fmt(lm.x, 0)}, ${fmt(lm.y, 0)}) µm, ${lm.measured ? "measured" : "nominal"}`
+            const where = `(${fmt(lm.x, 0)}, ${fmt(lm.y, 0)}) µm, ${lm.measured ? t("measured") : t("nominal")}`
               + (lm.diameterUm ? `, ⌀ ${fmt(lm.diameterUm, 0)} µm` : "");
             return (
-              <Tooltip key={name} title={`${name}: ${where}`}>
+              <Tooltip key={name} title={`${title} · ${where}`}>
                 <span>
                   <Button size="small" variant={moving === name ? "contained" : "outlined"} disabled={disabled || !!moving}
                     onClick={() => go(name)} sx={{ minWidth: 40 }}>
@@ -243,6 +246,7 @@ function GoToLandmarks({ landmarks, disabled, onError }) {
 // Report figures of the running or last run: the image with what was expected (yellow)
 // and what was measured (green). Refetched when the backend adds figures or a run starts.
 function ReportFigures({ nFigures, runKey, onError }) {
+  const t = useT();
   const [figures, setFigures] = useState([]);
   const [urls, setUrls] = useState({});
   const [open, setOpen] = useState(null);
@@ -270,13 +274,13 @@ function ReportFigures({ nFigures, runKey, onError }) {
           setUrls({ ...urlsRef.current });
         }
       } catch (e) {
-        onError(`Report figures not available: ${e.message || e}`);
+        onError(t("Report figures not available: {message}", { message: e.message || e }));
       }
     })();
     return () => { cancelled = true; };
-  }, [nFigures, runKey, onError]);
+  }, [nFigures, runKey, onError, t]);
 
-  if (!figures.length) return <Typography variant="body2" color="text.secondary">No figures yet - they appear while the calibration runs.</Typography>;
+  if (!figures.length) return <Typography variant="body2" color="text.secondary">{t("No figures yet - they appear while the calibration runs.")}</Typography>;
   const shown = figures.find((f) => f.id === open);
   return (
     <>
@@ -290,11 +294,11 @@ function ReportFigures({ nFigures, runKey, onError }) {
               )}
               <CardContent sx={{ p: 1, "&:last-child": { pb: 1 } }}>
                 <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 0.5 }}>
-                  {f.ok != null && <Chip size="small" label={f.ok ? "ok" : "failed"} color={f.ok ? "success" : "error"} />}
+                  {f.ok != null && <Chip size="small" label={f.ok ? t("ok") : t("failed")} color={f.ok ? "success" : "error"} />}
                   <Typography variant="subtitle2">{f.title}</Typography>
                 </Stack>
-                {f.expected && <Typography variant="caption" display="block" sx={{ color: "#b58900" }}>Expected: {f.expected}</Typography>}
-                {f.measured && <Typography variant="caption" display="block" sx={{ color: "success.main" }}>Measured: {f.measured}</Typography>}
+                {f.expected && <Typography variant="caption" display="block" sx={{ color: "#b58900" }}>{t("Expected: {expected}", { expected: f.expected })}</Typography>}
+                {f.measured && <Typography variant="caption" display="block" sx={{ color: "success.main" }}>{t("Measured: {measured}", { measured: f.measured })}</Typography>}
               </CardContent>
             </Card>
           </Grid>
@@ -308,36 +312,50 @@ function ReportFigures({ nFigures, runKey, onError }) {
 }
 
 function Results({ result }) {
-  if (!result) return <Typography variant="body2" color="text.secondary">No calibration stored yet.</Typography>;
+  const t = useT();
+  if (!result) return <Typography variant="body2" color="text.secondary">{t("No calibration stored yet.")}</Typography>;
   const rows = [];
   Object.entries(result.objectives || {}).forEach(([slot, o]) => {
     const m = o.metrics || {};
-    rows.push([`Objective ${slot}`, `${fmt(m.scale_x_um_per_pixel, 4)} × ${fmt(m.scale_y_um_per_pixel, 4)} µm/px, rotation ${fmt(m.rotation_deg)}°, shear ${fmt(m.shear_deg)}°, residual ${fmt(o.rmsPx)} px, focus Z ${fmt(o.z, 0)} µm`]);
+    rows.push([t("Objective {slot}", { slot }), t("{x} × {y} µm/px, rotation {rotation}°, shear {shear}°, residual {residual} px, focus Z {z} µm", {
+      x: fmt(m.scale_x_um_per_pixel, 4), y: fmt(m.scale_y_um_per_pixel, 4), rotation: fmt(m.rotation_deg),
+      shear: fmt(m.shear_deg), residual: fmt(o.rmsPx), z: fmt(o.z, 0),
+    })]);
   });
-  if (result.offset) rows.push(["Stage offset", `(${fmt(result.offset.offset[0], 0)}, ${fmt(result.offset.offset[1], 0)}) µm`]);
+  if (result.offset) rows.push([t("Stage offset"), `(${fmt(result.offset.offset[0], 0)}, ${fmt(result.offset.offset[1], 0)}) µm`]);
   if (result.placement) {
     const p = result.placement;
-    rows.push(["Placement", `rotation ${fmt(p.rotationDeg)}°` + (p.rectSize ? `, rect hole ${fmt(p.rectSize[0], 0)} × ${fmt(p.rectSize[1], 0)} µm` : "")
-      + (p.pinholes ? `, stage scale over 90 mm ${fmt(p.baselineScale, 5)}` : "")]);
-    Object.entries(p.slides || {}).forEach(([slot, v]) => rows.push([`Slide in slot ${slot}`,
-      `0.2 mm pinhole towards ${v.smallEnd} (${v.smallEnd === "-y" ? "top" : "bottom"} of the map), rotation in the slot ${fmt(v.rotationDeg)}°`]));
+    rows.push([t("Placement"), [
+      t("rotation {deg}°", { deg: fmt(p.rotationDeg) }),
+      p.rectSize && t("rect hole {w} × {h} µm", { w: fmt(p.rectSize[0], 0), h: fmt(p.rectSize[1], 0) }),
+      p.pinholes && t("stage scale over 90 mm {scale}", { scale: fmt(p.baselineScale, 5) }),
+    ].filter(Boolean).join(", ")]);
+    Object.entries(p.slides || {}).forEach(([slot, v]) => rows.push([t("Slide in slot {slot}", { slot }),
+      v.smallEnd === "-y"
+        ? t("0.2 mm pinhole towards {end} (top of the map), rotation in the slot {deg}°", { end: v.smallEnd, deg: fmt(v.rotationDeg) })
+        : t("0.2 mm pinhole towards {end} (bottom of the map), rotation in the slot {deg}°", { end: v.smallEnd, deg: fmt(v.rotationDeg) })]));
   }
-  if (result.backlash) rows.push(["Backlash", `X ${fmt(result.backlash.X, 1)} µm, Y ${fmt(result.backlash.Y, 1)} µm (measured, not applied)`]);
+  if (result.backlash) rows.push([t("Backlash"), t("X {x} µm, Y {y} µm (measured, not applied)", { x: fmt(result.backlash.X, 1), y: fmt(result.backlash.Y, 1) })]);
   if (result.tilt) {
-    const t = result.tilt.after || result.tilt.before;
-    rows.push(["Z tilt", `slope X ${fmt(t.slopeXUmPerMm)}, Y ${fmt(t.slopeYUmPerMm)} µm/mm; Z lifts ${fmt(t.liftDifferenceUm, 0)} µm apart`
-      + (result.tilt.after ? ` after the Z-Stage Sync (before ${fmt(result.tilt.before.liftDifferenceUm, 0)} µm)` : "")
-      + ` - ${t.advice}`]);
+    const tilt = result.tilt.after || result.tilt.before;
+    rows.push([t("Z tilt"), [
+      t("slope X {x}, Y {y} µm/mm; Z lifts {um} µm apart", { x: fmt(tilt.slopeXUmPerMm), y: fmt(tilt.slopeYUmPerMm), um: fmt(tilt.liftDifferenceUm, 0) }),
+      result.tilt.after && t("after the Z-Stage Sync (before {um} µm)", { um: fmt(result.tilt.before.liftDifferenceUm, 0) }),
+      `- ${tilt.advice}`,
+    ].filter(Boolean).join(" ")]);
   }
-  if (result.parfocal) rows.push(["Parfocal offset", `${fmt(result.parfocal.dzUm, 1)} µm, both objectives focused at (${fmt(result.parfocal.atUm[0], 0)}, ${fmt(result.parfocal.atUm[1], 0)}) µm`]);
-  if (result.xyOffsets) rows.push(["Parcentricity", result.xyOffsets.map((o, i) => `slot ${i}: (${fmt(o[0], 1)}, ${fmt(o[1], 1)})`).join(", ") + " µm"]);
-  if (result.overview) rows.push(["Overview camera", `homography from ${result.overview.nPoints} points, residual ${fmt(result.overview.rmsPx)} px`]);
-  if (Number.isFinite(result.verifyUm)) rows.push(["Re-find via", `${fmt(result.verifyUm, 1)} µm from image centre`]);
-  if (result.focusGuard) rows.push(["Focus guard", `towards the sample: ${result.focusGuard.zTowardSample === "positive" ? "+Z" : "-Z"} (${result.focusGuard.source}); ceiling Z ${fmt(result.focusGuard.focusCeilingZ, 0)} µm, device frame (nearest focus + ${fmt(result.focusGuard.marginUm, 0)} µm)`]);
+  if (result.parfocal) rows.push([t("Parfocal offset"), t("{um} µm, both objectives focused at ({x}, {y}) µm", { um: fmt(result.parfocal.dzUm, 1), x: fmt(result.parfocal.atUm[0], 0), y: fmt(result.parfocal.atUm[1], 0) })]);
+  if (result.xyOffsets) rows.push([t("Parcentricity"), result.xyOffsets.map((o, i) => `${t("slot {n}", { n: i })}: (${fmt(o[0], 1)}, ${fmt(o[1], 1)})`).join(", ") + " µm"]);
+  if (result.overview) rows.push([t("Overview camera"), t("homography from {n} points, residual {px} px", { n: result.overview.nPoints, px: fmt(result.overview.rmsPx) })]);
+  if (Number.isFinite(result.verifyUm)) rows.push([t("Re-find via"), t("{um} µm from image centre", { um: fmt(result.verifyUm, 1) })]);
+  if (result.focusGuard) rows.push([t("Focus guard"), t("towards the sample: {direction} ({source}); ceiling Z {z} µm, device frame (nearest focus + {margin} µm)", {
+    direction: result.focusGuard.zTowardSample === "positive" ? "+Z" : "-Z", source: result.focusGuard.source,
+    z: fmt(result.focusGuard.focusCeilingZ, 0), margin: fmt(result.focusGuard.marginUm, 0),
+  })]);
   return (
     <Table size="small">
       <TableBody>
-        <TableRow><TableCell colSpan={2}><Typography variant="caption">{result.timestamp} · {result.detector}{result.target ? ` · target: ${result.target}` : ""}</Typography></TableCell></TableRow>
+        <TableRow><TableCell colSpan={2}><Typography variant="caption">{result.timestamp} · {result.detector}{result.target ? ` · ${t("target: {name}", { name: result.target })}` : ""}</Typography></TableCell></TableRow>
         {rows.map(([k, v]) => (
           <TableRow key={k}><TableCell sx={{ whiteSpace: "nowrap" }}>{k}</TableCell><TableCell>{v}</TableCell></TableRow>
         ))}
@@ -347,6 +365,7 @@ function Results({ result }) {
 }
 
 export default function FrameCalibrationApp() {
+  const t = useT();
   const position = useSelector(positionSlice.getPositionState);
   const [plate, setPlate] = useState(null);
   const [status, setStatus] = useState(null);
@@ -358,9 +377,9 @@ export default function FrameCalibrationApp() {
     try {
       setStatus(await apiFrameCalibrationGetStatus());
     } catch (e) {
-      setError(`Backend not reachable: ${e.message || e}`);
+      setError(t("Backend not reachable: {message}", { message: e.message || e }));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     (async () => {
@@ -368,11 +387,11 @@ export default function FrameCalibrationApp() {
         setPlate(await apiFrameCalibrationGetPlate());
         setSettings(await apiFrameCalibrationGetSettings());
       } catch (e) {
-        setError(`FrameCalibrationController not available: ${e.message || e}`);
+        setError(t("FrameCalibrationController not available: {message}", { message: e.message || e }));
       }
       refresh();
     })();
-  }, [refresh]);
+  }, [refresh, t]);
 
   const active = ACTIVE.includes(status?.state);
   useEffect(() => {
@@ -394,7 +413,7 @@ export default function FrameCalibrationApp() {
       setSettings(await apiFrameCalibrationSetSettings({ [key]: value }));
       if (key === "target") setPlate(await apiFrameCalibrationGetPlate());     // the map shows the selected target
     } catch (e) {
-      setError(`Could not save setting: ${e.message || e}`);
+      setError(t("Could not save setting: {message}", { message: e.message || e }));
     }
   };
 
@@ -402,7 +421,7 @@ export default function FrameCalibrationApp() {
     try {
       const blob = await fetcher();
       if (blob.type && blob.type.includes("json")) {      // the backend answered with an error
-        setError(JSON.parse(await blob.text()).error || "Download failed");
+        setError(JSON.parse(await blob.text()).error || t("Download failed"));
         return;
       }
       const url = URL.createObjectURL(blob);
@@ -412,7 +431,7 @@ export default function FrameCalibrationApp() {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 10000);
     } catch (e) {
-      setError(`Download failed: ${e.message || e}`);
+      setError(t("Download failed: {message}", { message: e.message || e }));
     }
   };
   const runName = `frame_calibration_${(status?.startedAt || "").replace(/[^0-9]/g, "")}`;
@@ -429,52 +448,45 @@ export default function FrameCalibrationApp() {
   const done = steps.filter((s) => !["pending", "running"].includes(s.status)).length;
   const preflightFailed = steps.find((s) => s.name === "preflight")?.status === "failed";
   const cameraButton = (
-    <Button color="inherit" size="small" onClick={() => setCameraOpen(true)}>Camera settings</Button>
+    <Button color="inherit" size="small" onClick={() => setCameraOpen(true)}>{t("Camera settings")}</Button>
   );
 
   return (
     <Box sx={{ p: 2 }}>
-      <Typography variant="h5" gutterBottom>FRAME Calibration</Typography>
+      <Typography variant="h5" gutterBottom>{t("FRAME Calibration")}</Typography>
       <Typography variant="body2" color="text.secondary" paragraph>
         {settings?.target === "slides"
-          ? "Put the 4-slide insert in the stage with a pinhole slide in the leftmost (1) and the rightmost (4) slot, pushed "
-            + "against the stops, and press Start. The microscope homes, finds slot 1's middle (0.3 mm) pinhole, calibrates pixel "
-            + "size, rotation and shear of the camera for each objective, the stage offset and the offset between the objectives, "
-            + "checks the insert rotation and the stage scale with the other pinholes, and stores everything in the setup file. "
-            + "The overview camera is not calibrated with the slides."
-          : "Put the FRAME calibration plate in the holder — well-label side up, A1 notch in the stage-origin corner — and press "
-            + "Start. The microscope homes, finds the plate, calibrates pixel size, rotation and shear of the camera for each "
-            + "objective, the stage offset, the offset between the objectives and the overview camera, and stores everything in "
-            + "the setup file."}
+          ? t("Put the 4-slide insert in the stage with a pinhole slide in the leftmost (1) and the rightmost (4) slot, pushed against the stops, and press Start. The microscope homes, finds slot 1's middle (0.3 mm) pinhole, calibrates pixel size, rotation and shear of the camera for each objective, the stage offset and the offset between the objectives, checks the insert rotation and the stage scale with the other pinholes, and stores everything in the setup file. The overview camera is not calibrated with the slides.")
+          : t("Put the FRAME calibration plate in the holder — well-label side up, A1 notch in the stage-origin corner — and press Start. The microscope homes, finds the plate, calibrates pixel size, rotation and shear of the camera for each objective, the stage offset, the offset between the objectives and the overview camera, and stores everything in the setup file.")}
       </Typography>
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError("")}>{error}</Alert>}
       {status && ["finished", "failed", "aborted"].includes(status.state) && (
         <Alert severity={status.state === "finished" ? (/warnings|failed/.test(status.message) ? "warning" : "success") : "error"} sx={{ mb: 2 }}
           action={preflightFailed ? cameraButton : undefined}>
-          {status.message}{status.reportDir ? ` — report: ${status.reportDir}` : ""}
+          {t(status.message)}{status.reportDir ? ` — ${t("report:")} ${status.reportDir}` : ""}
         </Alert>
       )}
 
       <Stack direction="row" spacing={1} sx={{ mb: 2 }} alignItems="center">
         {settings && plate?.targets && (
-          <TextField select size="small" label="Calibration target" value={settings.target || "plate"} disabled={active}
+          <TextField select size="small" label={t("Calibration target")} value={settings.target || "plate"} disabled={active}
             onChange={(e) => saveSetting("target", e.target.value)} sx={{ minWidth: 260 }}>
-            {Object.entries(plate.targets).map(([k, name]) => <MenuItem key={k} value={k}>{name}</MenuItem>)}
+            {Object.entries(plate.targets).map(([k, name]) => <MenuItem key={k} value={k}>{t(name)}</MenuItem>)}
           </TextField>
         )}
         {settings && (
-          <TextField select size="small" label="Ask which way Z moves" value={settings.askZDirection || "auto"}
+          <TextField select size="small" label={t("Ask which way Z moves")} value={settings.askZDirection || "auto"}
             disabled={active} onChange={(e) => saveSetting("askZDirection", e.target.value)} sx={{ minWidth: 220 }}>
-            <MenuItem value="auto">Without an overview camera</MenuItem>
-            <MenuItem value="always">Always</MenuItem>
-            <MenuItem value="never">Never (the focus sweep measures it)</MenuItem>
+            <MenuItem value="auto">{t("Without an overview camera")}</MenuItem>
+            <MenuItem value="always">{t("Always")}</MenuItem>
+            <MenuItem value="never">{t("Never (the focus sweep measures it)")}</MenuItem>
           </TextField>
         )}
-        <Button variant="contained" onClick={start} disabled={active || !plate}>Start calibration</Button>
-        <Button variant="outlined" color="error" onClick={() => apiFrameCalibrationStop().then(refresh)} disabled={!active}>Abort</Button>
-        <Button variant="outlined" onClick={() => setCameraOpen(true)} disabled={active}>Camera settings</Button>
+        <Button variant="contained" onClick={start} disabled={active || !plate}>{t("Start calibration")}</Button>
+        <Button variant="outlined" color="error" onClick={() => apiFrameCalibrationStop().then(refresh)} disabled={!active}>{t("Abort")}</Button>
+        <Button variant="outlined" onClick={() => setCameraOpen(true)} disabled={active}>{t("Camera settings")}</Button>
         <Typography variant="body2" color="text.secondary">
-          Stage X {fmt(position?.x, 0)} · Y {fmt(position?.y, 0)} · Z {fmt(position?.z, 0)} µm
+          {t("Stage X {x} · Y {y} · Z {z} µm", { x: fmt(position?.x, 0), y: fmt(position?.y, 0), z: fmt(position?.z, 0) })}
         </Typography>
       </Stack>
       {active && <LinearProgress variant="determinate" value={(100 * done) / Math.max(steps.length, 1)} sx={{ mb: 2 }} />}
@@ -483,25 +495,24 @@ export default function FrameCalibrationApp() {
       <Grid container spacing={2}>
         <Grid item xs={12} md={6}>
           <Paper variant="outlined" sx={{ p: 1, mb: 2 }}>
-            <Typography variant="subtitle2">Plate map (stage = plate coordinates, µm)</Typography>
+            <Typography variant="subtitle2">{t("Plate map (stage = plate coordinates, µm)")}</Typography>
             <PlateMap plate={plate} trace={status?.trace} stage={position} placement={status?.result?.placement} />
             <Typography variant="caption" color="text.secondary">
-              Red cross: where the objective looks now. Dots: blue search tiles, yellow via found, orange hole edges,
-              purple overview-camera positions. Orange/green outline: measured plate pose.
-              {plate?.slides && " Grey dots: nominal pinholes; green circles: measured ones, with 0.2/0.4 at the ends where the "
-                + "0.2 mm and 0.4 mm pinholes were found (the slides work either way round)."}
+              {t("Red cross: where the objective looks now. Dots: blue search tiles, yellow via found, orange hole edges, purple overview-camera positions. Orange/green outline: measured plate pose.")}{" "}
+              {plate?.slides && t("Grey dots: nominal pinholes; green circles: measured ones, with 0.2/0.4 at the ends where the 0.2 mm and 0.4 mm pinholes were found (the slides work either way round).")}
             </Typography>
             <GoToLandmarks landmarks={plate?.landmarks} disabled={active} onError={setError} />
           </Paper>
           <Paper variant="outlined" sx={{ p: 1 }}>
-            <Typography variant="subtitle2">Camera</Typography>
+            <Typography variant="subtitle2">{t("Camera")}</Typography>
             {/* main or observation camera in the live view. Not while a run is active: a switch
                 stops the other camera's acquisition, and the run grabs frames from both */}
-            {!active && <DetectorStreamToggle label="Live view:" sx={{ my: 0.5 }} />}
+            {!active && <DetectorStreamToggle label={t("Live view:")} sx={{ my: 0.5 }} />}
             {status?.camera && (
               <Typography variant="caption" color={active ? "info.main" : "text.secondary"} display="block">
-                {active ? "Set by the calibration" : "Last run"}: exposure {fmt(status.camera.exposureMs, 2)} ms, gain{" "}
-                {fmt(status.camera.gainDb, 1)} dB - {status.camera.note}
+                {active ? t("Set by the calibration") : t("Last run")}{": "}
+                {t("exposure {ms} ms, gain {db} dB", { ms: fmt(status.camera.exposureMs, 2), db: fmt(status.camera.gainDb, 1) })}
+                {" - "}{status.camera.note}
               </Typography>
             )}
             <Box sx={{ maxHeight: 360, overflow: "hidden" }}>
@@ -511,30 +522,30 @@ export default function FrameCalibrationApp() {
         </Grid>
         <Grid item xs={12} md={6}>
           <Paper variant="outlined" sx={{ p: 1, mb: 2 }}>
-            <Typography variant="subtitle2" gutterBottom>Steps</Typography>
+            <Typography variant="subtitle2" gutterBottom>{t("Steps")}</Typography>
             {steps.map((s) => (
               <Box key={s.name} sx={{ mb: 1 }}>
                 <Stack direction="row" spacing={1} alignItems="center">
-                  <Chip size="small" label={s.status === "running" && status.state === "waiting" ? "waiting for you" : s.status}
+                  <Chip size="small" label={s.status === "running" && status.state === "waiting" ? t("waiting for you") : t(s.status)}
                     color={s.status === "running" && status.state === "waiting" ? "warning" : STEP_COLOR[s.status] || "default"}
                     variant={s.status === "pending" ? "outlined" : "filled"} />
-                  <Typography variant="body2">{s.title}</Typography>
+                  <Typography variant="body2">{t(s.title)}</Typography>
                   {s.seconds != null && <Typography variant="caption" color="text.secondary">{s.seconds} s</Typography>}
                 </Stack>
                 {s.detail && <Typography variant="caption" sx={{ display: "block", ml: 1 }} color={s.status === "failed" ? "error" : "text.secondary"}>{s.detail}</Typography>}
                 {(s.warnings || []).map((w) => <Typography key={w} variant="caption" sx={{ display: "block", ml: 1 }} color="warning.main">⚠ {w}</Typography>)}
                 {s.status === "running" && status.state === "waiting" && !status.question && (
-                  <Alert severity="warning" sx={{ mt: 1 }} action={<Button color="inherit" variant="outlined" onClick={() => apiFrameCalibrationContinue().then(refresh)}>Continue</Button>}>
-                    {status.message}
+                  <Alert severity="warning" sx={{ mt: 1 }} action={<Button color="inherit" variant="outlined" onClick={() => apiFrameCalibrationContinue().then(refresh)}>{t("Continue")}</Button>}>
+                    {t(status.message)}
                   </Alert>
                 )}
                 {s.status === "running" && status.state === "waiting" && status.question && (
                   <Alert severity="warning" sx={{ mt: 1 }}>
-                    <Typography variant="body2" sx={{ mb: 1 }}>{status.question.text}</Typography>
+                    <Typography variant="body2" sx={{ mb: 1 }}>{t(status.question.template || status.question.text, status.question.values)}</Typography>
                     <Stack direction="row" spacing={1}>
                       {status.question.choices.map((c) => (
                         <Button key={c} size="small" color="inherit" variant="outlined"
-                          onClick={() => apiFrameCalibrationAnswer(c).then(refresh)}>{c}</Button>
+                          onClick={() => apiFrameCalibrationAnswer(c).then(refresh)}>{t(c)}</Button>
                       ))}
                     </Stack>
                   </Alert>
@@ -543,19 +554,19 @@ export default function FrameCalibrationApp() {
             ))}
           </Paper>
           <Paper variant="outlined" sx={{ p: 1, mb: 2 }}>
-            <Typography variant="subtitle2" gutterBottom>Stored calibration</Typography>
+            <Typography variant="subtitle2" gutterBottom>{t("Stored calibration")}</Typography>
             <Results result={status?.result} />
           </Paper>
           {settings && (
             <Paper variant="outlined" sx={{ p: 1 }}>
-              <Typography variant="subtitle2" gutterBottom>Settings (saved in the setup file)</Typography>
+              <Typography variant="subtitle2" gutterBottom>{t("Settings (saved in the setup file)")}</Typography>
               <Grid container spacing={1}>
                 {FIELDS.map(([k, label]) => (
                   <Grid item xs={6} key={k}>
                     <TextField
                       size="small"
                       fullWidth
-                      label={label}
+                      label={t(label)}
                       defaultValue={settings[k]}
                       disabled={active}
                       onBlur={(e) => {
@@ -569,7 +580,7 @@ export default function FrameCalibrationApp() {
                   <Grid item xs={6} key={k}>
                     <FormControlLabel
                       control={<Checkbox size="small" checked={!!settings[k]} disabled={active} onChange={(e) => saveSetting(k, e.target.checked)} />}
-                      label={<Typography variant="body2">{label}</Typography>}
+                      label={<Typography variant="body2">{t(label)}</Typography>}
                     />
                   </Grid>
                 ))}
@@ -581,12 +592,12 @@ export default function FrameCalibrationApp() {
 
       <Paper variant="outlined" sx={{ p: 1, mt: 2 }}>
         <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }} flexWrap="wrap">
-          <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>Report: what was expected (yellow), what was measured (green)</Typography>
+          <Typography variant="subtitle2" sx={{ flexGrow: 1 }}>{t("Report: what was expected (yellow), what was measured (green)")}</Typography>
           <Button size="small" variant="outlined" onClick={() => download(apiFrameCalibrationGetReportPdf, `${runName}.pdf`)}>
-            Download PDF
+            {t("Download PDF")}
           </Button>
           <Button size="small" variant="outlined" disabled={active} onClick={() => download(apiFrameCalibrationGetReportZip, `${runName}.zip`)}>
-            Download raw data (ZIP)
+            {t("Download raw data (ZIP)")}
           </Button>
         </Stack>
         <ReportFigures nFigures={status?.nFigures} runKey={status?.startedAt} onError={onFigureError} />

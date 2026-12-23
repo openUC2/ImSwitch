@@ -28,6 +28,7 @@ from imswitch.imcontrol.controller.controllers.experiment_controller.models impo
     ScanBounds,
     ScanPosition,
 )
+from imswitch.imcontrol.model.aufgaben.focus_map import FocusMap  # noqa: E402
 
 PARAMS = ParameterValue(
     timeLapsePeriod=0.0, numberOfImages=1, autoFocus=False,
@@ -161,6 +162,39 @@ def test_regions_to_areas_matches_the_region_ids():
     assert [a["areaId"] for a in areas] == ["area_0", "area_1"]
     assert {a["areaId"] for a in areas} == {r[0]["region_id"] for r in regions}
     assert areas[0]["bounds"] == {"minX": 0.0, "maxX": 2.0, "minY": 0.0, "maxY": 0.0}
+    assert [(p["x"], p["iX"]) for p in areas[0]["positions"]] == [(0.0, 0), (1.0, 1), (2.0, 2)]
+
+
+def _raster(keep, dx=0.0):
+    """7 x 7 raster of 1 mm fields; ``keep`` says which ones are scanned."""
+    return [{"x": dx + 1000.0 * ix, "y": 1000.0 * iy, "iX": ix, "iY": iy}
+            for iy in range(7) for ix in range(7) if keep(ix, iy)]
+
+
+def test_focus_points_stay_on_the_scanned_fields():
+    """A grid over a hand-drawn area's bounding box measured bare glass at its corners.
+    The plate map previews the same points (plannedFocusGrid.test.js, same example)."""
+    bounds = {"minX": 0, "maxX": 6000, "minY": 0, "maxY": 6000}
+    grid = FocusMap.generate_grid(bounds, 3, 3)
+    round_area = _raster(lambda x, y: (x - 3) ** 2 + (y - 3) ** 2 <= 10)
+    assert FocusMap.generate_grid(bounds, 3, 3, fields=[round_area]) == [
+        (2000.0, 1000.0), (3000.0, 1000.0), (4000.0, 1000.0),
+        (1000.0, 3000.0), (3000.0, 3000.0), (5000.0, 3000.0),
+        (1000.0, 4000.0), (3000.0, 5000.0), (5000.0, 4000.0)]
+    # a filled rectangle keeps its grid, as does an area without known fields
+    assert FocusMap.generate_grid(bounds, 3, 3, fields=[_raster(lambda x, y: True)]) == grid
+    assert FocusMap.generate_grid(bounds, 3, 3, fields=[None]) == grid
+    # a strip one field wide uses its own fields, each once
+    assert FocusMap.generate_grid(bounds, 3, 3, fields=[_raster(lambda x, y: x == y)]) == [
+        (0.0, 0.0), (1000.0, 1000.0), (3000.0, 3000.0), (4000.0, 4000.0), (6000.0, 6000.0)]
+
+
+def test_a_global_focus_grid_misses_the_glass_between_two_areas():
+    areas = [_raster(lambda x, y: True, dx=dx) for dx in (0.0, 20000.0)]
+    grid = FocusMap.generate_grid({"minX": 0, "maxX": 26000, "minY": 0, "maxY": 6000}, 3, 3,
+                                  fields=areas)
+    assert len(grid) == 9
+    assert all(x <= 6000 or x >= 20000 for x, _ in grid)
 
 
 def test_neighbour_points_become_one_region_per_center():

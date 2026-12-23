@@ -23,6 +23,7 @@ import {
 } from "../../constants/appRegistry.js";
 import DrawerEntry from "./DrawerEntry.jsx";
 import DrawerHeader from "./DrawerHeader.jsx";
+import { useT } from "../../i18n";
 
 /**
  * ImSwitch Navigation Drawer Component
@@ -43,6 +44,7 @@ const NavigationDrawer = ({
   // Dynamic plugins
   plugins = [],
 }) => {
+  const t = useT();
   // Get current theme for color adaptation
   const theme = useTheme();
   const SIDEBAR_COLORS = getSidebarColors(theme.palette.mode);
@@ -134,10 +136,10 @@ const NavigationDrawer = ({
         <DrawerEntry
           key={app.id}
           icon={<IconComponent />}
-          label={app.name}
+          label={t(app.name)}
           selected={selectedPlugin === app.pluginId}
           onClick={() => handlePluginChange(app.pluginId)}
-          tooltip={app.description}
+          tooltip={t(app.description)}
           color={color}
           collapsed={!sidebarVisible}
           nested={true}
@@ -176,6 +178,7 @@ const NavigationDrawer = ({
         sidebarVisible={sidebarVisible}
         setSidebarVisible={setSidebarVisible}
         isMobile={isMobile}
+        onHome={() => handlePluginChange("AppManager")}
       />
 
       <List
@@ -202,9 +205,9 @@ const NavigationDrawer = ({
         {/* Essentials Group - Core microscopy components */}
         <DrawerEntry
           icon={<StarIcon />}
-          label="Essentials"
+          label={t("Essentials")}
           onClick={() => toggleGroup("essentials")}
-          tooltip="Essential microscopy components"
+          tooltip={t("Essential microscopy components")}
           color={SIDEBAR_COLORS.essentials}
           collapsed={!sidebarVisible}
           collapsible={true}
@@ -213,10 +216,10 @@ const NavigationDrawer = ({
           {/* LiveView - Main microscopy interface - Always show as it's essential */}
           <DrawerEntry
             icon={<DashboardIcon />}
-            label="Live View"
+            label={t("Live View")}
             selected={selectedPlugin === "LiveView"}
             onClick={() => handlePluginChange("LiveView")}
-            tooltip="Live View - Main microscopy control"
+            tooltip={t("Live View - Main microscopy control")}
             color={SIDEBAR_COLORS.essentials}
             collapsed={!sidebarVisible}
             nested={true}
@@ -225,22 +228,22 @@ const NavigationDrawer = ({
           {/* File Manager - Microscopy data management - Always show as it's essential */}
           <DrawerEntry
             icon={<FolderIcon />}
-            label="File Manager"
+            label={t("File Manager")}
             selected={selectedPlugin === "FileManager"}
             onClick={() => handlePluginChange("FileManager")}
-            tooltip="File Manager - Microscopy data management"
+            tooltip={t("File Manager - Microscopy data management")}
             color={SIDEBAR_COLORS.essentials}
             collapsed={!sidebarVisible}
             nested={true}
           />
 
-          {/* OME-Zarr Viewer - Offline Vizarr viewer for microscopy data */}
+          {/* Image Viewer (OME-TIFF and OME-Zarr) */}
           <DrawerEntry
             icon={<ViewInArIcon />}
-            label="OME-Zarr Viewer"
+            label={t("Image Viewer")}
             selected={selectedPlugin === "VizarrViewer"}
             onClick={() => handlePluginChange("VizarrViewer")}
-            tooltip="OME-Zarr Viewer - Offline viewer for multidimensional data"
+            tooltip={t("Image Viewer - your scans and stacks, OME-TIFF and OME-Zarr")}
             color={SIDEBAR_COLORS.essentials}
             collapsed={!sidebarVisible}
             nested={true}
@@ -254,10 +257,10 @@ const NavigationDrawer = ({
           ) && (
             <DrawerEntry
               icon={<AccountTreeIcon />}
-              label={APP_REGISTRY.aufgaben.name}
+              label={t(APP_REGISTRY.aufgaben.name)}
               selected={selectedPlugin === "Aufgaben"}
               onClick={() => handlePluginChange("Aufgaben")}
-              tooltip={APP_REGISTRY.aufgaben.description}
+              tooltip={t(APP_REGISTRY.aufgaben.description)}
               color={SIDEBAR_COLORS.essentials}
               collapsed={!sidebarVisible}
               nested={true}
@@ -267,10 +270,10 @@ const NavigationDrawer = ({
           {/* App Manager - Customize workspace - Always show as it's essential */}
           <DrawerEntry
             icon={<GridViewIcon />}
-            label="App Manager"
+            label={t("App Manager")}
             selected={selectedPlugin === "AppManager"}
             onClick={() => handlePluginChange("AppManager")}
-            tooltip="App Manager - Customize your workspace"
+            tooltip={t("App Manager - Customize your workspace")}
             color={SIDEBAR_COLORS.essentials}
             collapsed={!sidebarVisible}
             nested={true}
@@ -284,9 +287,9 @@ const NavigationDrawer = ({
             <Divider sx={{ my: 1 }} />
             <DrawerEntry
               icon={<AppsIcon />}
-              label="Apps"
+              label={t("Apps")}
               onClick={() => toggleGroup("apps")}
-              tooltip="Microscopy Applications"
+              tooltip={t("Microscopy Applications")}
               color={SIDEBAR_COLORS.apps}
               collapsed={!sidebarVisible}
               collapsible={true}
@@ -303,9 +306,9 @@ const NavigationDrawer = ({
             <Divider sx={{ my: 1 }} />
             <DrawerEntry
               icon={<TuneIcon />}
-              label="Calibration"
+              label={t("Calibration")}
               onClick={() => toggleGroup("calibration")}
-              tooltip="Hardware calibration and alignment tools"
+              tooltip={t("Hardware calibration and alignment tools")}
               color={SIDEBAR_COLORS.calibration}
               collapsed={!sidebarVisible}
               collapsible={true}
@@ -325,9 +328,9 @@ const NavigationDrawer = ({
             <Divider sx={{ my: 1 }} />
             <DrawerEntry
               icon={<CodeIcon />}
-              label="Coding"
+              label={t("Coding")}
               onClick={() => toggleGroup("coding")}
-              tooltip="Development and debugging tools"
+              tooltip={t("Development and debugging tools")}
               color={SIDEBAR_COLORS.coding}
               collapsed={!sidebarVisible}
               collapsible={true}
@@ -347,9 +350,9 @@ const NavigationDrawer = ({
             <Divider sx={{ my: 1 }} />
             <DrawerEntry
               icon={<ComputerIcon />}
-              label="System"
+              label={t("System")}
               onClick={() => toggleGroup("system")}
-              tooltip="System configuration and utilities"
+              tooltip={t("System configuration and utilities")}
               color={SIDEBAR_COLORS.system}
               collapsed={!sidebarVisible}
               collapsible={true}

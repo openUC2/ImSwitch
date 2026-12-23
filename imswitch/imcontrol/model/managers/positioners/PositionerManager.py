@@ -7,7 +7,8 @@ INF = float("inf")
 
 class StageLimitError(ValueError):
     """A move target lies in the no-go area outside an axis' travel limits (reason
-    "travelLimit") or past the focus ceiling (reason "focusCeiling")."""
+    "travelLimit") or past the focus ceiling (reason "focusCeiling"), or an axis would be
+    homed while homing is locked (reason "homingLocked")."""
 
     def __init__(self, message: str = "", reason: str = "travelLimit"):
         super().__init__(message)
@@ -237,6 +238,15 @@ class PositionerManager(ABC):
                           "max": hi - off if hi != INF else None,
                           "enabled": bool(self.limitEnabled.get(ax))}
         return limits
+
+    # Homing lock: why no axis may be homed now, "" = it may. One for all stages, set by the
+    # PositionersManager before it creates them, so that homing at start-up is locked too.
+    homingLock = ""
+
+    def checkHoming(self):
+        """Raise StageLimitError (and tell the UI) while homing is locked."""
+        if self.homingLock:
+            raise self._limitBlocked(f"Homing refused: {self.homingLock}", reason="homingLocked")
 
     def _limitBlocked(self, message, reason="travelLimit", axis=None):
         """Tell the UI that a move was refused (``axis``: whose limit, for its "Change limit"

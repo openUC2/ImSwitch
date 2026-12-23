@@ -2,7 +2,9 @@ import React, { useRef, useEffect, useState, useCallback } from 'react';
 import { useDispatch, useSelector } from "react-redux";
 import { Box, Slider, Typography, Paper } from "@mui/material";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
+import { setHistogramData, setStats as setLiveStats } from "../state/slices/LiveFrameSlice.js";
 import { processUC2FPacket, processUC2FPacketWithMetadata, checkFeatureSupport } from "../stream/uc2f.js";
+import { useT } from "../i18n";
 
 /**
  * WebGL2-based 16-bit image viewer with window/level controls and zoom/pan
@@ -17,6 +19,7 @@ import { processUC2FPacket, processUC2FPacketWithMetadata, checkFeatureSupport }
  * @param {boolean} enableViewportControls - Whether internal viewport interaction is enabled. When false, internal wheel/pan handlers and the reset button are disabled.
  */
 const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, overlayContent, enableViewportControls = true }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
   
@@ -619,7 +622,7 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
       setStats({ fps, bps, compressionRatio });
       
       // Update Redux stats
-      dispatch(liveStreamSlice.setStats?.({ fps, bps, compressionRatio }));
+      dispatch(setLiveStats({ fps, bps, compressionRatio }));
       
       // Reset counters
       counter.frames = 0;
@@ -666,7 +669,7 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
         }
         
         // Update Redux with histogram data
-        dispatch(liveStreamSlice.setHistogramData({
+        dispatch(setHistogramData({
           x: histogramX,
           y: histogram
         }));
@@ -1068,7 +1071,7 @@ const LiveViewerGL = ({ onClick, onDoubleClick, onImageLoad, onHudDataUpdate, ov
           }}
           onClick={resetView}
         >
-          <Typography variant="body2" fontWeight="bold">Reset View (1:1)</Typography>
+          <Typography variant="body2" fontWeight="bold">{t("Reset View (1:1)")}</Typography>
         </Box>
       )}
     </Box>

@@ -667,6 +667,12 @@ class ExperimentInfo:
     ExperimentController will look for a detector named ``"overviewcamera"``
     and otherwise leave the overview feature disabled. """
 
+    overviewLight: Optional[Dict[str, Any]] = None
+    """ Light of the overview camera: ``{"name": ..., "value": ...}``, a channel of ``lasers``
+    or an LED matrix (white, 0 to 255), e.g. a light strip with its own CAN node. The slide
+    scanner switches it on, and all others off, while it takes overview pictures. ``None``:
+    the lights stay as they are. """
+
     scanSpeedXY: Optional[float] = None
     """ XY stage speed of scans and prescans that do not set their own, in the
     stage's speed units (UC2/ESP32: firmware steps/s; 80000 = 25 mm/s at
@@ -1299,8 +1305,8 @@ class SetupInfo:
     optical configuration, and UC2-specific metadata. """
 
     overviewRegistration: Optional[Dict[str, Any]] = field(default_factory=lambda: None)
-    """ Overview-camera slide registration config (per camera/layout, including
-    stage XYZ positions and homographies). Persisted by ExperimentController. """
+    """ Not used any more: the per-slide registration of the overview camera, replaced by the
+    Slide Scanner's tray overview. Kept so that setup files that still have it load. """
 
     frameCalibration: Optional[Dict[str, Any]] = field(default_factory=lambda: None)
     """ One-button FRAME calibration: {"settings": {...}, "result": {...}}

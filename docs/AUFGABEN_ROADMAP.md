@@ -133,7 +133,7 @@ ImSwitch already covers the category.
 | Category (tasks) | Representative tasks | ImSwitch today |
 |---|---|---|
 | Well Plates (29) | Define Plate, Select Wells, Loop over Wells, Move to Well / Well Center / Previous-Next, Label Well Plate, Align Well Plate Holder, Detect Plate Automatically, Plate Loader, Loop over Plates, Find Well by Analysis | `labware_api.py` (`getLabwareList`, `selectWellsByPattern`, `applyWellSelectionToExperiment`), `WellSelectorCanvas`; no loader, no labels |
-| Sample Holder (9) | Define Slide, Define Stage Area, Align Slide Holder, Slide Loader, Loop over Slides | `overview_api.py` slide slots + `registerOverviewSlide`; `ScanArea` |
+| Sample Holder (9) | Define Slide, Define Stage Area, Align Slide Holder, Slide Loader, Loop over Slides | `slide_scan.SLOTS`, SlideScannerController (tray overview); `ScanArea` |
 | Time Series (6) | Time Lapse, Redefine Time Lapse, Time Sequence, Repeat N times, Keep Object In View, Python Loop | `wait_for_next_timepoint`, `FOVLockController` (drift) |
 | Stage XY Points (22) | Generate Points, Predefined Points, Loop over Points, Move to Point, Offset Point Set, Add/Remove Point, Reorder Point Set, Get/Move to XY Position, Set XY Speed/Accuracy, Move to Loading/Acquisition Position | `Point`, `pointList`, `CoordinateCalculator.js`, `movePositioner`, `moveToSampleLoadingPosition`, `setPositionerSpeed` |
 | Large Images (16) | Scan Large Image (+ in Slide/Well/Area / in Region / by Continuous Movement), Draw/Edit Regions, Region List, Loop over Regions, Move to Region Center, Store Region Overview | `scanAreas`, `StageMapController` prescan + strobe sweep, Ashlar stitching, `snapOverviewImage` |
@@ -288,7 +288,7 @@ These are the functions an Aufgaben engine should wrap unchanged. All are method
 | `set_led_status` | `hardware_api.py:186` | | status LED |
 | `_read_i2c_snapshot` / `_start_i2c_logging` | `hardware_api.py:607/671` | | sensor sidecar |
 | labware | `EC/labware_api.py:72-146` | `getLabwareList`, `getLabwareDefinition`, `selectWellsByPattern`, `applyWellSelectionToExperiment` | returns ready `Point` dicts |
-| overview | `EC/overview_api.py` | `snapOverviewImage`, `registerOverviewSlide`, `runAutonomousOverviewScan` | own loop (538-599) |
+| overview | `SlideScannerController.py` | `captureTrayOverview` (the old slot registration and autonomous scan were removed 2026-12-17) | own loop |
 | stitching | `EC/stitching_api.py` | `runAshlarStitching`, `stopAshlarStitching` | |
 
 Normal mode (`EC/experiment_normal_mode.py`) chains these in a fixed order inside
@@ -307,8 +307,9 @@ job export but holds function *names* only and cannot be re-imported.
 `stagescan` command (`ESP32StageManager.start_stage_scanning` → uc2rest `motor.py:1477`) with up to
 five laser channels, `tPre`/`tPost`, hardware or software camera trigger; frames are drained by
 `_writer_loop_ome` (`frame_saving.py:331`) and matched to `stage_scan_frame_table`. It has no
-progress signal, no pause, timelapse nested *inside* regions with `time.sleep(t_period)`, uniform Z
-only, one exposure for all channels, and the storage bug in §7 (fixed in Phase 0). The standalone copy
+progress signal, no pause, timelapse nested *inside* regions (since 2026-12-23 it can be stopped
+there and between regions), uniform Z only, one exposure for all channels, and the storage bug in §7
+(fixed in Phase 0). The standalone copy
 `EC/fast_stage_scan.py:startFastStageScanAcquisition` always sends `zstart=0` (117) and has an
 inverted timelapse wait (122-123). In Aufgaben this is one opaque task: `fast_stage_scan(region,
 channels, z, trigger)` producing a frame table, not something the tree walks into.
@@ -903,7 +904,8 @@ its end leaves the light as its steps left it (`Run(lights_off_at_end=False)`; s
 all light goes off as for any job), and it gets a run folder only when it takes frames, so a
 shutter button does not fill `<data>/Aufgaben/` and the run list. For every job, the camera goes to
 software trigger only when the job takes frames (`Report.uses_camera`), so the live view keeps
-running during a light, I/O or fluidics job. `AufgabenController` is loaded on every setup. Template:
+running during a light, I/O or fluidics job. Such a job starts the camera when no live view is open
+and stops it at the end. `AufgabenController` is loaded on every setup. Template:
 `shutter_close_macro.json`, `shutter_turret_macro.json`. Not yet: macros while a recording runs (refused like any job).
 
 ### Run timeline — **done 2026-11-18**

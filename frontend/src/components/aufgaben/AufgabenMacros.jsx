@@ -33,7 +33,8 @@ import { useT } from "../../i18n";
 const ACTIVE = ["running", "paused"];
 const POLL_MS = 400;
 
-const AufgabenMacros = ({ header = null, sx }) => {
+// wrap: puts the buttons into their panel; not called while there is nothing to show
+const AufgabenMacros = ({ wrap = (macros) => macros }) => {
   const t = useT();
   const dispatch = useDispatch();
   const available = useSelector(selectHasController("AufgabenController"));
@@ -138,9 +139,8 @@ const AufgabenMacros = ({ header = null, sx }) => {
 
   if (!available || macros === null) return null;
   if (macros.length === 0) {
-    return (
-      <Box sx={sx}>
-        {header}
+    return wrap(
+      <Box>
         <Typography variant="body2" color="text.secondary">
           {t("No macros yet. Start from a template, or in Aufgaben switch on \"Macro button in Live View\" in a job's Job tab and save it; it shows here as a button.")}
         </Typography>
@@ -151,9 +151,8 @@ const AufgabenMacros = ({ header = null, sx }) => {
   const open = menu ? macros.find((m) => m.name === menu.name) : null;
   const setValue = (macro, name) => (value) =>
     setValues((all) => ({ ...all, [macro]: { ...all[macro], [name]: value } }));
-  return (
-    <Box sx={sx}>
-      {header}
+  return wrap(
+    <Box>
       <Stack direction="row" flexWrap="wrap" gap={1}>
         {macros.map((macro) => {
           const isRunning = running?.name === macro.name;

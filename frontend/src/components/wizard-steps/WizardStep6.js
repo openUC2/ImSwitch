@@ -19,8 +19,10 @@ import {
 } from "@mui/icons-material";
 import * as objectiveSlice from "../../state/slices/ObjectiveSlice.js";
 import fetchObjectiveControllerGetStatus from "../../middleware/fetchObjectiveControllerGetStatus.js";
+import { useT } from "../../i18n";
 
 const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep, totalSteps }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
 
@@ -49,19 +51,17 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
       <Box sx={{ display: 'flex', alignItems: 'center', mb: 3 }}>
         <CelebrationIcon sx={{ fontSize: 40, color: 'success.main', mr: 2 }} />
         <Typography variant="h4" color="success.main">
-          Calibration Complete!
+          {t("Calibration Complete!")}
         </Typography>
       </Box>
       
       {calibrationComplete ? (
         <Alert severity="success" sx={{ mb: 3 }}>
-          🎉 Congratulations! You have successfully calibrated all objective positions.
-          Your microscope is now ready for use with automatic objective switching and focus.
+          {t("🎉 Congratulations! You have successfully calibrated all objective positions. Your microscope is now ready for use with automatic objective switching and focus.")}
         </Alert>
       ) : (
         <Alert severity="warning" sx={{ mb: 3 }}>
-          ⚠️ Some calibration values may be missing. Please review the summary below
-          and consider re-running the calibration for any missing values.
+          {t("⚠️ Some calibration values may be missing. Please review the summary below and consider re-running the calibration for any missing values.")}
         </Alert>
       )}
 
@@ -70,7 +70,7 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
           <Paper elevation={2} sx={{ p: 3 }}>
             <Typography variant="h6" gutterBottom>
               <CheckIcon sx={{ mr: 1, verticalAlign: 'middle', color: 'success.main' }} />
-              Calibration Summary
+              {t("Calibration Summary")}
             </Typography>
             
             <List>
@@ -79,8 +79,8 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
                   <CheckIcon color={objectiveState.posX0 !== null ? "success" : "disabled"} />
                 </ListItemIcon>
                 <ListItemText 
-                  primary="X0 Position (Objective Slot 1)"
-                  secondary={`Value: ${objectiveState.posX0 !== null ? objectiveState.posX0 : "Not calibrated"}`}
+                  primary={t("X0 Position (Objective Slot 1)")}
+                  secondary={t("Value: {value}", { value: objectiveState.posX0 ?? t("Not calibrated") })}
                 />
               </ListItem>
               
@@ -89,8 +89,8 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
                   <CheckIcon color={objectiveState.posX1 !== null ? "success" : "disabled"} />
                 </ListItemIcon>
                 <ListItemText 
-                  primary="X1 Position (Objective Slot 2)"
-                  secondary={`Value: ${objectiveState.posX1 !== null ? objectiveState.posX1 : "Not calibrated"}`}
+                  primary={t("X1 Position (Objective Slot 2)")}
+                  secondary={t("Value: {value}", { value: objectiveState.posX1 ?? t("Not calibrated") })}
                 />
               </ListItem>
               
@@ -99,8 +99,8 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
                   <CheckIcon color={objectiveState.posZ0 !== null ? "success" : "disabled"} />
                 </ListItemIcon>
                 <ListItemText 
-                  primary="Z0 Position (Focus for Objective 1)"
-                  secondary={`Value: ${objectiveState.posZ0 !== null ? objectiveState.posZ0 : "Not calibrated"}`}
+                  primary={t("Z0 Position (Focus for Objective 1)")}
+                  secondary={t("Value: {value}", { value: objectiveState.posZ0 ?? t("Not calibrated") })}
                 />
               </ListItem>
               
@@ -109,8 +109,8 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
                   <CheckIcon color={objectiveState.posZ1 !== null ? "success" : "disabled"} />
                 </ListItemIcon>
                 <ListItemText 
-                  primary="Z1 Position (Focus for Objective 2)"
-                  secondary={`Value: ${objectiveState.posZ1 !== null ? objectiveState.posZ1 : "Not calibrated"}`}
+                  primary={t("Z1 Position (Focus for Objective 2)")}
+                  secondary={t("Value: {value}", { value: objectiveState.posZ1 ?? t("Not calibrated") })}
                 />
               </ListItem>
             </List>
@@ -120,32 +120,32 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
         <Grid item xs={12} md={6}>
           <Paper elevation={2} sx={{ p: 3 }}>
             <Typography variant="h6" gutterBottom>
-              What's Next?
+              {t("What's Next?")}
             </Typography>
             
             <Typography variant="body1" paragraph>
-              Your objective calibration is now complete. You can:
+              {t("Your objective calibration is now complete. You can:")}
             </Typography>
             
             <List>
               <ListItem>
                 <ListItemText 
-                  primary="• Use automatic objective switching"
-                  secondary="The system will now automatically move to the correct position when switching objectives"
+                  primary={t("• Use automatic objective switching")}
+                  secondary={t("The system will now automatically move to the correct position when switching objectives")}
                 />
               </ListItem>
               
               <ListItem>
                 <ListItemText 
-                  primary="• Benefit from automated focus"
-                  secondary="The system will automatically adjust focus when switching between objectives"
+                  primary={t("• Benefit from automated focus")}
+                  secondary={t("The system will automatically adjust focus when switching between objectives")}
                 />
               </ListItem>
               
               <ListItem>
                 <ListItemText 
-                  primary="• Return to normal operation"
-                  secondary="Close this wizard to return to the main objective controller interface"
+                  primary={t("• Return to normal operation")}
+                  secondary={t("Close this wizard to return to the main objective controller interface")}
                 />
               </ListItem>
             </List>
@@ -158,7 +158,7 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
                 size="large"
                 fullWidth
               >
-                Return to Main Controller
+                {t("Return to Main Controller")}
               </Button>
               
               {!calibrationComplete && (
@@ -169,7 +169,7 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
                   startIcon={<RestartIcon />}
                   fullWidth
                 >
-                  Restart Calibration
+                  {t("Restart Calibration")}
                 </Button>
               )}
             </Box>
@@ -179,16 +179,16 @@ const WizardStep6 = ({ hostIP, hostPort, onNext, onBack, onComplete, activeStep,
 
       <Paper elevation={1} sx={{ p: 2, mt: 3, backgroundColor: 'secondary.main' }}>
         <Typography variant="h6" gutterBottom color="primary">
-          💡 Tips for Best Results
+          {t("💡 Tips for Best Results")}
         </Typography>
         <Typography variant="body2" paragraph>
-          • <strong>Regular Recalibration:</strong> Consider re-running this calibration if you change objectives or notice focus drift.
+          • <strong>{t("Regular Recalibration:")}</strong> {t("Consider re-running this calibration if you change objectives or notice focus drift.")}
         </Typography>
         <Typography variant="body2" paragraph>
-          • <strong>Fine Adjustments:</strong> You can still make manual adjustments in the main controller if needed.
+          • <strong>{t("Fine Adjustments:")}</strong> {t("You can still make manual adjustments in the main controller if needed.")}
         </Typography>
         <Typography variant="body2">
-          • <strong>Backup Settings:</strong> Consider noting down these calibration values for future reference.
+          • <strong>{t("Backup Settings:")}</strong> {t("Consider noting down these calibration values for future reference.")}
         </Typography>
       </Paper>
     </Box>

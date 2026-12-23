@@ -184,7 +184,8 @@ class WorkflowStep:
                     # No more retries, stop workflow or handle gracefully
                     context.should_stop = True
                     context.store_step_result(self.step_id, metadata)
-                    context.emit_event("progress", {"status": "failed", "step_id": self.step_id})
+                    context.emit_event("progress", {"status": "failed", "step_id": self.step_id,
+                                                    "name": self.name, "error": str(e)})
                     return None
 
         # Run post-processing functions

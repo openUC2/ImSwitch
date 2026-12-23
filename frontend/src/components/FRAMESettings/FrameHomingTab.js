@@ -27,6 +27,8 @@ import apiPositionerControllerMoveToTransportPosition from "../../backendapi/api
 import apiPositionerControllerGetTransportPosition from "../../backendapi/apiPositionerControllerGetTransportPosition";
 import apiPositionerControllerSetTransportPosition from "../../backendapi/apiPositionerControllerSetTransportPosition";
 import apiPositionerControllerStopAllAxes from "../../backendapi/apiPositionerControllerStopAllAxes";
+import { InfoTitle } from "../InfoHint";
+import { useT } from "../../i18n";
 
 const AXES = ["Z", "X", "Y"];
 
@@ -55,6 +57,7 @@ const axisColor = (status) => {
  *   position (persisted in the setup JSON); stop all axes.
  */
 const FrameHomingTab = () => {
+  const t = useT();
   const homingState = useSelector(getHomingState);
 
   const [status, setStatus] = useState("");
@@ -87,19 +90,19 @@ const FrameHomingTab = () => {
   const handleStartHoming = async () => {
     try {
       setError("");
-      setStatus("Starting safe global homing...");
+      setStatus(t("Starting safe global homing..."));
       await apiPositionerControllerStartFrameHoming({ isBlocking: false });
     } catch (err) {
-      setError(`Failed to start homing: ${err.message}`);
+      setError(t("Failed to start homing: {message}", { message: err.message }));
     }
   };
 
   const handleCancelHoming = async () => {
     try {
-      setStatus("Cancelling homing...");
+      setStatus(t("Cancelling homing..."));
       await apiPositionerControllerCancelFrameHoming({});
     } catch (err) {
-      setError(`Failed to cancel homing: ${err.message}`);
+      setError(t("Failed to cancel homing: {message}", { message: err.message }));
     }
   };
 
@@ -107,11 +110,11 @@ const FrameHomingTab = () => {
     try {
       setBusy(true);
       setError("");
-      setStatus("Moving to transport position...");
+      setStatus(t("Moving to transport position..."));
       await apiPositionerControllerMoveToTransportPosition({ isBlocking: false });
-      setStatus("Move to transport position started");
+      setStatus(t("Move to transport position started"));
     } catch (err) {
-      setError(`Failed to move to transport position: ${err.message}`);
+      setError(t("Failed to move to transport position: {message}", { message: err.message }));
     } finally {
       setBusy(false);
     }
@@ -121,7 +124,7 @@ const FrameHomingTab = () => {
     try {
       setBusy(true);
       setError("");
-      setStatus("Saving current position as transport position...");
+      setStatus(t("Saving current position as transport position..."));
       const res = await apiPositionerControllerSetTransportPosition({
         useCurrent: true,
       });
@@ -130,9 +133,9 @@ const FrameHomingTab = () => {
       } else {
         await refreshTransportPosition();
       }
-      setStatus("Transport position saved to config");
+      setStatus(t("Transport position saved to config"));
     } catch (err) {
-      setError(`Failed to save transport position: ${err.message}`);
+      setError(t("Failed to save transport position: {message}", { message: err.message }));
     } finally {
       setBusy(false);
     }
@@ -140,11 +143,11 @@ const FrameHomingTab = () => {
 
   const handleStopAll = async () => {
     try {
-      setStatus("Stopping all axes...");
+      setStatus(t("Stopping all axes..."));
       await apiPositionerControllerStopAllAxes({});
-      setStatus("All axes stopped");
+      setStatus(t("All axes stopped"));
     } catch (err) {
-      setError(`Failed to stop all axes: ${err.message}`);
+      setError(t("Failed to stop all axes: {message}", { message: err.message }));
     }
   };
 
@@ -172,13 +175,15 @@ const FrameHomingTab = () => {
         {/* Safe Global Homing */}
         <Grid item xs={12} md={6}>
           <Paper sx={{ p: 2 }}>
-            <Typography variant="h6" gutterBottom>
-              Safe Global Homing
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Homes Z first and lifts it clear of the bottom before homing X and
-              Y, so the stage cannot drive the objective into the sample.
-            </Typography>
+            <InfoTitle
+              info={
+                <>
+                  {t("Homes Z first and lifts it clear of the bottom before homing X and Y, so the stage cannot drive the objective into the sample.")}
+                </>
+              }
+            >
+              {t("Safe Global Homing")}
+            </InfoTitle>
 
             <Stack direction="row" spacing={2} sx={{ mb: 2 }}>
               <Button
@@ -194,7 +199,7 @@ const FrameHomingTab = () => {
                 onClick={handleStartHoming}
                 disabled={homingActive}
               >
-                Start Homing
+                {t("Start Homing")}
               </Button>
               <Button
                 variant="outlined"
@@ -203,20 +208,20 @@ const FrameHomingTab = () => {
                 onClick={handleCancelHoming}
                 disabled={!homingActive}
               >
-                Cancel
+                {t("Cancel")}
               </Button>
             </Stack>
 
             {homingActive && <LinearProgress sx={{ mb: 2 }} />}
 
             <Typography variant="subtitle2" gutterBottom>
-              Per-axis progress
+              {t("Per-axis progress")}
             </Typography>
             <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
               {AXES.map((axis) => (
                 <Chip
                   key={axis}
-                  label={`${axis}: ${homingState.axes?.[axis] || "idle"}`}
+                  label={`${axis}: ${t(homingState.axes?.[axis] || "idle")}`}
                   color={axisColor(homingState.axes?.[axis])}
                   variant={
                     homingState.axes?.[axis] === "idle" ? "outlined" : "filled"
@@ -226,8 +231,7 @@ const FrameHomingTab = () => {
             </Stack>
 
             <Typography variant="caption" color="text.secondary">
-              Phase: {homingState.phase}
-              {homingState.message ? ` — ${homingState.message}` : ""}
+              {t("Phase:")} {t(homingState.message || homingState.phase)}
             </Typography>
           </Paper>
         </Grid>
@@ -235,23 +239,19 @@ const FrameHomingTab = () => {
         {/* Transportation Position */}
         <Grid item xs={12} md={6}>
           <Paper sx={{ p: 2 }}>
-            <Typography variant="h6" gutterBottom>
-              Transportation Position
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              Move the stage to the stored pose so the locking blocks can be
-              bolted on for transport. Save the current pose to store it in the
-              config.
-            </Typography>
-            <Typography variant="caption" color="text.secondary" component="p" sx={{ mb: 1 }}>
-              Kept as motor positions (µm from the home corner), like the loading
-              position: measuring the stage offset again does not move it, and the
-              numbers differ from the stage position shown elsewhere by that offset.
-              Save it again after the home corner was changed.
-            </Typography>
-
+            <InfoTitle
+              info={
+                <>
+                  {t("Move the stage to the stored pose so the locking blocks can be bolted on for transport. Save the current pose to store it in the config.")}
+                  <br />
+                  {t("Kept as motor positions (µm from the home corner), like the loading position: measuring the stage offset again does not move it, and the numbers differ from the stage position shown elsewhere by that offset. Save it again after the home corner was changed.")}
+                </>
+              }
+            >
+              {t("Transportation Position")}
+            </InfoTitle>
             <Stack direction="row" spacing={1} sx={{ mb: 2 }}>
-              {["A", "X", "Y", "Z"].map((axis) => (
+              {["X", "Y", "Z", "A"].filter((axis) => axis !== "A" || axis in (transportPosition || {})).map((axis) => (
                 <Chip
                   key={axis}
                   label={`${axis}: ${formatPos(axis)}`}
@@ -271,7 +271,7 @@ const FrameHomingTab = () => {
                 disabled={busy || homingActive}
                 fullWidth
               >
-                Move to Transport Position
+                {t("Move to Transport Position")}
               </Button>
               <Button
                 variant="outlined"
@@ -281,7 +281,7 @@ const FrameHomingTab = () => {
                 disabled={busy || homingActive}
                 fullWidth
               >
-                Save Current as Transport Position
+                {t("Save Current as Transport Position")}
               </Button>
               <Button
                 variant="contained"
@@ -290,7 +290,7 @@ const FrameHomingTab = () => {
                 onClick={handleStopAll}
                 fullWidth
               >
-                Stop All Axes
+                {t("Stop All Axes")}
               </Button>
             </Stack>
           </Paper>

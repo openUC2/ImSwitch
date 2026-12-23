@@ -1164,7 +1164,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         return os.path.join(dirtools.UserFileDirs.Root, f"pallet-upgrade.{ext}")
 
     def _lightsOff(self):
-        """Switch off every laser/LED channel; errors are logged, not raised."""
+        """Switch off every laser/LED channel and LED matrix; errors are logged, not raised."""
         for managerName in ("lasersManager", "LEDsManager"):
             manager = getattr(self._master, managerName, None)
             if manager is None:
@@ -1174,6 +1174,11 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
                     manager[name].setEnabled(False)
                 except Exception as e:
                     self._logger.error(f"Could not switch off {name}: {e}")
+        for name, matrix in getattr(self._master, "LEDMatrixsManager", None) or ():
+            try:
+                matrix.setAll((0, 0, 0))
+            except Exception as e:
+                self._logger.error(f"Could not switch off {name}: {e}")
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def powerOffHost(self, reboot: bool = False):

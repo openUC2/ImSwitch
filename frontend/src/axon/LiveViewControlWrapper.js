@@ -10,11 +10,9 @@ import {
   LinearProgress,
   Stack,
 } from "@mui/material";
-import { keyframes } from "@mui/system";
 import {
   Gamepad,
   GamepadOutlined,
-  FiberManualRecord,
   Videocam,
   ZoomIn,
   ZoomOut,
@@ -26,28 +24,25 @@ import LiveViewerGL from "../components/LiveViewerGL";
 import WebRTCViewer from "./WebRTCViewer";
 import MJPEGViewer from "./MJPEGViewer";
 import PositionControllerComponent from "./PositionControllerComponent";
-import HistogramOverlay from "../components/HistogramOverlay";
-import DisplayRangeControl from "../components/DisplayRangeControl";
+import { LiveBadge, LiveHistogram } from "../components/LiveFrameDisplays";
 import AlignmentOverlay from "../components/AlignmentOverlay";
 import apiPositionerControllerMovePositionerXYZ from "../backendapi/apiPositionerControllerMovePositionerXYZ";
+import {
+  apiSlideScannerGetInfo,
+  apiSlideScannerOverviewPixelToStage,
+} from "../backendapi/apiSlideScannerController";
+import { errorText } from "../components/slidescanner/slideScanner";
+import { setNotification } from "../state/slices/NotificationSlice";
 import { useSelector, useDispatch } from "react-redux";
 import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
 import * as liveViewSlice from "../state/slices/LiveViewSlice.js";
 import { SNAP_PREVIEW_EVENT } from "../utils/snapPreview.js";
 import { apiRecordingControllerCancelSnap } from "../backendapi/apiRecordingControllerSnapJob";
+import { useTourStep } from "../utils/tourStep";
 import { useT } from "../i18n";
 
 // Pulsing animation for LIVE indicator
-const pulse = keyframes`
-  0%, 100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.5;
-  }
-`;
-
 /**
  * LiveViewControlWrapper - Unified wrapper for different stream viewers
  * Automatically selects the appropriate viewer based on stream format (WebRTC, Binary/WebGL, JPEG)
@@ -116,8 +111,9 @@ const LiveViewControlWrapper = ({
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
     window.matchMedia("(hover: hover)").matches;
+  const inGuide = useTourStep("live-view"); // it points at the stage buttons
   const showInteractiveControls =
-    showPositionController || (isHovering && canHover);
+    showPositionController || (isHovering && canHover) || inGuide;
   const zoomPercent = Math.round(transformState.scale * 100);
 
   // ── Snap preview ────────────────────────────────────────────────────────
@@ -169,12 +165,12 @@ const LiveViewControlWrapper = ({
       ? Math.min(99, (snapElapsedMs / snapExpectedMs) * 100)
       : null;
   const snapLabel = snapCancelling
-    ? "Cancelling…"
+    ? t("Cancelling…")
     : snapExpectedMs <= 0
-      ? `Capturing… ${(snapElapsedMs / 1000).toFixed(1)} s`
+      ? t("Capturing… {seconds} s", { seconds: (snapElapsedMs / 1000).toFixed(1) })
       : snapOverrun
-        ? `Capturing… any moment now (${(snapElapsedMs / 1000).toFixed(1)} s elapsed)`
-        : `Capturing… ${(snapRemainingMs / 1000).toFixed(1)} s remaining`;
+        ? t("Capturing… any moment now ({seconds} s elapsed)", { seconds: (snapElapsedMs / 1000).toFixed(1) })
+        : t("Capturing… {seconds} s remaining", { seconds: (snapRemainingMs / 1000).toFixed(1) });
 
   // Cancel is offered here rather than only in the controls panel: when a
   // 60 s exposure is running this bar is where the user is looking.
@@ -226,6 +222,46 @@ const LiveViewControlWrapper = ({
     });
   }, []);
 
+  // The overview camera is fixed to the stand and looks at the whole tray: a
+  // pixel of it is not "an offset in the objective's field". Its calibration
+  // (SlideScannerController) knows which stage position puts the clicked place
+  // under the objective. Its name is asked once; null: none in this setup.
+  const overviewNameRef = useRef(undefined);
+  const overviewCameraName = async () => {
+    if (overviewNameRef.current === undefined) {
+      try {
+        const info = await apiSlideScannerGetInfo();
+        overviewNameRef.current = info?.overviewCamera?.name || null;
+      } catch (e) {
+        overviewNameRef.current = null; // no slide scanner in this setup
+      }
+    }
+    return overviewNameRef.current;
+  };
+
+  const moveToOverviewPixel = async (pixelX, pixelY, imageWidth, imageHeight) => {
+    try {
+      const target = await apiSlideScannerOverviewPixelToStage(pixelX, pixelY, imageWidth, imageHeight);
+      if (target.warning) {
+        dispatch(setNotification({ message: target.warning, type: "warning", autoHideDuration: 6000 }));
+      }
+      await apiPositionerControllerMovePositionerXYZ({
+        x: target.x,
+        y: target.y,
+        isAbsolute: true,
+        isBlocking: false,
+      });
+    } catch (error) {
+      dispatch(
+        setNotification({
+          message: errorText(error, t("Could not move to the place in the overview picture.")),
+          type: "error",
+          autoHideDuration: 8000,
+        }),
+      );
+    }
+  };
+
   // Handle double-click for stage movement
   const handleImageDoubleClick = async (
     pixelX,
@@ -234,6 +270,12 @@ const LiveViewControlWrapper = ({
     imageHeight,
   ) => {
     if (!enableStageMovement) return;
+
+    const shown = liveViewState.detectors?.[liveViewState.activeTab];
+    if (shown && shown === (await overviewCameraName())) {
+      await moveToOverviewPixel(pixelX, pixelY, imageWidth, imageHeight);
+      return;
+    }
 
     try {
       // FOV (microns) for the full frame; derive FOV-Y from the aspect ratio
@@ -390,7 +432,7 @@ const LiveViewControlWrapper = ({
     >
       {/* Toggle button for position controller (always visible) */}
       <Tooltip
-        title={showPositionController ? "Hide controls" : "Show controls"}
+        title={showPositionController ? t("Hide controls") : t("Show controls")}
       >
         <IconButton
           onClick={() =>
@@ -426,34 +468,14 @@ const LiveViewControlWrapper = ({
         }}
       >
         {liveViewState.isStreamRunning ? (
-          <Chip
-            icon={
-              <FiberManualRecord
-                sx={{ animation: `${pulse} 1.5s ease-in-out infinite` }}
-              />
-            }
-            label={
-              liveStreamState.stats?.fps > 0
-                ? `LIVE • ${liveStreamState.stats.fps.toFixed(1)} FPS`
-                : "LIVE"
-            }
-            size="small"
-            sx={{
-              backgroundColor: "error.main",
-              color: "white",
-              fontWeight: "bold",
-              "& .MuiChip-icon": {
-                color: "white",
-              },
-            }}
-          />
+          <LiveBadge />
         ) : liveViewState.isLongExposure ? (
           <Tooltip
-            title={`Exposure is ${Math.round(liveViewState.exposureMs)} ms (> ${liveViewState.longExposureThresholdMs} ms). Live streaming is disabled at this exposure — use Snap to capture single frames.`}
+            title={t("Exposure is {exposureMs} ms (> {longExposureThresholdMs} ms). Live streaming is disabled at this exposure — use Snap to capture single frames.", { exposureMs: Math.round(liveViewState.exposureMs), longExposureThresholdMs: liveViewState.longExposureThresholdMs })}
             arrow
           >
             <Chip
-              label={`LONG EXPOSURE • ${(liveViewState.exposureMs / 1000).toFixed(1)} s`}
+              label={t("LONG EXPOSURE • {exposureMs} s", { exposureMs: (liveViewState.exposureMs / 1000).toFixed(1) })}
               size="small"
               sx={{
                 backgroundColor: "warning.main",
@@ -464,7 +486,7 @@ const LiveViewControlWrapper = ({
           </Tooltip>
         ) : (
           <Chip
-            label="PAUSED"
+            label={t("PAUSED")}
             size="small"
             sx={{
               backgroundColor: "rgba(128, 128, 128, 0.8)",
@@ -494,62 +516,7 @@ const LiveViewControlWrapper = ({
         }}
       >
         {/* Histogram overlay */}
-        <HistogramOverlay
-          active={true}
-          visible={liveStreamState.showHistogram}
-          x={liveStreamState.histogramX || []}
-          y={liveStreamState.histogramY || []}
-          dataObj={{
-            labels: (liveStreamState.histogramX || []).map((v, i) =>
-              // Show every 100th label for 16-bit, every 10th for 8-bit
-              i % (liveStreamState.histogramX?.length > 500 ? 100 : 10) === 0
-                ? v
-                : "",
-            ),
-            datasets: [
-              {
-                label: "Histogram",
-                data: liveStreamState.histogramY || [],
-                backgroundColor: "rgba(75, 192, 192, 0.6)",
-                barPercentage: 1.0,
-                categoryPercentage: 1.0,
-              },
-            ],
-          }}
-          options={{
-            responsive: true,
-            maintainAspectRatio: false,
-            animation: false,
-            scales: {
-              x: {
-                display: true,
-                grid: { display: false },
-                ticks: {
-                  maxRotation: 0,
-                  autoSkip: true,
-                  maxTicksLimit: 8,
-                  color: "#fff",
-                  font: { size: 9 },
-                },
-              },
-              y: {
-                beginAtZero: true,
-                display: true,
-                grid: { color: "rgba(255,255,255,0.1)" },
-                ticks: {
-                  color: "#fff",
-                  font: { size: 9 },
-                },
-              },
-            },
-            plugins: {
-              legend: { display: false },
-              tooltip: { enabled: false },
-            },
-          }}
-        >
-          <DisplayRangeControl onDark />
-        </HistogramOverlay>
+        <LiveHistogram />
 
         <AlignmentOverlay />
 
@@ -611,7 +578,7 @@ const LiveViewControlWrapper = ({
                   py: 0,
                 }}
               >
-                Cancel
+                {t("Cancel")}
               </Button>
             </Box>
           </Box>
@@ -630,7 +597,7 @@ const LiveViewControlWrapper = ({
           >
             <img
               src={snapPreview}
-              alt="Last captured frame"
+              alt={t("Last captured frame")}
               style={{
                 maxWidth: "100%",
                 maxHeight: "100%",
@@ -639,7 +606,7 @@ const LiveViewControlWrapper = ({
               }}
             />
             <Chip
-              label="SNAPSHOT"
+              label={t("SNAPSHOT")}
               size="small"
               sx={{
                 position: "absolute",
@@ -712,7 +679,7 @@ const LiveViewControlWrapper = ({
                         }}
                       >
                         <Chip
-                          label={`Zoom ${zoomPercent}%`}
+                          label={t("Zoom {zoomPercent}%", { zoomPercent })}
                           size="small"
                           color={hasTransform ? "primary" : "default"}
                           sx={{
@@ -734,7 +701,7 @@ const LiveViewControlWrapper = ({
                             backdropFilter: "blur(4px)",
                           }}
                         >
-                          <Tooltip title="Zoom out">
+                          <Tooltip title={t("Zoom out")}>
                             <IconButton
                               size="small"
                               onClick={() => zoomOut(0.2)}
@@ -743,7 +710,7 @@ const LiveViewControlWrapper = ({
                               <ZoomOut fontSize="small" />
                             </IconButton>
                           </Tooltip>
-                          <Tooltip title="Reset view">
+                          <Tooltip title={t("Reset view")}>
                             <span>
                               <IconButton
                                 size="small"
@@ -755,7 +722,7 @@ const LiveViewControlWrapper = ({
                               </IconButton>
                             </span>
                           </Tooltip>
-                          <Tooltip title="Zoom in">
+                          <Tooltip title={t("Zoom in")}>
                             <IconButton
                               size="small"
                               onClick={() => zoomIn(0.2)}

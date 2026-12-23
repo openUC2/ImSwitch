@@ -30,6 +30,7 @@ import {
   MenuBook as MenuBookIcon,
   Psychology as PsychologyIcon,
   Map as MapIcon,
+  ViewWeek as ViewWeekIcon,
   AccountTree as AccountTreeIcon,
   Texture as TextureIcon,
   Layers as LayersIcon,
@@ -90,15 +91,18 @@ export const APP_REGISTRY = {
 
   vizarrViewer: {
     id: "vizarrViewer",
-    name: "OME-Zarr Viewer",
+    name: "Image Viewer",
     description:
-      "Offline OME-Zarr viewer for multidimensional microscopy data. View and navigate through large datasets locally without internet connection.",
+      "Your scans and stacks, up to whole slides: opens OME-TIFF and OME-Zarr, without an internet connection.",
     category: APP_CATEGORIES.ESSENTIALS,
     icon: ViewInArIcon,
     enabled: true,
     essential: true,
     keywords: [
+      "images",
+      "tiff",
       "zarr",
+      "whole slide",
       "omezarr",
       "viewer",
       "3d",
@@ -287,6 +291,20 @@ export const APP_REGISTRY = {
     ],
     pluginId: "StageMap",
     requiredControllers: ["StageMapController"],
+  },
+
+  slideScanner: {
+    id: "slideScanner",
+    name: "Slide Scanner",
+    description:
+      "Histology slides, tray first: take an overview (overview camera or fast prescan), check the tissue sections found, scan them; live view and navigation in the Microscope tab.",
+    category: APP_CATEGORIES.APPS,
+    icon: ViewWeekIcon,
+    enabled: false,
+    essential: false,
+    keywords: ["slide", "scanner", "histology", "tissue", "tray", "overview", "whole slide"],
+    pluginId: "SlideScanner",
+    requiredControllers: ["SlideScannerController", "ExperimentController", "StageMapController"],
   },
 
   demoController: {
@@ -840,16 +858,14 @@ export const filterAppsByAvailableControllers = (
 /**
  * Search apps by keywords
  */
-export const searchApps = (query) => {
+export const searchApps = (query, t = (text) => text) => {
   if (!query.trim()) return Object.values(APP_REGISTRY);
 
   const searchTerm = query.toLowerCase();
   return Object.values(APP_REGISTRY).filter(
     (app) =>
-      app.name.toLowerCase().includes(searchTerm) ||
-      app.description.toLowerCase().includes(searchTerm) ||
-      app.keywords.some((keyword) =>
-        keyword.toLowerCase().includes(searchTerm),
+      [app.name, app.description, t(app.name), t(app.description), ...app.keywords].some(
+        (text) => text.toLowerCase().includes(searchTerm),
       ),
   );
 };

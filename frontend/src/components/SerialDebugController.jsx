@@ -2,6 +2,7 @@ import React from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 import * as uc2Slice from "../state/slices/UC2Slice.js";
+import { serialLog, useMessageLog } from "../utils/messageLog.js";
 import {
   Box,
   Typography,
@@ -34,7 +35,7 @@ const SerialDebugController = () => {
   const uc2State = useSelector(uc2Slice.getUc2State);
   const isBackendConnected = uc2State.backendConnected; // API reachable
   const serialPayload = uc2State.serialPayload;
-  const serialLog = uc2State.serialLog;
+  const entries = useMessageLog(serialLog);
 
   // Serial communication handler
   const handleSendSerial = () => {
@@ -47,19 +48,19 @@ const SerialDebugController = () => {
     fetch(url, { method: "GET" })
       .then((response) => response.json())
       .then(() => {
-        dispatch(uc2Slice.addSerialLogEntry(`Sent: ${serialPayload}`));
+        serialLog.add(`Sent: ${serialPayload}`);
         // Clear the input after sending
         dispatch(uc2Slice.setSerialPayload(""));
       })
       .catch((error) => {
         console.error("Error sending serial:", error);
-        dispatch(uc2Slice.addSerialLogEntry(`Error: Failed to send command`));
+        serialLog.add("Error: Failed to send command");
       });
   };
 
   // Clear serial log
   const handleClearLog = () => {
-    dispatch(uc2Slice.clearSerialLog());
+    serialLog.clear();
   };
 
   // Handle Enter key press in text field
@@ -70,7 +71,7 @@ const SerialDebugController = () => {
   };
 
   // Note: WebSocket signals (sigUC2SerialReadMessage, sigUC2SerialWriteMessage)
-  // are now handled centrally by WebSocketHandler.js and dispatched to Redux
+  // are handled centrally by WebSocketHandler.js, which adds them to serialLog
 
   return (
     <Box sx={{ p: 3, maxWidth: 1000, mx: "auto" }}>
@@ -184,7 +185,7 @@ Press Ctrl+Enter to send`}
             <Memory color="secondary" />
             <Typography variant="h6">Communication Log</Typography>
             <Chip
-              label={`${serialLog?.length || 0} entries`}
+              label={`${entries.length} entries`}
               color="info"
               size="small"
               variant="outlined"
@@ -194,7 +195,7 @@ Press Ctrl+Enter to send`}
               variant="outlined"
               size="small"
               onClick={handleClearLog}
-              disabled={!serialLog?.length}
+              disabled={!entries.length}
               startIcon={<Clear />}
             >
               Clear Log
@@ -214,8 +215,8 @@ Press Ctrl+Enter to send`}
               borderRadius: 2,
             }}
           >
-            {serialLog?.length > 0 ? (
-              serialLog.map((entry, index) => (
+            {entries.length > 0 ? (
+              entries.map(({ t, message: entry }, index) => (
                 <Typography
                   key={index}
                   variant="body2"
@@ -244,7 +245,7 @@ Press Ctrl+Enter to send`}
                   }}
                 >
                   <Box component="span" sx={{ opacity: 0.7, mr: 1 }}>
-                    [{new Date().toLocaleTimeString()}]
+                    [{new Date(t).toLocaleTimeString()}]
                   </Box>
                   {entry}
                 </Typography>

@@ -4,18 +4,20 @@
 import React, { useEffect, useState } from "react";
 import { Typography } from "@mui/material";
 import useTravelLimits, { useStageMotionLock } from "../utils/useTravelLimits";
+import { useT } from "../i18n";
 
 const SHOW_REFUSAL_MS = 15000;
 const um = (v) => (v === null || v === undefined ? "∞" : Math.round(v).toLocaleString());
 
 export default function TravelLimitsNote() {
+  const t = useT();
   const { limits, refusal } = useTravelLimits();
   const lock = useStageMotionLock();
   const [, tick] = useState(0);
   useEffect(() => {
     if (!refusal) return undefined;
-    const t = setTimeout(() => tick((n) => n + 1), SHOW_REFUSAL_MS);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => tick((n) => n + 1), SHOW_REFUSAL_MS);
+    return () => clearTimeout(timer);
   }, [refusal]);
 
   const enabled = Object.entries(limits).filter(([, l]) => l.enabled);
@@ -25,13 +27,12 @@ export default function TravelLimitsNote() {
     <>
       {lock.locked && (
         <Typography variant="caption" color="warning.main" component="div" sx={{ mt: 1 }}>
-          Manual stage moves are off: {lock.reasons.join(", ")}. Pause or stop it to move by
-          hand.
+          {t("Manual stage moves are off: {reasons}. Pause or stop it to move by hand.", { reasons: lock.reasons.join(", ") })}
         </Typography>
       )}
       {enabled.length > 0 && (
         <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 1 }}>
-          Travel limits:{" "}
+          {t("Travel limits:")}{" "}
           {enabled.map(([ax, l]) => `${ax} ${um(l.min)} … ${um(l.max)}`).join(" · ")} µm
         </Typography>
       )}

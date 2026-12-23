@@ -2,6 +2,7 @@ import React from "react";
 import { Box, Typography } from "@mui/material";
 import { Bar } from "react-chartjs-2";
 import "../utils/chartSetup"; // Global Chart.js registration
+import { useT } from "../i18n";
 
 export default function HistogramOverlay({
   active,
@@ -12,6 +13,7 @@ export default function HistogramOverlay({
   dataObj,
   children, // e.g. the display-range control, drawn under the bars
 }) {
+  const t = useT();
   if (!active || !visible) return null;
 
   // Debug: Log histogram data availability
@@ -21,7 +23,7 @@ export default function HistogramOverlay({
     <Box
       sx={{
         position: "absolute",
-        top: 10,
+        top: 56, // below the button for the stage arrows
         left: 10,
         width: 250,
         backgroundColor: "rgba(0,0,0,0.7)",
@@ -36,12 +38,12 @@ export default function HistogramOverlay({
         </Box>
       ) : (
         <Typography sx={{ color: "#fff", fontSize: "12px" }}>
-          Waiting for histogram data...
+          {t("Waiting for histogram data...")}
           <br />
           <Typography sx={{ color: "#888", fontSize: "10px", mt: 1 }}>
-            x: {x?.length || 0} bins
+            {t("x: {n} bins", { n: x?.length || 0 })}
             <br />
-            y: {y?.length || 0} values
+            {t("y: {n} values", { n: y?.length || 0 })}
           </Typography>
         </Typography>
       )}

@@ -4,10 +4,12 @@ No SiLA library needed: io/ has no SiLA imports.
 """
 import pytest
 
+from imswitch.imcontrol._test.unit.sila2_fakes import FakeMaster
 from imswitch.imcontrol.controller.controllers.sila2.io import frames
 from imswitch.imcontrol.controller.controllers.sila2.io.config import ConfigError, load_policy
-from imswitch.imcontrol.controller.controllers.sila2.io.errors import Busy
+from imswitch.imcontrol.controller.controllers.sila2.io.errors import Busy, HomingFailed
 from imswitch.imcontrol.controller.controllers.sila2.io.motion import MotionReservation
+from imswitch.imcontrol.controller.controllers.sila2.io.stage import StageIO
 from imswitch.imcontrol.model.SetupInfo import SiLA2Info
 
 
@@ -155,3 +157,16 @@ def test_wait_idle_takes_it_when_free():
 
 def test_finite():
     assert frames.finite([1.0, 2]) and not frames.finite([float("nan")])
+
+
+# --- homing ---------------------------------------------------------------------------------
+
+def test_a_locked_homing_is_refused_before_z_moves():
+    """The SLM/DMD locks homing: Z must not go away from the sample first, and nothing failed."""
+    master = FakeMaster()
+    stage = StageIO(master, policy=None)
+    stage.homed = {"Z"}
+    master.stage.homingLock = "the SLM/DMD is active"
+    with pytest.raises(HomingFailed, match="the SLM/DMD is active"):
+        stage.home(["X"])
+    assert master.stage.moves == [] and not stage.homing and not stage.homing_failed

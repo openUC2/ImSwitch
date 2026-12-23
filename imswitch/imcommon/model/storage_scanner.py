@@ -5,10 +5,17 @@ This module provides functionality to scan for external storage devices
 (USB drives, SD cards, etc.) and validate their writability and available space.
 """
 
+import getpass
 import os
+import shlex
 import shutil
 from typing import List, Optional, Dict, Any
 from dataclasses import dataclass, asdict
+
+import psutil
+
+# The folder ImSwitch keeps its data in on a drive
+DATA_FOLDER = "ImSwitchData"
 
 
 @dataclass
@@ -21,6 +28,8 @@ class ExternalStorage:
     total_space_gb: float
     filesystem: str = "unknown"
     is_active: bool = False
+    # Why it cannot be written to (writable False), or what to know before using it
+    note: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary for API responses."""
@@ -131,19 +140,49 @@ class StorageScanner:
             path: Path to check
             
         Returns:
-            Filesystem type as string
+            e.g. "ext4", "exfat", "vfat" (FAT32); "unknown" where the system does not say
         """
-        # This is a simplified implementation
-        # In production, you might want to use platform-specific tools
+        def holds(mountpoint):
+            try:
+                return os.path.commonpath([real, mountpoint]) == os.path.normpath(mountpoint)
+            except ValueError:  # another Windows drive
+                return False
+
         try:
-            if os.name == 'posix':
-                # On Linux/Mac, we could parse /proc/mounts or use statvfs
-                # For now, return a generic value
-                return "ext4/ntfs/exfat"
-            else:
-                return "ntfs"
-        except Exception:
+            real = os.path.realpath(path)
+            mounts = [p for p in psutil.disk_partitions(all=True) if holds(p.mountpoint)]
+            return max(mounts, key=lambda p: len(p.mountpoint)).fstype or "unknown"
+        except (ValueError, OSError, psutil.Error):
             return "unknown"
+
+    def data_target(self, drive: str) -> str:
+        """Where writing to ``drive`` ends up: its data folder, or (before there is one) the
+        drive itself. The top folder of an ext4 drive usually belongs to root; the data folder
+        on it can still be ours."""
+        folder = os.path.join(drive, DATA_FOLDER)
+        return folder if os.path.isdir(folder) else drive
+
+    def drive_note(self, drive: str, writable: bool, filesystem: str = "unknown") -> str:
+        """Why a mounted drive cannot be used and what to do, or a caution about one that can."""
+        if writable:
+            if filesystem in ("vfat", "msdos"):
+                return ("FAT32: a file cannot be larger than 4 GB, a stitched image can. "
+                        "Format it as exFAT or ext4 for scans.")
+            return ""
+        try:
+            if os.statvfs(drive).f_flag & getattr(os, "ST_RDONLY", 1):
+                return "Mounted read-only: check its lock switch and its file system for errors."
+        except (OSError, AttributeError):
+            pass
+        if os.access(self.data_target(drive), os.W_OK):
+            return "A test file could not be written: the drive is full or failing."
+        try:
+            user = getpass.getuser()
+        except Exception:  # no name for this user id (container)
+            user = str(getattr(os, "getuid", lambda: "")())
+        folder = shlex.quote(os.path.join(drive, DATA_FOLDER))
+        return (f"ImSwitch ({user}) may not write to it. On the microscope's computer, run: "
+                f"sudo install -d -o {user} {folder}")
 
     def is_system_volume(self, name: str) -> bool:
         """
@@ -191,7 +230,7 @@ class StorageScanner:
                     if require_mount_point and not is_mounted:
                         continue
 
-                    writable = self.is_writable_directory(full_path)
+                    writable = self.is_writable_directory(self.data_target(full_path))
 
                     # Get disk usage
                     free_gb, total_gb = self.get_disk_usage(full_path)
@@ -208,10 +247,13 @@ class StorageScanner:
                         total_space_gb=round(total_gb, 2),
                         filesystem=filesystem,
                         is_active=False,
+                        note=self.drive_note(full_path, writable, filesystem),
                     )
-                    # Under real mount roots, only actual mounted filesystems qualify.
+                    # Under real mount roots only actual mounted filesystems get here. One that
+                    # cannot be written to is listed with the reason: left out, a connected
+                    # drive looked like one that was not detected (2026-12-23).
                     # Under custom/test directories, a writable accessible subdirectory is enough.
-                    if writable and (is_mounted or not require_mount_point):
+                    if writable or is_mounted:
                         detected_drives.append(storage)
 
             except Exception as e:

@@ -92,7 +92,12 @@ class MasterController:
             self.__setupInfo.lasers, self.__commChannel, **lowLevelManagers
         )
         self.positionersManager = PositionersManager(
-            self.__setupInfo.positioners, self.__commChannel, **lowLevelManagers
+            self.__setupInfo.positioners, self.__commChannel,
+            # a printing plate or a vat may stand in the way of an axis that runs to its switch
+            homingLock="" if "SLM" not in self.__setupInfo.availableWidgets else (
+                "the SLM/DMD is active and a printing plate or vat may be in the way. Take it out, "
+                "then allow homing in the DMD 3D Print app (Zero layer)."),
+            **lowLevelManagers
         )
         
         # Initialize galvo scanners manager

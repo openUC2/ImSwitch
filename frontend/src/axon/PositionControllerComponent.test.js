@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import PositionControllerComponent from "./PositionControllerComponent";
+import WithLanguage from "../i18n/WithLanguage";
 import apiPositionerControllerMovePositioner from "../backendapi/apiPositionerControllerMovePositioner.js";
 import apiPositionerControllerMovePositionerForever from "../backendapi/apiPositionerControllerMovePositionerForever.js";
 
@@ -22,7 +23,7 @@ describe("PositionControllerComponent", () => {
   });
 
   test("keeps one XY step value selected by default", () => {
-    render(<PositionControllerComponent />);
+    render(<PositionControllerComponent />, { wrapper: WithLanguage });
 
     const xyGroup = screen.getByText("XY").closest("div");
     const xyButtons = within(xyGroup).getAllByRole("button");
@@ -41,7 +42,7 @@ describe("PositionControllerComponent", () => {
       JSON.stringify({ xy: 10, z: 500 }),
     );
 
-    const { unmount } = render(<PositionControllerComponent />);
+    const { unmount } = render(<PositionControllerComponent />, { wrapper: WithLanguage });
     const xyGroup = screen.getByText("XY").closest("div");
     const zGroup = screen.getByText("Z").closest("div");
 
@@ -53,7 +54,7 @@ describe("PositionControllerComponent", () => {
     ).toContain("MuiButton-contained");
 
     unmount();
-    render(<PositionControllerComponent />);
+    render(<PositionControllerComponent />, { wrapper: WithLanguage });
 
     expect(
       within(screen.getByText("XY").closest("div")).getByRole("button", {
@@ -68,7 +69,7 @@ describe("PositionControllerComponent", () => {
   });
 
   test("does not move the stage on mouse leave without an active press", () => {
-    render(<PositionControllerComponent />);
+    render(<PositionControllerComponent />, { wrapper: WithLanguage });
 
     const button = screen.getByRole("button", { name: "X→" });
 
@@ -80,7 +81,7 @@ describe("PositionControllerComponent", () => {
   });
 
   test("moves on press, not on release", () => {
-    render(<PositionControllerComponent />);
+    render(<PositionControllerComponent />, { wrapper: WithLanguage });
     const button = screen.getByRole("button", { name: "X→" });
 
     fireEvent.pointerDown(button);
@@ -94,7 +95,7 @@ describe("PositionControllerComponent", () => {
   });
 
   test("one press is one step even when several axes are held", () => {
-    render(<PositionControllerComponent />);
+    render(<PositionControllerComponent />, { wrapper: WithLanguage });
     const x = screen.getByRole("button", { name: "X→" });
     const y = screen.getByRole("button", { name: "Y↑" });
 
@@ -111,7 +112,7 @@ describe("PositionControllerComponent", () => {
   });
 
   test("a repeated press on a held button does not queue a second step", () => {
-    render(<PositionControllerComponent />);
+    render(<PositionControllerComponent />, { wrapper: WithLanguage });
     const button = screen.getByRole("button", { name: "X→" });
 
     fireEvent.pointerDown(button);
@@ -124,7 +125,7 @@ describe("PositionControllerComponent", () => {
       "imswitch-stage-control-step-sizes",
       JSON.stringify({ xy: 10, z: 500 }),
     );
-    const { container } = render(<PositionControllerComponent />);
+    const { container } = render(<PositionControllerComponent />, { wrapper: WithLanguage });
 
     fireEvent.keyDown(container.firstChild, { key: "ArrowRight" });
     fireEvent.keyUp(container.firstChild, { key: "ArrowRight" });
@@ -134,10 +135,37 @@ describe("PositionControllerComponent", () => {
     );
   });
 
+  test("Z offers fine steps for focusing by hand, and moves by them", () => {
+    render(<PositionControllerComponent />, { wrapper: WithLanguage });
+    const zGroup = screen.getByText("Z").closest("div");
+    expect(within(zGroup).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "5", "10", "50", "100", "500",
+    ]);
+
+    fireEvent.click(within(zGroup).getByRole("button", { name: "5" }));
+    fireEvent.pointerDown(screen.getByRole("button", { name: /Z.*(↑|\+|up)/i }));
+    expect(apiPositionerControllerMovePositioner).toHaveBeenCalledWith(
+      expect.objectContaining({ axis: "Z" }),
+    );
+    expect(Math.abs(apiPositionerControllerMovePositioner.mock.calls[0][0].dist)).toBe(5);
+  });
+
+  test.each([
+    ["ArrowUp", "Y↑"], ["ArrowDown", "Y↓"], ["ArrowLeft", "X←"], ["ArrowRight", "X→"],
+    ["PageUp", "Z+"], ["PageDown", "Z-"],
+  ])("a tap on %s steps the way its button %s does", (key, name) => {
+    const { container } = render(<PositionControllerComponent />, { wrapper: WithLanguage });
+    fireEvent.keyDown(container.firstChild, { key });
+    fireEvent.keyUp(container.firstChild, { key });
+    fireEvent.pointerDown(screen.getByRole("button", { name }));
+    const [[byKey], [byButton]] = apiPositionerControllerMovePositioner.mock.calls;
+    expect(byKey).toEqual(byButton);
+  });
+
   test("arrow keys on the document do not reach a pad that is not focused", () => {
     // The wrapper mounts a pad in both the PiP window and the camera viewport;
     // window-level listeners moved the stage twice per press.
-    render(<PositionControllerComponent />);
+    render(<PositionControllerComponent />, { wrapper: WithLanguage });
 
     fireEvent.keyDown(document.body, { key: "ArrowRight" });
     fireEvent.keyUp(document.body, { key: "ArrowRight" });

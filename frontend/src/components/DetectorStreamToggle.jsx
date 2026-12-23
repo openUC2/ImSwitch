@@ -8,6 +8,7 @@ import {
 } from "@mui/material";
 import * as liveViewSlice from "../state/slices/LiveViewSlice.js";
 import { switchLiveDetector, syncLiveDetector } from "../utils/liveDetector";
+import { useT } from "../i18n";
 
 /**
  * Picks the camera the live view shows. A switch restarts the stream on the
@@ -20,6 +21,7 @@ import { switchLiveDetector, syncLiveDetector } from "../utils/liveDetector";
  * @param {object} sx - Styles of the row; other props (e.g. data-tour) go on it too.
  */
 export default function DetectorStreamToggle({ label = null, sx, ...rest }) {
+  const t = useT();
   const dispatch = useDispatch();
   const store = useStore();
   const { detectors = [], activeTab = 0 } = useSelector(
@@ -62,7 +64,7 @@ export default function DetectorStreamToggle({ label = null, sx, ...rest }) {
         size="small"
         value={activeTab}
         onChange={handleChange}
-        aria-label="Camera"
+        aria-label={t("Camera")}
         sx={{
           overflowX: "auto",
           "& .MuiToggleButton-root": {

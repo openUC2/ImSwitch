@@ -127,14 +127,14 @@ const buildField = (group, field, part, tiles) => {
 };
 
 /**
- * place: the print request; the part lies as its unitUm, scale, mirror, tiltXDeg, tiltYDeg,
- * rotationDeg, offsetXUm and offsetYUm say. field: getPrintField. tiles: the corners (µm) of
- * each tile it is printed in. layerZ: height of the
- * previewed layer (µm) or null. fits: false paints the part red. frame: a new {part: bool}
+ * place: the print request; the part lies as its unitUm, scale, stretch, mirror, tiltXDeg,
+ * tiltYDeg, rotationDeg, offsetXUm and offsetYUm say. field: getPrintField. tiles: the corners
+ * (µm) of each tile it is printed in. raftUm: how high the raft is on which it stands, 0 = none.
+ * layerZ: height of the previewed layer (µm) or null. fits: false paints the part red. frame: a new {part: bool}
  * frames the part or the whole field again. tool: "move" and "rotate" put handles on the
  * part, "flat" lays the face that is clicked on the floor; onPlace gets the fields changed.
  */
-const PrintScene = ({ modelUrl, place, field, tiles, layerZ, view, fits, frame, tool, onPlace, height = 480 }) => {
+const PrintScene = ({ modelUrl, place, field, tiles, raftUm = 0, raftMarginUm = 0, layerZ, view, fits, frame, tool, onPlace, height = 480 }) => {
   const boxRef = useRef(null);
   const s = useRef(null);
 
@@ -159,34 +159,46 @@ const PrintScene = ({ modelUrl, place, field, tiles, layerZ, view, fits, frame, 
     sun.position.set(0.6, -1, 1.5);
     scene.add(sun);
     const fieldGroup = new THREE.Group();
+    const stretch = new THREE.Group();  // the turned part, longer along x, y or z of the print
     const part = new THREE.Group();
     const mesh = new THREE.Mesh(new THREE.BufferGeometry(),
       new THREE.MeshStandardMaterial({ color: 0x8ab4f8, roughness: 0.55, side: THREE.DoubleSide }));
     part.add(mesh);
+    stretch.add(part);
+    const raft = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({
+      color: 0x8ab4f8, roughness: 0.55, transparent: true, opacity: 0.4 }));  // about: its real outline is in the layer's picture
     const plane = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({
       color: 0xffb74d, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }));
     const persp = new THREE.PerspectiveCamera(35, 1, 0.1, 1e6);
     const gizmo = new TransformControls(persp, renderer.domElement);
     gizmo.setRotationSnap(Math.PI / 36);
-    scene.add(fieldGroup, part, plane, gizmo);
+    scene.add(fieldGroup, stretch, raft, plane, gizmo);
     const st = {
-      renderer, labels, scene, fieldGroup, part, mesh, plane, gizmo, persp, hasPart: false,
+      renderer, labels, scene, fieldGroup, stretch, part, mesh, raft, plane, gizmo, persp, hasPart: false,
       ortho: new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1e6),
       aspect: 1, halfH: 100, view: "3d", bounds: new THREE.Box3(),
     };
     st.camera = st.persp;
     st.partBox = () => new THREE.Box3().setFromObject(part, true);
-    st.setDown = () => {  // the turned part: its lowest point on the floor, its middle at its place
-      part.updateMatrixWorld(true);
+    st.setDown = () => {  // the turned part: its lowest point on the floor or raft, its middle at its place
+      stretch.updateMatrixWorld(true);
       const box = st.partBox();
+      raft.visible = !box.isEmpty() && st.place.raftUm > 0;
       if (box.isEmpty()) return;
       const c = box.getCenter(new THREE.Vector3());
-      part.position.add(new THREE.Vector3(st.place.offsetXUm - c.x, st.place.offsetYUm - c.y, -box.min.z));
-      part.updateMatrixWorld(true);
+      const high = st.place.raftUm || 0;
+      part.position.add(new THREE.Vector3(st.place.offsetXUm - c.x, st.place.offsetYUm - c.y, high - box.min.z).divide(stretch.scale));
+      stretch.updateMatrixWorld(true);
+      if (!raft.visible) return;
+      raft.scale.set(box.max.x - box.min.x + 2 * st.place.raftMarginUm, box.max.y - box.min.y + 2 * st.place.raftMarginUm, high);
+      raft.position.set(st.place.offsetXUm, st.place.offsetYUm, high / 2);
     };
     gizmo.addEventListener("change", () => st.render());
     gizmo.addEventListener("dragging-changed", (e) => { st.controls.enabled = !e.value; });
-    gizmo.addEventListener("objectChange", () => { if (gizmo.mode === "rotate") st.setDown(); });
+    gizmo.addEventListener("objectChange", () => {
+      if (gizmo.mode === "rotate") st.setDown();
+      else if (raft.visible) st.partBox().getCenter(raft.position).setZ(raft.scale.z / 2);
+    });
     gizmo.addEventListener("mouseUp", () => {
       const c = st.partBox().getCenter(new THREE.Vector3());
       st.onPlace(gizmo.mode === "rotate" ? toAngles(part.quaternion)
@@ -201,8 +213,8 @@ const PrintScene = ({ modelUrl, place, field, tiles, layerZ, view, fits, frame, 
       caster.setFromCamera(new THREE.Vector2((2 * (e.clientX - r.left)) / r.width - 1, 1 - (2 * (e.clientY - r.top)) / r.height), st.camera);
       const hit = caster.intersectObject(mesh)[0];
       if (!hit) return;
-      const n = hit.face.normal.clone().transformDirection(mesh.matrixWorld);
-      if (n.dot(caster.ray.direction) > 0) n.negate();  // an STL that is inside out
+      const n = hit.face.normal.clone().transformDirection(mesh.matrix).applyQuaternion(part.quaternion);  // before the stretch
+      if (n.clone().divide(stretch.scale).dot(caster.ray.direction) > 0) n.negate();  // an STL that is inside out
       st.onPlace(layFlat(st.place, n));
     });
     st.render = () => { renderer.render(scene, st.camera); labels.render(scene, st.camera); };
@@ -317,13 +329,14 @@ const PrintScene = ({ modelUrl, place, field, tiles, layerZ, view, fits, frame, 
     const st = s.current;
     if (!st) return;
     const k = (place.unitUm || 1) * (place.scale || 1);
-    st.place = place;
+    st.place = { ...place, raftUm, raftMarginUm };
+    st.stretch.scale.set(...(place.stretch || [1, 1, 1]));
     st.mesh.scale.set(k * (place.mirror ? -1 : 1), k, k);
     st.part.quaternion.copy(toQuaternion(place));
     st.setDown();
     st.rebuild();
     st.render();
-  }, [place]);
+  }, [place, raftUm, raftMarginUm]);
 
   useEffect(() => {
     const st = s.current;

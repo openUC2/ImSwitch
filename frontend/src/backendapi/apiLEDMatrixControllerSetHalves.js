@@ -13,6 +13,7 @@ const apiLEDMatrixControllerSetHalves = async ({
   intensity_r,
   intensity_g,
   intensity_b,
+  ledMatrixName, // one of getLEDMatrices; without it: the lamp
 }) => {
   try {
     const axiosInstance = createAxiosInstance();
@@ -23,6 +24,7 @@ const apiLEDMatrixControllerSetHalves = async ({
     if (intensity_r !== undefined) params.append("intensity_r", String(intensity_r));
     if (intensity_g !== undefined) params.append("intensity_g", String(intensity_g));
     if (intensity_b !== undefined) params.append("intensity_b", String(intensity_b));
+    if (ledMatrixName) params.append("ledMatrixName", ledMatrixName);
     const response = await axiosInstance.get(
       `/LEDMatrixController/setHalves?${params.toString()}`
     );

@@ -6,10 +6,12 @@ import React, { useEffect, useState } from "react";
 import { Alert, Button, Stack } from "@mui/material";
 import apiLiveViewControllerGetCameraHealth from "../backendapi/apiLiveViewControllerGetCameraHealth";
 import apiUC2ConfigControllerRestartImSwitch from "../backendapi/apiUC2ConfigControllerRestartImSwitch";
+import { useT } from "../i18n";
 
 const POLL_MS = 5000;
 
 export default function CameraHealthBanner({ sx }) {
+  const t = useT();
   const [problems, setProblems] = useState([]); // [[name, {message, placeholder, stalled}]]
   const [restarting, setRestarting] = useState(false);
 
@@ -31,7 +33,7 @@ export default function CameraHealthBanner({ sx }) {
   }, []);
 
   const restart = async () => {
-    if (!window.confirm("Restart ImSwitch? Running scans and recordings stop; the page reconnects after about a minute.")) return;
+    if (!window.confirm(t("Restart ImSwitch? Running scans and recordings stop; the page reconnects after about a minute."))) return;
     setRestarting(true);
     await apiUC2ConfigControllerRestartImSwitch().catch(() => {}); // the connection drops by design
   };
@@ -45,12 +47,12 @@ export default function CameraHealthBanner({ sx }) {
           severity="warning"
           action={
             <Button color="inherit" size="small" disabled={restarting} onClick={restart}>
-              {restarting ? "Restarting…" : "Restart ImSwitch"}
+              {restarting ? t("Restarting…") : t("Restart ImSwitch")}
             </Button>
           }
         >
           {h.message}
-          {h.placeholder && " Recordings, saved snaps and jobs that take images are refused until then."}
+          {h.placeholder && t(" Recordings, saved snaps and jobs that take images are refused until then.")}
         </Alert>
       ))}
     </Stack>

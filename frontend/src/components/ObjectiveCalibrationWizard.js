@@ -21,8 +21,10 @@ import WizardStep3 from "./wizard-steps/WizardStep3";
 import WizardStep4 from "./wizard-steps/WizardStep4";
 import WizardStep5 from "./wizard-steps/WizardStep5";
 import WizardStep6 from "./wizard-steps/WizardStep6";
+import { useT } from "../i18n";
 
 const ObjectiveCalibrationWizard = ({ open, onClose }) => {
+  const t = useT();
   // Get connection settings from Redux
   const connectionSettings = useSelector(getConnectionSettingsState);
   const hostIP = connectionSettings.ip;
@@ -34,12 +36,12 @@ const ObjectiveCalibrationWizard = ({ open, onClose }) => {
 
   // Build the step list dynamically so we skip slot-1 steps in single-objective mode
   const stepDefs = [
-    { label: "Setup Instructions",    Component: WizardStep1 },
-    { label: "Calibrate Slot 1 (X0)", Component: WizardStep2 },
-    ...(slot1Configured ? [{ label: "Calibrate Slot 2 (X1)", Component: WizardStep3 }] : []),
-    { label: "Calibrate Focus Z0",    Component: WizardStep4 },
-    ...(slot1Configured ? [{ label: "Calibrate Focus Z1",    Component: WizardStep5 }] : []),
-    { label: "Complete",              Component: WizardStep6 },
+    { label: t("Setup Instructions"),    Component: WizardStep1 },
+    { label: t("Calibrate Slot 1 (X0)"), Component: WizardStep2 },
+    ...(slot1Configured ? [{ label: t("Calibrate Slot 2 (X1)"), Component: WizardStep3 }] : []),
+    { label: t("Calibrate Focus Z0"),    Component: WizardStep4 },
+    ...(slot1Configured ? [{ label: t("Calibrate Focus Z1"),    Component: WizardStep5 }] : []),
+    { label: t("Complete"),              Component: WizardStep6 },
   ];
   const steps = stepDefs.map((d) => d.label);
 
@@ -94,7 +96,7 @@ const ObjectiveCalibrationWizard = ({ open, onClose }) => {
       }}
     >
       <DialogTitle>
-        Objective Calibration Wizard
+        {t("Objective Calibration Wizard")}
       </DialogTitle>
       
       <DialogContent>
@@ -139,7 +141,7 @@ const ObjectiveCalibrationWizard = ({ open, onClose }) => {
 
       <DialogActions>
         <Button onClick={handleClose} color="secondary">
-          Cancel
+          {t("Cancel")}
         </Button>
         <Box sx={{ flex: '1 1 auto' }} />
         <Button
@@ -147,15 +149,15 @@ const ObjectiveCalibrationWizard = ({ open, onClose }) => {
           onClick={handleBack}
           sx={{ mr: 1 }}
         >
-          Back
+          {t("Back")}
         </Button>
         {activeStep === steps.length - 1 ? (
           <Button onClick={handleClose} variant="contained" color="primary">
-            Finish
+            {t("Finish")}
           </Button>
         ) : (
           <Button onClick={handleNext} variant="contained" color="primary">
-            Next
+            {t("Next")}
           </Button>
         )}
       </DialogActions>

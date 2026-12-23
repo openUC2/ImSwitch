@@ -42,6 +42,8 @@ import apiPixelCalibrationControllerSetCalibrationData from '../../backendapi/ap
 import apiPixelCalibrationControllerResetDetectorFlip from '../../backendapi/apiPixelCalibrationControllerResetDetectorFlip';
 import apiObjectiveControllerGetStatus from '../../backendapi/apiObjectiveControllerGetStatus';
 import apiLiveViewControllerGetStreamParameters from '../../backendapi/apiLiveViewControllerGetStreamParameters';
+import HowItWorks from '../HowItWorks';
+import { useT } from "../../i18n";
 
 /**
  * ManualPixelCalibrationTab – Interactive four-point affine calibration
@@ -64,6 +66,7 @@ import apiLiveViewControllerGetStreamParameters from '../../backendapi/apiLiveVi
  *     7. Calculate & save
  */
 const ManualPixelCalibrationTab = () => {
+  const t = useT();
   const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
 
   // Authoritative subsampling factor fetched from the backend on tab open.
@@ -221,17 +224,17 @@ const ManualPixelCalibrationTab = () => {
       setLoading(true);
       setError('');
       await resetFlipForCalibration();
-      setStatus(`Backlash pre-move: ${backlashDistanceUm} µm along X…`);
+      setStatus(t("Backlash pre-move: {backlashDistanceUm} µm along X…", { backlashDistanceUm }));
       await apiPositionerControllerMovePositioner({
         axis: 'X',
         dist: backlashDistanceUm,
         isAbsolute: false,
         isBlocking: true,
       });
-      setStatus('Backlash done. Click a recognisable feature in the image.');
+      setStatus(t("Backlash done. Click a recognisable feature in the image."));
       setActiveStep(1);
     } catch (err) {
-      setError(`Backlash move failed: ${err.message}`);
+      setError(t("Backlash move failed: {message}", { message: err.message }));
     } finally {
       setLoading(false);
     }
@@ -240,7 +243,7 @@ const ManualPixelCalibrationTab = () => {
   // Skip backlash but still reset flip before the first mark.
   const handleSkipBacklashX = async () => {
     await resetFlipForCalibration();
-    setStatus('Flip reset. Click a recognisable feature in the image.');
+    setStatus(t("Flip reset. Click a recognisable feature in the image."));
     setActiveStep(1);
   };
 
@@ -248,17 +251,17 @@ const ManualPixelCalibrationTab = () => {
     try {
       setLoading(true);
       setError('');
-      setStatus(`Backlash pre-move: ${backlashDistanceUm} µm along Y…`);
+      setStatus(t("Backlash pre-move: {backlashDistanceUm} µm along Y…", { backlashDistanceUm }));
       await apiPositionerControllerMovePositioner({
         axis: 'Y',
         dist: backlashDistanceUm,
         isAbsolute: false,
         isBlocking: true,
       });
-      setStatus('Backlash done. Click a recognisable feature in the image.');
+      setStatus(t("Backlash done. Click a recognisable feature in the image."));
       setActiveStep(5);
     } catch (err) {
-      setError(`Backlash move failed: ${err.message}`);
+      setError(t("Backlash move failed: {message}", { message: err.message }));
     } finally {
       setLoading(false);
     }
@@ -272,23 +275,23 @@ const ManualPixelCalibrationTab = () => {
 
       if (activeStep === 1) {
         setPointA1({ x: pixelX, y: pixelY });
-        setStatus(`P1 marked at (${Math.round(pixelX)}, ${Math.round(pixelY)}). Now move stage in X.`);
+        setStatus(t("P1 marked at ({pixelX}, {pixelY}). Now move stage in X.", { pixelX: Math.round(pixelX), pixelY: Math.round(pixelY) }));
         setActiveStep(2);
       } else if (activeStep === 3) {
         setPointA2({ x: pixelX, y: pixelY });
-        setStatus(`P2 marked. X-axis done. Now click a feature for the Y-axis measurement.`);
+        setStatus(t("P2 marked. X-axis done. Now click a feature for the Y-axis measurement."));
         setActiveStep(4);
       } else if (activeStep === 5) {
         setPointB1({ x: pixelX, y: pixelY });
-        setStatus(`P3 marked at (${Math.round(pixelX)}, ${Math.round(pixelY)}). Now move stage in Y.`);
+        setStatus(t("P3 marked at ({pixelX}, {pixelY}). Now move stage in Y.", { pixelX: Math.round(pixelX), pixelY: Math.round(pixelY) }));
         setActiveStep(6);
       } else if (activeStep === 7) {
         setPointB2({ x: pixelX, y: pixelY });
-        setStatus('P4 marked. Ready to calculate the full affine calibration.');
+        setStatus(t("P4 marked. Ready to calculate the full affine calibration."));
         setActiveStep(8);
       }
     },
-    [activeStep, imageDims],
+    [activeStep, imageDims, t],
   );
 
   // ---- step 2: move stage X ----
@@ -296,17 +299,17 @@ const ManualPixelCalibrationTab = () => {
     try {
       setLoading(true);
       setError('');
-      setStatus(`Moving stage ${movementDistanceXUm} µm along X…`);
+      setStatus(t("Moving stage {movementDistanceXUm} µm along X…", { movementDistanceXUm }));
       await apiPositionerControllerMovePositioner({
         axis: 'X',
         dist: movementDistanceXUm,
         isAbsolute: false,
         isBlocking: true,
       });
-      setStatus('Stage moved in X. Click the SAME feature again.');
+      setStatus(t("Stage moved in X. Click the SAME feature again."));
       setActiveStep(3);
     } catch (err) {
-      setError(`X stage move failed: ${err.message}`);
+      setError(t("X stage move failed: {message}", { message: err.message }));
     } finally {
       setLoading(false);
     }
@@ -317,17 +320,17 @@ const ManualPixelCalibrationTab = () => {
     try {
       setLoading(true);
       setError('');
-      setStatus(`Moving stage ${movementDistanceYUm} µm along Y…`);
+      setStatus(t("Moving stage {movementDistanceYUm} µm along Y…", { movementDistanceYUm }));
       await apiPositionerControllerMovePositioner({
         axis: 'Y',
         dist: movementDistanceYUm,
         isAbsolute: false,
         isBlocking: true,
       });
-      setStatus('Stage moved in Y. Click the SAME feature again.');
+      setStatus(t("Stage moved in Y. Click the SAME feature again."));
       setActiveStep(7);
     } catch (err) {
-      setError(`Y stage move failed: ${err.message}`);
+      setError(t("Y stage move failed: {message}", { message: err.message }));
     } finally {
       setLoading(false);
     }
@@ -355,7 +358,7 @@ const ManualPixelCalibrationTab = () => {
     try {
       setLoading(true);
       setError('');
-      setStatus('Computing full affine calibration…');
+      setStatus(t("Computing full affine calibration…"));
 
       // Always re-confirm the live preview subsampling factor right before
       // computing — otherwise a stale Redux value would silently undercount
@@ -402,13 +405,13 @@ const ManualPixelCalibrationTab = () => {
 
       if (res.success) {
         setResult(res);
-        setStatus('Calibration computed. Review the results below, then Accept or Discard.');
+        setStatus(t("Calibration computed. Review the results below, then Accept or Discard."));
         setActiveStep(9);
       } else {
-        setError(res.error || 'Calibration failed');
+        setError(res.error || t("Calibration failed"));
       }
     } catch (err) {
-      setError(`Calibration failed: ${err.message}`);
+      setError(t("Calibration failed: {message}", { message: err.message }));
     } finally {
       setLoading(false);
     }
@@ -436,13 +439,13 @@ const ManualPixelCalibrationTab = () => {
       });
 
       if (resp?.success) {
-        setStatus(resp.message || 'Calibration applied and saved to detector.');
+        setStatus(resp.message || t("Calibration applied and saved to detector."));
         setActiveStep(10);
       } else {
-        setError(resp?.error || 'Failed to apply calibration');
+        setError(resp?.error || t("Failed to apply calibration"));
       }
     } catch (err) {
-      setError(`Failed to apply calibration: ${err.message}`);
+      setError(t("Failed to apply calibration: {message}", { message: err.message }));
     } finally {
       setLoading(false);
     }
@@ -451,7 +454,7 @@ const ManualPixelCalibrationTab = () => {
   // ---- discard computed calibration ----
   const handleDiscardCalibration = () => {
     setResult(null);
-    setStatus('Calibration discarded. You can re-run the workflow.');
+    setStatus(t("Calibration discarded. You can re-run the workflow."));
     setActiveStep(8);
   };
 
@@ -499,16 +502,16 @@ const ManualPixelCalibrationTab = () => {
   };
 
   const steps = [
-    'Backlash compensation in X',
-    'Mark feature (P1 before X move)',
-    'Move stage in X',
-    'Mark same feature (P2 after X move)',
-    'Backlash compensation in Y (optional)',
-    'Mark feature (P3 before Y move)',
-    'Move stage in Y',
-    'Mark same feature (P4 after Y move)',
-    'Compute affine calibration',
-    'Review & accept',
+    t("Backlash compensation in X"),
+    t("Mark feature (P1 before X move)"),
+    t("Move stage in X"),
+    t("Mark same feature (P2 after X move)"),
+    t("Backlash compensation in Y (optional)"),
+    t("Mark feature (P3 before Y move)"),
+    t("Move stage in Y"),
+    t("Mark same feature (P4 after Y move)"),
+    t("Compute affine calibration"),
+    t("Review & accept"),
   ];
 
   // Clickable steps — highlight which steps expect a click
@@ -522,14 +525,14 @@ const ManualPixelCalibrationTab = () => {
           <Box sx={{ position: { xs: 'static', md: 'sticky' }, top: { md: 16 } }}>
           <Paper sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Detector Camera
+              {t("Detector Camera")}
             </Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
               {clickSteps.has(activeStep)
                 ? activeStep <= 3
-                  ? 'Click on a feature in the image (X-axis measurement)'
-                  : 'Click on a feature in the image (Y-axis measurement)'
-                : 'Live preview'}
+                  ? t("Click on a feature in the image (X-axis measurement)")
+                  : t("Click on a feature in the image (Y-axis measurement)")
+                : t("Live preview")}
             </Typography>
 
             <Box sx={{ border: '1px solid #ddd', borderRadius: 2, overflow: 'hidden', minHeight: 400, maxHeight: 500, backgroundColor: '#000', position: 'relative' }}>
@@ -551,13 +554,13 @@ const ManualPixelCalibrationTab = () => {
               {pointB2 && <Chip icon={<CrosshairIcon />} label={`B2: (${Math.round(pointB2.x)}, ${Math.round(pointB2.y)})`} color="primary" size="small" variant="outlined" />}
               {pointA1 && pointA2 && (() => {
                 const d = Math.sqrt((pointA2.x - pointA1.x) ** 2 + (pointA2.y - pointA1.y) ** 2);
-                return <Chip label={`ΔX = ${Math.round(d * subsamplingFactor)} sensor px`} color="warning" size="small" />;
+                return <Chip label={t("ΔX = {d} sensor px", { d: Math.round(d * subsamplingFactor) })} color="warning" size="small" />;
               })()}
               {pointB1 && pointB2 && (() => {
                 const d = Math.sqrt((pointB2.x - pointB1.x) ** 2 + (pointB2.y - pointB1.y) ** 2);
-                return <Chip label={`ΔY = ${Math.round(d * subsamplingFactor)} sensor px`} color="warning" size="small" />;
+                return <Chip label={t("ΔY = {d} sensor px", { d: Math.round(d * subsamplingFactor) })} color="warning" size="small" />;
               })()}
-              {subsamplingFactor > 1 && <Chip label={`Subsampling ×${subsamplingFactor}`} variant="outlined" size="small" />}
+              {subsamplingFactor > 1 && <Chip label={t("Subsampling ×{subsamplingFactor}", { subsamplingFactor })} variant="outlined" size="small" />}
             </Box>
           </Paper>
           </Box>
@@ -565,35 +568,49 @@ const ManualPixelCalibrationTab = () => {
 
         {/* ---- Right: Controls ---- */}
         <Grid item xs={12} md={5}>
+          <HowItWorks id="manualPixelCalibration">
+            {t("This calibration measures both stage axes to compute a full affine matrix — encoding pixel size, rotation and flip, just like the automatic calibration.")}
+            <ul style={{ margin: "8px 0 0", paddingLeft: 20 }}>
+              <li><strong>{t("X-axis:")}</strong> {t("Mark a feature (P1), move stage in X, mark it again (P2).")}</li>
+              <li><strong>{t("Y-axis:")}</strong> {t("Mark a feature (P3), move stage in Y, mark it again (P4).")}</li>
+            </ul>
+            {subsamplingFactor > 1 && (
+              <p style={{ margin: "8px 0 0" }}>
+                <em>
+                  {t("The live preview is subsampled by ×{subsamplingFactor}. Coordinates are automatically scaled to full sensor resolution.", { subsamplingFactor })}
+                </em>
+              </p>
+            )}
+          </HowItWorks>
           {status && <Alert severity="info" sx={{ mb: 2 }} onClose={() => setStatus('')}>{status}</Alert>}
           {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
 
           {/* Parameters */}
           <Paper sx={{ p: 2, mb: 2 }}>
-            <Typography variant="h6" gutterBottom>Calibration Parameters</Typography>
+            <Typography variant="h6" gutterBottom>{t("Calibration Parameters")}</Typography>
 
             <FormControl fullWidth sx={{ mb: 2 }}>
-              <InputLabel>Detector</InputLabel>
-              <Select value={detectorName} label="Detector" onChange={(e) => setDetectorName(e.target.value)}>
-                {availableDetectors.length === 0 && <MenuItem value="" disabled><em>(no detectors)</em></MenuItem>}
+              <InputLabel>{t("Detector")}</InputLabel>
+              <Select value={detectorName} label={t("Detector")} onChange={(e) => setDetectorName(e.target.value)}>
+                {availableDetectors.length === 0 && <MenuItem value="" disabled><em>{t("(no detectors)")}</em></MenuItem>}
                 {availableDetectors.map((name) => <MenuItem key={name} value={name}>{name}</MenuItem>)}
               </Select>
             </FormControl>
 
-            <TextField label="X Movement Distance (µm)" type="number" value={movementDistanceXUm}
+            <TextField label={t("X Movement Distance (µm)")} type="number" value={movementDistanceXUm}
               onChange={(e) => setMovementDistanceXUm(parseFloat(e.target.value) || 0)}
-              fullWidth sx={{ mb: 2 }} helperText="Known stage travel along X" />
+              fullWidth sx={{ mb: 2 }} helperText={t("Known stage travel along X")} />
 
-            <TextField label="Y Movement Distance (µm)" type="number" value={movementDistanceYUm}
+            <TextField label={t("Y Movement Distance (µm)")} type="number" value={movementDistanceYUm}
               onChange={(e) => setMovementDistanceYUm(parseFloat(e.target.value) || 0)}
-              fullWidth sx={{ mb: 2 }} helperText="Known stage travel along Y" />
+              fullWidth sx={{ mb: 2 }} helperText={t("Known stage travel along Y")} />
 
             <FormControl fullWidth sx={{ mb: 1 }}>
-              <InputLabel>Objective</InputLabel>
-              <Select value={objectiveId} label="Objective" onChange={(e) => setObjectiveId(e.target.value)}>
-                <MenuItem value="current">Current</MenuItem>
-                <MenuItem value="0">Objective 0</MenuItem>
-                <MenuItem value="1">Objective 1</MenuItem>
+              <InputLabel>{t("Objective")}</InputLabel>
+              <Select value={objectiveId} label={t("Objective")} onChange={(e) => setObjectiveId(e.target.value)}>
+                <MenuItem value="current">{t("Current")}</MenuItem>
+                <MenuItem value="0">{t("Objective 0")}</MenuItem>
+                <MenuItem value="1">{t("Objective 1")}</MenuItem>
               </Select>
             </FormControl>
 
@@ -601,18 +618,18 @@ const ManualPixelCalibrationTab = () => {
             {objectiveInfo && (
               <Alert severity="info" sx={{ mt: 1 }}>
                 <Typography variant="body2">
-                  <strong>Active objective:</strong>{' '}
+                  <strong>{t("Active objective:")}</strong>{' '}
                   {objectiveInfo.currentObjective != null
                     ? (objectiveInfo.availableObjectivesNames?.[objectiveInfo.currentObjective] || `#${objectiveInfo.currentObjective}`)
-                    : 'None'}
+                    : t("None")}
                   {objectiveInfo.availableObjectivePixelSizes?.[objectiveInfo.currentObjective] > 0 && (
-                    <> &mdash; Pixel size: {objectiveInfo.availableObjectivePixelSizes[objectiveInfo.currentObjective].toFixed(4)} µm/px</>
+                    <> {t("— Pixel size: {availableObjectivePixelSizes} µm/px", { availableObjectivePixelSizes: objectiveInfo.availableObjectivePixelSizes[objectiveInfo.currentObjective].toFixed(4) })}</>
                   )}
                   {objectiveInfo.availableObjectiveMagnifications?.[objectiveInfo.currentObjective] > 0 && (
                     <> &mdash; {objectiveInfo.availableObjectiveMagnifications[objectiveInfo.currentObjective]}×</>
                   )}
                   {objectiveInfo.availableObjectiveNAs?.[objectiveInfo.currentObjective] > 0 && (
-                    <> (NA {objectiveInfo.availableObjectiveNAs[objectiveInfo.currentObjective]})</>
+                    <> {t("(NA {availableObjectiveNAs})", { availableObjectiveNAs: objectiveInfo.availableObjectiveNAs[objectiveInfo.currentObjective] })}</>
                   )}
                 </Typography>
               </Alert>
@@ -621,13 +638,13 @@ const ManualPixelCalibrationTab = () => {
 
           {/* Editable calibration override */}
           <Paper sx={{ p: 2, mb: 2 }}>
-            <Typography variant="h6" gutterBottom>Edit Calibration</Typography>
+            <Typography variant="h6" gutterBottom>{t("Edit Calibration")}</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
               {existingCalib
-                ? `Current: ${detectorName} @ ${existingCalib.objectiveId}`
-                : `No calibration stored for ${detectorName || '(none)'}`}
+                ? t("Current: {detectorName} @ {objectiveId}", { detectorName, objectiveId: existingCalib.objectiveId })
+                : t("No calibration stored for {name}", { name: detectorName || t("(none)") })}
             </Typography>
-            <TextField label="Pixel Size (µm/px)" type="number" value={editPixelSizeUm}
+            <TextField label={t("Pixel Size (µm/px)")} type="number" value={editPixelSizeUm}
               onChange={(e) => setEditPixelSizeUm(e.target.value)}
               fullWidth size="small" sx={{ mb: 1 }} inputProps={{ step: 0.001, min: 0 }} />
             <Button variant="outlined" size="small"
@@ -635,7 +652,7 @@ const ManualPixelCalibrationTab = () => {
               disabled={editLoading || !detectorName || !editPixelSizeUm}
               onClick={async () => {
                 const px = parseFloat(editPixelSizeUm);
-                if (!isFinite(px) || px <= 0) { setError('Pixel size must be positive'); return; }
+                if (!isFinite(px) || px <= 0) { setError(t("Pixel size must be positive")); return; }
                 setEditLoading(true); setError('');
                 // Preserve the calibration-owned flip: a pixel-size tweak must not
                 // silently un-flip the image (that is the #11 reset annoyance).
@@ -648,22 +665,22 @@ const ManualPixelCalibrationTab = () => {
                     metrics: { scale_x_um_per_pixel: px * sgnX, scale_y_um_per_pixel: px * sgnY, rotation_deg: 0.0, method: 'manual_edit', quality: 'manual' },
                   });
                   if (resp?.success) {
-                    setStatus(resp.message || 'Calibration saved');
+                    setStatus(resp.message || t("Calibration saved"));
                     setExistingCalib({ success: true, detectorName, objectiveId: resp.objectiveId, metrics: resp.metrics, affineMatrix: resp.affineMatrix });
-                  } else { setError(resp?.error || 'Save failed'); }
-                } catch (e) { setError(`Save failed: ${e.message}`); }
+                  } else { setError(resp?.error || t("Save failed")); }
+                } catch (e) { setError(t("Save failed: {message}", { message: e.message })); }
                 finally { setEditLoading(false); }
-              }}>Save calibration</Button>
+              }}>{t("Save calibration")}</Button>
           </Paper>
 
           {/* Stepper workflow */}
           <Paper sx={{ p: 2, mb: 2 }}>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <Typography variant="h6" gutterBottom>Four-Point Calibration Workflow</Typography>
-              <Tooltip title="After you mark the first point of an axis, the stage moves automatically by the configured distance so you can immediately mark the same feature again. Turn off to move the stage manually.">
+              <Typography variant="h6" gutterBottom>{t("Four-Point Calibration Workflow")}</Typography>
+              <Tooltip title={t("After you mark the first point of an axis, the stage moves automatically by the configured distance so you can immediately mark the same feature again. Turn off to move the stage manually.")}>
                 <FormControlLabel
                   control={<Switch size="small" checked={autoMove} onChange={(e) => setAutoMove(e.target.checked)} />}
-                  label="Auto-move stage"
+                  label={t("Auto-move stage")}
                   sx={{ mr: 0 }}
                 />
               </Tooltip>
@@ -677,17 +694,17 @@ const ManualPixelCalibrationTab = () => {
                 </StepLabel>
                 <StepContent>
                   <Typography variant="body2" sx={{ mb: 1 }}>
-                    Move stage <strong>{backlashDistanceUm} µm</strong> along X to compensate backlash.
+                    {t("Move stage {um} µm along X to compensate backlash.", { um: backlashDistanceUm })}
                   </Typography>
                   <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1 }}>
-                    <TextField label="Backlash (µm)" type="number" size="small" value={backlashDistanceUm}
+                    <TextField label={t("Backlash (µm)")} type="number" size="small" value={backlashDistanceUm}
                       onChange={(e) => setBacklashDistanceUm(parseFloat(e.target.value) || 0)} sx={{ width: 120 }} />
                     <Button variant="contained" size="small"
                       startIcon={loading ? <CircularProgress size={18} /> : <MoveIcon />}
                       onClick={handleBacklashMove} disabled={loading}>
-                      {loading ? 'Moving…' : 'Move'}
+                      {loading ? t("Moving…") : t("Move")}
                     </Button>
-                    <Button variant="outlined" size="small" onClick={handleSkipBacklashX}>Skip</Button>
+                    <Button variant="outlined" size="small" onClick={handleSkipBacklashX}>{t("Skip")}</Button>
                   </Box>
                 </StepContent>
               </Step>
@@ -699,7 +716,7 @@ const ManualPixelCalibrationTab = () => {
                 </StepLabel>
                 <StepContent>
                   <Typography variant="body2">
-                    Click on a clearly identifiable feature in the live image.
+                    {t("Click on a clearly identifiable feature in the live image.")}
                   </Typography>
                 </StepContent>
               </Step>
@@ -711,12 +728,12 @@ const ManualPixelCalibrationTab = () => {
                 </StepLabel>
                 <StepContent>
                   <Typography variant="body2" sx={{ mb: 1 }}>
-                    Move stage <strong>{movementDistanceXUm} µm</strong> along <strong>X</strong>.
+                    {t("Move stage {um} µm along X.", { um: movementDistanceXUm })}
                   </Typography>
                   <Button variant="contained"
                     startIcon={loading ? <CircularProgress size={18} /> : <MoveIcon />}
                     onClick={handleMoveStageX} disabled={loading}>
-                    {loading ? 'Moving…' : `Move ${movementDistanceXUm} µm X`}
+                    {loading ? t("Moving…") : t("Move {movementDistanceXUm} µm X", { movementDistanceXUm })}
                   </Button>
                 </StepContent>
               </Step>
@@ -728,7 +745,7 @@ const ManualPixelCalibrationTab = () => {
                 </StepLabel>
                 <StepContent>
                   <Typography variant="body2">
-                    Click the <strong>same</strong> feature you marked in step 1.
+                    {t("Click the same feature you marked before the X move (P1).")}
                   </Typography>
                 </StepContent>
               </Step>
@@ -740,17 +757,17 @@ const ManualPixelCalibrationTab = () => {
                 </StepLabel>
                 <StepContent>
                   <Typography variant="body2" sx={{ mb: 1 }}>
-                    Move stage <strong>{backlashDistanceUm} µm</strong> along Y to compensate backlash.
+                    {t("Move stage {um} µm along Y to compensate backlash.", { um: backlashDistanceUm })}
                   </Typography>
                   <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1 }}>
-                    <TextField label="Backlash (µm)" type="number" size="small" value={backlashDistanceUm}
+                    <TextField label={t("Backlash (µm)")} type="number" size="small" value={backlashDistanceUm}
                       onChange={(e) => setBacklashDistanceUm(parseFloat(e.target.value) || 0)} sx={{ width: 120 }} />
                     <Button variant="contained" size="small"
                       startIcon={loading ? <CircularProgress size={18} /> : <MoveIcon />}
                       onClick={handleBacklashMoveY} disabled={loading}>
-                      {loading ? 'Moving…' : 'Move'}
+                      {loading ? t("Moving…") : t("Move")}
                     </Button>
-                    <Button variant="outlined" size="small" onClick={() => setActiveStep(5)}>Skip</Button>
+                    <Button variant="outlined" size="small" onClick={() => setActiveStep(5)}>{t("Skip")}</Button>
                   </Box>
                 </StepContent>
               </Step>
@@ -762,7 +779,7 @@ const ManualPixelCalibrationTab = () => {
                 </StepLabel>
                 <StepContent>
                   <Typography variant="body2" sx={{ mb: 1 }}>
-                    Click a feature for the Y-axis measurement (can be the same or a different one).
+                    {t("Click a feature for the Y-axis measurement (can be the same or a different one).")}
                   </Typography>
                 </StepContent>
               </Step>
@@ -774,12 +791,12 @@ const ManualPixelCalibrationTab = () => {
                 </StepLabel>
                 <StepContent>
                   <Typography variant="body2" sx={{ mb: 1 }}>
-                    Move stage <strong>{movementDistanceYUm} µm</strong> along <strong>Y</strong>.
+                    {t("Move stage {um} µm along Y.", { um: movementDistanceYUm })}
                   </Typography>
                   <Button variant="contained"
                     startIcon={loading ? <CircularProgress size={18} /> : <MoveIcon />}
                     onClick={handleMoveStageY} disabled={loading}>
-                    {loading ? 'Moving…' : `Move ${movementDistanceYUm} µm Y`}
+                    {loading ? t("Moving…") : t("Move {movementDistanceYUm} µm Y", { movementDistanceYUm })}
                   </Button>
                 </StepContent>
               </Step>
@@ -791,7 +808,7 @@ const ManualPixelCalibrationTab = () => {
                 </StepLabel>
                 <StepContent>
                   <Typography variant="body2">
-                    Click the <strong>same</strong> feature you marked in step 4.
+                    {t("Click the same feature you marked before the Y move (P3).")}
                   </Typography>
                 </StepContent>
               </Step>
@@ -803,13 +820,12 @@ const ManualPixelCalibrationTab = () => {
                 </StepLabel>
                 <StepContent>
                   <Typography variant="body2" sx={{ mb: 1 }}>
-                    Review the four points and press <em>Compute</em> to calculate the affine calibration.
-                    Nothing is saved until you accept in the next step.
+                    {t("Review the four points, then compute the affine calibration. Nothing is saved until you accept in the next step.")}
                   </Typography>
                   <Button variant="contained" color="primary"
                     startIcon={loading ? <CircularProgress size={18} /> : <CalcIcon />}
                     onClick={handleCalculate} disabled={loading}>
-                    {loading ? 'Computing…' : 'Compute calibration'}
+                    {loading ? t("Computing…") : t("Compute calibration")}
                   </Button>
                 </StepContent>
               </Step>
@@ -823,28 +839,27 @@ const ManualPixelCalibrationTab = () => {
                   {result && (
                     <Box>
                       <Alert severity="warning" sx={{ mb: 2 }}>
-                        Verify the computed values below. Nothing is applied to the detector
-                        until you press <strong>Accept</strong>.
+                        {t("Verify the computed values below. Nothing is applied to the detector until you press “Accept & Save”.")}
                       </Alert>
                       <Typography variant="body2" sx={{ mb: 0.5 }}>
-                        <strong>Pixel size:</strong> {result.pixelSizeUm?.toFixed(4)} µm/px
+                        <strong>{t("Pixel size:")}</strong> {result.pixelSizeUm?.toFixed(4)} µm/px
                       </Typography>
                       <Typography variant="body2" sx={{ mb: 0.5 }}>
-                        Scale X: {result.scaleXUmPerPixel?.toFixed(4)} µm/px
-                        {result.scaleXUmPerPixel < 0 && ' (flipped)'}
+                        {t("Scale X:")} {result.scaleXUmPerPixel?.toFixed(4)} µm/px
+                        {result.scaleXUmPerPixel < 0 && t(" (flipped)")}
                       </Typography>
                       <Typography variant="body2" sx={{ mb: 0.5 }}>
-                        Scale Y: {result.scaleYUmPerPixel?.toFixed(4)} µm/px
-                        {result.scaleYUmPerPixel < 0 && ' (flipped)'}
+                        {t("Scale Y:")} {result.scaleYUmPerPixel?.toFixed(4)} µm/px
+                        {result.scaleYUmPerPixel < 0 && t(" (flipped)")}
                       </Typography>
                       {result.metrics?.rotation_deg != null && (
                         <Typography variant="body2" sx={{ mb: 0.5 }}>
-                          Rotation: {result.metrics.rotation_deg.toFixed(1)}°
+                          {t("Rotation: {rotationDeg}°", { rotationDeg: result.metrics.rotation_deg.toFixed(1) })}
                         </Typography>
                       )}
                       {result.metrics?.condition_number != null && (
                         <Typography variant="body2" sx={{ mb: 1 }}>
-                          Condition number: {result.metrics.condition_number.toFixed(2)}
+                          {t("Condition number: {conditionNumber}", { conditionNumber: result.metrics.condition_number.toFixed(2) })}
                         </Typography>
                       )}
                       <Grid container spacing={1} sx={{ mt: 1 }}>
@@ -852,13 +867,13 @@ const ManualPixelCalibrationTab = () => {
                           <Button variant="contained" color="success" fullWidth
                             startIcon={loading ? <CircularProgress size={18} /> : <DoneIcon />}
                             onClick={handleAcceptCalibration} disabled={loading}>
-                            {loading ? 'Saving…' : 'Accept & Save'}
+                            {loading ? t("Saving…") : t("Accept & Save")}
                           </Button>
                         </Grid>
                         <Grid item xs={6}>
                           <Button variant="outlined" color="error" fullWidth
                             onClick={handleDiscardCalibration} disabled={loading}>
-                            Discard
+                            {t("Discard")}
                           </Button>
                         </Grid>
                       </Grid>
@@ -872,82 +887,61 @@ const ManualPixelCalibrationTab = () => {
               <Box sx={{ mt: 2, textAlign: 'center' }}>
                 <DoneIcon color="success" sx={{ fontSize: 48 }} />
                 <Typography variant="subtitle1" color="success.main">
-                  Affine calibration applied and saved!
+                  {t("Affine calibration applied and saved!")}
                 </Typography>
               </Box>
             )}
 
             <Divider sx={{ my: 2 }} />
             <Button variant="outlined" startIcon={<ResetIcon />} onClick={handleReset} fullWidth>
-              Reset / Start Over
+              {t("Reset / Start Over")}
             </Button>
-          </Paper>
-
-          {/* Info box */}
-          <Paper sx={{ p: 2, mb: 2, backgroundColor: (theme) => theme.palette.mode === 'dark' ? 'rgba(144,202,249,0.08)' : '#f0f7ff' }}>
-            <Typography variant="subtitle2" gutterBottom>How it works</Typography>
-            <Typography variant="body2">
-              This calibration measures <strong>both</strong> stage axes to compute a full
-              affine matrix — encoding pixel size, rotation <em>and</em> flip, just like the
-              automatic calibration.<br /><br />
-              <strong>X-axis:</strong> Mark a feature (P1), move stage in X, mark it again (P2).<br />
-              <strong>Y-axis:</strong> Mark a feature (P3), move stage in Y, mark it again (P4).<br />
-              The two pixel-shift vectors fully determine the 2×2 transform.
-            </Typography>
-            {subsamplingFactor > 1 && (
-              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                <em>
-                  The live preview is subsampled by &times;{subsamplingFactor}.
-                  Coordinates are automatically scaled to full sensor resolution.
-                </em>
-              </Typography>
-            )}
           </Paper>
 
           {/* Result display */}
           {result && (
             <Paper sx={{ p: 2, backgroundColor: (theme) => theme.palette.mode === 'dark' ? 'rgba(255,255,255,0.05)' : '#f5f5f5' }}>
-              <Typography variant="h6" gutterBottom>Result</Typography>
+              <Typography variant="h6" gutterBottom>{t("Result")}</Typography>
               <Alert severity="success" sx={{ mb: 2 }}>{result.message}</Alert>
 
               <Box sx={{ mb: 1 }}>
                 <Typography variant="subtitle2">
-                  Pixel Size: <strong>{result.pixelSizeUm?.toFixed(4)} µm/px</strong>
+                  {t("Pixel size:")} <strong>{result.pixelSizeUm?.toFixed(4)} µm/px</strong>
                 </Typography>
               </Box>
               <Box sx={{ mb: 1 }}>
                 <Typography variant="body2">
-                  Scale X: {result.scaleXUmPerPixel?.toFixed(4)} µm/px
-                  {result.scaleXUmPerPixel < 0 && ' (flipped)'}
+                  {t("Scale X:")} {result.scaleXUmPerPixel?.toFixed(4)} µm/px
+                  {result.scaleXUmPerPixel < 0 && t(" (flipped)")}
                 </Typography>
               </Box>
               <Box sx={{ mb: 1 }}>
                 <Typography variant="body2">
-                  Scale Y: {result.scaleYUmPerPixel?.toFixed(4)} µm/px
-                  {result.scaleYUmPerPixel < 0 && ' (flipped)'}
+                  {t("Scale Y:")} {result.scaleYUmPerPixel?.toFixed(4)} µm/px
+                  {result.scaleYUmPerPixel < 0 && t(" (flipped)")}
                 </Typography>
               </Box>
               {result.metrics?.rotation_deg != null && (
                 <Box sx={{ mb: 1 }}>
                   <Typography variant="body2">
-                    Rotation: {result.metrics.rotation_deg.toFixed(1)}°
+                    {t("Rotation: {rotationDeg}°", { rotationDeg: result.metrics.rotation_deg.toFixed(1) })}
                   </Typography>
                 </Box>
               )}
               {result.metrics?.condition_number != null && (
                 <Box sx={{ mb: 1 }}>
                   <Typography variant="body2">
-                    Condition number: {result.metrics.condition_number.toFixed(2)}
+                    {t("Condition number: {conditionNumber}", { conditionNumber: result.metrics.condition_number.toFixed(2) })}
                   </Typography>
                 </Box>
               )}
               <Box sx={{ mb: 1 }}>
                 <Typography variant="body2">
-                  Movement: {movementDistanceXUm} µm X, {movementDistanceYUm} µm Y
+                  {t("Movement: {movementDistanceXUm} µm X, {movementDistanceYUm} µm Y", { movementDistanceXUm, movementDistanceYUm })}
                 </Typography>
               </Box>
               <Box sx={{ mb: 1 }}>
-                <Typography variant="body2">Objective: {result.objectiveId}</Typography>
+                <Typography variant="body2">{t("Objective: {objectiveId}", { objectiveId: result.objectiveId })}</Typography>
               </Box>
             </Paper>
           )}

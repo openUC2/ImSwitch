@@ -191,7 +191,7 @@ const ImagePreviewAction = ({ onOpenWithVizarr, onOpenInNapari, triggerAction })
                 startIcon={<ViewInArOutlined />}
                 onClick={handleOpenInVizarr}
               >
-                OME-Zarr Viewer
+                Image Viewer
               </Button>
             )}
           </Stack>

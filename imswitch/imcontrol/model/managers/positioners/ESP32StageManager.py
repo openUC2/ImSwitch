@@ -229,18 +229,24 @@ class ESP32StageManager(PositionerManager):
         except Exception as e:
             self.__logger.warning(f"Could not apply speed multiplier settings: {e}")
 
-        # Dummy move to get the motor to the right position (net zero: not limit-checked,
-        # a stage parked on its limit must still start)
-        for iAxis in positionerInfo.axes:
-            for v in (-1, 1):
-                self._moveDevice({iAxis: v}, 1000, is_absolute=False, is_blocking=True, isEnable=True,
-                                 timeout=0.2, is_reduced=True)
+        # Optional nudge of -1 / +1 µm per axis (net zero: not limit-checked, a stage parked
+        # on its limit must still start), for old firmware that reported positions only
+        # after a move. Off by default: the positions above come from /motor_get (FRAME,
+        # CAN firmware, 2026-12-13: all axes read right before any move).
+        if mp.get('nudgeOnStart', False):
+            for iAxis in positionerInfo.axes:
+                for v in (-1, 1):
+                    self._moveDevice({iAxis: v}, 1000, is_absolute=False, is_blocking=True, isEnable=True,
+                                     timeout=0.2, is_reduced=True)
 
         # optional: home on startup
-        for ax in self._axes:
-            if self.homeParams[ax]["onStart"]:
-                self._homeAxis(ax)
-                time.sleep(0.5)
+        onStart = [ax for ax in self._axes if self.homeParams[ax]["onStart"]]
+        if self.homingLock and (onStart or mp.get('frameHomeOnStart', 0)):
+            self.__logger.warning(f"Not homed at start: {self.homingLock}")
+            onStart = []
+        for ax in onStart:
+            self._homeAxis(ax)
+            time.sleep(0.5)
 
         # Apply hard-limit settings to hardware for all axes
         try:
@@ -263,7 +269,7 @@ class ESP32StageManager(PositionerManager):
             self.__logger.error(f"Could not register callback: {e}")
 
         # do frame homing if enabled
-        if mp.get('frameHomeOnStart', 0):
+        if mp.get('frameHomeOnStart', 0) and not self.homingLock:
             self.frameHomingProcedure(False)
 
     def setHomeParametersAxis(self, axis, speed, direction, endstoppolarity, endposrelease, timeout=None):
@@ -533,12 +539,27 @@ class ESP32StageManager(PositionerManager):
         except TypeError:
             return 1. * self._motor.get_position(axis=axis)
 
+    def _twoAxesAlike(self, positions):
+        """Two axes at the same step count, not 0: hardly ever true, but what it looks like
+        when the board reports one axis' position as another's."""
+        ids = [self.axisIds[ax] for ax in self._axes]
+        size = getattr(self._motor, "stepSize", None)
+        steps = [round(float(positions[i] / size[i])) if size is not None and size[i] else positions[i]
+                 for i in ids if np.isfinite(positions[i])]
+        steps = [abs(s) for s in steps if s]
+        return len(set(steps)) < len(steps)
+
     def getPosition(self):
         """User positions read from the board. An axis the reply did not carry (lost reply,
         or a position push of another motor that shared the qid - it read as 0, FRAME
-        calibration 2026-11-12) is read once more, then taken from the last known position."""
+        calibration 2026-11-12) is read once more, then taken from the last known position.
+        A reply with two axes alike is asked for again: about 3 % of a FRAME's replies gave
+        the turret's position as X or Y (2026-12-17)."""
         try:
-            allPositions = self._readDevicePositions()
+            for _ in range(3):
+                allPositions = self._readDevicePositions()
+                if not self._twoAxesAlike(allPositions):
+                    break
             missing = [ax for ax in self._axes if np.isnan(allPositions[self.axisIds[ax]])]
             if missing:
                 again = self._readDevicePositions()
@@ -574,7 +595,9 @@ class ESP32StageManager(PositionerManager):
 
     def _homeAxis(self, axis, isBlocking=False, hardHome=None):
         """Home one axis. Blocking: returns the uc2rest reply (frames list whose last
-        frame carries home.status "done"/"timeout", or an error string); else the qid."""
+        frame carries home.status "done"/"timeout", or an error string); else the qid.
+        StageLimitError while homing is locked."""
+        self.checkHoming()
         hp = self.homeParams[axis]
         r = "done"
         # move z prior to homing X/Y?
@@ -792,6 +815,7 @@ class ESP32StageManager(PositionerManager):
         if self._frameHomingState.get("active", False):
             self.__logger.warning("Frame homing already in progress; ignoring start request.")
             return
+        self.checkHoming()
 
         # Safe lift distance after homing Z. After Z hits its home endstop the
         # device position is 0 and the only valid travel is *away* from the
@@ -1014,6 +1038,7 @@ class ESP32StageManager(PositionerManager):
         if self._zSyncState.get("active", False):
             self.__logger.warning("Z-stage sync already in progress; ignoring start request.")
             return
+        self.checkHoming()      # it ends with homing Z
         if steps is None:
             steps = self._zSyncDefaultSteps
         steps = abs(float(steps))

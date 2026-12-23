@@ -77,7 +77,9 @@ class UC2CANOpenLEDMatrixManager(LEDMatrixManager):
                 self._client.led.off(node_id=self._node)
             else:
                 self._client.led.fill(r=r, g=g, b=b, node_id=self._node)
+            self._shows('setAll', int((r, g, b) != (0, 0, 0)), (r, g, b))
         except Exception as e:
+            self._shown = None
             self.__logger.error(f"setAll fill/off failed: {e}")
 
     def setValue(self, intensity, getReturn=False):
@@ -100,6 +102,7 @@ class UC2CANOpenLEDMatrixManager(LEDMatrixManager):
         if not enabled:
             try:
                 self._client.led.off(node_id=self._node)
+                self._shows('setAll', 0, (0, 0, 0))
             except Exception as e:
                 self.__logger.error(f"led.off failed: {e}")
 

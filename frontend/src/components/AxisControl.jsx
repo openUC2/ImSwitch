@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import {
   Card,
   CardContent,
@@ -26,7 +26,9 @@ import {
   Close,
 } from "@mui/icons-material";
 import * as positionSlice from "../state/slices/PositionSlice.js";
-import { useSelector, useDispatch } from "react-redux";
+import { useSelector, useDispatch, useStore } from "react-redux";
+import useStageAxes from "../hooks/useStageAxes";
+import { useT } from "../i18n";
 
 // Unsafe motor-speed band (steps/s): in this range the stepper tends to lose
 // steps on the FRAME stage. Speeds at/below SPEED_WARN_MIN or at/above
@@ -34,49 +36,32 @@ import { useSelector, useDispatch } from "react-redux";
 const SPEED_WARN_MIN = 20000;
 const SPEED_WARN_MAX = 75000;
 
+/** Where an axis stands, as text. By itself: while the stage moves, only this is drawn again. */
+const AxisPosition = ({ axis }) => {
+  const position = useSelector((state) => positionSlice.getPositionState(state)[axis.toLowerCase()]);
+  return (position || 0).toFixed(1);
+};
+
 /**
  * ImprovedAxisControl - Consolidated position display with multi-purpose editing
  */
 const ImprovedAxisControl = ({ hostIP, hostPort }) => {
+  const t = useT();
   const dispatch = useDispatch();
-  const [positionerName, setPositionerName] = useState("");
+  const { name: positionerName, axes } = useStageAxes();
   const [globalSpeed, setGlobalSpeed] = useState(20000);
   const [editingAxis, setEditingAxis] = useState(null); // Which axis position is being edited
   const [tempPositions, setTempPositions] = useState({}); // Temporary values during editing
 
-  // Get positions and step sizes from Redux
-  const positionState = useSelector(positionSlice.getPositionState);
-
-  // Map Redux state to positions object (x, y, z, a -> X, Y, Z, A)
-  const positions = {
-    X: positionState.x,
-    Y: positionState.y,
-    Z: positionState.z,
-    A: positionState.a,
-  };
+  const store = useStore();
 
   // Get step sizes from Redux (persisted)
-  const stepSizes = positionState.stepSizes || {
+  const stepSizes = useSelector((state) => positionSlice.getPositionState(state).stepSizes) || {
     X: 100,
     Y: 100,
     Z: 10,
     A: 10,
   };
-
-  /* --- initial fetch for positioner name --- */
-  useEffect(() => {
-    (async () => {
-      try {
-        const r = await fetch(
-          `${hostIP}:${hostPort}/imswitch/api/PositionerController/getPositionerNames`,
-        );
-        const d = await r.json();
-        setPositionerName(d[0]);
-      } catch (e) {
-        console.error(e);
-      }
-    })();
-  }, [hostIP, hostPort]);
 
   // Quick step sizes options
   const stepOptions = [
@@ -132,13 +117,14 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
     );
 
   const stopAll = () => {
-    Object.keys(positions).forEach((axis) => stopAxis(axis));
+    axes.forEach((axis) => stopAxis(axis));
   };
 
   // Position editing functions
   const startEditing = (axis) => {
     setEditingAxis(axis);
-    setTempPositions({ ...tempPositions, [axis]: positions[axis] || 0 });
+    const position = positionSlice.getPositionState(store.getState())[axis.toLowerCase()];
+    setTempPositions({ ...tempPositions, [axis]: position || 0 });
   };
 
   const cancelEditing = () => {
@@ -182,11 +168,11 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                   : "success.dark",
             }}
           >
-            POSITION CONTROL (µm) - Click to Edit Target
+            {t("POSITION CONTROL (µm) - Click to Edit Target")}
           </Typography>
           <Grid container spacing={2}>
-            {Object.entries(positions).map(([axis, position]) => (
-              <Grid item xs={3} key={axis}>
+            {axes.map((axis) => (
+              <Grid item xs={12 / axes.length} key={axis}>
                 <Box sx={{ textAlign: "center" }}>
                   <Typography
                     variant="caption"
@@ -199,7 +185,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                       display: "block",
                     }}
                   >
-                    {axis}-AXIS
+                    {t("{axis}-AXIS", { axis })}
                   </Typography>
 
                   {editingAxis === axis ? (
@@ -263,7 +249,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                           "&:hover": { color: "warning.light" },
                         }}
                       >
-                        {(position || 0).toFixed(1)}
+                        <AxisPosition axis={axis} />
                       </Typography>
                       <Edit
                         fontSize="small"
@@ -278,8 +264,8 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
         </Paper>
 
         <Grid container spacing={1.5}>
-          {Object.keys(positions).map((axis) => (
-            <Grid item xs={6} sm={6} md={6} lg={6} xl={3} key={axis}>
+          {axes.map((axis) => (
+            <Grid item xs={6} xl={12 / axes.length} key={axis}>
               <Paper
                 sx={{
                   p: 1.5,
@@ -297,7 +283,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                     color: "primary.main",
                   }}
                 >
-                  {axis} Axis
+                  {t("{axis} Axis", { axis })}
                 </Typography>
 
                 {/* Relative Movement */}
@@ -338,7 +324,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
 
                 {/* Control Buttons */}
                 <Stack direction="column" spacing={0.5} sx={{ mb: 1 }}>
-                  <Tooltip title="Home axis">
+                  <Tooltip title={t("Home axis")}>
                     <Button
                       variant="outlined"
                       color="secondary"
@@ -347,10 +333,10 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                       sx={{ fontSize: "0.7rem", py: 0.5, minHeight: 28 }}
                       startIcon={<Home sx={{ fontSize: "1rem" }} />}
                     >
-                      HOME
+                      {t("HOME")}
                     </Button>
                   </Tooltip>
-                  <Tooltip title="Stop axis">
+                  <Tooltip title={t("Stop axis")}>
                     <Button
                       variant="outlined"
                       color="error"
@@ -359,7 +345,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                       sx={{ fontSize: "0.7rem", py: 0.5, minHeight: 28 }}
                       startIcon={<Stop sx={{ fontSize: "1rem" }} />}
                     >
-                      STOP
+                      {t("STOP")}
                     </Button>
                   </Tooltip>
                 </Stack>
@@ -370,7 +356,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
                     variant="caption"
                     sx={{ mb: 0.5, display: "block", fontSize: "0.7rem" }}
                   >
-                    Step Size:
+                    {t("Step Size:")}
                   </Typography>
                   <Stack
                     direction="row"
@@ -435,7 +421,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
         >
           <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
             <TextField
-              label="Global Speed"
+              label={t("Global Speed")}
               type="number"
               size="small"
               value={globalSpeed}
@@ -455,10 +441,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
             />
             {globalSpeed > SPEED_WARN_MIN && globalSpeed < SPEED_WARN_MAX && (
               <Alert severity="warning" sx={{ py: 0, fontSize: "0.7rem", maxWidth: 320 }}>
-                Speeds between {SPEED_WARN_MIN.toLocaleString()} and{" "}
-                {SPEED_WARN_MAX.toLocaleString()} may cause the motor to lose
-                steps. Prefer ≤{SPEED_WARN_MIN.toLocaleString()} or ≥
-                {SPEED_WARN_MAX.toLocaleString()}.
+                {t("Speeds between {speedWarnMin} and {speedWarnMax} may cause the motor to lose steps. Prefer ≤{speedWarnMin} or ≥{speedWarnMax}.", { speedWarnMin: SPEED_WARN_MIN.toLocaleString(), speedWarnMax: SPEED_WARN_MAX.toLocaleString() })}
               </Alert>
             )}
           </Box>
@@ -471,7 +454,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
               startIcon={<Home />}
               size="small"
             >
-              HOME ALL
+              {t("HOME ALL")}
             </Button>
             <Button
               variant="contained"
@@ -480,7 +463,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
               startIcon={<Stop />}
               size="small"
             >
-              STOP ALL
+              {t("STOP ALL")}
             </Button>
           </Stack>
         </Box>

@@ -29,8 +29,10 @@ import apiSetMode from "../../backendapi/apiUC2ConfigControllerSetAxisEncoderMod
 import apiReset from "../../backendapi/apiUC2ConfigControllerResetAxisEncoder";
 import apiCalibrate from "../../backendapi/apiUC2ConfigControllerCalibrateAxisEncoder";
 import apiEvents from "../../backendapi/apiUC2ConfigControllerGetAxisEncoderEvents";
+import useStageAxes from "../../hooks/useStageAxes";
+import InfoHint from "../InfoHint";
+import { useT } from "../../i18n";
 
-const AXES = ["X", "Y", "Z", "A"];
 // Each axis read is ~11 SDO transfers over CAN: poll slowly, and only the
 // axes that answered (Refresh all asks every axis again).
 const POLL_MS = 5000;
@@ -43,6 +45,8 @@ const MODES = [
 const POLICIES = ["TRUST_ENCODER", "TRUST_STEPS", "FORCE_REHOME"];
 
 export default function EncoderAxesTab() {
+  const t = useT();
+  const { axes: stageAxes } = useStageAxes();
   const [status, setStatus] = useState({});
   const [events, setEvents] = useState([]);
   const [message, setMessage] = useState(null);
@@ -53,7 +57,7 @@ export default function EncoderAxesTab() {
 
   const poll = useCallback(async (all = false) => {
     if (all) silent.current.clear();
-    const axes = AXES.filter((a) => !silent.current.has(a));
+    const axes = stageAxes.filter((a) => !silent.current.has(a));
     const next = {};
     await Promise.all(axes.map(async (axis) => {
       try {
@@ -69,7 +73,7 @@ export default function EncoderAxesTab() {
     } catch (e) {
       /* events are optional */
     }
-  }, []);
+  }, [stageAxes]);
 
   useEffect(() => {
     poll(true);
@@ -107,42 +111,42 @@ export default function EncoderAxesTab() {
       run(() => apiSetMode(c.axis, c.mode), () => `${c.axis}: ${MODES[c.mode].name}`);
     } else {
       run(() => apiCalibrate(c.axis), (r) =>
-        `${c.axis} calibrated: ${r?.countsPerStep != null ? r.countsPerStep.toFixed(4) : "?"} counts/step, backlash ${r?.backlashSteps ?? "?"} steps`);
+        t("{axis} calibrated: {counts} counts/step, backlash {steps} steps", { axis: c.axis, counts: r?.countsPerStep != null ? r.countsPerStep.toFixed(4) : "?", steps: r?.backlashSteps ?? "?" }));
     }
   };
 
   return (
     <Box>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-        <Typography variant="h6">Encoder axes</Typography>
-        <Chip size="small" label="experimental" color="warning" variant="outlined" />
+        <Typography variant="h6">{t("Encoder axes")}</Typography>
+        <InfoHint>
+          {t("For motor axes whose driver reads an encoder (CAN nodes A=10, X=11, Y=12, Z=13 unless the setup says otherwise). Axes without an encoder stay open loop. Homing pauses the feedback in every mode and starts the encoder again at the new zero (firmware from 2026-11-30).")}
+        </InfoHint>
+        <Chip size="small" label={t("experimental")} color="warning" variant="outlined" />
       </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        For motor axes whose driver reads an encoder (CAN nodes A=10, X=11, Y=12, Z=13 unless the
-        setup says otherwise). Axes without an encoder stay open loop. Homing pauses the feedback
-        in every mode and starts the encoder again at the new zero (firmware from 2026-11-30).
-        Calibrate an axis before setting CORRECT or SERVO.
+        {t("Calibrate an axis before setting CORRECT or SERVO.")}
       </Typography>
 
       <Paper sx={{ mb: 2, overflowX: "auto" }}>
         <Table size="small">
           <TableHead>
             <TableRow>
-              <TableCell>Axis</TableCell>
-              <TableCell>Mode</TableCell>
-              <TableCell align="right">Error (steps)</TableCell>
-              <TableCell>Health / fault</TableCell>
-              <TableCell>Calibrated</TableCell>
+              <TableCell>{t("Axis")}</TableCell>
+              <TableCell>{t("Mode")}</TableCell>
+              <TableCell align="right">{t("Error (steps)")}</TableCell>
+              <TableCell>{t("Health / fault")}</TableCell>
+              <TableCell>{t("Calibrated")}</TableCell>
               <TableCell />
             </TableRow>
           </TableHead>
           <TableBody>
-            {AXES.map((axis) => {
+            {stageAxes.map((axis) => {
               const s = status[axis] || {};
               const error = s.status === "error";
               return (
                 <TableRow key={axis}>
-                  <TableCell>{axis}{s.node != null ? ` (node ${s.node})` : ""}</TableCell>
+                  <TableCell>{axis}{s.node != null ? ` (${t("node {n}", { n: s.node })})` : ""}</TableCell>
                   <TableCell sx={{ minWidth: 160 }}>
                     <TextField select size="small" fullWidth value={error ? "" : (s.mode ?? 0)}
                       disabled={busy || error}
@@ -164,17 +168,17 @@ export default function EncoderAxesTab() {
                   </TableCell>
                   <TableCell>
                     {error ? "—" : s.calibration?.calibrated
-                      ? `${(s.calibration.countsPerStep || 0).toFixed(4)} counts/step`
-                      : "no"}
+                      ? t("{countsPerStep} counts/step", { countsPerStep: (s.calibration.countsPerStep || 0).toFixed(4) })
+                      : t("no")}
                   </TableCell>
                   <TableCell sx={{ whiteSpace: "nowrap" }}>
                     <Button size="small" disabled={busy || error}
-                      onClick={() => run(() => apiReset(axis, policy), () => `${axis} reset (${policy})`)}>
-                      Reset
+                      onClick={() => run(() => apiReset(axis, policy), () => t("{axis} reset ({policy})", { axis, policy }))}>
+                      {t("Reset")}
                     </Button>
                     <Button size="small" disabled={busy || error}
                       onClick={() => setConfirm({ kind: "calibrate", axis })}>
-                      Calibrate
+                      {t("Calibrate")}
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -185,15 +189,15 @@ export default function EncoderAxesTab() {
       </Paper>
 
       <Box sx={{ display: "flex", gap: 2, alignItems: "flex-start", flexWrap: "wrap", mb: 2 }}>
-        <Button variant="outlined" onClick={() => poll(true)} disabled={busy}>Refresh all</Button>
-        <TextField select size="small" label="Reset trusts" value={policy} sx={{ minWidth: 200 }}
+        <Button variant="outlined" onClick={() => poll(true)} disabled={busy}>{t("Refresh all")}</Button>
+        <TextField select size="small" label={t("Reset trusts")} value={policy} sx={{ minWidth: 200 }}
           onChange={(e) => setPolicy(e.target.value)}>
           {POLICIES.map((p) => <MenuItem key={p} value={p}>{p}</MenuItem>)}
         </TextField>
         <Box sx={{ flex: 1, minWidth: 260 }}>
           {MODES.map((m) => (
             <Typography key={m.value} variant="caption" display="block" color="text.secondary">
-              <b>{m.value} {m.name}</b>: {m.text}
+              <b>{m.value} {m.name}</b>: {t(m.text)}
             </Typography>
           ))}
         </Box>
@@ -201,19 +205,19 @@ export default function EncoderAxesTab() {
 
       {message && <Alert severity={message.severity} sx={{ mb: 2 }}>{message.text}</Alert>}
 
-      <Typography variant="subtitle1" gutterBottom>Latest faults</Typography>
+      <Typography variant="subtitle1" gutterBottom>{t("Latest faults")}</Typography>
       {events.length === 0 ? (
-        <Typography variant="body2" color="text.secondary">None since ImSwitch started.</Typography>
+        <Typography variant="body2" color="text.secondary">{t("None since ImSwitch started.")}</Typography>
       ) : (
         <Paper sx={{ overflowX: "auto" }}>
           <Table size="small">
             <TableHead>
               <TableRow>
-                <TableCell>Time</TableCell>
-                <TableCell>Axis / node</TableCell>
-                <TableCell>Fault</TableCell>
-                <TableCell align="right">Error (steps)</TableCell>
-                <TableCell align="right">Move (qid)</TableCell>
+                <TableCell>{t("Time")}</TableCell>
+                <TableCell>{t("Axis / node")}</TableCell>
+                <TableCell>{t("Fault")}</TableCell>
+                <TableCell align="right">{t("Error (steps)")}</TableCell>
+                <TableCell align="right">{t("Move (qid)")}</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
@@ -233,19 +237,19 @@ export default function EncoderAxesTab() {
 
       <Dialog open={!!confirm} onClose={() => setConfirm(null)}>
         <DialogTitle>
-          {confirm?.kind === "calibrate" ? `Calibrate the ${confirm?.axis} encoder?` : `Set ${confirm?.axis} to ${MODES[confirm?.mode ?? 0]?.name}?`}
+          {confirm?.kind === "calibrate" ? t("Calibrate the {axis} encoder?", { axis: confirm?.axis }) : t("Set {axis} to {name}?", { axis: confirm?.axis, name: MODES[confirm?.mode ?? 0]?.name })}
         </DialogTitle>
         <DialogContent>
           <DialogContentText>
             {confirm?.kind === "calibrate"
-              ? "The axis moves back and forth (several mm) to measure counts per step and backlash. Make sure it is free to move."
-              : "In this mode the board moves the axis on its own to correct it. Use it only with a calibrated encoder."}
+              ? t("The axis moves back and forth (several mm) to measure counts per step and backlash. Make sure it is free to move.")
+              : t("In this mode the board moves the axis on its own to correct it. Use it only with a calibrated encoder.")}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirm(null)}>Cancel</Button>
+          <Button onClick={() => setConfirm(null)}>{t("Cancel")}</Button>
           <Button variant="contained" color="warning" onClick={confirmed}>
-            {confirm?.kind === "calibrate" ? "Calibrate" : "Set mode"}
+            {confirm?.kind === "calibrate" ? t("Calibrate") : t("Set mode")}
           </Button>
         </DialogActions>
       </Dialog>

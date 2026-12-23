@@ -23,10 +23,6 @@ const initialState = {
   // List of enabled app IDs
   enabledApps: getInitialEnabledApps(),
 
-  // Search and filter state for app manager UI
-  searchQuery: "",
-  selectedCategory: "all", // 'all' or specific category
-
   // Statistics
   stats: {
     totalApps: Object.keys(APP_REGISTRY).length,
@@ -148,28 +144,6 @@ const appManagerSlice = createSlice({
       state.stats.enabledCount = state.enabledApps.length;
       state.stats.lastUpdated = Date.now();
     },
-
-    /**
-     * Update search query for app manager UI
-     */
-    setSearchQuery: (state, action) => {
-      state.searchQuery = action.payload;
-    },
-
-    /**
-     * Set selected category filter
-     */
-    setSelectedCategory: (state, action) => {
-      state.selectedCategory = action.payload;
-    },
-
-    /**
-     * Clear search and filters
-     */
-    clearFilters: (state) => {
-      state.searchQuery = "";
-      state.selectedCategory = "all";
-    },
   },
 });
 
@@ -182,9 +156,6 @@ export const {
   disableCategory,
   resetToDefaults,
   setEnabledApps,
-  setSearchQuery,
-  setSelectedCategory,
-  clearFilters,
 } = appManagerSlice.actions;
 
 // Selectors
@@ -201,9 +172,6 @@ export const selectEnabledApps = createSelector(
       ? enabled
       : [...new Set([...ESSENTIAL_APP_IDS, ...enabled])],
 );
-export const selectSearchQuery = (state) => state.appManager.searchQuery;
-export const selectSelectedCategory = (state) =>
-  state.appManager.selectedCategory;
 export const selectAppStats = (state) => state.appManager.stats;
 
 // Computed selectors

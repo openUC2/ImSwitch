@@ -8,8 +8,11 @@ Pi, a lab-automation workcell holding the SiLA lock. A check that fails is
 logged and does not block.
 
 ``stage_busy_reasons`` / ``manual_motion_refusal``: the narrower check of what drives the
-stage, which refuses manual stage moves over HTTP (409).
+stage, which refuses manual stage moves over HTTP (409). The same check refuses homing while
+it is locked (SLM/DMD active, PositionersManager.allowHoming).
 """
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import PositionerManager
+
 BUSY_STATES = ("running", "paused", "stopping")
 
 
@@ -36,6 +39,8 @@ CHECKS = {
     "SLM": ("an SLM sequence acquisition or calibration is running", lambda c: c.isSLMBusy()),
     "DMDPrint": ("a DMD print is running", lambda c: c.isPrintRunning()),
     "FrameCalibration": ("a FRAME calibration is running", lambda c: c.isFrameCalibrationRunning()),
+    # a run started during an autofocus fought it for the camera (software-trigger errors)
+    "Autofocus": ("an autofocus is running", lambda c: bool(getattr(c, "isAutofusRunning", False))),
     "Processing": ("a deconvolution is computing on the Pi", lambda c: c.isProcessingBusy()),
     # WorkcellLock: a SiLA client holds the lock; Handover: a plate hand-over is open
     "SiLa2": ("a lab-automation workcell holds the microscope", lambda c: c.isWorkcellLocked()),
@@ -141,6 +146,16 @@ MANUAL_MOTION = {
 JOGS = ("movePositionerForever", "movePositionerForeverXYZA")
 _SPEEDS = ("speed", "speedX", "speedY", "speedZ", "speedA")
 
+# controller -> HTTP endpoints that home an axis: refused (409, "homingLocked") while homing is
+# locked (PositionerManager.homingLock), whoever asks. In-process calls meet the managers' own
+# checkHoming().
+HOMING = {
+    "PositionerController": {"homeAxis", "startFrameHoming", "startZStageSync"},
+    "ObjectiveController": {"calibrateObjective"},
+    "ExperimentController": {"homeAllAxes"},
+    "AcceptanceTestController": {"homeAxisX", "homeAxisY", "homeAxisZ", "homeAxisA"},
+}
+
 _motion_guard = None    # (master, on_refusal), installed by PositionerController
 
 
@@ -190,22 +205,29 @@ def _stops(method, query) -> bool:
 
 def manual_motion_refusal(path: str, query=None):
     """The 409 detail {"reason": "busy", "message", "reasons"} for an HTTP request to ``path``
-    (query: its query parameters) that moves the stage by hand while a run drives it; None to
-    let it through."""
+    (query: its query parameters) that moves the stage by hand while a run drives it, or
+    (reason "homingLocked") that homes an axis while homing is locked; None to let it
+    through."""
     if _motion_guard is None:
         return None
     parts = [p for p in path.split("/") if p]
     if "api" not in parts or len(parts) < 2:
         return None
     controller, method = parts[-2], parts[-1]
-    if method not in MANUAL_MOTION.get(controller, ()) or _stops(method, query or {}):
-        return None
     master, on_refusal = _motion_guard
-    reasons = stage_busy_reasons(master)
-    if not reasons:
-        return None
-    detail = {"reason": "busy", "reasons": reasons,
-              "message": f"Move refused: {', '.join(reasons)}. Pause or stop it to move by hand."}
+    lock = PositionerManager.homingLock
+    if lock and method in HOMING.get(controller, ()):
+        detail = {"reason": "homingLocked", "reasons": [lock],
+                  "message": f"Homing refused: {lock}"}
+    else:
+        if method not in MANUAL_MOTION.get(controller, ()) or _stops(method, query or {}):
+            return None
+        reasons = stage_busy_reasons(master)
+        if not reasons:
+            return None
+        detail = {"reason": "busy", "reasons": reasons,
+                  "message": f"Move refused: {', '.join(reasons)}. Pause or stop it to move by "
+                             "hand."}
     if on_refusal is not None:
         try:
             on_refusal(detail)

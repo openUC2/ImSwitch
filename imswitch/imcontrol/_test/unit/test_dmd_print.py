@@ -5,7 +5,7 @@ import struct
 import numpy as np
 import pytest
 
-from imswitch.imcontrol.model.dmd_print import (layer_heights, load_stl, orient_model,
+from imswitch.imcontrol.model.dmd_print import (layer_heights, load_stl, orient_model, raft_shape,
                                                 slice_layer, tile_shifts)
 
 
@@ -109,3 +109,16 @@ def test_model_is_turned_about_x_then_y_then_z_and_set_down():
     # the sense of a turn: +90 about x tips what points to +y up to +z
     spike = np.array([[[-1, 0, 0], [1, 0, 0], [0, 9, 0]]], float)
     assert np.allclose(orient_model(spike, 90)[0, 2], [0, 0, 9])
+
+
+def test_a_raft_is_wider_than_the_part_and_closed():
+    ring = np.zeros((60, 80), np.uint8)
+    ring[20:40, 30:50] = 200
+    ring[25:35, 35:45] = 0      # a hole
+    raft = raft_shape(ring, 4)
+    assert raft[30, 40] == 200 and set(np.unique(raft)) == {0, 200}  # closed, as bright as the layer
+    rows, cols = np.nonzero(raft)
+    assert (rows.min(), rows.max(), cols.min(), cols.max()) == (16, 43, 26, 53)
+    assert raft[16, 40] and not raft[16, 26]    # round corners
+    assert np.count_nonzero(raft_shape(ring, 0)) == 20 * 20          # only closed
+    assert not raft_shape(np.zeros((8, 8), np.uint8), 3).any()       # nothing to stand on

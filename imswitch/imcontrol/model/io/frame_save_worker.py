@@ -35,10 +35,14 @@ class FrameSaveWorker:
 
     def __init__(self, name: str = "FrameSaveWorker", maxsize: int = 32):
         self._logger = initLogger(self, instanceName=name)
+        self.maxsize = int(maxsize)
         self._queue: "queue.Queue" = queue.Queue(maxsize=maxsize)
         self._stop = threading.Event()
         self._completed = 0
         self._failed = 0
+        self._queued_bytes = 0      # frame data waiting for the disk
+        self._blocked_s = 0.0       # producers waited this long for a free slot (disk too slow)
+        self._lock = threading.Lock()
         self._thread = threading.Thread(
             target=self._run, name=name, daemon=True,
         )
@@ -60,25 +64,43 @@ class FrameSaveWorker:
         On overflow with ``block=True`` (default), waits until a slot
         opens. With ``block=False`` returns False immediately if full.
         """
+        nbytes = sum(int(getattr(a, "nbytes", 0) or 0) for a in args)
+        item = (fn, args, kwargs, on_success, on_error, nbytes)
         try:
-            self._queue.put(
-                (fn, args, kwargs, on_success, on_error),
-                block=block,
-                timeout=timeout,
-            )
-            return True
+            self._queue.put(item, block=False)
         except queue.Full:
-            return False
+            if not block:
+                return False
+            t0 = time.monotonic()
+            try:
+                self._queue.put(item, block=True, timeout=timeout)
+            except queue.Full:
+                return False
+            finally:
+                with self._lock:
+                    self._blocked_s += time.monotonic() - t0
+        with self._lock:
+            self._queued_bytes += nbytes
+        return True
 
     def pending(self) -> int:
         return self._queue.qsize()
 
     def stats(self) -> dict:
-        return {
-            "pending": self._queue.qsize(),
-            "completed": self._completed,
-            "failed": self._failed,
-        }
+        with self._lock:
+            return {
+                "pending": self._queue.qsize(),
+                "capacity": self.maxsize,
+                "queuedMB": round(self._queued_bytes / 1024 ** 2),
+                "blockedS": round(self._blocked_s, 1),
+                "completed": self._completed,
+                "failed": self._failed,
+            }
+
+    def reset_blocked(self) -> None:
+        """New run: the time it waits for the disk starts at zero."""
+        with self._lock:
+            self._blocked_s = 0.0
 
     def busy(self) -> bool:
         """True while a task is queued or being written."""
@@ -116,7 +138,7 @@ class FrameSaveWorker:
                 task = self._queue.get(timeout=0.2)
             except queue.Empty:
                 continue
-            fn, args, kwargs, on_success, on_error = task
+            fn, args, kwargs, on_success, on_error, nbytes = task
             try:
                 result = fn(*args, **kwargs)
                 self._completed += 1
@@ -136,4 +158,6 @@ class FrameSaveWorker:
                     except Exception:
                         pass
             finally:
+                with self._lock:
+                    self._queued_bytes -= nbytes
                 self._queue.task_done()

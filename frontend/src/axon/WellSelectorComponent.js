@@ -175,6 +175,20 @@ const WellSelectorComponent = () => {
     if (stageMapState?.status?.prescanRunning !== undefined) setPrescanPending(false);
   }, [stageMapState?.status?.prescanRunning]);
 
+  // A finished prescan lines the overview up with itself (backend); show the
+  // overview where it lies now.
+  const prescanWasRunning = useRef(false);
+  useEffect(() => {
+    const running = Boolean(stageMapState?.status?.prescanRunning);
+    if (prescanWasRunning.current && !running && overviewRegState.overlayEnabled) {
+      apiGetOverviewOverlayData(overviewRegState.cameraName || "", overviewRegState.layoutName || "Heidstar 4x Histosample")
+        .then((data) => dispatch(overviewRegSlice.setOverlayData(data)))
+        .catch(() => {});
+    }
+    prescanWasRunning.current = running;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageMapState?.status?.prescanRunning]);
+
   // Strobed prescan: one firmware-timed LED flash per frame. Same setting as
   // "Strobed sweep" in the stage map settings; read once so both agree.
   const [prescanStrobe, setPrescanStrobe] = useState(false);

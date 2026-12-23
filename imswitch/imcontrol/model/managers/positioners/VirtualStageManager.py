@@ -222,18 +222,22 @@ class VirtualStageManager(PositionerManager):
 
 
     def home_x(self, is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="X", is_absolute=True)
         self.setPosition(axis="X", value=0)
 
     def home_y(self,is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="Y", is_absolute=True)
         self.setPosition(axis="Y", value=0)
 
     def home_z(self,is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="Z", is_absolute=True)
         self.setPosition(axis="Z", value=0)
 
     def home_a(self, is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="A", is_absolute=True)
         self.setPosition(axis="A", value=0)
 

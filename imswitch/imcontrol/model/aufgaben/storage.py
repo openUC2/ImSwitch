@@ -36,7 +36,7 @@ import queue
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numcodecs
 import numpy as np
@@ -329,16 +329,31 @@ def _is_rgb(spec: ImageSpec) -> bool:
     return all(t[k].endswith(f"_rgb_{s}") for t in triples for k, s in enumerate("rgb"))
 
 
-def _write_ome_tiff(path, levels, spec: ImageSpec, rgb: bool = False) -> Path:
+def _write_ome_tiff(path, levels, spec: ImageSpec, rgb: bool = False,
+                    progress: Optional[Callable[[float], None]] = None) -> Path:
     """Tiled, compressed OME-TIFF; levels after the first become SubIFDs (a pyramid).
 
     ``levels``: arrays indexed (t, c, z) -> plane (Y, X), or (Y, X, 3) with ``rgb``.
     Planes are streamed tile by tile, so zarr-backed levels never load whole.
+    ``progress(share)`` hears how far it is (a slide takes minutes on an SD card).
     """
     planes = list(np.ndindex(*levels[0].shape[:3]))
     samples = (3,) if rgb else ()
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+
+    def count(level):
+        ty, tx = _tiff_tile(*level.shape[3:5])
+        return len(planes) * -(-level.shape[3] // ty) * -(-level.shape[4] // tx)
+    total, done = max(1, sum(count(level) for level in levels)), [0]
+
+    def counted(tiles):
+        for t in tiles:
+            done[0] += 1
+            if progress is not None and done[0] % 64 == 0:
+                progress(done[0] / total)
+            yield t
+
     with tifffile.TiffWriter(path, bigtiff=True, ome=False) as tif:
         for i, level in enumerate(levels):
             y, x = level.shape[3:5]
@@ -346,12 +361,14 @@ def _write_ome_tiff(path, levels, spec: ImageSpec, rgb: bool = False) -> Path:
             first = {"subifds": len(levels) - 1,
                      "description": ome_xml(spec, rgb=rgb).encode("utf-8")} if i == 0 \
                 else {"subfiletype": 1}
-            tif.write(_tiff_tiles(level, planes, tile), shape=(len(planes), y, x) + samples,
+            tif.write(counted(_tiff_tiles(level, planes, tile)), shape=(len(planes), y, x) + samples,
                       dtype=spec.dtype, tile=tile, metadata=None, **first,
                       maxworkers=4,     # tiles compressed in parallel (a slide is ~10^5 tiles)
                       **{**_TIFF_OPTIONS, "photometric": "rgb" if rgb else "minisblack",
                          # tifffile's float predictor needs imagecodecs: integers only
                          "predictor": np.dtype(spec.dtype).kind in "iu"})
+    if progress is not None:
+        progress(1.0)
     return path
 
 
@@ -540,17 +557,19 @@ class NgffImage:
         self.spec.shape = tuple(source.shape)
         self._write_attrs()
 
-    def export_ome_tiff(self, path) -> Path:
+    def export_ome_tiff(self, path, progress: Optional[Callable[[float], None]] = None) -> Path:
         """Write the image and its pyramid (as SubIFDs) to a tiled OME-TIFF.
 
         Planes are streamed from zarr, never held in memory as a whole. A colour
         camera's r, g, b channels become one interleaved RGB channel, which is how
         QuPath and other brightfield/pathology viewers expect a colour slide.
+        ``progress(share)``: how far the export is.
         """
         levels = [self.group[str(i)] for i in range(self.levels)]
         if _is_rgb(self.spec):
-            return _write_ome_tiff(path, [_RgbLevel(level) for level in levels], self.spec, rgb=True)
-        return _write_ome_tiff(path, levels, self.spec)
+            return _write_ome_tiff(path, [_RgbLevel(level) for level in levels], self.spec, rgb=True,
+                                   progress=progress)
+        return _write_ome_tiff(path, levels, self.spec, progress=progress)
 
 
 class StackWriter:

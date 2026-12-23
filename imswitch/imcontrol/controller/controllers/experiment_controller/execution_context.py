@@ -129,6 +129,8 @@ class ExecutionContext:
             "autofocus_min": p.autoFocusMin,
             "autofocus_max": p.autoFocusMax,
             "autofocus_step_size": p.autoFocusStepSize,
+            # the panel's search with its plane cap and two-stage (one place: autofocus_kwargs)
+            "autofocus_kwargs": p.autofocus_kwargs(),
             "autofocus_illumination_channel": p.autoFocusIlluminationChannel or "",
             "autofocus_mode": p.autoFocusMode,
             "autofocus_software_method": p.autoFocusSoftwareMethod,

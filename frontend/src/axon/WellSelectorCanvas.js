@@ -1216,7 +1216,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       if (!slideData.imageBase64 || !slideData.stageBounds) return;
 
       const bounds = slideData.stageBounds;
-      const imgKey = slideData.slotId + "_" + (slideData.updatedAt || "");
+      // Keyed on the picture too: a line-up cuts the slide from another part of
+      // the overview with the same timestamp, and the old crop stayed on the map.
+      const b64 = slideData.imageBase64;
+      const imgKey = `${slideData.slotId}_${slideData.updatedAt || ""}_${b64.length}_${b64.slice(-32)}`;
 
       // Check if image is already cached
       let cachedImg = overlayImagesRef.current[imgKey];

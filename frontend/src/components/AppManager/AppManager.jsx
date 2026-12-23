@@ -226,12 +226,14 @@ const AppCard = ({ app, isEnabled, onToggle, onLaunch }) => {
               color="primary"
             />
           }
+          // What is the case and what the switch does: "Show in Navigation" next to
+          // a switch that was on read like a button that would show it (user feedback 2026-12-22)
           label={
             app.essential
               ? "Essential (Always Available)"
               : isEnabled
-                ? "Show in Navigation"
-                : "Hidden from Navigation"
+                ? "In the menu (switch off to hide it)"
+                : "Not in the menu (switch on to show it)"
           }
           sx={{
             flexGrow: 1,

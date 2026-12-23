@@ -82,7 +82,7 @@ const OutputDimension = () => {
     {
       key: "ome_write_zarr",
       label: "OME-Zarr",
-      description: "Cloud-optimized chunked format. Best for large datasets, remote access, and parallel processing.",
+      description: "Cloud-optimized chunked format. Best for large datasets, remote access, and parallel processing. Compressed while the scan runs.",
       recommended: false,
       value: parameterValue.ome_write_zarr,
       onChange: (checked) => dispatch(experimentSlice.setOmeWriteZarr(checked)),
@@ -98,7 +98,7 @@ const OutputDimension = () => {
     {
       key: "ome_write_stitched_tiff",
       label: "Stitched OME-TIFF",
-      description: "Single large stitched image combining all tiles. Warning: Can produce very large files.",
+      description: "Single large stitched image combining all tiles. Warning: Can produce very large files. Speed: tiles go into a compressed canvas during the scan (~0.8 s per 20x frame on the SD card), and the OME-TIFF is written after the scan, in the background (minutes for a slide).",
       recommended: false,
       value: parameterValue.ome_write_stitched_tiff,
       onChange: (checked) => dispatch(experimentSlice.setOmeWriteStitchedTiff(checked)),
@@ -106,7 +106,7 @@ const OutputDimension = () => {
     {
       key: "ome_write_individual_tiffs",
       label: "Individual TIFFs",
-      description: "Separate TIFF file per tile with position-based naming. Useful for distributed processing.",
+      description: "Separate TIFF file per tile with position-based naming. Useful for distributed processing. Speed: written as they come, uncompressed (~0.5 s per 20x frame on the SD card), nothing to do after the scan.",
       recommended: true,
       value: parameterValue.ome_write_individual_tiffs,
       onChange: (checked) => dispatch(experimentSlice.setOmeWriteIndividualTiffs(checked)),
@@ -319,7 +319,8 @@ const OutputDimension = () => {
       </Typography>
 
       <Typography variant="body2" color="textSecondary" sx={{ mb: 2 }}>
-        Select one or more output formats. Multiple formats can be saved simultaneously.
+        Select one or more output formats. Each one is written separately, and the disk, not the
+        camera, sets the pace of a scan: one format is the fastest.
       </Typography>
 
       {/* Format Cards */}
@@ -372,6 +373,24 @@ const OutputDimension = () => {
           </Box>
         ))}
       </Box>
+
+      {/* More than one format: every frame is written more than once */}
+      {activeFormats.length > 1 && (
+        <Box
+          sx={{
+            mt: 2,
+            p: 1.5,
+            borderRadius: 1,
+            backgroundColor: alpha(theme.palette.warning.main, 0.08),
+          }}
+        >
+          <Typography variant="caption" color="textSecondary">
+            {activeFormats.length} formats: every frame is written {activeFormats.length} times. On the
+            SD card the stage then waits for the disk; for speed keep one, or put the data folder on a
+            USB SSD.
+          </Typography>
+        </Box>
+      )}
 
       {/* Quick info about selected formats */}
       {activeFormats.length > 0 && (

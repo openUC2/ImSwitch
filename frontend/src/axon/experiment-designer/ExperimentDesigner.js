@@ -129,6 +129,31 @@ const ExperimentDesigner = () => {
   const startRequestedRef = useRef(false);
   const [startPending, setStartPending] = useState(false);
 
+  // Tell the user when imaging starts and when it is done (user feedback
+  // 2026-12-22: "I want to know it started, and to see my image when it ends").
+  const lastStatusRef = useRef(null);
+  useEffect(() => {
+    const now = experimentStatus.status;
+    const before = lastStatusRef.current;
+    lastStatusRef.current = now;
+    if (before == null || before === now) return;
+    if (now === Status.RUNNING && (before === Status.IDLE || before === Status.STOPPING)) {
+      dispatch(setNotification({ message: "Imaging started: the progress shows above the steps.", type: "info" }));
+    } else if (now === Status.IDLE && (before === Status.RUNNING || before === Status.PAUSED)) {
+      const writing = (experimentStatus.writer?.stitchedPending || 0) > 0;
+      dispatch(
+        setNotification({
+          message: writing
+            ? "Imaging finished. The stitched image is still being written (see its progress line); then open it with \"Open image\"."
+            : "Imaging finished: open it with \"Open image\" under the controls.",
+          type: "success",
+          autoHideDuration: 10000,
+        }),
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [experimentStatus.status]);
+
   // Periodic status fetch
   useEffect(() => {
     fetchGetExperimentStatus(dispatch);
@@ -573,6 +598,17 @@ const ExperimentDesigner = () => {
     (experimentState.pointList || []).length > 0 &&
     coordinateCalculator.scannedPoints(experimentState.pointList).length === 0;
   const noneCheckedReason = "No position or area is checked in the position list";
+  // What still has to be set before a run can start (the button stays grey and
+  // says so): user feedback 2026-12-22, a start that does nothing confused.
+  const pvStart = experimentState.parameterValue || {};
+  const channelsOn = (pvStart.channelEnabledForExperiment || []).filter(Boolean).length;
+  const formatsOn = ["ome_write_zarr", "ome_write_tiff", "ome_write_stitched_tiff", "ome_write_individual_tiffs"]
+    .filter((k) => pvStart[k]).length;
+  const startBlockers = [
+    noneChecked && `1. Positions: ${noneCheckedReason.toLowerCase()}`,
+    channelsOn === 0 && "2. Channels: turn on at least one channel",
+    formatsOn === 0 && "8. Output: choose how to save the images",
+  ].filter(Boolean);
 
   return (
     <Box
@@ -596,11 +632,11 @@ const ExperimentDesigner = () => {
       >
         {/* Control Buttons */}
         <ButtonGroup size="small" variant="contained">
-          <Tooltip title={noneChecked ? noneCheckedReason : "Start experiment"}>
+          <Tooltip title={startBlockers.length ? `Before you start: ${startBlockers.join("; ")}` : "Start experiment"}>
             <span>
               <Button
                 onClick={handleStart}
-                disabled={!showStart || startPending || noneChecked}
+                disabled={!showStart || startPending || startBlockers.length > 0}
                 color="success"
                 startIcon={<PlayArrowIcon />}
               >
@@ -630,6 +666,12 @@ const ExperimentDesigner = () => {
             </span>
           </Tooltip>
         </ButtonGroup>
+        {showStart && startBlockers.length > 0 && (
+          <Typography variant="caption" color="warning.main" sx={{ lineHeight: 1.2 }}>
+            Before you start: {startBlockers[0]}
+            {startBlockers.length > 1 ? ` (+${startBlockers.length - 1} more)` : ""}
+          </Typography>
+        )}
 
         {/* Stitching control button — Stop while running, Restart after interrupted */}
         {ashlarRunning && (

@@ -6,8 +6,9 @@ Everything is in *display pixels* (x right, y down, origin top-left) unless a
 name says camera. Camera pixels are full-sensor pixels of the calibrated camera.
 
 Files: ``~/ImSwitchConfig/slm/slm_affine_<name>.json``,
-``~/ImSwitchConfig/slm/sequences/<sequence>/NNNN_<frame>.png`` and the print models
-``~/ImSwitchConfig/slm/models/<model>.stl``.
+``~/ImSwitchConfig/slm/sequences/<sequence>/NNNN_<frame>.png``, the print models
+``~/ImSwitchConfig/slm/models/<model>.stl`` and what was measured on prints
+(``DMDPrintController.setPrintCalibration``), ``~/ImSwitchConfig/slm/print_calibration.json``.
 """
 from __future__ import annotations
 
@@ -534,6 +535,24 @@ class SLMManager(SignalInterface):
         shutil.rmtree(os.path.join(self._sequences_dir(), safe_name(name)), ignore_errors=True)
 
     # ── print models on disk (STL) ──
+    def _print_calibration_path(self) -> str:
+        return os.path.join(self._slm_dir(), "print_calibration.json")
+
+    def load_print_calibration(self) -> Dict:
+        """As it was saved; {} without one or when the file cannot be read."""
+        try:
+            with open(self._print_calibration_path()) as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            self._logger.error(f"Print calibration not read, prints go without: {e}")
+            return {}
+
+    def save_print_calibration(self, calibration: Dict) -> None:
+        with open(self._print_calibration_path(), "w") as f:
+            json.dump(calibration, f, indent=2)
+
     def model_path(self, name: str) -> str:
         folder = os.path.join(self._slm_dir(), "models")
         os.makedirs(folder, exist_ok=True)

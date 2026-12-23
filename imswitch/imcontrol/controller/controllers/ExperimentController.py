@@ -63,10 +63,19 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         # queue the write here and the worker thread does the I/O.
         # The queue is bounded so a slow disk back-pressures the
         # acquisition loop instead of silently consuming RAM.
+        # 256 frames (20x RGB: ~4.8 GB): RAM is the real limit, kept by the memory
+        # guard of the BackgroundFinalizer (10 % of the RAM stays free). With 32
+        # frames a 20x scan stood still whenever the SD card fell behind, with half
+        # the RAM unused (FRAME, 2026-12-22).
         self._frame_saver = FrameSaveWorker(
             name="ExperimentFrameSaver",
-            maxsize=32,
+            maxsize=256,
         )
+        # Set while no run holds the camera: a run's cleanup gives it back after the
+        # workflow ends, and the stitched images are written after that in the
+        # background, so the next run may start before they are done.
+        self._cameraFree = threading.Event()
+        self._cameraFree.set()
         # Each scan area's stitched image (OME-TIFF export, pyramid, OMERO) is
         # written on its own thread while the next area is imaged; imaging
         # waits when the writer falls behind or free RAM runs low.
@@ -197,6 +206,9 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             raise HTTPException(
                 status_code=400, detail="An experiment is already being started."
             )
+        if not self._cameraFree.wait(15.0):
+            raise HTTPException(status_code=409, detail="The last run is still giving the camera "
+                                "back: try again in a moment.")
         stop_live_map(self._master, self._logger, "the experiment")
         others = busy_reasons(self._master, self._logger, ignore=("Experiment",), camera=True)
         if others:
@@ -308,6 +320,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         # Same colour and brightness in every tile: no white balance / auto
         # exposure running during the scan (restored in _cleanup). Locked before
         # the protocol file is written, so it records the settings of the run.
+        self._cameraFree.clear()
         self._lockCameraForScan()
         workflow_steps, file_writers = [], []
         try:
@@ -321,6 +334,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
                 file_writers.extend(result["file_writers"])
         except Exception:
             self._restoreCameraAfterScan()
+            self._cameraFree.set()
             raise
 
         self._finalizer.reset_stats()
@@ -371,18 +385,21 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         def _cleanup():
             if wf_thread is not None:
                 wf_thread.join()
-            # A stopped or failed run skips its "Turn off illumination" steps.
-            if not ctx.illumination_passthrough:
-                self._switch_off_all_illumination()
-            # Camera first: after a stop the writer below may still need minutes.
-            self._endTriggeredAcquisition()
-            self._restoreCameraAfterScan()
-            if getattr(self, "_startedAcquisitionForRun", False):
-                self._startedAcquisitionForRun = False
-                try:
-                    self.mDetector.stopAcquisition()
-                except Exception as err:
-                    self._logger.warning(f"Could not stop the camera after the run: {err}")
+            try:
+                # A stopped or failed run skips its "Turn off illumination" steps.
+                if not ctx.illumination_passthrough:
+                    self._switch_off_all_illumination()
+                # Camera first: after a stop the writer below may still need minutes.
+                self._endTriggeredAcquisition()
+                self._restoreCameraAfterScan()
+                if getattr(self, "_startedAcquisitionForRun", False):
+                    self._startedAcquisitionForRun = False
+                    try:
+                        self.mDetector.stopAcquisition()
+                    except Exception as err:
+                        self._logger.warning(f"Could not stop the camera after the run: {err}")
+            finally:
+                self._cameraFree.set()      # the next run may start; the writer goes on
             # Every queued frame on its canvas, every area handed to the
             # background writer finished; then the areas a stop never handed
             # over (finalize() is idempotent and waits for a running one).
@@ -624,6 +641,14 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             self.focus_map_manager.request_abort()
         except Exception:
             pass
+        # A run's autofocus sweeps on its own thread: without this the run stopped, the
+        # sweep went on (2001 planes at 0.1 µm) and the stage stayed locked (2026-12-22).
+        try:
+            autofocus = self._master.getController("Autofocus")
+            if autofocus is not None and getattr(autofocus, "isAutofusRunning", False):
+                autofocus.stopAutofocus()
+        except Exception as e:
+            self._logger.warning(f"Could not stop the autofocus: {e}")
 
         # Check workflow manager status (normal mode)
         workflow_status = self.workflow_manager.get_status()["status"]

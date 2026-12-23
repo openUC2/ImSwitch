@@ -191,7 +191,7 @@
                 "maxX": 126466.875,
                 "minY": 0.0,
                 "maxY": 88166.5625,
-                "focusCeilingZ": 16000.0
+                "focusCeilingZ": 160000.0
             },
             "axes": [
                 "X",
@@ -248,7 +248,16 @@
         }
     },
     "mmcoreSettings": null,
-    "slm": null,
+    "slm": {
+        "display": "network",
+        "host": "192.168.9.2",
+        "port": 8000,
+        "displayIndex": 0,
+        "width": 1920,
+        "height": 1080,
+        "settleTimeMs": 50.0,
+        "calibrationDetector": null
+    },
     "sim": null,
     "dpc": null,
     "objective": {
@@ -274,12 +283,12 @@
         ],
         "immersions": [],
         "zPositions": [
-            3625.9375,
-            11669.0625
+            4155.9375,
+            7166.25
         ],
         "exposures": [
-            0.184,
-            4.011
+            5.0,
+            8.0
         ],
         "gains": [
             0.0,
@@ -1104,7 +1113,8 @@
         "StageCenterCalibration",
         "SiLa2",
         "Deconvolution",
-        "LedPanel"
+        "LedPanel",
+        "SLM"
     ],
     "hypha": null,
     "HistoScan": null,

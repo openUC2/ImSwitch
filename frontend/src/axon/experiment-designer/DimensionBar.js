@@ -68,6 +68,7 @@ const DIMENSION_CONFIG = {
 const DimensionTab = ({ 
   dimension, 
   config, 
+  number,
   isExpanded, 
   isEnabled, 
   isConfigured,
@@ -173,7 +174,7 @@ const DimensionTab = ({
         }} 
       />
       
-      {/* Label */}
+      {/* Label, numbered in the order the steps are set */}
       <Typography
         variant="caption"
         sx={{
@@ -183,8 +184,14 @@ const DimensionTab = ({
           lineHeight: 1.2,
         }}
       >
-        {config.label}
+        {number}. {config.label}
       </Typography>
+      {/* Optional steps say so while they are off: nothing to do there */}
+      {!config.alwaysEnabled && !isEnabled && (
+        <Typography variant="caption" sx={{ fontSize: "0.6rem", color: theme.palette.text.disabled, mt: 0.25 }}>
+          optional
+        </Typography>
+      )}
       
       {/* Summary - shown below when enabled */}
       {isEnabled && summary && (
@@ -255,7 +262,7 @@ const DimensionBar = () => {
         },
       }}
     >
-      {dimensionOrder.map((dimension) => {
+      {dimensionOrder.map((dimension, index) => {
         const config = DIMENSION_CONFIG[dimension];
         const dimState = dimensions[dimension];
         
@@ -264,6 +271,7 @@ const DimensionBar = () => {
             key={dimension}
             dimension={dimension}
             config={config}
+            number={index + 1}
             isExpanded={expandedDimension === dimension}
             isEnabled={dimState?.enabled ?? false}
             isConfigured={dimState?.configured ?? false}

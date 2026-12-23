@@ -132,6 +132,10 @@ class ExperimentNormalMode(ExperimentModeBase):
         autofocus_min = kwargs.get('autofocus_min', 0)
         autofocus_max = kwargs.get('autofocus_max', 0)
         autofocus_step_size = kwargs.get('autofocus_step_size', 1)
+        # The per-position autofocus searches like the focus map: the panel's range and
+        # step, at most ParameterValue.MAX_AUTOFOCUS_PLANES planes, two-stage when asked.
+        # From Min/Max/StepSize it swept 2001 planes at 0.1 µm (FRAME, 2026-12-22).
+        self._af_kwargs = kwargs.get('autofocus_kwargs') or {}
         autofocus_illumination_channel = kwargs.get('autofocus_illumination_channel', '')
         autofocus_mode = kwargs.get('autofocus_mode', 'software')  # 'hardware' or 'software'
         autofocus_software_method = kwargs.get('autofocus_software_method', 'scan')  # 'scan' or 'hillClimbing'
@@ -597,8 +601,12 @@ class ExperimentNormalMode(ExperimentModeBase):
                         # minZ/maxZ/stepSize, and their defaults (±100 µm,
                         # 10 µm) used to win here. Same translation as
                         # ParameterValue.autofocus_kwargs().
-                        "af_range": abs(autofocus_max - autofocus_min) / 2.0 or 100.0,
-                        "af_resolution": autofocus_step_size or 10.0,
+                        "af_range": getattr(self, "_af_kwargs", {}).get("af_range")
+                        or abs(autofocus_max - autofocus_min) / 2.0 or 100.0,
+                        "af_resolution": getattr(self, "_af_kwargs", {}).get("af_resolution")
+                        or autofocus_step_size or 10.0,
+                        **{k: v for k, v in getattr(self, "_af_kwargs", {}).items()
+                           if k in ("af_two_stage", "af_algorithm", "af_cropsize", "af_static_offset")},
                         "illuminationChannel": autofocus_illumination_channel,
                         "max_attempts": autofocus_max_attempts,
                         "target_focus_setpoint": autofocus_target_focus_setpoint,
@@ -1039,18 +1047,9 @@ class ExperimentNormalMode(ExperimentModeBase):
             ))
             step_id += 1
 
-        # Last: wait until the background writer has written every stitched
-        # image, then finalize whatever was never handed to it. Light is off
-        # by now, so a long export does not expose the sample.
-        if is_last_timepoint:
-            workflow_steps.append(WorkflowStep(
-                name="Wait for the stitched-image writer (final)",
-                step_id=step_id,
-                main_func=self.controller.dummy_main_func,
-                main_params={},
-                post_funcs=[self.controller.finalize_current_ome_writer],
-                post_params={}  # No time_index → finalizes all remaining writers
-            ))
-            step_id += 1
-
+        # No last step that waits for the stitched images: every area was handed
+        # to the background writer above, and the run's cleanup thread finalizes
+        # what is left (ExperimentController._run_normal_mode). The run ends when
+        # imaging ends; the writer goes on, and the next run may start (a 20x scan
+        # of 315 fields waited 233 s for its OME-TIFF on the SD card, 2026-12-22).
         return step_id

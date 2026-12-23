@@ -304,7 +304,8 @@ function App() {
         if (
           !cancelled &&
           !homingStatus?.hasHomedSinceStartup &&
-          !homingStatus?.homingRecommendationDismissed
+          !homingStatus?.homingRecommendationDismissed &&
+          !homingStatus?.homingLocked // SLM/DMD active: a vat may be in the way
         ) {
           setHomingDialogOpen(true);
         }

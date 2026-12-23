@@ -880,7 +880,9 @@ class OMEWriter:
         if self.config.wants_tiff and self._frames_written:
             path = os.path.join(self.file_paths.base_dir, "stitched.ome.tif")
             try:
-                self.zarr_image.export_ome_tiff(path)
+                # BackgroundFinalizer.status reads it: "stitched image 43 %"
+                self.export_progress = 0.0
+                self.zarr_image.export_ome_tiff(path, progress=lambda share: setattr(self, "export_progress", share))
                 if self.logger:
                     self.logger.info(f"OME-TIFF written ({self._frames_written} frames): {path}")
             except Exception as err:

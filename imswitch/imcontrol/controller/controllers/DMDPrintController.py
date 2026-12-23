@@ -11,22 +11,26 @@ each is printed over its whole height. With ``lift`` the resin is in a vat with 
 floor and the part hangs from above: after every layer Z lifts it off the film, lets fresh
 resin flow in and comes back one layer higher. A print moves Z (and X, Y) and switches the
 (UV) light: on hardware ask first.
+
+All lengths and speeds of a request are real µm. What was measured on prints
+(``setPrintCalibration``) turns them into the µm that the stage counts and that the camera
+calibration gives; only ``zStartUm``, a position, is in the stage's own µm.
 """
 import base64
 import itertools
 import threading
 import time
 from functools import partial
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
 from fastapi import HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PositiveFloat
 
 from imswitch.imcommon.model import APIExport, initLogger
-from imswitch.imcontrol.model.dmd_print import (layer_heights, orient_model, slice_layer,
-                                                tile_shifts)
+from imswitch.imcontrol.model.dmd_print import (layer_heights, orient_model, raft_shape,
+                                                slice_layer, tile_shifts)
 from imswitch.imcontrol.model.managers.SLMManager import encode_png, fit_frame
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
@@ -35,11 +39,31 @@ FIT_MARGIN = 0.9  # the suggested scale leaves a tenth of the field free
 PREVIEW_PX = 2560  # a layer of many tiles is drawn no larger than this
 ARRIVED_UM = 2.0  # vat: Z this close to its target has arrived
 STANDSTILL_S = 1.5  # vat: Z overdue and not moving for this long did not arrive
+# vat, per layer: commands, reading Z back, the picture's way to the DMD (1.1 s measured on the
+# FRAME on 2026-12-22, when Z was still read all the way)
+VAT_OVERHEAD_S = 1.0
+# vat: how long the resin takes to flow out from under a 22 mm coverslip 100 µm over the film
+# (estimated for 0.3 Pa·s); it goes with 1 / gap³
+FLOW_OUT_S = 2.0
 
 
 class DMDPrintModelUpload(BaseModel):
     name: str = Field(description="Model name; kept as <name>.stl")
     data_b64: str = Field(description="STL file (binary or ASCII) as base64")
+
+
+class DMDPrintCalibration(BaseModel):
+    """What was measured on prints; every print goes by it."""
+    x: float = Field(1.0, ge=0.2, le=5, description=(
+        "Width along x of a printed part, measured / intended, when printed without this factor"))
+    y: float = Field(1.0, ge=0.2, le=5, description="... along y")
+    z: float = Field(1.0, ge=0.2, le=5, description="Real µm per µm that the stage counts in Z")
+    depthUm: Optional[float] = Field(None, gt=0, description=(
+        "How deep the light goes into the resin (Dp): t ms harden depthUm * ln(t / startMs) µm"))
+    startMs: Optional[float] = Field(None, gt=0, description=(
+        "Exposure at which the resin just begins to harden, at the LED PWM ``pwm``"))
+    pwm: Optional[int] = Field(None, ge=0, le=1023, description="Of the light above")
+    note: str = Field("", max_length=200, description="Resin, objective, ...")
 
 
 class DMDPrintRequest(BaseModel):
@@ -50,6 +74,8 @@ class DMDPrintRequest(BaseModel):
                                           "frame per layer, shown as it is")
     unitUm: float = Field(1000.0, gt=0, description="µm per STL unit: 1000 = mm, 1 = µm")
     scale: float = Field(1.0, gt=0)
+    stretch: List[PositiveFloat] = Field([1.0, 1.0, 1.0], min_length=3, max_length=3, description=(
+        "On top of scale: along x, y and z of the print, after the model was turned"))
     mirror: bool = Field(False, description="Mirror the model in x, before it is turned")
     tiltXDeg: float = Field(0.0, description="Turn about x first (the model always stands on "
                                              "its lowest point)")
@@ -78,10 +104,18 @@ class DMDPrintRequest(BaseModel):
     exposureMs: float = Field(1000.0, gt=0, description="Per layer")
     baseLayers: int = Field(0, ge=0, description="First layers exposed with baseExposureMs")
     baseExposureMs: float = Field(3000.0, gt=0)
+    raftLayers: int = Field(0, ge=0, le=20, description=(
+        "Layers put under the model so that it holds on the glass: its lowest cross-section, "
+        "raftMarginUm wider and without holes, as far as the print area goes. Exposed like "
+        "base layers. Not for slices, nor for the test squares in a vat"))
+    raftUm: float = Field(100.0, gt=0, description="Thickness of a raft layer")
+    raftMarginUm: float = Field(100.0, ge=0)
     waitMs: float = Field(500.0, ge=0, description="After each Z step, before the exposure")
     pwm: Optional[int] = Field(None, ge=0, le=1023, description="DMD LED PWM; None = keep")
     returnZ: bool = Field(False, description="Z back to the zero layer after the last layer "
                                              "(not after a stop or an error)")
+    zScale: Optional[float] = Field(None, ge=0.2, le=5, description=(
+        "Real µm per µm that the stage counts in Z; None = as calibrated (getPrintCalibration)"))
     lift: bool = Field(False, description=(
         "The resin is in a vat with a film as its floor, and the part hangs from above: Z lifts "
         "it off the film after every layer. The zero layer is then the Z at which the surface "
@@ -90,8 +124,11 @@ class DMDPrintRequest(BaseModel):
     liftUm: float = Field(1000.0, gt=0, description="How far Z lifts after each layer")
     liftSpeedUmS: float = Field(500.0, gt=0, description="Speed of the lift (peels the layer)")
     returnSpeedUmS: float = Field(1000.0, gt=0, description="Speed on the way down")
-    approachUm: float = Field(200.0, ge=0, description="The last stretch down, done slowly")
-    approachSpeedUmS: float = Field(20.0, gt=0, description="Speed of this last stretch")
+    approachUm: float = Field(200.0, ge=0, description=(
+        "Down slowly while the printing surface is closer to the film than this: only then does "
+        "resin have to flow out from under all of it. Once the part is higher, it goes down at "
+        "returnSpeedUmS all the way"))
+    approachSpeedUmS: float = Field(20.0, gt=0, description="Speed of this slow stretch")
     restMs: float = Field(500.0, ge=0, description="Light off, before the lift")
     baseWaitMs: float = Field(15000.0, ge=0, description=(
         "Wait before the exposure of a base layer (waitMs: of the others): close to the film "
@@ -116,12 +153,17 @@ def _move_xy(stage, xy: Dict) -> None:
             stage.move(value=v, axis=axis, is_absolute=True, is_blocking=True)
 
 
-def _motor_speed(stage, axis: str, um_s: float) -> int:
+def _motor_speed(stage, axis: str, um_s: float) -> Tuple[int, float]:
     """The ``speed`` of stage.move for µm/s: motor steps/s where the stage has a step size (no
-    faster than its maxSpeed, which would lose steps), else µm/s."""
+    faster than its maxSpeed, which would lose steps), else µm/s; and the µm/s it gives."""
     step = abs((getattr(stage, "stepSizes", None) or {}).get(axis) or 1)
     fastest = (getattr(stage, "maxSpeed", None) or {}).get(axis) or np.inf
-    return max(1, round(min(um_s / step, fastest)))
+    speed = max(1, round(min(um_s / step, fastest)))
+    return speed, speed * step
+
+
+def _time(s: float) -> str:
+    return f"{s:.1f} s" if s < 10 else f"{s:.0f} s" if s < 90 else f"{s / 60:.0f} min"
 
 
 def _apply(m: np.ndarray, pts: np.ndarray) -> np.ndarray:
@@ -179,6 +221,42 @@ class DMDPrintController(ImConWidgetController):
         except FileNotFoundError:
             raise HTTPException(404, f"no print model {name!r}")
 
+    # ───────────────────────── light and calibration ─────────────────────────
+    @APIExport(requestType="POST")
+    def darkenPrinter(self) -> dict:
+        """For someone who opens the print app: the DMD's light off (a display without a light of
+        its own: black), so that nothing hardens before it should. Left alone while the display
+        is in use (a print, acquisition, calibration or playback). Returns {"dark", "reason"}."""
+        if self._display_in_use():
+            return {"dark": False, "reason": "the display is in use"}
+        try:
+            if self._slm.has_light:
+                self._slm.light(on=False)
+            else:
+                self._slm.show_pattern("blank", value=0)
+        except (RuntimeError, OSError) as e:
+            raise HTTPException(502, f"The UV light could not be switched off: {e}")
+        return {"dark": True, "reason": ""}
+
+    @APIExport()
+    def getPrintCalibration(self) -> dict:
+        """What was measured on prints (see setPrintCalibration); without it all factors are 1."""
+        try:
+            return DMDPrintCalibration(**self._slm.load_print_calibration()).model_dump()
+        except (TypeError, ValueError) as e:  # edited by hand
+            self._logger.error(f"Print calibration ignored: {e}")
+            return DMDPrintCalibration().model_dump()
+
+    @APIExport(requestType="POST")
+    def setPrintCalibration(self, request: DMDPrintCalibration) -> dict:
+        """Store what was measured on prints, for all prints from now on: the width of a part (x,
+        y), the real µm per µm of the stage (z) and the light the resin needs, from which the app
+        suggests exposures. Moves and lights nothing; refused while a print runs."""
+        if self._state.get("running"):
+            raise HTTPException(409, "a print is running; it goes by the calibration it began with")
+        self._slm.save_print_calibration(request.model_dump())
+        return self.getPrintCalibration()
+
     # ───────────────────────── geometry ─────────────────────────
     @APIExport()
     def getPrintField(self, pixelSizeUm: float = 0.0, detectorName: str = "") -> dict:
@@ -215,12 +293,12 @@ class DMDPrintController(ImConWidgetController):
     def planPrint(self, request: DMDPrintRequest) -> dict:
         """Slice and check a print; moves and lights nothing. Returns the layers, the size as
         placed (µm, x y z) and on the DMD (px), µm per DMD pixel, the Z range and Z now
-        (user frame), the times, whether all of the part ``fits`` where it is (in the print
-        area or, with ``tiles``, in those), the scale that fills the area from its middle
-        ``centre_um`` (``fit_scale``: area and, when calibrated, camera image, 10 % margin),
-        the ``tiles`` (shifts in display px, their corners ``tiles_um``), the ``canvas``
-        (x, y, w, h display px) of a layer's picture, and warnings. Keeps the plan for
-        getPrintLayer, so it is refused while a print runs (its layers stay on show)."""
+        (user frame), the times (``time_s``: of each phase), whether all of the part ``fits``
+        where it is (in the print area or, with ``tiles``, in those), the scale that fills the
+        area from its middle ``centre_um`` (``fit_scale``: area and, when calibrated, camera
+        image, 10 % margin), the ``tiles`` (shifts in display px, their corners ``tiles_um``),
+        the ``canvas`` (x, y, w, h display px) of a layer's picture, and warnings. Keeps the plan
+        for getPrintLayer, so it is refused while a print runs (its layers stay on show)."""
         if self._state.get("running"):
             raise HTTPException(409, "a print is running; plan the next one when it has ended")
         self._plan = self._make_plan(request)
@@ -235,13 +313,18 @@ class DMDPrintController(ImConWidgetController):
                         media_type="image/png", headers={"Cache-Control": "no-store"})
 
     @APIExport()
+    def getPrintSteps(self, layer: int = 0) -> list:
+        """What one layer of the last plan or of the running print is made of, in this order: as
+        ``steps`` in getPrintStatus."""
+        return self._layer_steps(self._planned(layer), layer)
+
+    @APIExport()
     def showPrintLayer(self, layer: int = 0) -> dict:
         """Put one layer of the last plan on the DMD, to focus on it or to see where it
         lands (of a part in tiles: what lies in the field now). The light stays as it is
         (setSLMLight, exposeSLM); a display without a light of its own shows the layer at
         once. Refused while the display is in use."""
-        slm = getattr(self._master, "getController", lambda name: None)("SLM")
-        if self._state.get("running") or slm is not None and slm.isSLMInUse():
+        if self._display_in_use():
             raise HTTPException(409, "the display is in use (a print, acquisition, calibration "
                                      "or playback)")
         self._slm.show(self._layer_frame(self._planned(layer), layer),
@@ -259,9 +342,9 @@ class DMDPrintController(ImConWidgetController):
         layer (``returnZ``: at the zero layer) and X and Y where they were. With ``lift`` (a
         vat with a film): down to the layer, wait, expose, wait restMs, lift by liftUm, and so
         on, between the first layer and home; ends at ``z_top``, never back down. Moves Z (and
-        X, Y) and switches the (UV) light: on hardware ask first. Refused while anything else
-        drives the microscope or the display; manual stage moves are refused while it prints
-        (not while paused)."""
+        X, Y) and switches the (UV) light: on hardware ask first. Homing is locked from now on
+        (setHomingAllowed). Refused while anything else drives the microscope or the display;
+        manual stage moves are refused while it prints (not while paused)."""
         if self._state.get("running") or self._state.get("lifting"):
             raise HTTPException(409, "a print is running; stop it first")
         reasons = busy_reasons(self._master, self._logger, ignore=("DMDPrint",))
@@ -284,10 +367,12 @@ class DMDPrintController(ImConWidgetController):
                                          for a, v in target.items()})
         except ValueError as e:
             raise HTTPException(409, str(e))
+        self._master.positionersManager.allowHoming(False)  # the vat is in
         self._plan = plan
         self._stop.clear()
         self._pause.clear()
         self._state = {"running": True, "paused": False, "phase": "starting",
+                       "steps": [], "step": 0, "t_step": time.time(),
                        "name": request.model or request.sequence, "layer": 0, "tile": 0,
                        "done": 0, "total": plan["layers"] * len(plan["tiles"]), "z": None,
                        "t_start": time.time(),
@@ -348,9 +433,10 @@ class DMDPrintController(ImConWidgetController):
         try:
             self._stop.clear()
             stage = self._print_stage(req)[1]
-            z = float(stage.getPosition()[req.axis])
-            top = self._highest(stage, req.axis, z, 1 if req.zDirection >= 0 else -1, req.liftUm)
-            self._z_to(stage, req.axis, top, req.liftSpeedUmS)
+            z, scale = float(stage.getPosition()[req.axis]), self._z_scale(req)
+            top = self._highest(stage, req.axis, z, 1 if req.zDirection >= 0 else -1,
+                                req.liftUm / scale)
+            self._z_to(stage, req.axis, top, req.liftSpeedUmS / scale, abs(top - z))
             st["z"] = top
         except (RuntimeError, ValueError) as e:
             raise HTTPException(409, str(e))
@@ -361,8 +447,12 @@ class DMDPrintController(ImConWidgetController):
     @APIExport()
     def getPrintStatus(self) -> dict:
         """phase, tile and layer in it, layers done/total, z, remaining_s, paused, stopped,
-        error, finished, and the print's plan (as planPrint returns it) and request."""
-        return self._state
+        error, finished, and the print's plan (as planPrint returns it) and request. What happens
+        right now: ``steps`` of the layer (phase, seconds ``s``, and the height of the printing
+        surface over the zero layer in µm, ``from_um`` to ``to_um``), ``step``: which of them
+        runs, and ``step_s``: for how many seconds."""
+        st = self._state
+        return {**st, "step_s": time.time() - st["t_step"]} if st.get("running") else st
 
     def isPrintRunning(self) -> bool:
         return bool(self._state.get("running"))
@@ -373,6 +463,14 @@ class DMDPrintController(ImConWidgetController):
                     or self._state.get("running") and not self._state.get("paused"))
 
     # ───────────────────────── helpers ─────────────────────────
+    def _display_in_use(self) -> bool:
+        slm = getattr(self._master, "getController", lambda name: None)("SLM")
+        return bool(self._state.get("running") or slm is not None and slm.isSLMInUse())
+
+    def _z_scale(self, req: DMDPrintRequest) -> float:
+        """Real µm per µm that the stage counts in Z."""
+        return req.zScale or self.getPrintCalibration()["z"]
+
     def _calibration_camera(self, req: DMDPrintRequest):
         name = req.detectorName or self._slm.calibrationDetector or ""
         try:
@@ -448,7 +546,10 @@ class DMDPrintController(ImConWidgetController):
         """The model turned, scaled and moved to its place on the DMD, how it fits, and the
         tiles it is printed in."""
         tris = orient_model(self._slm.load_model(req.model) * (req.unitUm * req.scale),
-                            req.tiltXDeg, req.tiltYDeg, req.rotationDeg, req.mirror)
+                            req.tiltXDeg, req.tiltYDeg, req.rotationDeg, req.mirror) * req.stretch
+        size_um = np.ptp(tris, axis=(0, 1)).tolist()
+        measured = self.getPrintCalibration()  # what comes out too wide is shown narrower
+        tris = tris / [measured["x"], measured["y"], 1.0]
         um_to_px = self._um_to_px(req)
         um_per_px = float(1 / np.sqrt(abs(np.linalg.det(um_to_px[:, :2]))))
         centre = _apply(um_to_px, np.array([req.offsetXUm, req.offsetYUm]))
@@ -483,7 +584,7 @@ class DMDPrintController(ImConWidgetController):
         first, last = np.min(tiles, axis=0), np.max(tiles, axis=0)
         return {"tris": tris, "to_px": np.column_stack([um_to_px[:, :2], centre]),
                 "z_model": layer_heights(0, v[:, 2].max(), req.layerUm),
-                "size_um": np.ptp(v, axis=0).tolist(), "size_px": (hi - lo).tolist(),
+                "size_um": size_um, "size_px": (hi - lo).tolist(),
                 "um_per_px": um_per_px, "camera_um_per_px": cam[2] if cam else None,
                 "fits": fits, "warnings": warnings,
                 "fit_scale": req.scale * room * FIT_MARGIN if 0 < room < np.inf else None,
@@ -511,22 +612,30 @@ class DMDPrintController(ImConWidgetController):
                 plan.update(self._place_model(req, stage))
         except FileNotFoundError as e:
             raise HTTPException(404, str(e))
-        n = len(plan["frames"] or plan["z_model"])
         z_now = float(stage.getPosition()[req.axis])
         z0 = z_now if req.zStartUm is None else float(req.zStartUm)
-        sign = 1 if req.zDirection >= 0 else -1
-        exposures = [req.baseExposureMs if i < req.baseLayers else req.exposureMs
-                     for i in range(n)]
-        # z_start is the zero layer; the first layer (z_first) lies there or, in a vat, above it
-        heights = [z0 + sign * i * req.layerUm for i in range(n)]
-        plan.update(layers=n, positioner=name, stage=stage, z_now=z_now, z_start=z0, sign=sign,
-                    exposures_ms=exposures, refusals=[],
-                    estimated_s=len(plan["tiles"]) * (
-                        sum(exposures) / 1000 + n * (req.waitMs / 1000 + 0.5) + 3) - 3)
+        sign, z_scale = 1 if req.zDirection >= 0 else -1, self._z_scale(req)
+        raft = 0 if req.sequence or req.lift and req.testGapUm else req.raftLayers
+        thick = [req.raftUm] * raft + [req.layerUm] * len(plan["frames"] or plan["z_model"])
+        n, base = len(thick), max(raft, req.baseLayers)
+        exposures = [req.baseExposureMs if i < base else req.exposureMs for i in range(n)]
+        # z_start is the zero layer; the first layer (z_first) lies there or, in a vat, above it:
+        # over_um is the height (real µm) of the printing surface over it for each layer
+        under = np.cumsum([0.0, *thick]).tolist()
+        over = [req.testGapUm or v for v in under[1:]] if req.lift else under[:-1]
+        heights = [z0 + sign * v / z_scale for v in over]
+        plan.update(layers=n, raft=raft, height_um=under[-1], positioner=name, stage=stage,
+                    z_now=z_now, z_start=z0, sign=sign, z_scale=z_scale, over_um=over,
+                    heights=heights, z_first=heights[0], z_end=heights[-1],
+                    exposures_ms=exposures, refusals=[], base=base)
         if req.lift:
-            heights = [z0 + sign * (req.testGapUm or (i + 1) * req.layerUm) for i in range(n)]
-            plan.update(self._vat_plan(req, stage, heights, exposures))
-        plan.update(heights=heights, z_first=heights[0], z_end=heights[-1])
+            plan.update(self._vat_plan(plan))
+        else:
+            tiles = len(plan["tiles"])
+            plan["time_s"] = {"waiting": tiles * n * req.waitMs / 1000,
+                              "exposing": tiles * sum(exposures) / 1000,
+                              "other": tiles * (n * 0.5 + 3) - 3}
+        plan["estimated_s"] = sum(plan["time_s"].values())
         z_top = plan.setdefault("z_top", plan["z_end"])
         limit = stage.getTravelLimitsUser().get(req.axis, {})
         if limit.get("enabled") and any(
@@ -536,6 +645,11 @@ class DMDPrintController(ImConWidgetController):
                                     f"range [{limit['min']}, {limit['max']}] µm: start is refused")
         plan["warnings"] += [*(f"{r}: start is refused" for r in plan["refusals"]),
                              *plan.get("vat_warnings", [])]
+        if base and req.baseExposureMs < req.exposureMs:
+            plan["warnings"].append(
+                f"the base layers get less light ({req.baseExposureMs:g} ms) than the others "
+                f"({req.exposureMs:g} ms): they hold the part on the glass and need more, "
+                "usually 3 to 10 times as much")
         return plan
 
     @staticmethod
@@ -560,58 +674,117 @@ class DMDPrintController(ImConWidgetController):
         room = np.inf if bound is None else sign * (bound - z)
         return z + sign * max(least, min(want, room))
 
-    def _vat_plan(self, req: DMDPrintRequest, stage, heights: List[float],
-                  exposures: List[float]) -> Dict:
-        """What a print in a vat adds to the plan: where Z ends, the waits, the time of each
-        layer, and what speaks against it. It needs no Z limits: the first layer, just above the
-        zero layer, is the lowest Z of the print, and home is the highest."""
+    def _vat_plan(self, plan: Dict) -> Dict:
+        """What a print in a vat adds to the plan: where Z ends, the waits, the times, and what
+        speaks against it. It needs no Z limits: the first layer, just above the zero layer, is
+        the lowest Z of the print, and home is the highest."""
+        req, stage, sign, scale = plan["req"], plan["stage"], plan["sign"], plan["z_scale"]
+        n, over = plan["layers"], plan["over_um"]
         if req.returnZ:
             raise HTTPException(400, "with a vat Z never goes back to the zero layer: it would "
                                      "press the part through the film")
         if req.tiles:
             raise HTTPException(400, "no tiles with a vat: Z would go back to the zero layer for "
                                      "each and press the part through the film")
-        sign, n = (1 if req.zDirection >= 0 else -1), len(heights)
         refusals, warnings = [], []
         if getattr(stage, "zTowardSampleKnown", False) and req.axis == "Z" \
                 and stage.zTowardSign == sign:
             refusals.append(f"Z {'+' if sign > 0 else '−'} goes towards the objective in this "
                             "setup (zTowardSample) and would press the part through the film: "
                             "the next layer is the other way")
-        z_top = self._highest(stage, req.axis, heights[-1], sign, max(req.liftUm, req.endLiftUm),
-                              least=req.liftUm)
+        z_top = self._highest(stage, req.axis, plan["z_end"], sign,
+                              max(req.liftUm, req.endLiftUm) / scale, least=req.liftUm / scale)
         home = self._home(stage, req.axis, sign)
         if home is not None and sign * (z_top - home) > 0:
             warnings.append(f"the last lift ends at {req.axis} {z_top:.0f} µm, past home "
                             f"({home:.0f} µm): home {req.axis} and take the zero layer again, or "
                             "print a lower part")
-        if req.approachUm > req.liftUm:
-            warnings.append("the slow stretch is longer than the lift: all of the way down is slow")
         test = req.testGapUm > 0  # one height: down for the first layer, up after the last
-        waits = [req.baseWaitMs if i < max(req.baseLayers, test) else 0.0 if test else req.waitMs
-                 for i in range(n)]
-        slow = min(req.approachUm, req.liftUm)
-        down = (req.liftUm - slow) / req.returnSpeedUmS + slow / req.approachSpeedUmS
-        up = req.restMs / 1000 + req.liftUm / req.liftSpeedUmS
-        layer_s = [(e + w) / 1000 + 0.5 + down * (not test or i == 0) + up * (not test or i == n - 1)
-                   for i, (e, w) in enumerate(zip(exposures, waits))]
-        return {"z_top": z_top, "waits_ms": waits, "layer_s": layer_s,
-                "estimated_s": sum(layer_s) + 3, "refusals": refusals, "vat_warnings": warnings}
+        plan["waits_ms"] = waits = [req.baseWaitMs if i < max(plan["base"], test) else req.waitMs
+                                    for i in range(n)]
+        flow = [FLOW_OUT_S * (100 / v) ** 3 for v in over[:1 if test else n]]
+        late = max(range(len(flow)), key=lambda i: flow[i] - waits[i] / 1000)
+        if flow[late] > 3 * waits[late] / 1000 + 1:
+            warnings.append(
+                f"for layer {late + 1} the glass is {over[late]:.3g} µm over the film: the resin "
+                f"takes about {_time(flow[late])} to flow out from under a 22 mm coverslip, and "
+                f"the wait is {_time(waits[late] / 1000)}. The layer gets thicker than planned and "
+                "may not reach the glass: wait longer, or begin with thicker layers (a raft)")
+        layers = [self._layer_steps(plan, i) for i in range(n)]
+        first = self._z_step(plan, "lifting", self._over_zero(plan, plan["z_now"]), req.liftUm)
+        last = self._z_step(plan, "lifting", over[-1] + (0 if test else req.liftUm),
+                            self._over_zero(plan, z_top))
+        time_s = dict.fromkeys(("approaching", "lowering", "waiting", "exposing", "resting",
+                                "lifting"), 0.0)
+        for step in itertools.chain([first, last], *layers):
+            time_s[step["phase"]] += step["s"]
+        return {"z_top": z_top, "time_s": {**time_s, "other": n * VAT_OVERHEAD_S},
+                "left_s": np.cumsum([last["s"], *(sum(s["s"] for s in steps) + VAT_OVERHEAD_S
+                                                  for steps in layers[:0:-1])])[::-1].tolist(),
+                "refusals": refusals, "vat_warnings": warnings}
+
+    @staticmethod
+    def _over_zero(plan: Dict, z: float) -> float:
+        """Height of a stage Z over the zero layer in real µm."""
+        return (z - plan["z_start"]) * plan["sign"] * plan["z_scale"]
+
+    @staticmethod
+    def _z_step(plan: Dict, phase: str, start: float, end: float) -> Dict:
+        """The printing surface goes from one height over the zero layer to another (real µm), at
+        the speed of the phase."""
+        req, scale = plan["req"], plan["z_scale"]
+        um_s = {"lowering": req.returnSpeedUmS, "approaching": req.approachSpeedUmS,
+                "lifting": req.liftSpeedUmS}[phase] / scale
+        real = _motor_speed(plan["stage"], req.axis, um_s)[1] * scale
+        return {"phase": phase, "s": abs(end - start) / real, "from_um": start, "to_um": end,
+                "um_s": um_s}
+
+    def _layer_steps(self, plan: Dict, i: int, top: Optional[float] = None) -> List[Dict]:
+        """What layer i is made of, in this order (see getPrintStatus). In a vat it begins
+        ``top`` µm over the zero layer; None = where the lift before it ends."""
+        req, over = plan["req"], plan["over_um"][i]
+
+        def hold(phase, ms):
+            return {"phase": phase, "s": ms / 1000, "from_um": over, "to_um": over, "ms": ms}
+        light = hold("exposing", plan["exposures_ms"][i])
+        if not req.lift:
+            before = plan["over_um"][max(0, i - 1)]
+            return [{"phase": "moving", "s": 0.5, "from_um": before, "to_um": over},
+                    hold("waiting", req.waitMs), light]
+        test = req.testGapUm > 0
+        steps = []
+        if not test or i == 0:
+            if top is None:
+                top = (plan["over_um"][i - 1] if i else 0.0) + req.liftUm
+            slow = max(over, min(top, req.approachUm))  # slowly from here on
+            steps = [*([self._z_step(plan, "lowering", top, slow)] if top != slow else []),
+                     *([self._z_step(plan, "approaching", slow, over)] if slow > over else []),
+                     hold("waiting", plan["waits_ms"][i])]
+        steps.append(light)
+        if not test or i == plan["layers"] - 1:
+            steps.append(hold("resting", req.restMs))
+        if not test:
+            steps.append(self._z_step(plan, "lifting", over, over + req.liftUm))
+        return steps
 
     @staticmethod
     def _plan_summary(plan: Dict) -> dict:
         req = plan["req"]
         return {"source": "sequence" if plan["frames"] else "model",
                 "name": req.sequence or req.model, "layers": plan["layers"],
-                "layer_um": req.layerUm, "height_um": plan["layers"] * req.layerUm,
+                "layer_um": req.layerUm, "raft_layers": plan["raft"], "raft_um": req.raftUm,
+                "height_um": plan["height_um"], "z_scale": plan["z_scale"],
                 "size_um": plan["size_um"], "size_px": plan["size_px"],
                 "um_per_px": plan["um_per_px"], "camera_um_per_px": plan["camera_um_per_px"],
                 "fit_scale": plan["fit_scale"], "fits": plan["fits"],
                 "positioner": plan["positioner"], "axis": req.axis, "z_now": plan["z_now"],
                 "z_start": plan["z_start"], "z_first": plan["z_first"], "z_end": plan["z_end"],
                 "z_top": plan["z_top"], "lift": req.lift,
+                "lift_um": req.liftUm if req.lift else 0.0,
+                "test_gap_um": req.testGapUm if req.lift else 0.0,
                 "exposure_s": sum(plan["exposures_ms"]) * len(plan["tiles"]) / 1000,
-                "estimated_s": plan["estimated_s"], "warnings": plan["warnings"],
+                "estimated_s": plan["estimated_s"], "time_s": plan["time_s"],
+                "warnings": plan["warnings"],
                 **{k: plan[k] for k in ("centre_um", "area", "tiles", "tiles_um", "canvas")}}
 
     def _planned(self, layer: int) -> Dict:
@@ -630,8 +803,17 @@ class DMDPrintController(ImConWidgetController):
             return fit_frame(plan["frames"][i][1], self._slm.size)
         x, y, w, h = window
         k = min(1.0, limit / max(w, h)) if limit else 1.0
+        size = (round(k * w), round(k * h))
+        if i < plan["raft"]:
+            if "raft_shape" not in plan:  # over the whole canvas: the same in all tiles
+                lowest = self._slice(plan, plan["raft"], plan["canvas"])
+                plan["raft_shape"] = raft_shape(
+                    lowest, plan["req"].raftMarginUm / plan["um_per_px"])
+            x, y = x - plan["canvas"][0], y - plan["canvas"][1]
+            raft = plan["raft_shape"][y:y + h, x:x + w]
+            return raft if k == 1 else cv2.resize(raft, size, interpolation=cv2.INTER_NEAREST)
         to_px = k * (plan["to_px"] - [[0, 0, x - 0.5], [0, 0, y - 0.5]]) - [[0, 0, 0.5]] * 2
-        return slice_layer(plan["tris"], plan["z_model"][i], to_px, (round(k * w), round(k * h)),
+        return slice_layer(plan["tris"], plan["z_model"][i - plan["raft"]], to_px, size,
                            plan["req"].value)
 
     def _layer_frame(self, plan: Dict, i: int, tile=(0, 0)) -> np.ndarray:
@@ -690,7 +872,7 @@ class DMDPrintController(ImConWidgetController):
                                                         range(plan["layers"])), 1):
             self._hold(stage, xy)
             z = plan["heights"][i]
-            st.update(tile=k, layer=i, z=z, phase="moving")
+            self._begin(0, tile=k, layer=i, z=z, steps=self._layer_steps(plan, i))
             if i == 0 and plan["moves"]:  # back to the zero layer, then on to the tile
                 to_z(value=z)
                 xy = self._tile_xy(start, plan["moves"][k])
@@ -700,9 +882,9 @@ class DMDPrintController(ImConWidgetController):
                 to_z(value=z)
                 if self._slm.has_light:  # dark until exposed; the DMD settles during the wait
                     self._slm.show(frame, source=f"print:{i}")
-                st["phase"] = "waiting"
+                self._begin(1)
                 self._wait(req.waitMs)
-                st["phase"] = "exposing"
+                self._begin(2)
                 self._expose(frame, exposures[i], i)
                 lit_ms += exposures[i]
             left_ms -= exposures[i]
@@ -720,57 +902,65 @@ class DMDPrintController(ImConWidgetController):
         the part, and the lift peels it off the film and lets resin flow in. Z never goes below
         the first layer, waits lifted while paused, and ends at z_top. The test squares
         (testGapUm) stay down until the last of their layers."""
-        req, st, stage, up = plan["req"], self._state, plan["stage"], plan["sign"]
+        req, st, stage = plan["req"], self._state, plan["stage"]
         xy = self._print_xy(plan)
 
-        def z_to(z, um_s, phase):
-            st.update(z=z, phase=phase)
-            self._z_to(stage, req.axis, z, um_s)
+        def lift_to(height):  # from wherever Z is
+            now = self._over_zero(plan, float(stage.getPosition()[req.axis]))
+            self._do(plan, [self._z_step(plan, "lifting", now, height)])
 
-        lifted, at_film = plan["z_start"] + up * req.liftUm, False
-        z_to(lifted, req.liftSpeedUmS, "lifting")
-        for i, z in enumerate(plan["heights"]):
+        lifted, at_film = req.liftUm, False
+        lift_to(lifted)
+        for i, over in enumerate(plan["over_um"]):
             if not at_film:  # after a pause up first: X and Y do not move near the film
-                self._hold(stage, xy, partial(z_to, lifted, req.liftSpeedUmS, "lifting"))
-            st["layer"] = i
+                self._hold(stage, xy, partial(lift_to, lifted))
             frame = self._layer_frame(plan, i)
             if frame.any():  # else there is nothing to expose
-                if not at_film:
-                    z_to(z + up * min(req.approachUm, req.liftUm), req.returnSpeedUmS, "lowering")
-                    z_to(z, req.approachSpeedUmS, "lowering")
-                    at_film = True
                 if self._slm.has_light:  # dark until exposed
                     self._slm.show(frame, source=f"print:{i}")
-                st["phase"] = "waiting"  # for the resin to flow out and the film to lie flat
-                self._wait(plan["waits_ms"][i])
-                st["phase"] = "exposing"
-                self._expose(frame, plan["exposures_ms"][i], i)
-                if not req.testGapUm:
-                    st["phase"] = "waiting"
-                    self._wait(req.restMs)
-                    lifted, at_film = z + up * req.liftUm, False
-                    z_to(lifted, req.liftSpeedUmS, "lifting")
-            st.update(done=i + 1, remaining_s=sum(plan["layer_s"][i + 1:]))
-        if at_film:
-            self._wait(req.restMs)
-        z_to(plan["z_top"], req.liftSpeedUmS, "lifting")
+                self._do(plan, self._layer_steps(plan, i, lifted), i, frame)
+                lifted, at_film = over + req.liftUm, bool(req.testGapUm)
+            st.update(done=i + 1, remaining_s=plan["left_s"][i])
+        lift_to(self._over_zero(plan, plan["z_top"]))
 
-    def _z_to(self, stage, axis: str, z: float, um_s: float) -> None:
-        """Z to ``z`` (user frame) at µm/s, back when the stage reads that it stands there: the
-        next move, the other way, must not meet a running motor. The move itself does not
-        block: a stop halts it on its way to the film, and a driver that gives up waiting for a
-        slow move is noticed. RuntimeError if it does not arrive."""
+    def _begin(self, n: int, **also) -> None:
+        """Step n of ``steps`` begins now, for getPrintStatus; what else changes with it
+        (``also``: the layer and its steps) at the same moment, so that no answer mixes two."""
+        steps = also.get("steps", self._state["steps"])
+        self._state.update(also, step=n, t_step=time.time(), phase=steps[n]["phase"])
+
+    def _do(self, plan: Dict, steps: List[Dict], i: Optional[int] = None, frame=None) -> None:
+        """Carry out steps in a vat (``_layer_steps`` of layer i, or a ``_z_step``) one after the
+        other."""
+        for n, step in enumerate(steps):
+            self._begin(n, steps=steps, layer=self._state["layer"] if i is None else i)
+            if "um_s" in step:
+                z = plan["z_start"] + plan["sign"] * step["to_um"] / plan["z_scale"]
+                self._state["z"] = z
+                self._z_to(plan["stage"], plan["req"].axis, z, step["um_s"],
+                           abs(step["to_um"] - step["from_um"]) / plan["z_scale"])
+            elif step["phase"] == "exposing":
+                self._expose(frame, step["ms"], i)
+            else:  # for the resin to flow out and the film to lie flat; for the light to end
+                self._wait(step["ms"])
+
+    def _z_to(self, stage, axis: str, z: float, um_s: float, way: float) -> None:
+        """Z to ``z`` (user frame) at µm/s, ``way`` µm from here; back when the stage reads that
+        it stands there: the next move, the other way, must not meet a running motor. The move
+        itself does not block: a stop halts it on its way to the film, and a driver that gives
+        up waiting for a slow move is noticed. Z is read only once it should be there.
+        RuntimeError if it does not arrive."""
         if self._stop.is_set():
             raise InterruptedError
-        here = float(stage.getPosition()[axis])
-        speed = _motor_speed(stage, axis, um_s)
+        speed, um_s = _motor_speed(stage, axis, um_s)
         stage.move(value=z, axis=axis, is_absolute=True, is_blocking=False, speed=speed)
-        um_s = speed * abs((getattr(stage, "stepSizes", None) or {}).get(axis) or 1)
-        still = due = time.time() + abs(z - here) / um_s
+        here, pause = np.inf, max(0.05, way / um_s)
+        still = due = time.time() + pause
         while True:
-            if self._stop.wait(0.05):
+            if self._stop.wait(pause):
                 stage.forceStop(axis)
                 raise InterruptedError
+            pause = 0.05
             last, here = here, float(stage.getPosition()[axis])
             if abs(here - last) > 0.3:
                 still = max(due, time.time())

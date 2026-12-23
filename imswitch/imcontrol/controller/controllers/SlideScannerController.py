@@ -558,7 +558,8 @@ class SlideScannerController(ImConWidgetController):
         if kept:
             picture, bounds = oc.merge(old, stored["bounds"], picture, bounds, slides, self.UPP)
             before = stored.get("slotTimes") or {}
-            times.update({str(s): before.get(str(s), stored.get("timestamp")) for s in kept})
+            times.update({str(s): max(before.get(str(s), stored.get("timestamp")) or "",
+                                      stored.get("shiftedAt") or "") for s in kept})
         if stage_map is not None:
             stage_map.setPrescanPicture(picture, bounds, self.UPP, source="overview")
         seconds = round(time.time() - began, 1)
@@ -605,7 +606,8 @@ class SlideScannerController(ImConWidgetController):
             out[str(s["slot"])] = {
                 "slotId": str(s["slot"]), "slotName": f"Slide {s['slot']}", "imageBase64": _jpeg(cut),
                 "imageMimeType": "image/jpeg", "source": "tray overview",
-                "updatedAt": (stored.get("slotTimes") or {}).get(str(s["slot"]), stored["timestamp"]),
+                "updatedAt": max((stored.get("slotTimes") or {}).get(str(s["slot"]), stored["timestamp"]),
+                                 stored.get("shiftedAt") or ""),
                 "stageBounds": {"minX": x, "maxX": x + w, "minY": y, "maxY": y + h, "width": w, "height": h}}
         return out
 
@@ -970,6 +972,9 @@ class SlideScannerController(ImConWidgetController):
         info["bounds"] = {"minX": b["minX"] + dx, "maxX": b["maxX"] + dx,
                           "minY": b["minY"] + dy, "maxY": b["maxY"] + dy}
         info["anchored"] = True
+        # the slides are cut from another part of the picture now: their pictures change,
+        # and a browser that keys its cache on updatedAt must load them again
+        info["shiftedAt"] = datetime.now().isoformat(timespec="seconds")
         with open(self._overviewFile("json"), "w") as f:
             json.dump(info, f, indent=1)
         stage_map = self._ctrl("StageMap")

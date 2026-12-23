@@ -48,6 +48,9 @@ for a printer (e.g. DLP )
 | `settleTimeMs` | wait after a new frame before the camera is triggered: display latency + DMD refresh. Too short and the previous pattern is imaged. Tune per device |
 | `calibrationDetector` | camera for the automatic calibration; `null` = the current one |
 
+`"SLM"` in `availableWidgets` also locks homing, at the start of ImSwitch as well: see
+[Status and safety](#status-and-safety).
+
 The `window` backend runs the window in a **subprocess**
 (`slm_display.py --window`), so the server never hosts SDL and macOS' main-thread
 rule does not apply. Every `show` blocks until the subprocess flipped the frame
@@ -187,8 +190,10 @@ prints with the same `SLMManager`) and the "DMD 3D Print" app
 (`frontend/src/components/dmdprint/`); the geometry is `model/dmd_print.py` (no
 ImSwitch imports).
 
-The app leads through four steps: calibrate the camera to the DMD (the SLM app's
-calibration, in a dialog), the part, layers and exposure, and the zero layer. The bar on
+Opening the app switches the DMD's light off (`darkenPrinter`, POST; a display without a
+light of its own goes black), unless a print or the SLM app uses the display. It leads through
+five steps: calibrate the camera to the DMD (the SLM app's calibration, in a dialog), the part,
+layers and exposure, the zero layer, and [calibrate the print](#calibrating-the-print). The bar on
 top says what would be printed and has Print, Pause and Stop. The part stands on the
 print field: a 3D view with µm axes around the DMD's centre, a grid and a Z ruler, the
 DMD field (orange, its build volume up to the part's height) and the camera image
@@ -200,6 +205,12 @@ layer as a plane in the part, as the DMD frame and, when the camera is calibrate
 DMD, tinted on the live image where its light will fall, with the DMD's edge dashed (a
 switch below the image hides this).
 
+Below the 3D view, a side view (heights to scale, widths not) shows what happens: the glass with
+the part goes down into the resin, is lit and is lifted. During a print it follows the print, else
+"Play this layer" plays the layer on the slider. A bar with the steps of that layer, a table and a
+bar for the whole print show where the time goes, and a line below says what would shorten the
+longest part of it.
+
 What is set in the app (and in the SLM app) is kept in the browser while another app is
 open, and after a reload (`hooks/useStoredState.js`). Only the zero layer's Z is
 forgotten when the browser tab closes: an old absolute Z is dangerous.
@@ -207,13 +218,15 @@ forgotten when the browser tab closes: an old absolute Z is dangerous.
 * **Models**: `uploadPrintModel` (POST `{name, data_b64}`, binary or ASCII STL)
   stores `~/ImSwitchConfig/slm/models/<name>.stl`; `listPrintModels` (triangles,
   size in the file's unit), `getPrintModelFile`, `deletePrintModel`. The app draws a
-  text and the test squares itself (`drawnParts.js`) and uploads them as `drawn_text`
-  and `test_squares`. Layers sliced elsewhere: an SLM sequence with one frame per layer
-  (`sequence` instead of `model`).
+  text, the test squares and the posts of the size calibration itself (`drawnParts.js`) and
+  uploads them as `drawn_text`, `test_squares` and `calibration_posts`. Layers sliced
+  elsewhere: an SLM sequence with one frame per layer (`sequence` instead of `model`).
 * **Scale and placement**: STL has no unit, so `unitUm` (1000 for mm files, 1 for µm)
   × `scale` makes µm. The model is mirrored in x (`mirror`), turned about x
   (`tiltXDeg`), then y (`tiltYDeg`), then z (`rotationDeg`, counter-clockwise from
-  above), and stands on its lowest point. The centre of its footprint goes
+  above), and stands on its lowest point. `stretch` ([1, 1, 1]) then scales it along x, y and z of
+  the print, each on its own: in the app, switch "Link x, y, z" off and type a size. The centre of
+  its footprint goes
   `offsetXUm`/`offsetYUm` from the DMD's centre, x right and y up as the camera shows
   it. µm → DMD pixels come from the camera→display affine and the camera's pixel size,
   so calibrate on the DMD first. Or set `pixelSizeUm` (µm per DMD pixel in the sample
@@ -245,10 +258,15 @@ forgotten when the browser tab closes: an old absolute Z is dangerous.
   the direction that takes the focus from there into the fresh resin. The first
   `baseLayers` get `baseExposureMs` (adhesion), the others `exposureMs`; `waitMs`
   after each Z step lets the resin settle; `pwm` sets the LED (none = keep).
+* **Raft**: `raftLayers` (0, at most 20) layers of `raftUm` (100) between the glass and the part, so
+  that it holds: the part's lowest cross-section, `raftMarginUm` (100) wider all around and without
+  holes, as far as the print area goes. They get the exposure (and in a vat the wait) of base
+  layers. Not for slices, nor for the test squares in a vat.
 * `planPrint` (POST, the same body as the print) slices and checks, and moves and
   lights nothing: layers, size in µm (x, y, z) and DMD px, µm per DMD px, Z now and
-  the Z range, light and total time, warnings (cut off by the print area, under 3 px, Z
-  outside the travel limits), and the fit: `fits` is false where the print area cuts the
+  the Z range, light and total time (`estimated_s`; `time_s`: of each phase), warnings (cut off by
+  the print area, under 3 px, Z outside the travel limits, base layers with less light than the
+  others), and the fit: `fits` is false where the print area cuts the
   part off, `fit_scale` is the `scale` at which it takes 90 % of the room around the
   area's middle (`centre_um`), in the area and, when calibrated, in the camera image. The
   `tiles` are their shifts in DMD px (`tiles_um`: their corners), `canvas` (x, y, w, h DMD
@@ -256,7 +274,7 @@ forgotten when the browser tab closes: an old absolute Z is dangerous.
   layer of the last plan over it as PNG (`maxSize` 0 = full size); while a print runs that
   is the print's plan, and `planPrint` is refused (409). `showPrintLayer(layer)` puts what
   lies in the print area now on the DMD (the light stays as it is), to find the zero layer
-  with.
+  with. `getPrintSteps(layer)` is what one layer of the plan is made of, as `steps` below.
 * `startPrint` (POST), per layer: Z to the layer (absolute, blocking), the layer
   on the DMD (dark), `waitMs`, then one light pulse of the exposure, timed by the
   DLPC1438 in video frames (16.7 ms steps). A display without a light of its own
@@ -272,11 +290,13 @@ forgotten when the browser tab closes: an old absolute Z is dangerous.
   `stopPrint` switches the light off at once and leaves the stage where it is.
   `getPrintStatus`: phase, tile and the layer in it, layers done/total, z, remaining_s,
   paused, stopped, error, finished, and the print's `plan` and `request` (a page opened
-  during a print shows that print).
+  during a print shows that print). `steps` are what the layer is made of: `phase`, seconds `s`,
+  and the height of the printing surface over the zero layer in µm, `from_um` to `to_um`; `step`
+  is the one that runs, `step_s` for how many seconds.
 
 The exposure depends on resin, LED power and objective. Nothing confines the light of a
 layer in Z: it passes through all of the resin, so the layers add up, and the total
-light at a spot decides how high it cures. The test squares (1 to 32 layers of light)
+light at a spot decides how high it cures. The ten test squares (1 to 32 layers of light)
 show how much that should be. The app's buttons Z + and Z − make the step from layer to
 layer by hand (`PositionerController/movePositionerXYZ`), to see which way `zDirection` is.
 
@@ -288,7 +308,7 @@ objective. A layer hardens in the gap between the film and the part and sticks t
 after every layer Z lifts the part off the film, lets resin flow in and comes back one layer
 higher. In the app: "Vat with film (lift between layers)" under *Layers and exposure*. It keeps
 its own layer settings, and the zero layer is forgotten when the mode changes. The values
-below are starting points; none has been tried with resin yet (2026-12-15).
+below are starting points, not yet tuned for a resin.
 
 The **zero layer** (`zStartUm`) is the Z at which the coverslip touches the film, and
 `zDirection` points away from it (`-1` on a FRAME). Layer i is exposed one layer higher than on
@@ -296,14 +316,16 @@ a glass slide, at `z_i = zStartUm + zDirection·(i + 1)·layerUm`. The plan has 
 layer), `z_first`, `z_end` (last layer) and `z_top` (where Z ends). "Up" is away from the film:
 
 1. Z to zero layer + `liftUm`.
-2. Per layer (`phase`): down to `z_i` + `approachUm` at `returnSpeedUmS`, the rest at
-   `approachSpeedUmS` (`lowering`); `waitMs`, for base layers `baseWaitMs` (`waiting`); the light
-   pulse (`exposing`); `restMs` in the dark; up to `z_i` + `liftUm` at `liftSpeedUmS` (`lifting`).
+2. Per layer (`phase`): down at `returnSpeedUmS` (`lowering`), the last stretch at
+   `approachSpeedUmS` as long as the glass is closer to the film than `approachUm` (`approaching`);
+   `waitMs`, for base and raft layers `baseWaitMs` (`waiting`); the light pulse (`exposing`);
+   `restMs` in the dark (`resting`); up to `z_i` + `liftUm` at `liftSpeedUmS` (`lifting`).
 3. Up to `z_top`: `endLiftUm` above the last layer, less if home is nearer, at least `liftUm`.
    Z never goes back down.
 
-The zero layer is the only position to set. Home Z first (homing moves the plate all the way up),
-then lower the plate until it is in focus at the film and take that Z. The print runs between
+The zero layer is the only position to set. Home Z before the vat and the plate are in (homing is
+locked until "Allow homing", see [Status and safety](#status-and-safety)), then lower the plate
+until it is in focus at the film and take that Z. The print runs between
 these two: never below its first layer, and up to home (motor position 0) at most. Z limits are
 not needed; if the motor settings have them, they apply as well, the upper one instead of home.
 A part so high that the last lift ends past home gives a warning, not a refusal: ImSwitch
@@ -323,36 +345,76 @@ difference of their focus positions.
 | `liftUm` | 1000 | lift after each layer |
 | `liftSpeedUmS` | 500 | its speed (peels the layer off) |
 | `returnSpeedUmS` | 1000 | speed on the way down |
-| `approachUm` | 200 | the last stretch down, done slowly |
-| `approachSpeedUmS` | 20 | its speed |
+| `approachUm` | 200 | slowly while the glass is closer to the film than this |
+| `approachSpeedUmS` | 20 | that slow speed |
 | `restMs` | 500 | light off, before the lift |
-| `baseWaitMs` | 15000 | wait before the exposure of the first `baseLayers` |
+| `baseWaitMs` | 15000 | wait before the exposure of the base (and raft) layers |
 | `endLiftUm` | 5000 | lift after the last layer |
 | `testGapUm` | 0 | test squares: all layers at this one height above the zero layer, one lift at the end |
 
 The app starts with `layerUm` 50, `baseLayers` 3 and `waitMs` 2000. Close to the film the resin
 has to flow out from under the whole coverslip, which takes much longer for thin layers
-(estimated for 0.3 Pa·s: 2 s at 100 µm, 15 s at 50 µm, 4 min at 20 µm).
+(estimated for 0.3 Pa·s: 2 s at 100 µm, 15 s at 50 µm, 4 min at 20 µm). The part itself is so small
+that it hardly holds the resin back: once the glass is higher than `approachUm`, Z goes down at full
+speed and short waits do. So a raft of 2 × 100 µm saves time as well, and lets thin layers follow.
+The plan warns when the wait of a layer is much shorter than the resin needs.
+
+Where the time goes, for 14 layers of 50 µm with the values above, waits of 0.2 s and 0.5 s of light
+(1:42 min): lifting 44 s, slow approach 15 s, about 1 s per layer for commands and the picture,
+lowering 13 s, light 7 s. A lift of 500 µm saves 19 s of it. Z is read back only when a move should
+have ended, so reading it costs next to nothing.
 
 * **Exposure**: every layer needs its full exposure, the light of the others does not add to
   it. The test squares show all 32 pictures at one height, `layerUm` above the film, and lift
   once: the first firm square gives the exposure of one layer. Do not divide it by the layers.
+  A thinner layer needs less light, but not in proportion
+  ([Calibrating the print](#calibrating-the-print)). Base layers need more, usually 3 to 10 times.
 * **Refused**, because it would press the part through the film: `returnZ`, `tiles` (400 from
   `planPrint`), and a `zDirection` that the setup's `zTowardSample` says goes to the objective
   (409 from `startPrint`, a warning in the plan).
 * **Speeds** are in µm/s and go to the stage in motor steps/s (`stepSizes`), no faster than its
   `maxSpeed`. Every Z move is checked: the next one waits until the stage reads its target and
-  stands still, and a move that does not arrive (lost steps, a tripped sensor) ends the print
-  with an error, light off.
+  stands still, and a move that does not arrive in its time (lost steps, a tripped sensor) ends the
+  print with an error, light off.
 * **Pause** holds in the lifted position. Z and X/Y may be moved meanwhile: on resume Z goes up
   first, then X and Y back, then down as usual. The test squares cannot be paused (409).
 * **Stop** switches the light off and halts Z where it is, also on its way down. The part may
   still stick to the film: "Lift the part" (`liftPart`, only after a stop or an error) lifts it
   by `liftUm` at `liftSpeedUmS`, again with every click.
-* **While the vat is in**: no homing, no objective change, X and Y within ±7 mm. ImSwitch shows
-  this but only blocks manual moves during a print.
+* **While the vat is in**: no homing (it is locked), no objective change, X and Y within ±7 mm.
+  ImSwitch shows the last two but only blocks manual moves during a print.
+
+### Calibrating the print
+
+What was measured on prints is stored in `~/ImSwitchConfig/slm/print_calibration.json`
+(`getPrintCalibration`; `setPrintCalibration`, POST, refused while a print runs), and every print
+goes by it. The app's step "Calibrate the print" measures it in three parts:
+
+1. **Z** (`z`: real µm per µm that the stage counts). Without the vat: focus on two surfaces a known
+   distance apart (1 mm, such as the undersides of two slides on top of each other) and take Z on
+   each. All lengths and speeds of a print are real µm and are divided by this factor; only
+   `zStartUm`, a position, is in the stage's own µm. The stage's step size stays as it is, and so do
+   all stored Z positions. `zScale` in the request overrides the factor for one print.
+2. **Light** (`depthUm`, `startMs`, `pwm`), in a vat: print the test squares at two or three heights
+   and choose the first firm one of each. Light of t ms hardens `depthUm · ln(t / startMs)` µm (the
+   working curve of the resin), at the LED PWM `pwm`; another PWM counts in proportion. The app then
+   suggests 1.5 times the light that just reaches through a layer, and 4 times for base and raft
+   layers.
+3. **Size** (`x`, `y`: width of a printed part, measured / intended): print the four posts, measure
+   from post to post and enter it, or click two points on the camera image. What came out too wide
+   is then shown that much narrower. The height of the highest step (200 µm) corrects `z`.
 
 ## Status and safety
+
+**Homing is locked** in a setup with `"SLM"`: an axis that homes runs until it meets its switch, and
+a printing plate or a vat may be in the way. Nothing homes when ImSwitch starts (`homeOnStart`,
+`frameHomeOnStart` and the turret's `calibrateOnStart` are skipped), and every call that homes an
+axis is refused, over HTTP with 409 and the reason `homingLocked`. "Allow homing" in the print app
+(*Zero layer*), or `PositionerController/setHomingAllowed?allowed=true` (POST), lifts the lock until
+the next print or restart. `PositionerController/getHomingStatus` has the reason (`homingLocked`)
+and which axes were homed since the board was switched on (`homed`, null where the stage does not
+say). If the turret was not, the first objective is assumed to be in place, and changing the
+objective is refused (`turret_not_homed`) until the turret was homed.
 
 `getSLMStatus` = display, affine, calibration, acquisition/calibration/play
 states in one call (the print: `DMDPrintController/getPrintStatus`). On a real instrument the display *is* illumination: treat

@@ -82,3 +82,38 @@ def test_without_z_leveling_only_the_turret_moves():
     c = _controller(stage)
     c.moveToObjectiveThread(1, skipZ=True)
     assert [m[0] for m in stage.moves] == ["A"]
+
+
+def test_an_unhomed_turret_is_homed_before_its_slot_is_trusted():
+    """After a board restart A reads 0 - the 20x's slot - wherever the turret is."""
+    calls = []
+
+    def start(homed):
+        stage = _Stage()
+        stage.isAxisHomed = lambda axis: homed
+        c = _controller(stage)
+        c.calibrateObjective = lambda isBlocking=False: calls.append("home")
+        c._moveMotorToSlot = lambda slot: calls.append(f"slot {slot}")
+        return c._slotAtStart()
+
+    assert start(True) == 1 and calls == []             # homed: A = 0 is the 20x
+    assert start(None) == 1 and calls == []             # the board does not say: as before
+    assert start(False) == 0 and calls == ["home", "slot 0"]
+
+
+def test_while_homing_is_locked_the_turret_stays_where_it_is():
+    """SLM/DMD active: nothing is homed at start. The slot is assumed, and a turret whose
+    position means nothing does not move until it was homed."""
+    stage, homed = _Stage(), {"A": False}
+    stage.homingLock, stage.isAxisHomed = "the DMD is active.", homed.get
+    c = _controller(stage)
+    c._currentObjective = c._slotAtStart()              # A reads 0, but that is not the 20x
+    assert c._currentObjective == 0 and stage.moves == []
+    answer = c.moveToObjective(1)
+    assert not answer["accepted"] and answer["reason"] == "turret_not_homed"
+    assert "Home turret" in answer["message"] and stage.moves == []
+    homed["A"] = True                                   # by the user, once the vat was out
+    assert not c._turretUnknown() and c._currentObjective is None   # so the next move moves
+    # homed, but between the slots (29000 and 0): the nearest one
+    stage.getPosition = lambda: {"A": 20000.0}
+    assert c._slotAtStart() == 0 and not c._turretUnknown() and stage.moves == []

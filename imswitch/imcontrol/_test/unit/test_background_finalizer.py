@@ -219,3 +219,23 @@ def test_the_pyramid_memory_budget_bounds_bands_and_keeps_the_pixels(tmp_path):
     ref.finalize(min_size=64, max_levels=3)
     for level in ("1", "2"):
         assert np.array_equal(img.group[level][:], ref.group[level][:])
+
+
+def test_the_saver_says_how_long_imaging_waited_for_the_disk():
+    """The scan stands still while the frame queue is full (SD card too slow): counted, so
+    the run can say so; the frames waiting are counted in MB."""
+    import numpy as np
+    s = FrameSaveWorker(maxsize=1)
+    gate = threading.Event()
+    s.submit(lambda a: gate.wait(5), np.zeros(1000, np.uint8))     # the disk is busy with this one
+    time.sleep(0.1)
+    s.submit(lambda a: None, np.zeros(2 * 1024 ** 2, np.uint8))    # fills the queue
+    assert s.stats()["queuedMB"] >= 2
+    threading.Thread(target=lambda: (time.sleep(0.3), gate.set()), daemon=True).start()
+    s.submit(lambda a: None, np.zeros(10, np.uint8))               # waits for a free slot
+    st = s.stats()
+    assert st["blockedS"] >= 0.2 and st["capacity"] == 1
+    assert s.flush(5) and s.stats()["queuedMB"] == 0
+    s.reset_blocked()
+    assert s.stats()["blockedS"] == 0
+    s.stop()

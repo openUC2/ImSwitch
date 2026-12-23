@@ -1344,7 +1344,9 @@ class StageMapController(ImConWidgetController):
             # skipZ=False so the turret's own saved focus for that lens is
             # applied — that is the refocus, and it is the only one available
             # without a sample-dependent autofocus.
-            objective.moveToObjective(slot=objectiveSlot, skipZ=False)
+            answer = objective.moveToObjective(slot=objectiveSlot, skipZ=False)
+            if isinstance(answer, dict) and answer.get("accepted") is False:
+                raise RuntimeError(answer.get("message") or answer.get("reason"))
             self._waitForObjective(objective)
             state["slot"] = current
         except Exception as e:
@@ -1964,7 +1966,10 @@ class StageMapController(ImConWidgetController):
         if self._sessionPath is None:
             self._createSession()
         self._dropTiles("prescan")
-        self._resetScanMosaic()
+        if source != "overview":
+            # A new overview is another layer: the last scan's fields stay on the map (they
+            # vanished with every "New overview", 2026-12-22, and the line-up lost its reference)
+            self._resetScanMosaic()
         return self._addStrip(picture, bounds["minX"], bounds["maxX"],
                               (bounds["minY"] + bounds["maxY"]) / 2.0, umPerPx, source=source)
 

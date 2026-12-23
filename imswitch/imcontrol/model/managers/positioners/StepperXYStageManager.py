@@ -639,6 +639,7 @@ class StepperXYStageManager(PositionerManager):
         axes :
             Which logical axes to home; the others keep their position.
         """
+        self.checkHoming()
         speed = int(home_speed) if home_speed is not None else self._home_speed
         duration = float(home_time_s) if home_time_s is not None else self._home_time_s
         use_current = (

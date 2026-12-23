@@ -8,7 +8,8 @@ from ..basecontrollers import ImConWidgetController
 from imswitch.imcommon.model import initLogger
 from typing import Optional
 from imswitch.imcontrol.model import configfiletools
-from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import (PositionerManager,
+                                                                             StageLimitError)
 from ..busy import guard_manual_motion, stage_busy_reasons
 
 
@@ -84,10 +85,12 @@ class PositionerController(ImConWidgetController):
         guard_manual_motion(self._master, self._onManualMoveRefused)
 
     def _onManualMoveRefused(self, detail):
-        """Toast for a manual move refused while a run drives the stage, like a travel limit."""
+        """Toast for a manual move refused while a run drives the stage (or a homing while it
+        is locked), like a travel limit."""
         names = self._master.positionersManager.getAllDeviceNames()
         self._commChannel.sigStageLimit.emit({"positioner": names[0] if names else "",
-                                              "message": detail["message"], "reason": "busy"})
+                                              "message": detail["message"],
+                                              "reason": detail["reason"]})
 
     def _onHomingDeviceUpdate(self, isHomed):
         """Firmware home-status callback (best-effort).
@@ -296,10 +299,27 @@ class PositionerController(ImConWidgetController):
 
     @APIExport(runOnUIThread=False)
     def getHomingStatus(self):
+        """Whether anything was homed since ImSwitch started, ``homed``: per axis of the first
+        positioner what its board says (None = it does not), and ``homingLocked``: why homing is
+        refused now ("" = it is not; setHomingAllowed)."""
+        manager = self._master.positionersManager
+        names = manager.getAllDeviceNames()
+        asks = getattr(manager[names[0]], "isAxisHomed", None) if names else None
         return {
             "hasHomedSinceStartup": self._hasHomedSinceStartup,
-            "homingRecommendationDismissed": self._homingRecommendationDismissed
+            "homingRecommendationDismissed": self._homingRecommendationDismissed,
+            "homingLocked": PositionerManager.homingLock,
+            "homed": {axis: asks(axis) for axis in manager[names[0]].axes} if asks else {},
         }
+
+    @APIExport(runOnUIThread=False, requestType="POST")
+    def setHomingAllowed(self, allowed: bool):
+        """Lift the homing lock of a setup with an SLM/DMD (True: nothing stands in the way of
+        the axes, the vat and the plate are out), or put it back (False). The next DMD print and
+        the next start of ImSwitch put it back as well. Moves nothing. Returns getHomingStatus."""
+        lock = self._master.positionersManager.allowHoming(allowed)
+        self.__logger.warning(f"Homing locked: {lock}" if lock else "Homing allowed by the user")
+        return self.getHomingStatus()
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def dismissHomingRecommendation(self):

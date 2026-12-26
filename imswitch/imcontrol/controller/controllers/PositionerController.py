@@ -771,6 +771,8 @@ class PositionerController(ImConWidgetController):
             return {"success": True}
         try:
             manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking, sampleRemoved=sampleRemoved)
+            if sampleRemoved:
+                self._master.getController("Objective").forgetSample()
         except StageLimitError as e:
             raise HTTPException(status_code=409, detail=_limit_detail(e))
         return {"success": True}

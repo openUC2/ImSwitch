@@ -269,6 +269,7 @@ class FrameCalibrationController(ImConWidgetController):
         s = self._ctx_init()
         try:
             self._suspendFocusCeiling()
+            getattr(self._master.getController("Objective"), "forgetSample", lambda: None)()
             for name, title, critical in STEPS:
                 self._checkAbort()
                 step = next(x for x in st["steps"] if x["name"] == name)
@@ -541,6 +542,14 @@ class FrameCalibrationController(ImConWidgetController):
             self._warn("focus guard not written to the setup (no positioner entry)")
         self._ctx["focusGuard"] = guard
         return guard
+
+    def _lensLimits(self):
+        """How far each lens may go now, "" with the lens protection off."""
+        status = getattr(self._master.getController("Objective"), "getObjectiveGuard", dict)()
+        if not status.get("active"):
+            return ""
+        return ", ".join(f"{lens['name']} up to Z {lens['limit']:.0f} µm" for lens in status["lenses"]
+                         if lens["limit"] is not None)
 
     def _step_travel(self, s):
         """X/Y travel range in the device frame: from the homed position to the far end
@@ -1070,6 +1079,9 @@ class FrameCalibrationController(ImConWidgetController):
         if self._ctx["verifyUm"] > 20:
             self._warn(f"going back to the via by plate coordinates leaves it {self._ctx['verifyUm']:.1f} µm off centre")
         out = f"saved; via re-found {self._ctx['verifyUm']:.1f} µm from the image centre"
+        lenses = self._lensLimits()
+        if lenses:
+            out += f"; lens protection: {lenses}"
         if guard:
             out += (f"; towards the sample = {'+' if guard['zTowardSample'] == 'positive' else '-'}Z "
                     f"({guard['source']}), focus ceiling Z {guard['focusCeilingZ']:.0f} µm (device frame)")
@@ -1587,18 +1599,43 @@ class FrameCalibrationController(ImConWidgetController):
         return float(np.linalg.norm(np.linalg.solve(np.asarray(r["J"]), p - c)))
 
     def _focus(self, slot, s, f):
+        """_focusSweep, with the lens kept off the sample: the lens protection stays on during a
+        run and follows the foci as they are measured. With it off, a lens whose working
+        distance is known gets half of it past the expected focus."""
+        hint, wd = self._zHint(slot), self._workingDistanceUm(slot)
+        stage = self._stageManager()
+        guarded = getattr(stage, "guardReplacesCeiling", lambda: False)()
+        if guarded or hint is None or not wd or not hasattr(stage, "focusCeilingZ"):
+            return self._focusSweep(slot, s, f, hint, wd)
+        before = stage.focusCeilingZ, stage.zTowardSign
+        stage.zTowardSign = self._zIn()
+        stage.focusCeilingZ = hint + float(stage.getStageOffsetAxis(axis="Z")) + self._zIn() * wd / 2
+        try:
+            return self._focusSweep(slot, s, f, hint, wd)
+        finally:
+            stage.focusCeilingZ, stage.zTowardSign = before
+
+    def _workingDistanceUm(self, slot):
+        """The working distance set for ``slot`` (µm), None when it is not known."""
+        manager = getattr(self._master.getController("Objective"), "_configManager", None)
+        try:
+            return float(manager.getProtection(slot)["workingDistance"]) * 1000
+        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+            return None
+
+    def _focusSweep(self, slot, s, f, hint, wd):
         """Sweep Z towards the sample until the focus metric has passed a clear peak, then
         a fine sweep around it; both from the same side (Z backlash). Normal exposure:
         the sunburst rays give the contrast. Start: the last FRAME calibration of this
         slot, the first objective + the configured parfocal offset, or the homed Z.
-        Slides, first objective: the whole range, then the highest peak. A hole through the PCB
+        Slides, first objective: the whole range, then the highest peak (not with a working
+        distance below 3 mm: that one stops at the first peak). A hole through the PCB
         has two rims (Pi rig 2026-11-04: Z -2300 and -3970), and the first one met is the weaker.
         The second objective always stops at the peak: short working distance, and its window
         (+/- 25 steps around the hint) does not reach the other rim."""
         if self._T()["focusTexture"]:
             self._autoExposure()            # on the plate; the slides: set on the pinhole's light (_findLight)
         step = s["focusStepUm"] * f
-        hint = self._zHint(slot)
         top = self._ctx.get("zTop", self._pos()["Z"])
         zin = self._zIn()                   # towards the sample: away from the homed Z end stop
         tries = [(hint - zin * 25 * step, 50)] if hint is not None else []
@@ -1606,15 +1643,16 @@ class FrameCalibrationController(ImConWidgetController):
             tries.append((top, int(s["focusSearchUm"] / step)))
         curves = []
         first = slot == self._ctx.get("slot0", slot)
+        atPeak = self._T()["focusTexture"] or not first or (wd is not None and wd < 3000)
         for z0, n in tries:
             zs, vals = self._sweepZ(self._notPast(z0, top), zin * step, n,
-                                    stop_at_peak=self._T()["focusTexture"] or not first)
+                                    stop_at_peak=atPeak)
             if first and not fct.focus_peaked(vals) and int(np.argmax(vals)) >= len(vals) - 3:
                 # still rising at the end of the range: the focus lies further (FRAME 10, 2026-11-12:
                 # beyond 6 mm). On until just past the peak - the objective stays short of the focal
                 # plane until then. A pinhole has two rims one PCB apart, the first met the weaker
                 # (see above): past its peak, on by that much more, then the highest peak counts.
-                rims = 0 if self._T()["focusTexture"] else int(np.ceil(_PCB_UM / step))
+                rims = 0 if atPeak else int(np.ceil(_PCB_UM / step))
                 more_z, more = self._sweepZ(zs[-1] + zin * step, zin * step, int(s["focusSearchUm"] / step),
                                             stop_at_peak=True, prior=vals, stop_on_limit=True, after_peak=rims)
                 zs, vals = zs + more_z, vals + more

@@ -69,7 +69,7 @@ class ObjectiveGuardApiMixin:
     _guard: Optional[ObjectiveGuard] = None
     _guardStage = None
     _arrivingSlot: Optional[int] = None         # the turret stands there, Z is still on its way
-    _guardLink = None                           # soft limits on the motor board
+    _guardLink = None                           # BoardLimits: the same on the motor boards
 
     # ------------------------------------------------------------------ set up
 
@@ -83,6 +83,10 @@ class ObjectiveGuardApiMixin:
         self._refreshGuard()
         if self._guardStage is not None:
             self._guardStage.attachObjectiveGuard(self._guard, self._turretSlots())
+            self._guardLink = self._guardStage.protectOnBoard()
+            if self._guardLink is not None:
+                self._guardLink.onChange = self._emitGuard
+                self._guardLink.update()
         if self._guard.enabled:
             problem = self._guardProblem()
             if problem:
@@ -172,22 +176,18 @@ class ObjectiveGuardApiMixin:
         if self._guardLink is not None:
             self._guardLink.update()
 
-    def suspendObjectiveGuard(self, reason: str):
-        """Take the protection out of action for a routine that measures the foci itself
-        (FRAME calibration); resumeObjectiveGuard puts it back."""
-        if self._guard is not None and self._guard.enabled:
-            self._guard.suspended = reason
-            self._pushGuardLimits()
-            self._emitGuard()
-
-    def resumeObjectiveGuard(self):
-        if self._guard is not None and self._guard.enabled:
-            self._refreshGuard()
-            self._guardChanged(save=False)
-
     # --------------------------------------------------------------- the sample
 
+    def forgetSample(self):
+        """The sample is out (transport position) or another one is in (FRAME calibration): what
+        was measured on it no longer holds."""
+        if self._guard is not None and self._guard.surface["kind"] != "none":
+            self._clearSurface()
+            self._guardChanged(save=False)
+
     def _clearSurface(self):
+        if self._guard is None:
+            return
         config = self._guard.toConfig()
         if config["surface"] or config["glassUm"] is not None:
             self._guard.configure({**config, "surface": [], "glassUm": None})
@@ -352,7 +352,7 @@ class ObjectiveGuardApiMixin:
                 "name": names.get(limit.slot, ""), "why": limit.why},
             "clearZ": None if clear is None else clear.z - oz,
             "flat": guard.flat,
-            # the one fixed Z limit of the setup (Motor Settings); the nearer one counts
+            # the one Z limit for all lenses (Motor Settings): counts while the protection is off
             "focusCeiling": None if ceiling is None else ceiling - oz,
             "surface": {**guard.surface, "here": guard.sign * rise, "glassUm": config["glassUm"],
                         "points": [{"x": p["x"] - ox, "y": p["y"] - oy, "dz": p["dz"], "slot": p.get("slot")}

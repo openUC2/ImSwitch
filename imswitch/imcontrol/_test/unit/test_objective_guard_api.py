@@ -239,3 +239,22 @@ def test_a_stage_without_support_is_told_apart():
     assert not s["supported"] and s["problem"]["code"] == "stage"
     with pytest.raises(HTTPException):
         c.setObjectiveGuardEnabled(True)
+
+
+def test_the_limit_of_the_lens_replaces_the_one_ceiling_for_all():
+    c, stage, _ = make(slot=1, z=F20, focusCeilingZ=F20 + 300)
+    stage.move(F20 + 400, "Z", is_absolute=True)
+    c.setObjectiveGuardEnabled(False)
+    with pytest.raises(StageLimitError) as e:
+        stage.move(F20 + 410, "Z", is_absolute=True)
+    assert e.value.reason == "focusCeiling"
+
+
+def test_autofocus_stays_inside_the_limit():
+    from imswitch.imcontrol.controller.controllers.AutofocusController import AutofocusController
+    c, stage, _ = make(slot=1, z=F20)
+    af = AutofocusController.__new__(AutofocusController)
+    af.stages, af._minZ, af._maxZ = stage, 0.0, 21000.0
+    assert af._zBounds() == (0.0, F20 + 500)
+    c.setObjectiveGuardEnabled(False)
+    assert af._zBounds() == (0.0, 21000.0)

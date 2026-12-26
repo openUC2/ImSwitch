@@ -262,7 +262,7 @@ class PositionerManager(ABC):
     def checkTravelLimits(self, deviceTargets):
         """Raise StageLimitError (and tell the UI) when a device-frame target
         {axis: µm} lies outside an enabled axis' [min, max]."""
-        ceiling = self.focusCeilingZ
+        ceiling = None if self.guardReplacesCeiling() else self.focusCeilingZ
         target_z = deviceTargets.get("Z")
         if ceiling is not None and target_z is not None and \
                 (float(target_z) - float(ceiling)) * self.zTowardSign > 0:
@@ -282,6 +282,11 @@ class PositionerManager(ABC):
     # Lens protection (GuardedStage.py): only the managers that check every move support it.
     supportsObjectiveGuard = False
     objectiveGuard = None
+
+    def guardReplacesCeiling(self) -> bool:
+        """With the lens protection working, its limit per lens counts instead of the one focus
+        ceiling for all of them."""
+        return False
 
     def checkGuard(self, targets):
         """Raise StageLimitError when the way to ``targets`` (device frame) brings a lens too

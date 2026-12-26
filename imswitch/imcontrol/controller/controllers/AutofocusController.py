@@ -369,6 +369,18 @@ class AutofocusController(ImConWidgetController):
         except Exception as e:
             self.__logger.warning(f"Could not initialize safety limits from stage: {e}")
 
+    def _zBounds(self) -> tuple:
+        """(lowest, highest) Z a focus run may go to here (user frame, µm): the travel limits,
+        and with the lens protection on the limit of the lens at this place."""
+        lo, hi = self._minZ, self._maxZ
+        stage = getattr(self, "stages", None)
+        if getattr(stage, "guardReplacesCeiling", lambda: False)():
+            bound = stage.guardLimit()
+            if bound is not None:
+                z = bound.z - float(stage.getStageOffsetAxis("Z"))
+                lo, hi = (lo, min(hi, z)) if stage.zTowardSign > 0 else (max(lo, z), hi)
+        return lo, hi
+
     def _setAutofocusState(self, state: AutofocusState):
         """Thread-safe state setter."""
         with self._stateLock:
@@ -406,10 +418,11 @@ class AutofocusController(ImConWidgetController):
                 return None, False, "Position is NaN - stage position not initialized"
 
             # Validate against limits
-            if current_z < self._minZ:
-                return None, False, f"Current position {current_z} is below minimum limit {self._minZ}"
-            if current_z > self._maxZ:
-                return None, False, f"Current position {current_z} is above maximum limit {self._maxZ}"
+            minZ, maxZ = self._zBounds()
+            if current_z < minZ:
+                return None, False, f"Current position {current_z} is below minimum limit {minZ}"
+            if current_z > maxZ:
+                return None, False, f"Current position {current_z} is above maximum limit {maxZ}"
 
             self._positionValidated = True
             return current_z, True, None
@@ -428,9 +441,10 @@ class AutofocusController(ImConWidgetController):
         Returns:
             Clamped position within safe bounds
         """
-        clamped = np.clip(position, self._minZ, self._maxZ)
+        minZ, maxZ = self._zBounds()
+        clamped = np.clip(position, minZ, maxZ)
         if clamped != position:
-            self.__logger.warning(f"Position {position} clamped to {clamped} (limits: {self._minZ} to {self._maxZ})")
+            self.__logger.warning(f"Position {position} clamped to {clamped} (limits: {minZ} to {maxZ})")
         return float(clamped)
 
     def _validateScanRange(self, center: float, rangez: float, axis: str = gAxis) -> tuple:
@@ -449,10 +463,11 @@ class AutofocusController(ImConWidgetController):
         scan_max = center + abs(rangez) / 2
 
         # Check if scan would exceed limits
-        if scan_min < self._minZ or scan_max > self._maxZ:
+        minZ, maxZ = self._zBounds()
+        if scan_min < minZ or scan_max > maxZ:
             # Try to adjust range to fit within limits
-            available_down = center - self._minZ
-            available_up = self._maxZ - center
+            available_down = center - minZ
+            available_up = maxZ - center
             adjusted_rangez = 2 * min(available_down, available_up, abs(rangez) / 2)
 
             if adjusted_rangez < abs(rangez) * 0.1:  # Less than 10% of requested range
@@ -484,6 +499,7 @@ class AutofocusController(ImConWidgetController):
                 error = 0
         except Exception:
             current_z, is_valid, error = 0, False, 1
+        minZ, maxZ = self._zBounds()
         return {
             "state": self._getAutofocusState().value,
             "isRunning": self.isAutofusRunning,
@@ -491,8 +507,8 @@ class AutofocusController(ImConWidgetController):
             "currentZ": current_z,
             "positionValid": is_valid,
             "positionError": error,
-            "minZ": self._minZ if self._minZ != -np.inf else None,
-            "maxZ": self._maxZ if self._maxZ != np.inf else None,
+            "minZ": minZ if minZ != -np.inf else None,
+            "maxZ": maxZ if maxZ != np.inf else None,
             "lastQuality": self._lastFocusQuality,
             "findSample": self._findSampleStatus(),
         }
@@ -648,7 +664,7 @@ class AutofocusController(ImConWidgetController):
                 self.__logger.warning(f"Find sample: no objective information: {e}")
         currentZ = float(self.stages.position.get(gAxis, 0.0))
         plan = find_sample.plan(info.get("na"), info.get("focusZ"), currentZ, zMin, zMax, step,
-                                (self._minZ, self._maxZ))
+                                self._zBounds())
         plan.update(objective=info.get("name"), slot=info.get("slot"), currentZ=currentZ)
         return plan
 

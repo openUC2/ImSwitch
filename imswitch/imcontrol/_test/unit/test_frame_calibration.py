@@ -702,3 +702,26 @@ def test_an_objective_the_run_skips_keeps_its_stored_focus_under_the_ceiling():
     assert list(result["objectives"]) == ["0"]
     nearest = min(result["objectives"]["0"]["z"], oc._zPositions[1])     # z_in = -1
     assert abs(result["focusGuard"]["focusCeilingZ"] - (nearest - 300)) < 0.2
+
+
+def test_the_working_distance_bounds_the_focus_sweeps():
+    """A lens with a known working distance is kept half of it past the focus it is expected at
+    while the calibration looks for the focus; afterwards the stage's ceiling is as before."""
+    stage = CeilingStage(z_in=1)
+    stage.focusCeilingZ, stage.zTowardSign = None, 1
+    ctrl = _bare_controller(stage, Camera(stage))
+    ctrl._zHint = lambda slot: 7000.0
+    ctrl._master.getController = {"Objective": SimpleNamespace(_configManager=SimpleNamespace(
+        getProtection=lambda slot: {"workingDistance": 1.0}))}.get
+    seen = {}
+
+    def sweep(slot, s, f, hint, wd):
+        seen.update(ceiling=stage.focusCeilingZ, hint=hint, wd=wd)
+        return 7010.0
+    ctrl._focusSweep = sweep
+    ctrl._ctx["zIn"] = 1
+    assert ctrl._focus(1, {}, 1.0) == 7010.0
+    assert seen == {"ceiling": 7500.0, "hint": 7000.0, "wd": 1000.0} and stage.focusCeilingZ is None
+    stage.guardReplacesCeiling = lambda: True               # the lens protection does it better
+    ctrl._focus(1, {}, 1.0)
+    assert seen["ceiling"] is None

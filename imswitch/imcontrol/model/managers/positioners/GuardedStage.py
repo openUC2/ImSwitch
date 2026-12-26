@@ -35,11 +35,16 @@ class GuardedStageMixin:
     supportsObjectiveGuard = True
     objectiveGuard: Optional[ObjectiveGuard] = None
     turretPositions = None      # [A of slot 0, A of slot 1] (user µm), None: no turret motor
+    boardLimits = None          # BoardLimits: the protection on the motor boards themselves
 
     def attachObjectiveGuard(self, guard, turretPositions=None):
         """Protect this stage with ``guard``; ``turretPositions``: the slots' A (user µm)."""
         self.turretPositions = list(turretPositions) if turretPositions else None
         self.objectiveGuard = guard
+
+    def protectOnBoard(self):
+        """The link that gives the motor boards the limits too, None: there is none."""
+        return None
 
     # ------------------------------------------------------------------ state
 
@@ -122,6 +127,9 @@ class GuardedStageMixin:
         return None if guard is None else guard.clearZ(self.guardRect())
 
     # ----------------------------------------------------------------- checks
+
+    def guardReplacesCeiling(self) -> bool:
+        return self._activeGuard() is not None
 
     def checkGuard(self, targets):
         """Raise StageLimitError (and tell the UI) when the way to ``targets``
@@ -241,6 +249,8 @@ class GuardedStageMixin:
                     lo, hi = self._reach(ax, targets)
                     target = targets[ax]
                     self._spans[ax] = _Span(lo, hi, target[1] if isinstance(target, tuple) else target, now)
+        if self.boardLimits is not None:
+            self.boardLimits.prepare()
         return now
 
     def _guardArrived(self, targets, token):
@@ -250,6 +260,8 @@ class GuardedStageMixin:
                 span = self._spans.get(ax)
                 if span is not None and span.since == token:
                     del self._spans[ax]
+        if self.boardLimits is not None:
+            self.boardLimits.update()
 
     def _guardRead(self) -> Dict[str, float]:
         """Fresh device positions; an axis the board did not report is left out."""

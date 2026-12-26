@@ -325,6 +325,18 @@ class ObjectiveInfo:
     xyOffsets: List = field(default_factory=lambda: [[0, 0], [0, 0]])
     """ Parcentricity per slot (µm, stage XY). Switching slots moves XY by the
     difference, together with the relative Z move (i.e. unless skipZ). """
+    workingDistances: List = field(default_factory=list)
+    """ Working distance per slot (mm). None: not known, the slot cannot be protected. """
+    noseDiameters: List = field(default_factory=list)
+    """ Diameter of the lens front per slot (mm), to keep it clear of the sample holder. """
+    limitModes: List = field(default_factory=list)
+    """ How far a lens may pass its stored focus: auto (half the working distance), custom
+    (limitMargins) or off (not limited). """
+    limitMargins: List = field(default_factory=list)
+    """ Allowed range past the stored focus per slot (µm), for the mode custom. """
+    guard: Dict[str, Any] = field(default_factory=dict)
+    """ Lens protection (docs/OBJECTIVE_GUARD.md): enabled, parkedLens, turretClearanceUm,
+    glassUm, surface, holder, firmwareLimits. Empty: off. Set on the Objective page. """
     homeDirection: int = -1
     homePolarity: int = 1
     homeSpeed: int = 20000

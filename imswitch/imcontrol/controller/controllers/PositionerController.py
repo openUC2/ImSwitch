@@ -705,7 +705,10 @@ class PositionerController(ImConWidgetController):
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         self.__logger.debug(f"Moving to sample loading position for positioner {positionerName}")
-        self._master.positionersManager[positionerName].moveToSampleLoadingPosition(speed=speed, is_blocking=is_blocking)
+        try:
+            self._master.positionersManager[positionerName].moveToSampleLoadingPosition(speed=speed, is_blocking=is_blocking)
+        except StageLimitError as e:
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
 
     # ========================================================================
     # Frame homing (collision-safe Z-first global homing) and transport position
@@ -752,15 +755,24 @@ class PositionerController(ImConWidgetController):
         return {"active": False, "axes": {}, "phase": "idle", "message": "", "cancelled": False}
 
     @APIExport(runOnUIThread=True)
-    def moveToTransportPosition(self, positionerName: Optional[str] = None, speed: float = 10000, isBlocking: bool = True):
-        """Move the stage to the stored transportation (locking) position."""
+    def moveToTransportPosition(self, positionerName: Optional[str] = None, speed: float = 10000, isBlocking: bool = True,
+                                sampleRemoved: bool = False):
+        """Move the stage to the stored transportation (locking) position. With the lens
+        protection on it is refused (409) where it would bring a lens to the sample, unless
+        ``sampleRemoved`` says that the sample is out."""
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         manager = self._master.positionersManager[positionerName]
         if not hasattr(manager, 'moveToTransportPosition'):
             return {"success": False, "error": "Transport position not supported"}
         self.__logger.debug(f"Moving to transport position for positioner {positionerName}")
-        manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking)
+        if getattr(manager, "objectiveGuard", None) is None:
+            manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking)
+            return {"success": True}
+        try:
+            manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking, sampleRemoved=sampleRemoved)
+        except StageLimitError as e:
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
         return {"success": True}
 
     @APIExport(runOnUIThread=False)

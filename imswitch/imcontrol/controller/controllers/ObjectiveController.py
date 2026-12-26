@@ -3,16 +3,17 @@ from imswitch.imcommon.model import APIExport
 from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.controller.basecontrollers import LiveUpdatedController
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 from imswitch.imcontrol.model.aufgaben import storage
 
-
+from .objective_guard_api import ObjectiveGuardApiMixin
 
 from typing import Tuple, Optional
 import threading
 import time
 
 
-class ObjectiveController(LiveUpdatedController):
+class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
     """
     Controller for objective operations - Single Source of Truth for all objective state.
     
@@ -93,6 +94,7 @@ class ObjectiveController(LiveUpdatedController):
         self._hasMotor = self._positioner is not None
         if self._hasMotor:
             self._checkTurretHomingConfig()
+        self._initObjectiveGuard()
 
         # Initialize objective state
         if self._configManager.isActive and self._hasMotor:
@@ -102,8 +104,7 @@ class ObjectiveController(LiveUpdatedController):
                 self._logger.info("Calibrating objective on startup...")
                 self.calibrateObjective(isBlocking=True)
                 # After calibration, move to the first objective position (slot 0)
-                self._moveMotorToSlot(0)
-                self._currentObjective = 0
+                self._currentObjective = 0 if self._moveMotorToSlot(0) or not self._guardOn() else None
             else:
                 self._currentObjective = self._slotAtStart()
                 self._logger.info(f"Skipping calibration, objective at slot {self._currentObjective}")
@@ -146,8 +147,7 @@ class ObjectiveController(LiveUpdatedController):
             self._logger.warning("The turret was not homed since the board started: homing it "
                                  "before trusting its slot")
         self.calibrateObjective(isBlocking=True)
-        self._moveMotorToSlot(0)
-        return 0
+        return 0 if self._moveMotorToSlot(0) or not self._guardOn() else None
 
     def _homingLock(self) -> str:
         """Why the turret must not be homed now ("" = it may)."""
@@ -331,6 +331,11 @@ class ObjectiveController(LiveUpdatedController):
             return
         if self._homingLock():      # nothing moved: the slot stays known
             self._positioner.checkHoming()
+        try:
+            self._prepareTurretHoming()
+        except StageLimitError as e:    # the UI was told; nothing moved either
+            self._logger.error(f"Turret not homed: {e}")
+            return
 
         self._logger.info("Starting objective calibration (homing axis A)...")
 
@@ -487,6 +492,11 @@ class ObjectiveController(LiveUpdatedController):
             else:
                 self._logger.info(f"Moving to objective slot {slot} ({self._objectiveNames[slot]}), skipZ={skipZ}")
                 self._rememberCameraSettings(self._currentObjective)
+                try:        # lens protection: back from the sample before anything moves sideways
+                    startZ = self._retractForSwitch()
+                except StageLimitError as e:
+                    startZ = None
+                    last_error = f"Objective not changed: {e}"
 
                 # Z delta: difference of the two stored foci (before changing slot)
                 z_delta = 0
@@ -495,13 +505,18 @@ class ObjectiveController(LiveUpdatedController):
                     target_z = self._zPositions[slot] if slot < len(self._zPositions) else 0
                     z_delta = target_z - current_z
                     self._logger.debug(f"Z delta: {z_delta} µm (from z{self._currentObjective}={current_z} to z{slot}={target_z})")
-                if not skipZ and self._currentObjective in [0, 1]:
+                if not skipZ and self._currentObjective in [0, 1] and last_error is None:
                     self._moveParcentric(self._currentObjective, slot)
 
-                # Turret (A) and focus difference (Z) in one move where the
-                # stage can: both arrive together (FRAME, 2026-11-30)
-                success = self._moveTurretAndFocus(slot, z_delta)
-                if not success and self._hasMotor:
+                if last_error is not None:
+                    success = False
+                elif startZ is not None:
+                    success = self._moveTurretGuarded(slot, startZ, z_delta)
+                else:
+                    # Turret (A) and focus difference (Z) in one move where the
+                    # stage can: both arrive together (FRAME, 2026-11-30)
+                    success = self._moveTurretAndFocus(slot, z_delta)
+                if not success and self._hasMotor and last_error is None:
                     last_error = f"Failed to move objective motor to slot {slot}"
 
         # no turret motor (virtual or manual turret): a valid slot counts as reached
@@ -684,6 +699,7 @@ class ObjectiveController(LiveUpdatedController):
 
         # Recompute configured state in case name/magnification changed
         self._isSlotConfigured = self._computeIsSlotConfigured()
+        self._refreshGuard()
 
         # If this is the current objective, update detector
         if slot == self._currentObjective:
@@ -780,6 +796,14 @@ class ObjectiveController(LiveUpdatedController):
             self._zPositions[1] = z1
             self._configManager.setObjectiveParameters(slot=1, zPosition=z1, emitSignal=False)
 
+        if z0 is not None and z1 is not None:       # both are new: the old surface means nothing
+            self._clearSurface()
+            self._focusStored(0, z0)
+        elif z0 is not None or z1 is not None:
+            self._focusStored(*((0, z0) if z0 is not None else (1, z1)))
+        elif x0 is not None or x1 is not None:
+            self._refreshGuard()
+
         self._logger.info(f"Set objective positions: x0={x0}, x1={x1}, z0={z0}, z1={z1} µm")
 
     @APIExport(runOnUIThread=True)
@@ -818,6 +842,7 @@ class ObjectiveController(LiveUpdatedController):
             # Update local cache and config
             self._zPositions[slot] = current_z
             self._configManager.setObjectiveParameters(slot=slot, zPosition=current_z, emitSignal=True)
+            self._focusStored(slot, current_z)
 
             self._logger.info(f"Saved Z position {current_z} µm for objective slot {slot}")
 
@@ -871,7 +896,9 @@ class ObjectiveController(LiveUpdatedController):
     @APIExport(runOnUIThread=True)
     def setObjectiveParameters(self, objectiveSlot: int, pixelsize: float = None,
                                objectiveName: str = None, NA: float = None,
-                               magnification: int = None, position: float = None):
+                               magnification: int = None, position: float = None,
+                               workingDistance: float = None, noseDiameter: float = None,
+                               limitMode: str = None, limitMargin: float = None):
         """
         Set objective parameters for a specific objective slot.
         This updates both the controller state and the config file.
@@ -883,12 +910,18 @@ class ObjectiveController(LiveUpdatedController):
             NA: Numerical aperture
             magnification: Magnification value
             position: Motor position in µm for axis A
+            workingDistance: Working distance in mm (lens protection)
+            noseDiameter: Diameter of the lens front in mm (lens protection)
+            limitMode: How far the lens may pass its stored focus: auto (half the working
+                distance), custom (limitMargin) or off (not limited)
+            limitMargin: Allowed range past the stored focus in µm, for custom
             
         Returns:
             Dictionary with updated parameters
         """
         if objectiveSlot not in [0, 1]:
             raise ValueError("Objective slot must be 0 or 1")
+        self._checkProtectionValues(objectiveSlot, workingDistance, noseDiameter, limitMode, limitMargin)
 
         # Update config manager (will save to file and emit signal)
         self._configManager.setObjectiveParameters(
@@ -898,11 +931,17 @@ class ObjectiveController(LiveUpdatedController):
             magnification=magnification,
             objectiveName=objectiveName,
             position=position,
-            emitSignal=True
+            emitSignal=True,
+            workingDistance=workingDistance,
+            noseDiameter=noseDiameter,
+            limitMode=limitMode,
+            limitMargin=limitMargin
         )
 
         # Recompute configured state — this call may promote a single-objective setup to dual
         self._isSlotConfigured = self._computeIsSlotConfigured()
+        self._refreshGuard()
+        self._guardChanged(save=False)
 
         # Return updated parameters
         return self._configManager.getObjectiveParameters(objectiveSlot)
@@ -1005,7 +1044,10 @@ class ObjectiveController(LiveUpdatedController):
 
             # Current motor position (if available)
             "motorPosition": None,
-            "zPosition": None
+            "zPosition": None,
+
+            # Lens protection (getObjectiveGuard has the details)
+            "guardEnabled": self._guard is not None and self._guard.enabled
         }
 
         # Get current motor positions from positioner if available

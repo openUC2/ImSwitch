@@ -138,7 +138,7 @@ MANUAL_MOTION = {
         "moveToSampleLoadingPosition", "moveToTransportPosition", "startZStageSync",
         "startStageScan", "setStageOffsetAxis", "resetStageOffsetAxis"},
     "StageMapController": {"gotoStagePosition"},
-    "ObjectiveController": {"moveToObjective", "calibrateObjective"},
+    "ObjectiveController": {"moveToObjective", "calibrateObjective", "retractObjective"},
     "ExperimentController": {"homeAllAxes"},
     "UC2ConfigController": {"moveToSampleMountingPosition"},
     "FrameCalibrationController": {"moveToFrameCalibrationLandmark"},

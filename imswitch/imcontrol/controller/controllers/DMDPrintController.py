@@ -363,8 +363,9 @@ class DMDPrintController(ImConWidgetController):
         targets += [self._tile_xy(xy, m) for m in plan["moves"]]
         try:  # the whole range before the first layer, not halfway through
             for target in targets:
-                stage.checkTravelLimits({a: v + float(offset.get(a, 0))
-                                         for a, v in target.items()})
+                device = {a: v + float(offset.get(a, 0)) for a, v in target.items()}
+                stage.checkTravelLimits(device)
+                getattr(stage, "checkGuard", lambda targets: None)(device)
         except ValueError as e:
             raise HTTPException(409, str(e))
         self._master.positionersManager.allowHoming(False)  # the vat is in

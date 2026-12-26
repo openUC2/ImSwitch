@@ -7,8 +7,9 @@ INF = float("inf")
 
 class StageLimitError(ValueError):
     """A move target lies in the no-go area outside an axis' travel limits (reason
-    "travelLimit") or past the focus ceiling (reason "focusCeiling"), or an axis would be
-    homed while homing is locked (reason "homingLocked")."""
+    "travelLimit") or past the focus ceiling (reason "focusCeiling"), a lens would come too
+    close to the sample (reason "objectiveGuard"), or an axis would be homed while homing is
+    locked (reason "homingLocked")."""
 
     def __init__(self, message: str = "", reason: str = "travelLimit"):
         super().__init__(message)
@@ -277,6 +278,14 @@ class PositionerManager(ABC):
                 raise self._limitBlocked(
                     f"{self.name} {ax}: move refused, target {target:.0f} µm (device frame) is "
                     f"outside the travel range [{lo:.0f}, {hi:.0f}] µm", axis=ax)
+
+    # Lens protection (GuardedStage.py): only the managers that check every move support it.
+    supportsObjectiveGuard = False
+    objectiveGuard = None
+
+    def checkGuard(self, targets):
+        """Raise StageLimitError when the way to ``targets`` (device frame) brings a lens too
+        close to the sample. Without protection every way is fine."""
 
     def getDevicePositionAxis(self, axis="X"):
         """Raw device position (no offset applied) for the given axis.

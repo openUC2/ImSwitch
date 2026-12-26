@@ -1,4 +1,5 @@
 from imswitch.imcommon.model import initLogger
+from .GuardedStage import GUARD_REASON, JOG_REACH_UM, GuardedStageMixin
 from .PositionerManager import PositionerManager, StageLimitError
 import time
 import threading
@@ -35,7 +36,7 @@ TMC_DEFAULTS = {
 # e.g. {"B": 4, "T": 5}; the legacy "axisOrder" lists the ids of A, X, Y, Z.
 DEFAULT_AXIS_IDS = {"A": 0, "X": 1, "Y": 2, "Z": 3, "B": 4, "C": 5, "D": 6, "E": 7, "F": 8, "G": 9}
 
-class ESP32StageManager(PositionerManager):
+class ESP32StageManager(GuardedStageMixin, PositionerManager):
     def __init__(self, positionerInfo, name, **lowLevelManagers):
         super().__init__(positionerInfo, name, initialPosition={axis: 0 for axis in positionerInfo.axes}, initialSpeed={axis: 0 for axis in positionerInfo.axes})
         self._rs232manager = lowLevelManagers['rs232sManager'][positionerInfo.managerProperties['rs232device']]
@@ -364,12 +365,23 @@ class ESP32StageManager(PositionerManager):
         # its position and a board message that arrives meanwhile pushes that into
         # self._position, so adding v afterwards counted a relative move twice.
         targets = {ax: v if is_absolute else self._position.get(ax, 0) + v for ax, v in zip(axes, values)}
-        # refuse targets in the no-go area (device frame: user target + offset)
+        # refuse targets in the no-go area (device frame: user target + offset), and ways that
+        # bring a lens too close to the sample
         try:
-            self.checkTravelLimits({ax: t + self.stageOffsetPositions[ax] for ax, t in targets.items()})
+            wanted = {ax: t + self.stageOffsetPositions[ax] for ax, t in targets.items()}
+            self.checkTravelLimits(wanted)
+            legs = self.guardLegs(wanted)
         except StageLimitError as e:
             self.__logger.warning(str(e))
             raise
+        if len(legs) > 1:       # one after the other, the lens is never up while XY crosses
+            speeds, accelerations = dict(zip(axes, speeds)), dict(zip(axes, accelerations))
+            for leg in legs:
+                self._moveDevice(leg, {ax: speeds[ax] for ax in leg}, {ax: accelerations[ax] for ax in leg},
+                                 is_absolute=True, is_blocking=is_blocking or leg is not legs[-1],
+                                 isEnable=isEnable, timeout=timeout, is_reduced=is_reduced)
+                self._position.update({ax: targets[ax] for ax in leg})
+            return
         # Apply offset for absolute moves: convert from user position to device position
         device = {ax: v + self.stageOffsetPositions[ax] if is_absolute else v for ax, v in zip(axes, values)}
         self._moveDevice(device, dict(zip(axes, speeds)), dict(zip(axes, accelerations)), is_absolute=is_absolute,
@@ -385,6 +397,11 @@ class ESP32StageManager(PositionerManager):
         if isEnable is None:
             isEnable = self.is_enabled
         targets = dict(targets)
+        way = {}
+        if self.objectiveGuard is not None:     # where the lens may be until it has arrived
+            way = {ax: v if is_absolute else self._position.get(ax, 0) + self._guardOffset(ax) + v
+                   for ax, v in targets.items()}
+        token = self._guardBegin(way)
         speed = dict(speed) if isinstance(speed, dict) else {ax: speed for ax in targets}
         acceleration = dict(acceleration) if isinstance(acceleration, dict) else {ax: acceleration for ax in targets}
         if self.isCoreXY and ("X" in targets or "Y" in targets):
@@ -400,6 +417,15 @@ class ESP32StageManager(PositionerManager):
                               acceleration={ids[ax]: acceleration.get(ax) for ax in targets},
                               is_absolute=is_absolute, is_blocking=is_blocking, is_enabled=isEnable,
                               timeout=timeout, is_reduced=is_reduced)
+        if is_blocking:
+            self._guardArrived(way, token)
+
+    def _moveDeviceGuarded(self, targets, speed, is_blocking):
+        """Absolute device move to a stored position: no travel limits, but the lens protection
+        (in two moves where that is what makes it safe)."""
+        legs = self.guardLegs(targets)
+        for leg in legs:
+            self._moveDevice(leg, speed, is_absolute=True, is_blocking=is_blocking or leg is not legs[-1])
 
     def measure(self, sensorID=0, NAvg=100):
         return self._motor.read_sensor(sensorID=sensorID, NAvg=NAvg)
@@ -414,31 +440,50 @@ class ESP32StageManager(PositionerManager):
     def moveForever(self, speed=(0, 0, 0, 0), is_stop:bool=False):
         """speed: {axis: speed} or the legacy tuple (A, X, Y, Z).
 
-        An axis with travel limits enabled jogs as an absolute move to the limit in the
-        direction of travel, so it stops there; it is stopped again with is_stop/speed 0.
-        The board's own gamepad jogs in the firmware and is not limited here.
+        An axis with travel limits enabled, or one that would bring a lens too close to the
+        sample, jogs as an absolute move to the limit in the direction of travel, so it stops
+        there; it is stopped again with is_stop/speed 0. The board's own gamepad jogs in the
+        firmware and is not limited here.
         """
         if not isinstance(speed, dict):
             speed = dict(zip(("A", "X", "Y", "Z"), speed))
         free = {}
         for ax, v in speed.items():
-            if not self.limitEnabled.get(ax):
-                free[ax] = v
-            elif is_stop or not v:
+            if is_stop or not v:
                 if ax in self._limitJogs:
                     self._limitJogs.discard(ax)
                     self._motor.stop(axis=self.axisIds[ax])
+                elif not self.limitEnabled.get(ax):
+                    free[ax] = v
+                continue
+            try:
+                end = self.guardJogEnd(ax, v)
+            except StageLimitError as e:        # the UI was told
+                self.__logger.warning(str(e))
+                continue
+            if end is not None or self.limitEnabled.get(ax):
+                self._jogToLimit(ax, v, end)
             else:
-                self._jogToLimit(ax, v)
+                self._limitJogs.discard(ax)
+                here = self._position.get(ax, 0) + self.stageOffsetPositions.get(ax, 0)
+                self._guardBegin({ax: here + np.sign(v) * JOG_REACH_UM})
+                free[ax] = v
         if free:
             self._motor.move_forever(speed={self.axisIds[ax]: v for ax, v in free.items()}, is_stop=is_stop)
 
-    def _jogToLimit(self, axis, speed):
-        end = self.maxPos[axis] if speed > 0 else self.minPos[axis]
-        if not np.isfinite(end):        # open on this side: plain jog
-            self._motor.move_forever(speed={self.axisIds[axis]: speed})
-            return
+    def _jogToLimit(self, axis, speed, guardEnd=None):
+        """Jog to the travel limit or to ``guardEnd`` (where a lens has to stop), the nearer."""
+        end = np.sign(speed) * np.inf
+        if self.limitEnabled.get(axis):
+            end = self.maxPos[axis] if speed > 0 else self.minPos[axis]
+        if guardEnd is not None:
+            end = min(end, guardEnd) if speed > 0 else max(end, guardEnd)
         here = self._position.get(axis, 0) + self.stageOffsetPositions[axis]
+        if not np.isfinite(end):        # open on this side: plain jog
+            self._guardBegin({axis: here + np.sign(speed) * JOG_REACH_UM})
+            self._motor.move_forever(speed={self.axisIds[axis]: speed})
+            self._limitJogs.add(axis)   # or its stop would not be sent
+            return
         if (end - here) * speed <= 0:
             self._limitBlocked(f"{self._name} {axis}: at the travel limit {end:.0f} µm (device frame), "
                                "jog refused", axis=axis)
@@ -465,6 +510,7 @@ class ESP32StageManager(PositionerManager):
                                "without them the probe would ram the mechanical stop")
         if self.isCoreXY:
             raise RuntimeError("travel probing is not supported on CoreXY stages")
+        self.checkGuardSweep(axis)
         hp = self.homeParams[axis]
         speed = speed or hp["speed"]
         away = -hp["direction"]
@@ -603,6 +649,7 @@ class ESP32StageManager(PositionerManager):
         # move z prior to homing X/Y?
         if axis in ("X", "Y") and self._safeDistanceZHoming != 0 and "Z" in self.homeParams:
             self.move(value=self._zPositionPriorHoming + self._safeDistanceZHoming, speed=self.homeParams["Z"]["speed"], axis="Z", is_absolute=True, is_blocking=True)
+        self.checkGuardSweep(axis, np.sign(hp["steps"]) if hp["steps"] else hp["direction"])
         if abs(hp["steps"]) > 0:
             # no endstop: move by homeSteps, release, call that 0
             # blind homing drives into the mechanical stop on purpose: not limit-checked
@@ -612,12 +659,17 @@ class ESP32StageManager(PositionerManager):
             self.setPositionOnDevice(value=0, axis=axis)     # device 0, like an endstop homing
         elif hp["enabled"]:
             hard = hp["hard"] if hardHome is None else hardHome
+            here = self._position.get(axis, 0) + self.stageOffsetPositions.get(axis, 0)
+            token = self._guardBegin({axis: (min(0.0, here - JOG_REACH_UM), max(0.0, here + JOG_REACH_UM))
+                                      if axis != "Z" else 0.0})
             # Python wait (ms) must outlast the firmware homing timeout, else a blocking
             # call returns while the MCU is still homing
             r = self._homeModule.home(axis=self.axisIds[axis], speed=hp["speed"], direction=hp["direction"],
                                       endstoppolarity=hp["endstoppolarity"], endposrelease=hp["endposrelease"],
                                       endstoptimeout=hp["timeout"], timeout=(hp["timeout"] or 20000) + 5000,
                                       isBlocking=isBlocking, hardhome=bool(hard))
+            if isBlocking:
+                self._guardArrived({axis: 0.0}, token)
         else:
             self.__logger.info(f"No homing parameters set for {axis} axis or not enabled in settings.")
             return None
@@ -639,6 +691,12 @@ class ESP32StageManager(PositionerManager):
         return self._homeAxis("A", isBlocking)
 
     def startStageScanning(self, nStepsLine=100, dStepsLine=1, nTriggerLine=1, nStepsPixel=100, dStepsPixel=1, nTriggerPixel=1, delayTimeStep=10, nFrames=5, isBlocking=False):
+        area = {}
+        for ax, n in (("X", nStepsLine * dStepsLine), ("Y", nStepsPixel * dStepsPixel)):
+            here, reach = self._position.get(ax, 0) + self.stageOffsetPositions.get(ax, 0), abs(n) * abs(self.stepSizes[ax])
+            area[ax] = (here - reach, here + reach)
+        self.checkGuard(area)
+        self._guardBegin(area)
         self._motor.startStageScanning(nStepsLine=nStepsLine, dStepsLine=dStepsLine, nTriggerLine=nTriggerLine,
                                        nStepsPixel=nStepsPixel, dStepsPixel=dStepsPixel, nTriggerPixel=nTriggerPixel,
                                        delayTimeStep=delayTimeStep, nFrames=nFrames, isBlocking=isBlocking)
@@ -647,8 +705,7 @@ class ESP32StageManager(PositionerManager):
         self._motor.stopStageScanning()
 
     def moveToSampleMountingPosition(self, speed=10000, is_blocking=True):
-        value = {ax: self.sampleLoadingPositions[ax] for ax in ("X", "Y", "Z")}
-        self._moveDevice(value, speed, is_absolute=True, is_blocking=is_blocking)
+        self._moveDeviceGuarded({ax: self.sampleLoadingPositions[ax] for ax in ("X", "Y", "Z")}, speed, is_blocking)
 
     def getDevicePositionAxis(self, axis="X"):
         """Live raw device position for one axis (no offset applied).
@@ -741,6 +798,14 @@ class ESP32StageManager(PositionerManager):
             illumination = (0, 0, 0, 0)  # Default to no illumination
         if led is None:
             led = 0
+        area = {}       # a start of 0 means "from here" to the firmware
+        for ax, start, step, n in (("X", xstart, xstep, nx), ("Y", ystart, ystep, ny), ("Z", zstart, zstep, nz)):
+            first = start or self._position.get(ax, 0) + self.stageOffsetPositions.get(ax, 0)
+            last = first + step * (max(int(n), 1) - 1)
+            if ax != "Z" or start or last != first:
+                area[ax] = (min(first, last), max(first, last))
+        self.checkGuard(area)
+        self._guardBegin(area)
         r = self._motor.start_stage_scanning(
             xstart=xstart, xstep=xstep, nx=nx,
             ystart=ystart, ystep=ystep, ny=ny,
@@ -759,8 +824,7 @@ class ESP32StageManager(PositionerManager):
         self.__logger.info("Stage scanning stopped.")
 
     def moveToSampleLoadingPosition(self, speed=10000, is_blocking=True):
-        value = {ax: self.sampleLoadingPositions[ax] for ax in ("X", "Y", "Z")}
-        self._moveDevice(value, speed, is_absolute=True, is_blocking=is_blocking)
+        self._moveDeviceGuarded({ax: self.sampleLoadingPositions[ax] for ax in ("X", "Y", "Z")}, speed, is_blocking)
 
 
     def _emitHomingState(self, phase=None, axis=None, axisStatus=None, message=None,
@@ -868,7 +932,8 @@ class ESP32StageManager(PositionerManager):
 
                 # Step 3: lift Z out of the bottom by the safe distance (Z ~ 0 now)
                 self._emitHomingState(phase="lifting_z", message="Lifting Z to safe height")
-                self.move(value=safeLift, speed=self.homeParams["Z"]["speed"], axis="Z",
+                offsetZ = self.stageOffsetPositions.get("Z", 0)
+                self.move(value=self.guardCapZ(safeLift + offsetZ) - offsetZ, speed=self.homeParams["Z"]["speed"], axis="Z",
                           is_absolute=True, is_blocking=True)
                 if aborted():
                     return
@@ -905,10 +970,16 @@ class ESP32StageManager(PositionerManager):
 
                 # Step 7: restore Z to its previous height
                 self._emitHomingState(phase="restoring_z", message="Restoring Z position")
-                self.move(value=zPrior, speed=self.homeParams["Z"]["speed"], axis="Z",
-                          is_absolute=True, is_blocking=True)
+                message = "Frame homing complete"
+                try:
+                    self.move(value=zPrior, speed=self.homeParams["Z"]["speed"], axis="Z",
+                              is_absolute=True, is_blocking=True)
+                except StageLimitError as e:
+                    if e.reason != GUARD_REASON:
+                        raise
+                    message = "Frame homing complete, the lens stays retracted (lens protection)"
 
-                self._emitHomingState(phase="done", active=False, message="Frame homing complete")
+                self._emitHomingState(phase="done", active=False, message=message)
                 self.__logger.info("Frame homing procedure completed.")
             except Exception as e:
                 self.__logger.error(f"Frame homing failed: {e}")
@@ -946,19 +1017,27 @@ class ESP32StageManager(PositionerManager):
         except Exception as e:
             self.__logger.error(f"Could not register homing callback: {e}")
 
-    def moveToTransportPosition(self, speed=10000, is_blocking=True, override_endstop_z=True):
-        """Move the stage to the stored transportation (locking) position."""
+    def moveToTransportPosition(self, speed=10000, is_blocking=True, override_endstop_z=True,
+                                sampleRemoved=False):
+        """Move the stage to the stored transportation (locking) position.
+
+        It lies past the focus of the lenses on some stands: with the lens protection on such
+        a move is refused unless the sample is out (``sampleRemoved``)."""
+        targets = {ax: self.transportPositions[ax] for ax in ("X", "Y", "Z") if ax in self._axes}
+        legs = [targets] if sampleRemoved else self.guardLegs(targets)
         if override_endstop_z and "Z" in self._axes:
             self.__logger.warning("Overriding Z endstops to move to transport position.")
             self.hardLimitsEnabled["Z"] = False
             self._motor.set_hard_limits(axis=self.axisIds["Z"], enabled=False,
                 polarity=int(self.homeParams["Z"]["endstoppolarity"]))
 
-        self._moveDevice({ax: self.transportPositions[ax] for ax in ("X", "Y", "Z") if ax in self._axes},
-                         speed, is_absolute=True, is_blocking=is_blocking)
+        for leg in legs:
+            self._moveDevice(leg, speed, is_absolute=True, is_blocking=is_blocking or leg is not legs[-1])
         others = {ax: v for ax, v in self.transportPositions.items() if ax not in ("X", "Y", "Z")}
         if others:
             try:
+                if not sampleRemoved:
+                    self.checkGuard(others)
                 self._moveDevice(others, speed, is_absolute=True, is_blocking=is_blocking)
             except Exception as e:
                 self.__logger.error(f"Could not move {list(others)} to transport position: {e}")
@@ -1200,7 +1279,9 @@ class ESP32StageManager(PositionerManager):
             self.__logger.warning(f"Strobe sweep: {axis} is not an axis of {self._name}")
             return False
         try:
-            self.checkTravelLimits({axis: float(target) + float(self.stageOffsetPositions.get(axis, 0))})
+            wanted = {axis: float(target) + float(self.stageOffsetPositions.get(axis, 0))}
+            self.checkTravelLimits(wanted)
+            self.checkGuard(wanted)
         except StageLimitError as e:
             self.__logger.warning(f"Strobe sweep blocked: {e}")
             return False
@@ -1208,6 +1289,7 @@ class ESP32StageManager(PositionerManager):
             speed = self.speed.get(axis, 0)
         self._strobeAxis = axis
         deviceTarget = float(target) + float(self.stageOffsetPositions.get(axis, 0))
+        self._guardBegin({axis: deviceTarget})
         try:
             start(axis=self.axisIds[axis], target=deviceTarget, speed=speed, period_us=int(period_us),
                   trig_us=int(trig_us), laser=int(laser),

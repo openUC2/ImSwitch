@@ -182,7 +182,7 @@ export default function HolderPanel({ guard, position, busy, onSettings, onTeach
               {t("Middle is here")}
             </Button>
           </Box>
-          <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 1 }}>
+          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))", gap: 1 }}>
             <NumberSetting
               label={t("Window X")}
               value={holder.windowMm[0]}

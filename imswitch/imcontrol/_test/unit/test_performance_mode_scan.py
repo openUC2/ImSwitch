@@ -188,6 +188,7 @@ def test_it_ends_with_the_last_picture_when_the_firmware_says_nothing(scan):
     run = scan(tells_the_end=False)
     _ended(run)
     assert len(run.saved) == 6 and run.controller._runError is None
+    assert run.stage.stopped.is_set()           # nobody has to wait for the message that got lost
 
 
 def test_without_a_trigger_the_scan_stops_and_says_why(scan):

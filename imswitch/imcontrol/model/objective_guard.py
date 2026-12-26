@@ -264,7 +264,8 @@ class ObjectiveGuard:
         """The bound one lens sets over ``rect``: its lowest over the area. ``shifts``: where
         the lens may stand beside the beam (X, µm); beside it, it must only not touch, a range
         the user set for working with it does not count."""
-        lo, _ = self._riseRange(rect)
+        # a tilted slide is as high as it is where this lens stands
+        lo, _ = self._riseRange((rect[0] + min(shifts), rect[1], rect[2] + max(shifts), rect[3]))
         focus = self.focusS(lens)
         inBeam = 0.0 in shifts
         # focus + rise + allowed(rise) grows with the rise, so its minimum is at the lowest one
@@ -308,11 +309,12 @@ class ObjectiveGuard:
     def limitAt(self, x, y, slot="current", parkedDistance: float = 0.0) -> Optional[Limit]:
         return self.limit((x, y, x, y), slot, parkedDistance)
 
-    def clearZ(self, rect=None) -> Optional[Limit]:
+    def clearZ(self, rect=None, parkedDistance: float = 0.0) -> Optional[Limit]:
         """The Z at which every lens can be turned in and moved anywhere: the turret clearance
         below the sample, and below the holder's rim. ``rect``: where the stage is (used with
-        an open travel range)."""
-        area = self.travel or rect or (0.0, 0.0, 0.0, 0.0)
+        an open travel range); ``parkedDistance``: how far a lens may stand beside the beam."""
+        x0, y0, x1, y1 = self.travel or rect or (0.0, 0.0, 0.0, 0.0)
+        area = (x0 - parkedDistance, y0, x1 + parkedDistance, y1)
         holder = self.config["holder"]
         depth = 0.0
         if holder["enabled"]:

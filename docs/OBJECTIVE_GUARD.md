@@ -39,12 +39,22 @@ focus, and switch it on again.
 | under the holder | contact − rim depth − 300, where the front of the lens overlaps the holder |
 | clear height | contact − 2000 (`turretClearanceUm`), or lower if the holder or half the gap asks for it. Below it the turret may turn and XY may go anywhere |
 
-The lens beside the beam counts too (`parkedLens`): the slider lifts both, and a 4x that uses its
-17 mm would push the 20x into the slide.
+The lens beside the beam counts too (`parkedLens`): Z brings both lenses closer to the sample, and a
+4x that uses its 17 mm would push the 20x into the slide.
 
 Checked is the way, not just the target: XY and Z of one command run side by side, so every place
 between start and target has to be free. Where only an order makes it safe, ImSwitch goes back first
-and then sideways. Going back is always allowed. A jog ends at the limit.
+and then sideways. Going back is always allowed. A jog ends at the limit. After Stop, an end switch or a
+stall, ImSwitch asks the board where the lens stands; what was still to come (the way sideways, the
+turret, Z back up) is left out. Stop also calls off a move whose check is still waiting for the
+board, and letting go of a jog button calls off the jog.
+
+When it begins to work (switched on, or ImSwitch starts with it), ImSwitch asks the board where the
+axes stand. Until the board has answered, only going back is allowed.
+
+A scan that the motor board runs on its own counts with its whole area until the board says that it
+has ended. The next one waits for that: the firmware would use the steps of the new scan for the one
+still running.
 
 Changing the objective: Z back to the clear height, the turret, then Z up to the focus. If the new
 lens would come too close there, it stays back and says so.
@@ -116,4 +126,5 @@ Setup file: `objective.workingDistances`, `noseDiameters`, `limitModes`, `limitM
 `model/objective_guard.py` geometry · `managers/positioners/GuardedStage.py` checks before each move ·
 `managers/positioners/BoardLimits.py` limits on the motor boards ·
 `controllers/objective_guard_api.py` endpoints · `frontend/src/components/objective/` Objective page.
-Tests: `_test/unit/test_objective_guard.py`, `test_objective_guard_api.py`, `test_board_limits.py`.
+Tests: `_test/unit/test_objective_guard.py`, `test_objective_guard_api.py`, `test_board_limits.py`,
+`test_objective_guard_board.py` (random commands from many threads against a simulated motor board).

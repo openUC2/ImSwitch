@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import APIExport, dirtools
 from imswitch.imcontrol.model import configfiletools
+from imswitch.imcontrol.model.managers.positioners.GuardedStage import GUARD_REASON
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 from imswitch.imcontrol.model.objective_guard import (GUARD_DEFAULTS, LENS_LIBRARY, MODES, HolderMap,
                                                       Lens, ObjectiveGuard, depth_of_field_um,
@@ -70,6 +71,7 @@ class ObjectiveGuardApiMixin:
     _guardStage = None
     _arrivingSlot: Optional[int] = None         # the turret stands there, Z is still on its way
     _guardLink = None                           # BoardLimits: the same on the motor boards
+    _switchAsked = None                         # when the objective change under way was asked for (guardAsk)
 
     # ------------------------------------------------------------------ set up
 
@@ -94,6 +96,7 @@ class ObjectiveGuardApiMixin:
                 self._logger.warning(f"Lens protection is on but cannot work: {problem['message']}")
             else:
                 self._logger.info("Lens protection is on")
+                self._guardStage.guardStart()
 
     def _findGuardStage(self):
         """The stage whose Z focuses: the turret's, else the first with a Z axis."""
@@ -160,6 +163,8 @@ class ObjectiveGuardApiMixin:
             return
         problem = self._guardProblem() if self._guard.enabled else None
         self._guard.suspended = problem["message"] if problem else ""
+        if self._guardStage is not None:
+            self._guardStage.guardStart()
         if save:
             config = {k: v for k, v in self._guard.toConfig().items() if k not in SAMPLE_KEYS}
             self._configManager.setGuardConfig(config)
@@ -227,23 +232,35 @@ class ObjectiveGuardApiMixin:
     def _retractForSwitch(self) -> Optional[float]:
         """With the protection on: the lens back to where the turret may turn. Returns the Z it
         came from (user µm), None: protection off. StageLimitError when it cannot go there."""
-        if not self._guardOn():
-            return None
         stage = self._guardStage
+        self._switchAsked = stage.guardAsk() if self._guardOn() else None
+        if self._switchAsked is None:
+            return None
         z = float(stage.getPosition()["Z"])
         if stage.guardRetract():
             self._logger.info(f"Lens retracted from Z {z:.0f} µm for the objective change")
         return z
 
+    def _switchGoesOn(self):
+        """With the protection on a Stop ends the whole objective change, not only the step it is
+        at: StageLimitError when there was one."""
+        if self._switchAsked is not None and self._guardStage.guardCalledOff(self._switchAsked, ("Z", "A")):
+            raise StageLimitError("it was stopped", GUARD_REASON)
+
     def _moveTurretGuarded(self, slot: int, z: float, zDelta: float) -> bool:
         """The turret to ``slot`` with the lens retracted, then Z back up to where it was plus
         ``zDelta`` (µm) if that is allowed there; else the lens stays back and
         ``_lastFocusError`` says why."""
-        self._lastFocusError = None
-        moved = self._moveMotorToSlot(slot) or not self._hasMotor
-        self._arrivingSlot = slot if moved else None
+        stage, moved, self._lastFocusError = self._guardStage, False, None
         try:
-            self._guardStage.move(value=z + (zDelta if moved else 0), axis="Z", is_absolute=True, is_blocking=True)
+            self._switchGoesOn()
+            moved = self._moveMotorToSlot(slot) or not self._hasMotor
+            self._arrivingSlot = slot if moved else None
+            if moved and stage.guardSlot() != slot:
+                moved = False
+                raise RuntimeError("the turret was stopped on its way")
+            self._switchGoesOn()
+            stage.move(value=z + (zDelta if moved else 0), axis="Z", is_absolute=True, is_blocking=True)
         except Exception as e:
             self._lastFocusError = f"The lens stays retracted: {e}"
             self._logger.warning(self._lastFocusError)
@@ -273,12 +290,15 @@ class ObjectiveGuardApiMixin:
         if not self._guardOn() or not self._hasMotor:
             return
         stage = self._guardStage
+        asked = stage.guardAsk()
         home = (getattr(stage, "homeParams", None) or {}).get("Z") or {}
         if getattr(stage, "isAxisHomed", lambda axis: None)("Z") is False and home.get("enabled") \
                 and home.get("direction", 0) * stage.zTowardSign < 0:
             self._logger.info("Homing Z before the turret: the height of the lens is not known")
             stage.home_z(isBlocking=True)
         stage.guardRetract()
+        if stage.guardCalledOff(asked, ("Z", "A")):
+            raise StageLimitError("it was stopped", GUARD_REASON)
 
     # ---------------------------------------------------------------- endpoints
 
@@ -502,7 +522,7 @@ class ObjectiveGuardApiMixin:
             area = (x0 - 15000, y0 - 15000, x1 + 15000, y1 + 15000)
         slot = stage.guardSlot() if slot is None else slot
         found = guard.limitMap(area, min(nx, 120), min(ny, 120), slot, stage.parkedDistance)
-        clear = guard.clearZ(area)
+        clear = guard.clearZ(area, stage.parkedDistance)
         return {"x": [v - ox for v in found["x"]], "y": [v - oy for v in found["y"]],
                 "z": [[None if v is None else round(v - oz, 1) for v in row] for row in found["z"]],
                 "slot": slot, "clearZ": None if clear is None else clear.z - oz}

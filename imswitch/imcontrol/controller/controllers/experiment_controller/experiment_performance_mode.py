@@ -692,7 +692,8 @@ class ExperimentPerformanceMode(ExperimentModeBase):
                 self._logger.info(f"All {expected_frames} frames received")
                 # The firmware refuses a new scan until it has ended this one, and with a software
                 # trigger the last picture is still on its way
-                self._stagescan_complete_event.wait(2.0)
+                if not self._stagescan_complete_event.wait(2.0):    # the message got lost: do not
+                    self.controller.mStage.stop_stage_scanning()    # let the next scan wait for it
                 return True
             if time.time() - self._last_frame_time > frame_timeout:
                 raise TimeoutError(NO_TRIGGER_MESSAGES if self._use_software_trigger else NO_TRIGGER_SIGNAL)

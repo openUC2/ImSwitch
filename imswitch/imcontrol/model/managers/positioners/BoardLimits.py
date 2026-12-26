@@ -180,15 +180,16 @@ class BoardLimits:
         stage = self._stage
         before = dict(stage._position)
         found = stage._guardRead()
-        with stage._guardMutex:
-            if not stage._spans and stage._position == before:      # no move of ImSwitch since
-                stage._position.update({ax: v - stage._guardOffset(ax) for ax, v in found.items()})
+        with stage._guardMutex, stage._guardBooks:
+            if not stage._unsettled and stage._position == before:      # no move of ImSwitch since
+                for ax, v in found.items():
+                    stage._guardReported(ax, v)
         return found
 
     def _moving(self) -> bool:
         """An axis is on its way. A move nobody waits for ends when the position stands."""
         stage = self._stage
-        if not stage._spans:
+        if not stage._unsettled:
             return False
         position = tuple(stage._position.get(ax, 0) for ax in AXES)
         if position != self._restSince[0]:
@@ -198,7 +199,7 @@ class BoardLimits:
             return True
         with stage._guardMutex:
             stage._guardSettle()
-        return bool(stage._spans)
+        return stage._unsettled
 
     def _verify(self):
         """Read one axis' range back now and then: a board that restarted has lost it."""
@@ -254,7 +255,7 @@ class BoardLimits:
         with stage._guardMutex:
             here = {ax: stage._guardRange(ax)[0] for ax in AXES}
             slot = stage.guardSlot()
-            clear = guard.clearZ(stage.guardRect())
+            clear = guard.clearZ(stage.guardRect(), stage.parkedDistance)
             free = {ax: self._travel(ax) for ax in AXES}
 
             def upTo(z):

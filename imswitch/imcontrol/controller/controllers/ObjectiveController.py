@@ -492,11 +492,6 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             else:
                 self._logger.info(f"Moving to objective slot {slot} ({self._objectiveNames[slot]}), skipZ={skipZ}")
                 self._rememberCameraSettings(self._currentObjective)
-                try:        # lens protection: back from the sample before anything moves sideways
-                    startZ = self._retractForSwitch()
-                except StageLimitError as e:
-                    startZ = None
-                    last_error = f"Objective not changed: {e}"
 
                 # Z delta: difference of the two stored foci (before changing slot)
                 z_delta = 0
@@ -505,8 +500,14 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                     target_z = self._zPositions[slot] if slot < len(self._zPositions) else 0
                     z_delta = target_z - current_z
                     self._logger.debug(f"Z delta: {z_delta} µm (from z{self._currentObjective}={current_z} to z{slot}={target_z})")
-                if not skipZ and self._currentObjective in [0, 1] and last_error is None:
-                    self._moveParcentric(self._currentObjective, slot)
+                startZ = None
+                try:        # lens protection: back from the sample before anything moves sideways
+                    startZ = self._retractForSwitch()
+                    if not skipZ and self._currentObjective in [0, 1]:
+                        self._moveParcentric(self._currentObjective, slot)
+                except Exception as e:
+                    last_error = f"Objective not changed: {e}"
+                    self._logger.warning(last_error)
 
                 if last_error is not None:
                     success = False
@@ -545,6 +546,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         for i, ax in enumerate(("X", "Y")):
             d = offs[to_slot][i] - offs[from_slot][i]
             if d and self._positioner is not None:
+                self._switchGoesOn()
                 self._positioner.move(value=d, axis=ax, is_absolute=False, is_blocking=True)
 
     def _moveTurretAndFocus(self, slot, z_delta) -> bool:

@@ -8,6 +8,8 @@ import de from "../i18n/de";
 import { translate } from "../i18n";
 import { GUIDES, LAYOUTS } from "../components/holo/holoGuides";
 import { ROIS, calibrationTargets } from "../components/slidescanner/slideScanner";
+import { MISSING_LABELS } from "../components/objective/lensProtection";
+import { SIDE_LABELS } from "../components/objective/SampleSurfacePanel";
 import APP_REGISTRY from "../constants/appRegistry";
 import { ONBOARDING_TOUR_STEPS } from "../constants/onboardingTour";
 import { Status } from "../state/slices/ExperimentStatusSlice";
@@ -91,6 +93,10 @@ describe("German catalog coverage", () => {
     const slot = { slot: 1, x: 0, y: 0, width: 10, height: 10 };
     const labels = [...ROIS, ...calibrationTargets([slot])].map((o) => o.label);
     expect(labels.filter((s) => !(s in de))).toEqual([]);
+  });
+
+  it("covers the lens protection's labels that are not literals", () => {
+    expect([...MISSING_LABELS, ...SIDE_LABELS].filter((s) => !(s in de))).toEqual([]);
   });
 
   it("covers the labels the acquisition app keeps in lists", () => {

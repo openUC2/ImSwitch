@@ -24,6 +24,7 @@ const initialObjectiveState = {
   availableObjectivePixelSizes: [0, 0],
   slotConfigured: [true, true],
   hasMotor: null, // false: no A axis, switching is software-only
+  guard: null, // lens protection, as getObjectiveGuard answers; null: the backend has none
 
   // Additional state for ObjectiveController
   currentA: "",
@@ -141,6 +142,9 @@ const objectiveSlice = createSlice({
     setHasMotor: (state, action) => {
       state.hasMotor = action.payload;
     },
+    setGuard: (state, action) => {
+      state.guard = action.payload;
+    },
 
     resetState: (state) => {
       console.log("resetState");
@@ -179,6 +183,7 @@ export const {
   setAvailableObjectivePixelSizes,
   setSlotConfigured,
   setHasMotor,
+  setGuard,
   resetState,
 } = objectiveSlice.actions;
 

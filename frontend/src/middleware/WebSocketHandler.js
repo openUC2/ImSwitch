@@ -772,6 +772,9 @@ const WebSocketHandler = () => {
 
         // update from tiled view
         dispatch(tileStreamSlice.setTileViewImage(dataJson.image));
+      } else if (dataJson.name === "sigObjectiveGuardChanged") {
+        // the lens protection was switched, set up differently, or another lens is in the beam
+        if (dataJson.args?.p0) dispatch(objectiveSlice.setGuard(dataJson.args.p0));
       } else if (dataJson.name === "sigObjectiveChanged") {
         debugLog("sigObjectiveChanged", dataJson);
         const p = dataJson.args.p0;
@@ -878,6 +881,7 @@ const WebSocketHandler = () => {
             message: dataJson.args?.p0?.message || "Move refused: outside the travel range",
             type: "warning",
             limitAxis: dataJson.args?.p0?.axis,
+            limitReason: dataJson.args?.p0?.reason,
           }),
         );
         //----------------------------------------------

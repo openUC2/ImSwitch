@@ -1,0 +1,477 @@
+{
+ "on": {
+  "supported": true,
+  "enabled": true,
+  "active": true,
+  "suspended": "",
+  "problem": null,
+  "zTowardSample": "positive",
+  "zHomed": true,
+  "slot": 1,
+  "lenses": [
+   {
+    "slot": 0,
+    "name": "4x",
+    "magnification": 4,
+    "NA": 0.1,
+    "workingDistance": 17.3,
+    "noseDiameter": 22.0,
+    "mode": "auto",
+    "margin": null,
+    "focus": 4156.0,
+    "focusHere": 4156.0,
+    "gap": 17300.0,
+    "allowed": 8650.0,
+    "limit": 12806.0,
+    "depthOfField": 54.99999999999999,
+    "missing": [],
+    "suggestion": null
+   },
+   {
+    "slot": 1,
+    "name": "20x",
+    "magnification": 20,
+    "NA": 0.75,
+    "workingDistance": 1.0,
+    "noseDiameter": 22.0,
+    "mode": "auto",
+    "margin": null,
+    "focus": 7166.0,
+    "focusHere": 7166.0,
+    "gap": 1000.0,
+    "allowed": 500.0,
+    "limit": 7666.0,
+    "depthOfField": 0.9777777777777779,
+    "missing": [],
+    "suggestion": null
+   }
+  ],
+  "position": {
+   "x": 0.0,
+   "y": 0.0,
+   "z": 5666.0
+  },
+  "limit": {
+   "z": 7666.0,
+   "distance": 2000.0,
+   "slot": 1,
+   "name": "20x",
+   "why": "focus"
+  },
+  "clearZ": 6166.0,
+  "flat": true,
+  "focusCeiling": null,
+  "surface": {
+   "rise": 0.0,
+   "tiltX": 0.0,
+   "tiltY": 0.0,
+   "kind": "none",
+   "points": [],
+   "warning": "",
+   "here": 0.0,
+   "glassUm": null
+  },
+  "holder": {
+   "enabled": false,
+   "openings": [],
+   "rimDepthUm": 2800.0,
+   "windowMm": [
+    148.0,
+    65.0
+   ],
+   "hasModel": false
+  },
+  "travel": null,
+  "parkedLens": true,
+  "hasTurret": true,
+  "parkedDistance": 29000.0,
+  "turretClearanceUm": 2000.0,
+  "firmware": {
+   "wanted": false,
+   "supported": false,
+   "active": false,
+   "lacking": [
+    "A",
+    "X",
+    "Y"
+   ]
+  }
+ },
+ "fresh": {
+  "supported": true,
+  "enabled": false,
+  "active": false,
+  "suspended": "",
+  "problem": {
+   "code": "lenses",
+   "message": "Not set: 4x: workingDistance; 20x: workingDistance"
+  },
+  "zTowardSample": "positive",
+  "zHomed": true,
+  "slot": 1,
+  "lenses": [
+   {
+    "slot": 0,
+    "name": "4x",
+    "magnification": 4,
+    "NA": 0.1,
+    "workingDistance": null,
+    "noseDiameter": 22.0,
+    "mode": "auto",
+    "margin": null,
+    "focus": 4156.0,
+    "focusHere": 4156.0,
+    "gap": null,
+    "allowed": null,
+    "limit": null,
+    "depthOfField": 54.99999999999999,
+    "missing": [
+     "workingDistance"
+    ],
+    "suggestion": {
+     "id": "plan-4x-010",
+     "name": "Plan 4x/0.10",
+     "magnification": 4,
+     "NA": 0.1,
+     "workingDistanceMm": 17.3,
+     "noseDiameterMm": 16,
+     "immersion": "Air"
+    }
+   },
+   {
+    "slot": 1,
+    "name": "20x",
+    "magnification": 20,
+    "NA": 0.75,
+    "workingDistance": null,
+    "noseDiameter": 22.0,
+    "mode": "auto",
+    "margin": null,
+    "focus": 7166.0,
+    "focusHere": 7166.0,
+    "gap": null,
+    "allowed": null,
+    "limit": null,
+    "depthOfField": 0.9777777777777779,
+    "missing": [
+     "workingDistance"
+    ],
+    "suggestion": {
+     "id": "nikon-pa-20x-075",
+     "name": "Nikon Plan Apo \u03bb 20x/0.75",
+     "magnification": 20,
+     "NA": 0.75,
+     "workingDistanceMm": 1.0,
+     "noseDiameterMm": 22,
+     "immersion": "Air"
+    }
+   }
+  ],
+  "position": {
+   "x": 0.0,
+   "y": 0.0,
+   "z": 7166.0
+  },
+  "limit": null,
+  "clearZ": null,
+  "flat": true,
+  "focusCeiling": null,
+  "surface": {
+   "rise": 0.0,
+   "tiltX": 0.0,
+   "tiltY": 0.0,
+   "kind": "none",
+   "points": [],
+   "warning": "",
+   "here": 0.0,
+   "glassUm": null
+  },
+  "holder": {
+   "enabled": false,
+   "openings": [],
+   "rimDepthUm": 2800.0,
+   "windowMm": [
+    148.0,
+    65.0
+   ],
+   "hasModel": false
+  },
+  "travel": null,
+  "parkedLens": true,
+  "hasTurret": true,
+  "parkedDistance": 29000.0,
+  "turretClearanceUm": 2000.0,
+  "firmware": {
+   "wanted": false,
+   "supported": false,
+   "active": false,
+   "lacking": [
+    "A",
+    "X",
+    "Y"
+   ]
+  }
+ },
+ "off": {
+  "supported": true,
+  "enabled": false,
+  "active": false,
+  "suspended": "",
+  "problem": null,
+  "zTowardSample": "positive",
+  "zHomed": true,
+  "slot": 1,
+  "lenses": [
+   {
+    "slot": 0,
+    "name": "4x",
+    "magnification": 4,
+    "NA": 0.1,
+    "workingDistance": 17.3,
+    "noseDiameter": 22.0,
+    "mode": "auto",
+    "margin": null,
+    "focus": 4156.0,
+    "focusHere": 4156.0,
+    "gap": 17300.0,
+    "allowed": 8650.0,
+    "limit": 12806.0,
+    "depthOfField": 54.99999999999999,
+    "missing": [],
+    "suggestion": null
+   },
+   {
+    "slot": 1,
+    "name": "20x",
+    "magnification": 20,
+    "NA": 0.75,
+    "workingDistance": 1.0,
+    "noseDiameter": 22.0,
+    "mode": "auto",
+    "margin": null,
+    "focus": 7166.0,
+    "focusHere": 7166.0,
+    "gap": 1000.0,
+    "allowed": 500.0,
+    "limit": 7666.0,
+    "depthOfField": 0.9777777777777779,
+    "missing": [],
+    "suggestion": null
+   }
+  ],
+  "position": {
+   "x": 0.0,
+   "y": 0.0,
+   "z": 7166.0
+  },
+  "limit": {
+   "z": 7666.0,
+   "distance": 500.0,
+   "slot": 1,
+   "name": "20x",
+   "why": "focus"
+  },
+  "clearZ": 6166.0,
+  "flat": true,
+  "focusCeiling": null,
+  "surface": {
+   "rise": 0.0,
+   "tiltX": 0.0,
+   "tiltY": 0.0,
+   "kind": "none",
+   "points": [],
+   "warning": "",
+   "here": 0.0,
+   "glassUm": null
+  },
+  "holder": {
+   "enabled": false,
+   "openings": [],
+   "rimDepthUm": 2800.0,
+   "windowMm": [
+    148.0,
+    65.0
+   ],
+   "hasModel": false
+  },
+  "travel": null,
+  "parkedLens": true,
+  "hasTurret": true,
+  "parkedDistance": 29000.0,
+  "turretClearanceUm": 2000.0,
+  "firmware": {
+   "wanted": false,
+   "supported": false,
+   "active": false,
+   "lacking": [
+    "A",
+    "X",
+    "Y"
+   ]
+  }
+ },
+ "holder": {
+  "supported": true,
+  "enabled": true,
+  "active": true,
+  "suspended": "",
+  "problem": null,
+  "zTowardSample": "positive",
+  "zHomed": true,
+  "slot": 1,
+  "lenses": [
+   {
+    "slot": 0,
+    "name": "4x",
+    "magnification": 4,
+    "NA": 0.1,
+    "workingDistance": 17.3,
+    "noseDiameter": 22.0,
+    "mode": "auto",
+    "margin": null,
+    "focus": 4156.0,
+    "focusHere": 4256.0,
+    "gap": 17300.0,
+    "allowed": 8650.0,
+    "limit": 12906.0,
+    "depthOfField": 54.99999999999999,
+    "missing": [],
+    "suggestion": null
+   },
+   {
+    "slot": 1,
+    "name": "20x",
+    "magnification": 20,
+    "NA": 0.75,
+    "workingDistance": 1.0,
+    "noseDiameter": 22.0,
+    "mode": "auto",
+    "margin": null,
+    "focus": 7166.0,
+    "focusHere": 7266.0,
+    "gap": 1000.0,
+    "allowed": 500.0,
+    "limit": 7766.0,
+    "depthOfField": 0.9777777777777779,
+    "missing": [],
+    "suggestion": null
+   }
+  ],
+  "position": {
+   "x": 0.0,
+   "y": 0.0,
+   "z": 7266.0
+  },
+  "limit": {
+   "z": 7766.0,
+   "distance": 500.0,
+   "slot": 1,
+   "name": "20x",
+   "why": "focus"
+  },
+  "clearZ": 5166.0,
+  "flat": false,
+  "focusCeiling": null,
+  "surface": {
+   "rise": 100.0,
+   "tiltX": 0.0,
+   "tiltY": 0.0,
+   "kind": "offset",
+   "points": [
+    {
+     "x": 0.0,
+     "y": 0.0,
+     "dz": 100.0,
+     "slot": 1
+    }
+   ],
+   "warning": "",
+   "here": 100.0,
+   "glassUm": 170.0
+  },
+  "holder": {
+   "enabled": true,
+   "openings": [
+    [
+     -74000.0,
+     -32500.0,
+     74000.0,
+     32500.0
+    ]
+   ],
+   "rimDepthUm": 2800.0,
+   "windowMm": [
+    148.0,
+    65.0
+   ],
+   "hasModel": false
+  },
+  "travel": null,
+  "parkedLens": true,
+  "hasTurret": true,
+  "parkedDistance": 29000.0,
+  "turretClearanceUm": 2000.0,
+  "firmware": {
+   "wanted": false,
+   "supported": false,
+   "active": false,
+   "lacking": [
+    "A",
+    "X",
+    "Y"
+   ]
+  }
+ },
+ "map": {
+  "x": [
+   -89000.0,
+   -53400.0,
+   -17800.0,
+   17800.0,
+   53400.0,
+   89000.0
+  ],
+  "y": [
+   -47500.0,
+   -15833.3,
+   15833.3,
+   47500.0
+  ],
+  "z": [
+   [
+    5166.0,
+    5166.0,
+    5166.0,
+    5166.0,
+    5166.0,
+    5166.0
+   ],
+   [
+    5166.0,
+    7766.0,
+    7766.0,
+    7766.0,
+    7766.0,
+    5166.0
+   ],
+   [
+    5166.0,
+    7766.0,
+    7766.0,
+    7766.0,
+    7766.0,
+    5166.0
+   ],
+   [
+    5166.0,
+    5166.0,
+    5166.0,
+    5166.0,
+    5166.0,
+    5166.0
+   ]
+  ],
+  "slot": 1,
+  "clearZ": 5166.0
+ }
+}

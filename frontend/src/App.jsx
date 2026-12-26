@@ -80,7 +80,7 @@ import * as vizarrViewerSlice from "./state/slices/VizarrViewerSlice.js";
 import { OPEN_FILE_MANAGER_EVENT, openInFileManager } from "./utils/openInFileManager.js";
 import { useT } from "./i18n";
 import { OPEN_MOTOR_SETTINGS_EVENT, openMotorSettings } from "./utils/openMotorSettings.js";
-import { OPEN_APP_EVENT } from "./utils/openApp.js";
+import { OPEN_APP_EVENT, openApp } from "./utils/openApp.js";
 import { APP_REGISTRY } from "./constants/appRegistry.js";
 import {
   clearNotification,
@@ -156,11 +156,12 @@ function ReduxNotificationBridge({ offerSettings = false }) {
                 size="small"
                 color="inherit"
                 onClick={() => {
-                  openMotorSettings(item.limitAxis);
+                  if (item.limitReason === "objectiveGuard") openApp("objective");
+                  else openMotorSettings(item.limitAxis);
                   closeSnackbar(snackbarKey);
                 }}
               >
-                {t("Change limit")}
+                {item.limitReason === "objectiveGuard" ? t("Lens protection") : t("Change limit")}
               </Button>
             )}
             {item.image && (

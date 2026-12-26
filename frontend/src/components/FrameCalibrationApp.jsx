@@ -33,6 +33,7 @@ import {
 import LiveViewControlWrapper from "../axon/LiveViewControlWrapper";
 import CameraSettingsDialog from "./CameraSettingsDialog";
 import DetectorStreamToggle from "./DetectorStreamToggle.jsx";
+import LensProtectionNote from "./objective/LensProtectionNote.jsx";
 import * as positionSlice from "../state/slices/PositionSlice";
 import {
   apiFrameCalibrationAnswer,
@@ -466,6 +467,8 @@ export default function FrameCalibrationApp() {
           {t(status.message)}{status.reportDir ? ` — ${t("report:")} ${status.reportDir}` : ""}
         </Alert>
       )}
+
+      {!active && <LensProtectionNote sx={{ mb: 2 }} />}
 
       <Stack direction="row" spacing={1} sx={{ mb: 2 }} alignItems="center">
         {settings && plate?.targets && (

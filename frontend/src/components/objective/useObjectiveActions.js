@@ -27,13 +27,12 @@ import {
   rememberObjectiveIllumination,
   restoreObjectiveIllumination,
 } from "../../middleware/objectiveIlluminationPresets.js";
+import { refusalText as errorText } from "../../backendapi/apiObjectiveGuard.js";
 import { useT } from "../../i18n";
 
 // moveToObjective only acknowledges the request; the turret moves on a backend
 // thread and sigObjectiveChanged reports the new slot when it arrives.
 const SWITCH_TIMEOUT_MS = 15000;
-
-const errorText = (e) => e?.response?.data?.detail || e?.message || String(e);
 
 export default function useObjectiveActions() {
   const t = useT();

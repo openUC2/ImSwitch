@@ -37,8 +37,8 @@ const COLOR = {
 };
 const ENGRAVING = "#35383c";
 
-// Front lens -> focus from the cone half-angle asin(NA / n): a schematic
-// working distance, but ordered like real ones (4x far off, oil close).
+// Front lens -> focus where the working distance is not set (lens protection): from the cone
+// half-angle asin(NA / n), schematic, but ordered like real ones (4x far off, oil close).
 const workingDistance = (na) => {
   const n = na > 1 ? 1.515 : 1; // immersion oil above NA 1
   const sinTheta = Math.min((na > 0 ? na : 0.25) / n, 0.97);
@@ -89,6 +89,7 @@ export default function ObjectiveTurretView() {
     na: num(obj.availableObjectiveNAs?.[i]),
     pixelSize: num(obj.availableObjectivePixelSizes?.[i]),
     configured: obj.slotConfigured?.[i] !== false,
+    wd: num(obj.guard?.lenses?.find((l) => l.slot === i)?.workingDistance),
   }));
   const current =
     obj.currentObjective === 0 || obj.currentObjective === 1
@@ -131,7 +132,7 @@ export default function ObjectiveTurretView() {
 
   // --- Z: where the objective in the beam focuses, and how far off we are
   const ref = inBeam ?? slots[current ?? 0];
-  const focusZ = Math.min(MAX_FOCUS_Z, bodyOf(ref).top + workingDistance(ref.na));
+  const focusZ = Math.min(MAX_FOCUS_Z, bodyOf(ref).top + (ref.wd > 0 ? ref.wd : workingDistance(ref.na)));
   const z = num(pos.z);
   const focusStored =
     Number.isFinite(ref.z) && !(slots[0].z === 0 && slots[1].z === 0); // both 0 = never set

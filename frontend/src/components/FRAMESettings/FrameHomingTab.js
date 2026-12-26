@@ -27,6 +27,8 @@ import apiPositionerControllerMoveToTransportPosition from "../../backendapi/api
 import apiPositionerControllerGetTransportPosition from "../../backendapi/apiPositionerControllerGetTransportPosition";
 import apiPositionerControllerSetTransportPosition from "../../backendapi/apiPositionerControllerSetTransportPosition";
 import apiPositionerControllerStopAllAxes from "../../backendapi/apiPositionerControllerStopAllAxes";
+import { refusalText } from "../../backendapi/apiObjectiveGuard";
+import ConfirmDialog from "../../mobile/components/ConfirmDialog.jsx";
 import { InfoTitle } from "../InfoHint";
 import { useT } from "../../i18n";
 
@@ -62,6 +64,7 @@ const FrameHomingTab = () => {
 
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+  const [askSample, setAskSample] = useState(""); // why the lens protection refused the move
   const [transportPosition, setTransportPosition] = useState(null);
   const [busy, setBusy] = useState(false);
 
@@ -106,15 +109,22 @@ const FrameHomingTab = () => {
     }
   };
 
-  const handleMoveToTransport = async () => {
+  // Refused by the lens protection, the user is asked whether the sample is out.
+  const handleMoveToTransport = async (sampleRemoved = false) => {
+    setAskSample("");
     try {
       setBusy(true);
       setError("");
       setStatus(t("Moving to transport position..."));
-      await apiPositionerControllerMoveToTransportPosition({ isBlocking: false });
+      await apiPositionerControllerMoveToTransportPosition({ isBlocking: false, sampleRemoved });
       setStatus(t("Move to transport position started"));
     } catch (err) {
-      setError(t("Failed to move to transport position: {message}", { message: err.message }));
+      if (!sampleRemoved && err?.response?.data?.detail?.reason === "objectiveGuard") {
+        setStatus("");
+        setAskSample(refusalText(err));
+      } else {
+        setError(t("Failed to move to transport position: {message}", { message: refusalText(err) }));
+      }
     } finally {
       setBusy(false);
     }
@@ -267,7 +277,7 @@ const FrameHomingTab = () => {
                 variant="contained"
                 color="primary"
                 startIcon={<LocalShippingIcon />}
-                onClick={handleMoveToTransport}
+                onClick={() => handleMoveToTransport()}
                 disabled={busy || homingActive}
                 fullWidth
               >
@@ -296,6 +306,15 @@ const FrameHomingTab = () => {
           </Paper>
         </Grid>
       </Grid>
+      <ConfirmDialog
+        open={Boolean(askSample)}
+        title={t("Is the sample out?")}
+        text={`${askSample} ${t("At the transport position a lens would touch a sample in the holder. Take it out before you go on.")}`}
+        confirmLabel={t("The sample is out")}
+        danger
+        onCancel={() => setAskSample("")}
+        onConfirm={() => handleMoveToTransport(true)}
+      />
     </Box>
   );
 };

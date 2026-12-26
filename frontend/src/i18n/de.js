@@ -3771,6 +3771,187 @@ const de = {
   level: "Stufe",
   zoom: "Zoom",
   field: "Bildfeld",
+
+  // Lens protection: src/components/objective/, FRAMESettings/FrameHomingTab.js
+  "Lens protection": "Objektivschutz",
+  "Lens protection:": "Objektivschutz:",
+  "Protect the lenses": "Objektive schützen",
+  "On, but not working": "Ein, aber ohne Wirkung",
+  "Stops every stage move before an objective reaches the sample: by hand, while focusing, when switching lenses and in scans. The gamepad reaches the motors directly and is only stopped with limits on the motor board (“More settings”).":
+    "Hält jede Tischbewegung an, bevor ein Objektiv die Probe erreicht: von Hand, beim Fokussieren, beim Objektivwechsel und in Scans. Das Gamepad spricht direkt mit den Motoren und wird nur mit Grenzen auf der Motorplatine angehalten („Weitere Einstellungen“).",
+  "The protection is switched on but cannot work:": "Der Schutz ist eingeschaltet, kann aber nicht arbeiten:",
+  "Still needed before it can be switched on:": "Das fehlt noch, bevor er eingeschaltet werden kann:",
+  "The stage of this microscope cannot be protected: its driver does not check moves.":
+    "Der Tisch dieses Mikroskops kann nicht geschützt werden: sein Treiber prüft Bewegungen nicht.",
+  "Set which way Z moves the lens towards the sample (under “More settings”).":
+    "Angeben, in welche Richtung Z das Objektiv zur Probe bewegt (unter „Weitere Einstellungen“).",
+  "Set the window of the sample holder, or switch “Keep clear of the holder” off.":
+    "Das Fenster des Probenhalters angeben oder „Halter freihalten“ ausschalten.",
+  "Both lenses are set to “No limit”.": "Beide Objektive stehen auf „Keine Grenze“.",
+  "{name}: set {what}.": "{name}: {what} angeben.",
+  "the focus position": "die Fokusposition",
+  "the working distance": "den Arbeitsabstand",
+  "the allowed range": "den erlaubten Bereich",
+  "Z was not homed since the motor board started, so the height of the lens is not known. Home Z before you go towards the sample.":
+    "Seit dem Start der Motorplatine gab es keine Referenzfahrt von Z, die Höhe des Objektivs ist also nicht bekannt. Z referenzieren, bevor es zur Probe geht.",
+  "Lens protection is on": "Objektivschutz ist eingeschaltet",
+  "Lens protection is off": "Objektivschutz ist ausgeschaltet",
+  "Switch the lens protection off?": "Objektivschutz ausschalten?",
+  "Switch off": "Ausschalten",
+  "Nothing will then stop an objective before it touches the sample, neither here nor in a scan.":
+    "Dann hält nichts mehr ein Objektiv an, bevor es die Probe berührt, weder hier noch in einem Scan.",
+  "Only the one Z limit for all lenses from the motor settings ({z} µm) counts then.":
+    "Dann gilt nur noch die eine Z-Grenze für alle Objektive aus den Motoreinstellungen ({z} µm).",
+  "No limit for {name}?": "Keine Grenze für {name}?",
+  "This lens can then be driven into the sample. With the turret it also no longer counts while it stands beside the beam.":
+    "Dieses Objektiv kann dann in die Probe gefahren werden. Es zählt auch nicht mehr mit, während es neben dem Strahlengang steht.",
+  "Slot {n} now holds {name}. Its pixel size and focus still belong to the lens before: calibrate them.":
+    "Platz {n} enthält jetzt {name}. Pixelgröße und Fokus gehören noch zum vorigen Objektiv: bitte kalibrieren.",
+  "Retract lens": "Objektiv zurückziehen",
+  "Retract the lens?": "Objektiv zurückziehen?",
+  "Z moves away from the sample to {z} µm. There the turret may turn and the stage may go anywhere.":
+    "Z fährt von der Probe weg auf {z} µm. Dort darf der Objektivwechsler fahren und der Tisch überallhin.",
+  // how far it may still go
+  "{distance} left towards the sample": "Noch {distance} bis zur Grenze vor der Probe",
+  "Too close by {distance}: Z only moves away from the sample":
+    "Um {distance} zu nah: Z fährt nur noch von der Probe weg",
+  "Z stops at {z} µm": "Z hält bei {z} µm",
+  "the sample holder is in the way here": "hier ist der Probenhalter im Weg",
+  "the lens in the beam is not known, so both count":
+    "das Objektiv im Strahlengang ist nicht bekannt, daher zählen beide",
+  "because of {name} beside the beam": "wegen {name} neben dem Strahlengang",
+  // one lens
+  "Choose lens…": "Objektiv auswählen…",
+  "Working distance": "Arbeitsabstand",
+  "Width of the front": "Breite der Front",
+  "“WD” on the lens": "„WD“ auf dem Objektiv",
+  "“WD” on the lens; {name} has {wd}": "„WD“ auf dem Objektiv; {name} hat {wd}",
+  "In focus at Z": "Im Fokus bei Z",
+  "not set": "nicht gesetzt",
+  "How far may it go past the focus?": "Wie weit darf es über den Fokus hinaus?",
+  "Half way to the glass": "Halber Weg bis zum Glas",
+  "Own range": "Eigener Bereich",
+  "No limit": "Keine Grenze",
+  "Nothing stops this lens before it touches the sample.":
+    "Nichts hält dieses Objektiv an, bevor es die Probe berührt.",
+  "Z stops {past} past the focus. {rest} stay free to the glass.":
+    "Z hält {past} hinter dem Fokus. Bis zum Glas bleiben {rest} frei.",
+  "Depth of field: {dof}.": "Schärfentiefe: {dof}.",
+  "{lens}, working distance {wd}": "{lens}, Arbeitsabstand {wd}",
+  glass: "Glas",
+  "stops here": "hält hier",
+  "in focus": "im Fokus",
+  "now {distance} away": "jetzt {distance} entfernt",
+  "now: touching": "jetzt: berührt",
+  "Which lens is in slot {n}?": "Welches Objektiv sitzt auf Platz {n}?",
+  "The list of lenses could not be loaded.": "Die Liste der Objektive konnte nicht geladen werden.",
+  "WD {wd} mm · front ⌀ {nose} mm": "WD {wd} mm · Front ⌀ {nose} mm",
+  "These are typical catalogue values. Compare the working distance with the one engraved on your lens (“WD”) or in its data sheet before you rely on it.":
+    "Das sind typische Katalogwerte. Vergleiche den Arbeitsabstand mit der Gravur auf dem Objektiv („WD“) oder dem Datenblatt, bevor du dich darauf verlässt.",
+  // the sample
+  "The sample": "Die Probe",
+  "as stored": "wie gespeichert",
+  "height measured": "Höhe gemessen",
+  "height and tilt measured": "Höhe und Neigung gemessen",
+  "Sample surface stored": "Probenoberfläche gespeichert",
+  "The limits count from the stored focus. A thicker slide or another holder moves the sample: focus on it once, best with the lower magnification, and the limits move along. Measure three places far apart and they follow a tilted slide too.":
+    "Die Grenzen zählen ab dem gespeicherten Fokus. Ein dickerer Objektträger oder ein anderer Halter verschiebt die Probe: einmal darauf fokussieren, am besten mit der kleineren Vergrößerung, dann wandern die Grenzen mit. Mit drei weit auseinanderliegenden Stellen folgen sie auch einem schrägen Objektträger.",
+  "Which side is the sample on?": "Auf welcher Seite liegt die Probe?",
+  "Faces the lens": "Zum Objektiv hin",
+  "or behind a cover slip": "oder hinter einem Deckglas",
+  "Seen through a slide": "Durch den Objektträger gesehen",
+  "1 mm of glass in between": "1 mm Glas dazwischen",
+  "Not sure": "Nicht sicher",
+  "the lens stops earlier": "das Objektiv hält früher",
+  "The sample is in focus here": "Die Probe ist hier im Fokus",
+  "Another sample is in": "Eine andere Probe ist drin",
+  "Which lens is in the beam is not known: switch to one first.":
+    "Welches Objektiv im Strahlengang ist, ist nicht bekannt: erst eines einwechseln.",
+  "Not measured: the sample counts as lying where the foci were stored.":
+    "Nicht gemessen: die Probe zählt dort, wo die Fokuswerte gespeichert wurden.",
+  "Here this sample lies where the stored focus is.": "Hier liegt diese Probe dort, wo der gespeicherte Fokus ist.",
+  "Here this sample lies {distance} further from the lens than the stored focus.":
+    "Hier liegt diese Probe {distance} weiter vom Objektiv weg als der gespeicherte Fokus.",
+  "Here this sample lies {distance} closer to the lens than the stored focus.":
+    "Hier liegt diese Probe {distance} näher am Objektiv als der gespeicherte Fokus.",
+  "Tilt: {x} µm/mm in X, {y} µm/mm in Y.": "Neigung: {x} µm/mm in X, {y} µm/mm in Y.",
+  "The places are too close together to say how the slide is tilted. Measure further apart.":
+    "Die Stellen liegen zu nah beieinander, um die Neigung des Objektträgers zu bestimmen. Weiter auseinander messen.",
+  "The places do not fit a slide: one of them is probably out of focus. Until then the nearest one counts everywhere.":
+    "Die Stellen passen nicht zu einem Objektträger: eine ist wohl nicht im Fokus. Bis dahin zählt überall die nächste.",
+  // the holder
+  "The sample holder": "Der Probenhalter",
+  "not considered": "nicht berücksichtigt",
+  "3D model": "3D-Modell",
+  "window {x} × {y} mm": "Fenster {x} × {y} mm",
+  "window not set": "Fenster nicht gesetzt",
+  "Holder model stored": "Modell des Halters gespeichert",
+  "Keep clear of the holder": "Halter freihalten",
+  "The holder usually hangs lower than the sample. Outside its window the lens then stays below the rim, and moves from one side to the other are refused while the lens is up.":
+    "Der Halter reicht meist tiefer als die Probe. Außerhalb seines Fensters bleibt das Objektiv dann unter dem Rand, und Fahrten von einer Seite zur anderen werden abgelehnt, solange das Objektiv oben ist.",
+  "Sample holder from above": "Probenhalter von oben",
+  "X {x} · Y {y} mm: Z up to {z} µm": "X {x} · Y {y} mm: Z bis {z} µm",
+  "Dark: the lens may go up to its limit. Pale: it stays below the holder. Dot: where the stage is.":
+    "Dunkel: das Objektiv darf bis zu seiner Grenze. Hell: es bleibt unter dem Halter. Punkt: wo der Tisch steht.",
+  "Drive the light spot to an edge of the window, then press that edge. The one next to the spot is filled.":
+    "Den Lichtfleck an eine Kante des Fensters fahren, dann diese Kante drücken. Die Kante beim Fleck ist ausgefüllt.",
+  "X start": "X Anfang",
+  "X end": "X Ende",
+  "Y start": "Y Anfang",
+  "Y end": "Y Ende",
+  "Middle is here": "Hier ist die Mitte",
+  "Window X": "Fenster X",
+  "Window Y": "Fenster Y",
+  "Rim below sample": "Rand unter der Probe",
+  "The window size is used by “Middle is here”. Rim: how far the lowest part of the holder reaches below the sample.":
+    "Die Fenstergröße gilt für „Hier ist die Mitte“. Rand: wie weit der tiefste Teil des Halters unter die Probe reicht.",
+  "The underside comes from a 3D model instead of the window.":
+    "Die Unterseite kommt aus einem 3D-Modell statt aus dem Fenster.",
+  "Or use a 3D model of the holder": "Oder ein 3D-Modell des Halters verwenden",
+  "STL in mm, lens side down. Set the rim above and drive the light spot to the middle of the holder first: that is where the model is placed.":
+    "STL in mm, Objektivseite nach unten. Erst oben den Rand setzen und den Lichtfleck in die Mitte des Halters fahren: dorthin wird das Modell gelegt.",
+  Remove: "Entfernen",
+  "Mirror X": "X spiegeln",
+  "Mirror Y": "Y spiegeln",
+  "Upside down": "Auf dem Kopf",
+  "Choose STL file…": "STL-Datei auswählen…",
+  // more settings
+  "More settings": "Weitere Einstellungen",
+  "Direction of Z": "Richtung von Z",
+  "direction of Z not set": "Richtung von Z nicht gesetzt",
+  "larger Z is closer": "größeres Z ist näher",
+  "smaller Z is closer": "kleineres Z ist näher",
+  "Larger Z is closer": "Größeres Z ist näher",
+  "Smaller Z is closer": "Kleineres Z ist näher",
+  "Which way does Z bring the lens closer to the sample? If you are not sure: retract, move Z by 100 µm and look at the lens.":
+    "In welche Richtung bringt Z das Objektiv näher an die Probe? Wenn du nicht sicher bist: zurückziehen, Z um 100 µm bewegen und auf das Objektiv schauen.",
+  "The lens beside the beam counts too": "Das Objektiv neben dem Strahlengang zählt mit",
+  "Both lenses rise together and stand {distance} apart. Without this, focusing with the long working distance can lift the other lens into the slide. Switch it off only if there is no sample or holder above the second lens.":
+    "Beide Objektive heben sich gemeinsam und stehen {distance} auseinander. Ohne das kann beim Fokussieren mit dem langen Arbeitsabstand das andere Objektiv in den Objektträger gehoben werden. Nur ausschalten, wenn über dem zweiten Objektiv weder Probe noch Halter ist.",
+  "Free height for the turret": "Freie Höhe für den Wechsler",
+  "The lens goes this far below the sample before the turret turns":
+    "So weit geht das Objektiv unter die Probe, bevor der Wechsler fährt",
+  "Limits on the motor board": "Grenzen auf der Motorplatine",
+  "The motor boards refuse to pass the limit themselves, so the gamepad is covered too.":
+    "Die Motorplatinen fahren von sich aus nicht über die Grenze, damit ist auch das Gamepad abgedeckt.",
+  "Asking the motor boards whether they can do this…": "Die Motorplatinen werden gefragt, ob sie das können …",
+  "The motor boards of {axes} still need the new firmware: the gamepad is not stopped there.":
+    "Die Motorplatinen von {axes} brauchen noch die neue Firmware: Das Gamepad wird dort nicht gestoppt.",
+  "Also stops the gamepad. Needs motor firmware with soft limits; the one on this microscope does not have them.":
+    "Hält auch das Gamepad an. Braucht Motor-Firmware mit Softwaregrenzen; die auf diesem Mikroskop hat keine.",
+  "− moves towards the sample": "− bewegt zur Probe",
+  // before a FRAME calibration
+  "The working distance of {names} is not set. The focus search cannot stop before the lens reaches the glass: set it first.":
+    "Der Arbeitsabstand von {names} ist nicht gesetzt. Die Fokussuche kann nicht anhalten, bevor das Objektiv das Glas erreicht: erst setzen.",
+  "Lens protection is on: the focus search keeps every lens away from the glass, and the limits follow the foci it measures.":
+    "Der Objektivschutz ist ein: die Fokussuche hält jedes Objektiv vom Glas fern, und die Grenzen folgen den gemessenen Fokuswerten.",
+  "The focus search stops before the glass, from the working distances of the lenses. Lens protection for everything else is off.":
+    "Die Fokussuche hält vor dem Glas an, aus den Arbeitsabständen der Objektive. Für alles andere ist der Objektivschutz aus.",
+  // transport position
+  "Is the sample out?": "Ist die Probe draußen?",
+  "The sample is out": "Die Probe ist draußen",
+  "At the transport position a lens would touch a sample in the holder. Take it out before you go on.":
+    "In der Transportposition würde ein Objektiv eine Probe im Halter berühren. Erst herausnehmen, dann weiter.",
 };
 
 export default de;

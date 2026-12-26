@@ -4,6 +4,7 @@
 //   Turret        side view of the revolver + the two "put in beam" buttons
 //   Live & jog    camera stream with turret (A) / focus (Z) step controls,
 //                 so a stored position can be set while looking at the sample
+//   Protection    how close each lens may get to the sample (LensProtectionPanel)
 //   Slot cards    per-slot optics and stored positions (A, par-focal Z)
 //   Maintenance   homing, switch speed, calibration wizard
 //
@@ -34,6 +35,7 @@ import ObjectiveTurretView from "./ObjectiveTurretView";
 import ObjectiveSlotButtons from "./objective/ObjectiveSlotButtons.jsx";
 import ObjectiveSlotCard from "./objective/ObjectiveSlotCard.jsx";
 import ObjectiveJogPanel from "./objective/ObjectiveJogPanel.jsx";
+import LensProtectionPanel from "./objective/LensProtectionPanel.jsx";
 import useObjectiveActions from "./objective/useObjectiveActions.js";
 import { getSlots, fmt, opticsLabel } from "./objective/objectiveSlots.js";
 import ConfirmDialog from "../mobile/components/ConfirmDialog.jsx";
@@ -238,6 +240,12 @@ const ObjectiveController = () => {
           <ObjectiveJogPanel position={position} hasMotor={hasMotor} onJog={actions.jog} />
         </Section>
       </Box>
+
+      <LensProtectionPanel
+        onUseFocus={(slot) => askUseCurrent(slot, "z")}
+        onOpticsChanged={refresh}
+        notify={actions.notify}
+      />
 
       {/* per-slot configuration */}
       <Box

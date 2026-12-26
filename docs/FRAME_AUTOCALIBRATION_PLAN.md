@@ -120,6 +120,10 @@ stage properties `zTowardSample` and `focusCeilingZ` = nearest focus of all obje
 `focusCeilingMarginUm` (300 µm, device frame) and sets them on the stage, so every interface stops
 there (docs/SILA2.md, "Focus guard").
 
+Lens protection (2026-12-26, docs/OBJECTIVE_GUARD.md): while it is on, it replaces that one ceiling.
+The run keeps each lens to its own limit, which follows the foci as they are measured. It starts as
+with a new sample: surface points measured before are forgotten, the new foci are the reference.
+
 Decisions (2026-10-29): holder repeats within ±1 mm; Z home = farthest from the sample,
 negative Z = towards the sample (on the rig of that day; FRAME 10 homes the other way, see above); manual-focus pause when autofocus fails; parcentricity
 stored as `objective.xyOffsets` and applied with the existing Z-follow toggle; stepsize

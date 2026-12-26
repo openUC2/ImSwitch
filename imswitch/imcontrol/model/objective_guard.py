@@ -63,9 +63,8 @@ GUARD_DEFAULTS = {
     "firmwareLimits": False,
 }
 
-# What the lens picker offers. Working distances are the makers' catalogue values; the nose is
-# the widest part of the lens within about 3 mm of its front, measured or estimated. Check
-# both on the lens itself before relying on a range set by hand.
+# What the lens picker offers: typical values, not checked against data sheets. The nose is the
+# widest part of the lens within about 3 mm of its front, estimated. Check both on the lens.
 LENS_LIBRARY = [
     dict(id="plan-4x-010", name="Plan 4x/0.10", magnification=4, NA=0.10, workingDistanceMm=17.3, noseDiameterMm=16, immersion="Air"),
     dict(id="plan-10x-025", name="Plan 10x/0.25", magnification=10, NA=0.25, workingDistanceMm=5.5, noseDiameterMm=16, immersion="Air"),

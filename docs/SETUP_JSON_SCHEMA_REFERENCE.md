@@ -380,7 +380,9 @@ Grouped by theme; field lists are exhaustive per the dataclass, required fields
 - `ObjectiveInfo`: **`pixelsizes`, `NAs`, `magnifications`, `objectiveNames`,
   `objectivePositions`** (all parallel lists, one entry per objective slot),
   `zPositions`, `homeDirection`, `homePolarity`, `homeSpeed`, `homeAcceleration`,
-  `moveSpeed`, `calibrateOnStart`, `active`.
+  `moveSpeed`, `calibrateOnStart`, `active`; for the lens protection
+  (`docs/OBJECTIVE_GUARD.md`) `workingDistances`, `noseDiameters`, `limitModes`,
+  `limitMargins` (per slot) and `guard`.
 - `PixelCalibrationInfo`: `affineCalibrations` (per-detector 2×3 affine matrix +
   metrics, normally written by the calibration wizard, not hand-authored),
   `defaultAffineMatrix`.

@@ -330,6 +330,12 @@ recalibrate or ask. The calibration's Z-direction question (`getFrameCalibration
 `question`, answered with `answerFrameCalibrationQuestion(answer)`) is for the operator who sees
 the objective: never answer it on their behalf.
 
+**Lens protection** (`docs/OBJECTIVE_GUARD.md`, off by default). When it is on, every objective has
+its own Z limit, from its focus and working distance, the sample's surface and the holder, and it
+replaces the ceiling above. A move whose way brings a lens too close returns 409
+`{reason: "objectiveGuard"}`: retract (`ObjectiveController/retractObjective`) or stop and report.
+Never switch it off, widen a range or add a surface point to get a move through.
+
 **Manual moves during a run.** While an experiment, Aufgaben job, workflow, stage-map prescan, FRAME
 calibration, focus-lock calibration, OPM scan, autofocus / find sample, frame homing, Z-stage sync or a DMD
 print drives the stage, the HTTP move endpoints (`busy.MANUAL_MOTION`: moves, jogs, steps, homing, loading/transport position,
@@ -480,7 +486,14 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
   switches the turret and shows in `getstatus` → `lastFocusError`. `saveCurrentZPosition(slot)`
   stores the current Z as that objective's focus (Live View: "Store focus")
 - `calibrateObjective(homeDirection, homePolarity)` — **ask first**
-- `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`
+- `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`; for the
+  lens protection `workingDistance` (mm), `noseDiameter` (mm), `limitMode` (auto/custom/off),
+  `limitMargin` (µm past the focus)
+- Lens protection: `getObjectiveGuard()` (state, the Z limit here and the distance to it),
+  `getObjectiveGuardMap(slot, nx, ny)`, `getObjectiveLibrary()`; **ask first**:
+  `setObjectiveGuardEnabled(enabled)`, `setObjectiveGuardSettings`, `addObjectiveGuardPoint`,
+  `clearObjectiveGuardSurface`, `teachHolderEdge(edge)`, `setHolderModel`, `clearHolderModel`.
+  `retractObjective()` only moves Z away from the sample
 - `setPositions(x0, x1, z0, z1, isBlocking)`, `setObjectivePosition(slot, position)`,
   `saveCurrentZPosition(slot)`, `setMoveSpeed(speed)`
 

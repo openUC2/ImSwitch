@@ -725,3 +725,18 @@ def test_the_working_distance_bounds_the_focus_sweeps():
     stage.guardReplacesCeiling = lambda: True               # the lens protection does it better
     ctrl._focus(1, {}, 1.0)
     assert seen["ceiling"] is None
+
+
+def test_a_refusal_by_the_lens_protection_says_how_to_go_on():
+    from imswitch.imcontrol.controller.controllers.FrameCalibrationController import StepError
+    from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+    stage = Stage()
+    ctrl = _bare_controller(stage, Camera(stage))
+
+    def refuse(*args, **kwargs):
+        raise StageLimitError("Move refused: too close.", "objectiveGuard")
+    stage.move = refuse
+    with pytest.raises(StepError, match="too close. After changing a lens"):
+        ctrl._move(z=100)
+    with pytest.raises(StepError, match=r"too close\.$"):       # under the holder: the foci are not the reason
+        ctrl._move(x=100, approach=0)

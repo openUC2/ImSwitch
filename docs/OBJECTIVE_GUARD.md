@@ -22,6 +22,11 @@ under "The sample". One or two points give its height, three or more its tilt. A
 move along, but never past the highest point measured: on a tilted slide, measure its far end too.
 Taking the sample out (transport position, or "Another sample is in") forgets these points.
 
+After another lens or another holder was fitted, the stored foci are wrong by the difference and the
+limits with them. A FRAME calibration finds the new focus as long as it lies within the old limits. If
+it is refused, switch the protection off, focus by hand and look at the lens while doing it, store the
+focus, and switch it on again.
+
 ## What is allowed
 
 `s = Z` counted towards the sample; numbers in µm.

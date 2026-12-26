@@ -103,6 +103,9 @@ STEPS = [  # (name, title, critical)
 
 
 _PCB_UM = 2000   # pinhole slides: a hole through the PCB has a rim on each side, ~1.7 mm apart (Pi rig 2026-11-04)
+# after a Z move that the lens protection refused
+_OLD_FOCUS = (" After changing a lens or the height of the sample, the stored foci no longer fit: switch the "
+              "lens protection off, focus by hand, store the focus, switch it on again and repeat.")
 
 
 class _Aborted(Exception):
@@ -1902,7 +1905,8 @@ class FrameCalibrationController(ImConWidgetController):
                 try:
                     stage.move(value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed)
                 except StageLimitError as e:     # refused (travel limit): the sweeps end there
-                    raise StepError(str(e)) from e
+                    hint = _OLD_FOCUS if ax == "Z" and e.reason == "objectiveGuard" else ""
+                    raise StepError(str(e) + hint) from e
                 got = self._pos()[ax]
                 if abs(got - v) <= tol:
                     self._ctx.setdefault("at", {})[ax] = float(v)    # verified: later steps use this, not a fresh read

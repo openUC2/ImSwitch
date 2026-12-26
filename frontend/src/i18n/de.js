@@ -3844,6 +3844,7 @@ const de = {
   "now {distance} away": "jetzt {distance} entfernt",
   "now: touching": "jetzt: berührt",
   "Which lens is in slot {n}?": "Welches Objektiv sitzt auf Platz {n}?",
+  "Set now": "Jetzt eingestellt",
   "The list of lenses could not be loaded.": "Die Liste der Objektive konnte nicht geladen werden.",
   "WD {wd} mm · front ⌀ {nose} mm": "WD {wd} mm · Front ⌀ {nose} mm",
   "These are typical catalogue values. Compare the working distance with the one engraved on your lens (“WD”) or in its data sheet before you rely on it.":

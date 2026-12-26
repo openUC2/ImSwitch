@@ -16,6 +16,7 @@ import {
 } from "@mui/material";
 import LensDrawing from "./LensDrawing.jsx";
 import { fmt } from "./objectiveSlots";
+import { sameOptics } from "./lensProtection";
 import { apiGetObjectiveLibrary } from "../../backendapi/apiObjectiveGuard.js";
 import { useT } from "../../i18n";
 
@@ -42,6 +43,8 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
     [library],
   );
   const shown = (library || []).filter((l) => magnification === null || l.magnification === magnification);
+  const isSet = (l) =>
+    sameOptics(lens, l) && l.workingDistanceMm === lens.workingDistance && l.noseDiameterMm === lens.noseDiameter;
 
   return (
     <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
@@ -66,12 +69,13 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
             <ButtonBase
               key={l.id}
               onClick={() => onPick(l)}
+              aria-current={isSet(l) || undefined}
               sx={{
                 display: "block",
                 p: 1,
                 borderRadius: 2,
                 border: 1,
-                borderColor: "divider",
+                borderColor: isSet(l) ? "primary.main" : "divider",
                 textAlign: "center",
                 "&:hover, &.Mui-focusVisible": { borderColor: "primary.main", bgcolor: "action.hover" },
               }}
@@ -84,6 +88,9 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
               <Typography variant="caption" sx={{ color: "text.secondary", display: "block" }}>
                 {t("WD {wd} mm · front ⌀ {nose} mm", { wd: fmt(l.workingDistanceMm, 2), nose: fmt(l.noseDiameterMm, 0) })}
               </Typography>
+              {isSet(l) && (
+                <Typography variant="caption" sx={{ color: "primary.main", fontWeight: 600, display: "block" }}>{t("Set now")}</Typography>
+              )}
             </ButtonBase>
           ))}
         </Box>

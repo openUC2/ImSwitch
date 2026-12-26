@@ -47,9 +47,10 @@ export default function LensProtectionCard({ guard, lens, z, onChange, onPick, o
       </Box>
 
       <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "flex-start" }}>
-        <Box sx={{ flex: "1 1 260px", maxWidth: 380, minWidth: 0 }}>
+        <Box sx={{ flex: "1 1 260px", maxWidth: 380, minWidth: 0, mx: "auto" }}>
           <LensDrawing
             lens={lens}
+            style={lens.gap ? undefined : { width: "51%", margin: "0 auto" }} // the same scale without the enlarged gap
             zone={lens.gap ? { gap: lens.gap, allowed: lens.mode === "off" ? null : allowed, distance } : null}
           />
           <Button fullWidth variant="outlined" startIcon={<CameraRoundedIcon />} onClick={onPick} sx={{ mt: 1, minHeight: 40 }}>

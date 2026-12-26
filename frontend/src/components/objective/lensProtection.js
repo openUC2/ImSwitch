@@ -23,6 +23,10 @@ export const usualWorkingDistance = (na) => {
   return Math.max(0.15, Math.min(20, 1.6 / Math.tan(Math.asin(sine))));
 };
 
+/** Is this lens of the library the kind that sits in the slot? */
+export const sameOptics = (lens, choice) =>
+  Math.abs(Number(lens?.magnification) - choice.magnification) < 0.5 && Math.abs(Number(lens?.NA) - choice.NA) <= 0.03;
+
 export const towards = (guard) => (guard?.zTowardSample === "negative" ? -1 : 1);
 
 /** µm the lens may still go towards the sample at Z `z`; null without a limit. */

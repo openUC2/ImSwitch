@@ -29,7 +29,7 @@ import HolderPanel from "./HolderPanel.jsx";
 import NumberSetting from "./NumberSetting.jsx";
 import useObjectiveGuard from "./useObjectiveGuard.js";
 import { fmt } from "./objectiveSlots";
-import { length, problemText } from "./lensProtection";
+import { length, problemText, sameOptics } from "./lensProtection";
 import apiObjectiveControllerSetObjectiveParameters from "../../backendapi/apiObjectiveControllerSetObjectiveParameters.js";
 import * as api from "../../backendapi/apiObjectiveGuard.js";
 import { useT } from "../../i18n";
@@ -128,7 +128,7 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
   const pick = async (choice) => {
     const lens = picking;
     setPicking(null);
-    const same = Math.abs(Number(lens.magnification) - choice.magnification) < 0.5 && Math.abs(Number(lens.NA) - choice.NA) <= 0.03;
+    const same = sameOptics(lens, choice);
     const values = { workingDistance: choice.workingDistanceMm, noseDiameter: choice.noseDiameterMm };
     if (!same) Object.assign(values, { objectiveName: choice.name, magnification: choice.magnification, NA: choice.NA });
     if ((await setLens(lens.slot, values)) && !same) {
@@ -214,7 +214,7 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
             ))}
           </Box>
 
-          <Box>
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
             <Fold
               title={t("The sample")}
               summary={

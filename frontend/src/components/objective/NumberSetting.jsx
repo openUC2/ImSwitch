@@ -4,7 +4,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import { InputAdornment, TextField } from "@mui/material";
 
-const text = (value) => (value === null || value === undefined ? "" : String(Number(Number(value).toFixed(3))));
+// with the decimal sign of the texts around it; both signs can be typed
+const text = (value) =>
+  value === null || value === undefined ? "" : Number(value).toLocaleString(undefined, { useGrouping: false, maximumFractionDigits: 3 });
 
 export default function NumberSetting({ label, value, unit, onSave, min = 0, max = Infinity, helper, disabled, required, presets, sx }) {
   const [draft, setDraft] = useState(null); // null: shows the stored value

@@ -1,14 +1,14 @@
 // The lens protection panel against states the backend really sends (fixture written from
 // ObjectiveController with a fake board).
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 import LensProtectionPanel from "./LensProtectionPanel.jsx";
 import LensClearance from "./LensClearance.jsx";
 import { closeness, distanceLeft, length, problemText, ringColor } from "./lensProtection";
 import objectiveReducer from "../../state/slices/ObjectiveSlice";
-import positionReducer from "../../state/slices/PositionSlice";
+import positionReducer, { setPosition } from "../../state/slices/PositionSlice";
 import notificationReducer from "../../state/slices/NotificationSlice";
 import * as api from "../../backendapi/apiObjectiveGuard.js";
 import setParameters from "../../backendapi/apiObjectiveControllerSetObjectiveParameters.js";
@@ -34,14 +34,13 @@ const LIBRARY = [
   { id: "c", name: "Long 20x/0.45", magnification: 20, NA: 0.45, workingDistanceMm: 6.6, noseDiameterMm: 22 },
 ];
 
+const newStore = () =>
+  configureStore({ reducer: { objectiveState: objectiveReducer, position: positionReducer, notification: notificationReducer } });
+
+/** The panel as after loading the page: no position message has come yet, the stage is at `z`. */
 const show = async (state, { z, props } = {}) => {
-  api.apiGetObjectiveGuard.mockResolvedValue(state);
-  const store = configureStore({
-    reducer: { objectiveState: objectiveReducer, position: positionReducer, notification: notificationReducer },
-    preloadedState: {
-      position: { ...positionReducer(undefined, { type: "init" }), x: 0, y: 0, z: z ?? state.position.z },
-    },
-  });
+  api.apiGetObjectiveGuard.mockResolvedValue({ ...state, position: { ...state.position, z: z ?? state.position.z } });
+  const store = newStore();
   const view = render(
     <Provider store={store}>
       <LensProtectionPanel {...props} />
@@ -64,10 +63,27 @@ beforeEach(() => {
 
 test("nothing is shown for a backend without the protection", async () => {
   api.apiGetObjectiveGuard.mockRejectedValue({ response: { status: 404 } });
-  const store = configureStore({ reducer: { objectiveState: objectiveReducer, position: positionReducer, notification: notificationReducer } });
+  const store = newStore();
   const { container } = render(<Provider store={store}><LensProtectionPanel /></Provider>);
   await waitFor(() => expect(api.apiGetObjectiveGuard).toHaveBeenCalled());
   expect(container).toBeEmptyDOMElement();
+});
+
+test("after loading the page it counts from where the stage is, not from Z 0", async () => {
+  const { store } = await show(STATES.on, { z: 7600 }); // the limit is at 7666
+  expect(screen.getByText("66 µm left towards the sample")).toBeInTheDocument();
+  expect(store.getState().position.z).toBe(7600);
+});
+
+test("a move seen meanwhile counts more than the state that was on its way", async () => {
+  let answer;
+  api.apiGetObjectiveGuard.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  const store = newStore();
+  render(<Provider store={store}><LensProtectionPanel /></Provider>);
+  act(() => { store.dispatch(setPosition({ z: 7650 })); });
+  await act(async () => answer({ ...STATES.on, position: { x: 0, y: 0, z: 5000 } }));
+  expect(await screen.findByText("16 µm left towards the sample")).toBeInTheDocument();
+  expect(store.getState().position.z).toBe(7650);
 });
 
 test("without working distances it says what is missing and cannot be switched on", async () => {
@@ -100,6 +116,13 @@ test("a lens picked from the drawings brings its values; the mounted magnificati
   fireEvent.click(within(dialog).getByText("Nikon 20x/0.75"));
   await waitFor(() => expect(setParameters).toHaveBeenCalledWith({ objectiveSlot: 1, workingDistance: 1.0, noseDiameter: 22 }));
   expect(notify).not.toHaveBeenCalled();
+});
+
+test("the list marks the lens that is set", async () => {
+  await show(STATES.on);
+  fireEvent.click(within(card("20x")).getByRole("button", { name: "Choose lens…" }));
+  const marked = await screen.findByRole("button", { current: true }); // throws if there are two
+  expect(marked).toHaveTextContent(/Nikon 20x\/0\.75.*Set now/);
 });
 
 test("another lens than the one stored also changes the optics, and says what is left to do", async () => {

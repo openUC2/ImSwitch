@@ -96,7 +96,7 @@ export default function HolderPanel({ guard, position, busy, onSettings, onTeach
       variant={edge === nearest ? "contained" : "outlined"}
       disabled={busy || holder.hasModel}
       onClick={() => onTeach(edge)}
-      sx={{ minHeight: 40, flexDirection: "column", lineHeight: 1.25 }}
+      sx={{ minHeight: 40, flexDirection: "column", lineHeight: 1.25, textTransform: "none" }}
     >
       {label}
       <Typography component="span" variant="caption" sx={{ color: "inherit", opacity: 0.8 }}>
@@ -178,7 +178,7 @@ export default function HolderPanel({ guard, position, busy, onSettings, onTeach
             }}
           >
             {edges.map(teach)}
-            <Button size="small" variant="outlined" disabled={busy || holder.hasModel} onClick={() => onTeach("centre")} sx={{ minHeight: 40, lineHeight: 1.25 }}>
+            <Button size="small" variant="outlined" disabled={busy || holder.hasModel} onClick={() => onTeach("centre")} sx={{ minHeight: 40, lineHeight: 1.25, textTransform: "none" }}>
               {t("Middle is here")}
             </Button>
           </Box>

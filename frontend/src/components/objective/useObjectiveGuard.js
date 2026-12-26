@@ -3,7 +3,7 @@
 // (sigObjectiveGuardChanged, WebSocketHandler); this hook loads it, reloads it now and then,
 // and follows the stage where the limit differs from place to place.
 import { useCallback, useEffect, useRef } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 import * as objectiveSlice from "../../state/slices/ObjectiveSlice.js";
 import * as positionSlice from "../../state/slices/PositionSlice.js";
 import { setNotification } from "../../state/slices/NotificationSlice.js";
@@ -13,21 +13,29 @@ const MOVED_UM = 300; // XY change after which the limit is asked for again
 
 export default function useObjectiveGuard(periodMs = 10000) {
   const dispatch = useDispatch();
+  const store = useStore();
   const guard = useSelector(objectiveSlice.getObjectiveState).guard || null;
   const position = useSelector(positionSlice.getPositionState);
   const alive = useRef(true);
   const askedAt = useRef({ x: null, y: null });
 
-  const refresh = useCallback(
-    () =>
-      apiGetObjectiveGuard()
-        .then((state) => alive.current && state && dispatch(objectiveSlice.setGuard(state)))
-        .catch((e) => {
-          // a backend without lens protection (also after going back to an older one)
-          if (alive.current && e?.response?.status === 404) dispatch(objectiveSlice.setGuard(null));
-        }),
-    [dispatch],
-  );
+  const refresh = useCallback(() => {
+    const before = positionSlice.getPositionState(store.getState());
+    return apiGetObjectiveGuard()
+      .then((state) => {
+        if (!alive.current || !state) return;
+        // The socket only sends positions while something moves. Until then the page would count
+        // from Z 0 and promise room the lens does not have.
+        const now = positionSlice.getPositionState(store.getState());
+        const unmoved = ["x", "y", "z"].every((ax) => now[ax] === before[ax]);
+        if (state.position && unmoved) dispatch(positionSlice.setPosition(state.position));
+        dispatch(objectiveSlice.setGuard(state));
+      })
+      .catch((e) => {
+        // a backend without lens protection (also after going back to an older one)
+        if (alive.current && e?.response?.status === 404) dispatch(objectiveSlice.setGuard(null));
+      });
+  }, [dispatch, store]);
 
   useEffect(() => {
     alive.current = true;

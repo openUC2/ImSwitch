@@ -12,13 +12,15 @@ Off by default. Switched on and off on the **Objective** page.
 1. Open the Objective page. Each lens is drawn with its working distance and the range it may use.
 2. Set the working distance (WD) and the width of the front of both lenses. "Choose lens…" fills
    in typical values; compare them with the engraving on the lens.
-3. Set the focus of both lenses: focus and "Store focus", or run the FRAME calibration.
+3. Set the focus of both lenses: focus with the lens in the beam and press "Use current" beside
+   "In focus at Z", or run the FRAME calibration.
 4. Say which Z direction leads to the sample, if it is not known yet (the FRAME calibration finds it).
 5. Switch "Protect the lenses" on. It refuses, and says why, while something is missing.
 
 With each new sample: focus on it with the low magnification and press **"The sample is in focus here"**
 under "The sample". One or two points give its height, three or more its tilt. All lenses' limits
-move along. Taking the sample out (transport position, or "Another sample is in") forgets these points.
+move along, but never past the highest point measured: on a tilted slide, measure its far end too.
+Taking the sample out (transport position, or "Another sample is in") forgets these points.
 
 ## What is allowed
 
@@ -49,8 +51,7 @@ counts as before.
 
 "The sample holder" on the Objective page: drive the optical axis to the edges of the window and
 press that side's button, or put a window of known size around the present place ("Middle is here").
-The map shows
-how high the lens in the beam may go where.
+The map shows how high the lens in the beam may go where.
 
 Instead of a window, the underside of the holder can come from a 3D model (STL in mm, placed with its
 middle where the optical axis is). It becomes a height map in 1 mm steps, kept in the user folder
@@ -73,7 +74,11 @@ back when it ends.
 
 * It knows the sample only from the stored foci and the points measured on it. A thicker slide put in
   without telling it ("The sample is in focus here", or transport) can be hit within the allowed range.
-* Before Z was homed, its position means nothing: Z moves towards the sample are refused until then.
+* Before Z was homed, its position means nothing: until then Z moves towards the sample and lens
+  changes are refused, and with the sample holder considered also moves in X and Y.
+* It counts in the stage's µm, the working distance is in real mm. A Z step size that is set too large
+  makes the limits stricter than shown, one that is set too small makes them unsafe: check the step
+  size (move Z by 1000 µm and measure) before relying on it.
 * Homing Z ignores it (it leads away from the sample on a FRAME; where it does not, it is refused).
 * Moves of the board's own scripts and of other hosts are only covered by the limits on the board.
 

@@ -3792,8 +3792,8 @@ const de = {
   "the focus position": "die Fokusposition",
   "the working distance": "den Arbeitsabstand",
   "the allowed range": "den erlaubten Bereich",
-  "Z was not homed since the motor board started, so the height of the lens is not known. Home Z before you go towards the sample.":
-    "Seit dem Start der Motorplatine gab es keine Referenzfahrt von Z, die Höhe des Objektivs ist also nicht bekannt. Z referenzieren, bevor es zur Probe geht.",
+  "Z was not homed since the motor board started, so the height of the lens is not known. Home Z before you focus or change the lens.":
+    "Seit dem Start der Motorplatine gab es keine Referenzfahrt von Z, die Höhe des Objektivs ist also nicht bekannt. Z referenzieren, bevor du fokussierst oder das Objektiv wechselst.",
   "Lens protection is on": "Objektivschutz ist eingeschaltet",
   "Lens protection is off": "Objektivschutz ist ausgeschaltet",
   "Switch the lens protection off?": "Objektivschutz ausschalten?",

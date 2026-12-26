@@ -22,6 +22,8 @@ GUARD_REASON = "objectiveGuard"
 TURRET_FINE_UM = 1000.0     # A moves this close to a slot only centre its lens in the beam
 JOG_REACH_UM = 200000.0     # a jog's end where the travel is open
 AT_REST_S = 0.5             # a command older than this has started to move the axis
+NOT_HOMED = ("Z was not homed since the motor board started, so the distance to the sample is not known. "
+             "Home Z first.")
 
 
 class _Span(NamedTuple):
@@ -182,9 +184,8 @@ class GuardedStageMixin:
                      for ax in ("X", "Y") if targets.get(ax) is not None)
         if not (towards or turns or sweeps):
             return ""
-        if towards and self._zLost():
-            return ("Z was not homed since the motor board started, so the distance to the sample "
-                    "is not known. Home Z first.")
+        if (towards or turns or guard.config["holder"]["enabled"]) and self._zLost():
+            return NOT_HOMED
         closest = max((zNear, *(ends if towards else ())), key=lambda z: guard.sign * z)
         area = (self._reach("X", targets, at), self._reach("Y", targets, at))
         rect = (area[0][0], area[1][0], area[0][1], area[1][1])
@@ -364,11 +365,13 @@ class GuardedStageMixin:
 
     def guardRetract(self, speed=None) -> bool:
         """Bring the lens back to where the turret may turn; never moves it closer. Blocking.
-        Returns whether Z moved."""
+        Returns whether Z moved. StageLimitError while the height of the lens is not known."""
         guard = self._activeGuard()
         bound = guard.clearZ(self.guardRect()) if guard is not None else None
         if bound is None:
             return False
+        if self._zLost():
+            raise self._limitBlocked(NOT_HOMED, reason=GUARD_REASON, axis="Z")
         near = self._zEnds(guard)[0]
         target = bound.z
         lo, hi = self.minPos.get("Z", -math.inf), self.maxPos.get("Z", math.inf)

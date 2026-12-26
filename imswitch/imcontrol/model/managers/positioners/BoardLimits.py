@@ -38,6 +38,7 @@ class BoardLimits:
     def __init__(self, stage, logger):
         self._stage, self._logger = stage, logger
         self._lock = threading.RLock()
+        self._starting = threading.Lock()
         self._wake = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._closed = False
@@ -60,8 +61,12 @@ class BoardLimits:
     def state(self) -> dict:
         """{supported: whether the board of Z knows soft limits (None: not asked yet), active:
         it holds a range, lacking: the other axes whose boards do not know them}."""
-        if self._askAt is None:
+        if self._askAt is None:         # somebody wants to know: ask (again)
             self.update()
+        return self._state()
+
+    def _state(self) -> dict:
+        if self._askAt is None:
             return {"supported": None, "active": False, "lacking": []}
         return {"supported": "Z" not in self._lacking, "active": "Z" in self._sent,
                 "lacking": sorted(self._lacking - {"Z"})}
@@ -71,9 +76,10 @@ class BoardLimits:
         if self._closed:
             return
         self._wake.set()
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._run, name="BoardLimits", daemon=True)
-            self._thread.start()
+        with self._starting:
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="BoardLimits", daemon=True)
+                self._thread.start()
 
     def prepare(self):
         """The stage is about to make a move ImSwitch has checked (its way is in the stage's
@@ -116,7 +122,7 @@ class BoardLimits:
                 self.refresh()
             except Exception as e:
                 self._logger.warning(f"Limits on the motor boards not updated: {e}")
-            state = self.state()
+            state = self._state()
             if state != self._told and self.onChange is not None:
                 self._told = state
                 self.onChange()

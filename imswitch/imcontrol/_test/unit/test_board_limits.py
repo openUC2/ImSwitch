@@ -1,6 +1,7 @@
 """Lens protection on the motor boards (positioners/BoardLimits.py), against a fake board with
 the soft limits of uc2-esp32 motor/SoftLimit.h (no hardware)."""
 import random
+import time
 
 import pytest
 
@@ -349,3 +350,24 @@ def test_z_that_was_not_homed_only_goes_back(frame):
     stage._motor.homed[IDS["Z"]] = True
     settle(link)
     assert board.range("Z")[1] == pytest.approx(F20 + 500, abs=1)
+
+
+def test_a_board_that_does_not_answer_is_not_asked_over_and_over(monkeypatch):
+    class Silent(Board):
+        asked = 0
+
+        def post_json(self, path, payload, **kwargs):
+            if payload.get("softlimits"):
+                self.asked += 1
+                return "communication interrupted"
+            return super().post_json(path, payload, **kwargs)
+
+    monkeypatch.setattr(travel, "FakeParent", Silent)
+    c, stage, board = make()
+    time.sleep(1.0)
+    assert 1 <= board.asked <= 2
+    before = board.asked
+    assert c.getObjectiveGuard()["firmware"]["supported"] is None       # asked again when somebody looks
+    time.sleep(0.5)
+    assert before < board.asked <= before + 2
+    stage.boardLimits.close()

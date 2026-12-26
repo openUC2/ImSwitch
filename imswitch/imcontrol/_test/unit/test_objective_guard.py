@@ -89,8 +89,8 @@ def test_a_sample_behind_its_slide_leaves_less_room(glass):
 
 def test_three_points_give_the_tilt():
     tilt = [{"x": x, "y": y, "dz": 0.002 * x - 0.001 * y + 50} for x in (0, 40000) for y in (0, 20000)]
-    a, b, c, kind, warning = fit_surface(tilt)
-    assert (round(a, 6), round(b, 6), round(c, 3), kind, warning) == (0.002, -0.001, 50, "plane", "")
+    a, b, c, kind, warning, highest = fit_surface(tilt)
+    assert (round(a, 6), round(b, 6), round(c, 3), kind, warning, highest) == (0.002, -0.001, 50, "plane", "", 130)
     guard = make_guard(config={"surface": tilt, "glassUm": 0})
     low, high = guard.limitAt(0, 0).z, guard.limitAt(40000, 0).z
     assert high - low == pytest.approx(80)
@@ -103,11 +103,23 @@ def test_a_plane_never_lies_beyond_a_measured_point():
     assert guard.rise(20000, 10000) == pytest.approx(-90)
 
 
+def test_the_limit_never_rises_past_the_highest_point_measured():
+    # a slide as it lay in the FRAME (2026-12-23): 34 µm per mm. Three points 5 mm apart say
+    # little about the other end of the slide: there it stays as high as the highest of them
+    points = [{"x": x, "y": y, "dz": 0.034 * x} for x, y in ((0, 0), (5000, 0), (0, 5000))]
+    guard = make_guard(config={"surface": points, "glassUm": 0})
+    assert guard.surface["kind"] == "plane"
+    assert guard.limitAt(5000, 0).z - guard.limitAt(0, 0).z == pytest.approx(170)
+    assert guard.limitAt(40000, 0).z == pytest.approx(F20 + 170 + 500)
+    assert guard.limitAt(-10000, 0).z == pytest.approx(F20 - 340 + 500)
+    assert guard.limit((0, 0, 40000, 0)).z == pytest.approx(F20 + 500)
+
+
 def test_points_that_say_nothing_about_a_tilt_give_the_nearest():
     close = [{"x": x, "y": 0, "dz": dz} for x, dz in ((0, 10), (200, -5), (400, 30))]
-    assert fit_surface(close)[2:] == (-5, "offset", "pointsTooClose")
-    steep = [{"x": x, "y": y, "dz": 0.05 * x} for x in (0, 20000) for y in (0, 20000)]
-    assert fit_surface(steep)[2:] == (0, "offset", "tooSteep")
+    assert fit_surface(close)[2:] == (-5, "offset", "pointsTooClose", -5)
+    steep = [{"x": x, "y": y, "dz": 0.06 * x} for x in (0, 20000) for y in (0, 20000)]
+    assert fit_surface(steep)[2:] == (0, "offset", "tooSteep", 0)
 
 
 def test_under_the_rim_of_the_holder_the_lens_stays_below_it():
@@ -343,6 +355,22 @@ def test_an_unhomed_board_allows_no_way_towards_the_sample():
         stage.move(100, "Z")
     stage.move(-100, "Z")
     stage.move(100, "X")
+
+
+def test_an_unhomed_board_does_not_turn_the_turret_or_go_under_the_holder():
+    stage, parent, _ = protected(z=0)       # the counter starts at 0 again, wherever the lens is
+    stage._motor.homed = {3: False}
+    with pytest.raises(StageLimitError, match="Home Z first"):
+        stage.move(29000, "A")
+    with pytest.raises(StageLimitError, match="Home Z first"):
+        stage.guardRetract()
+    stage.objectiveGuard.configure({"enabled": True, "holder": WINDOW})
+    with pytest.raises(StageLimitError, match="Home Z first"):
+        stage.move(100, "X")
+    assert not sent_moves(parent)
+    stage._motor.homed = {3: True}
+    stage.move(100, "X")
+    stage.move(29000, "A")
 
 
 def test_transport_position_past_the_limit_needs_the_sample_out():

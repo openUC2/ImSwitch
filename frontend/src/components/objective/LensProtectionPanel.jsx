@@ -189,7 +189,7 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
       )}
       {guard.enabled && guard.zHomed === false && (
         <Alert severity="warning">
-          {t("Z was not homed since the motor board started, so the height of the lens is not known. Home Z before you go towards the sample.")}
+          {t("Z was not homed since the motor board started, so the height of the lens is not known. Home Z before you focus or change the lens.")}
         </Alert>
       )}
 

@@ -41,7 +41,7 @@ COVERSLIP_UM = 170.0        # the working distance of a corrected lens is given 
 MIN_GAP_UM = 100.0          # a custom range never comes closer than this to the glass
 AUTO_FRACTION = 0.5         # "auto": the share of the gap a lens may use up past its focus
 RIM_CLEARANCE_UM = 300.0    # distance kept from the holder's underside
-MAX_TILT = 0.02             # a steeper plane is a wrong point, not a tilted slide
+MAX_TILT = 0.05             # a steeper plane (3°) is a wrong point, not a tilted slide
 MIN_BASELINE_UM = 1500.0    # points closer together than this say nothing about a tilt
 TURRET_CLEARANCE_UM = 2000.0
 
@@ -204,7 +204,7 @@ class ObjectiveGuard:
     def surface(self) -> dict:
         """The sample's position against the stored foci: {rise (µm at the origin), tiltX,
         tiltY (µm/mm), points, kind: "none" | "offset" | "plane", warning}."""
-        a, b, c, kind, warning = self._plane
+        a, b, c, kind, warning = self._plane[:5]
         return {"rise": c, "tiltX": a * 1000, "tiltY": b * 1000, "kind": kind,
                 "points": len(self.config["surface"]), "warning": warning}
 
@@ -216,9 +216,10 @@ class ObjectiveGuard:
     # ---------------------------------------------------------------- geometry
 
     def rise(self, x: float, y: float) -> float:
-        """How much further than on the reference sample a lens goes to be in focus (µm)."""
-        a, b, c = self._plane[:3]
-        return a * x + b * y + c
+        """How much further than on the reference sample a lens goes to be in focus (µm); beyond
+        the points measured never more than at the highest of them."""
+        a, b, c, _, _, highest = self._plane
+        return min(a * x + b * y + c, highest)
 
     def _riseRange(self, rect) -> Tuple[float, float]:
         x0, y0, x1, y1 = rect
@@ -350,29 +351,29 @@ class ObjectiveGuard:
 
 
 def fit_surface(points: Sequence[dict], sign: int = 1):
-    """(a, b, c, kind, warning): rise(x, y) = a x + b y + c in the "towards the sample is
-    positive" sense. Three or more well-spread points give a plane, fewer (or a plane that is
-    too steep to be a slide) the offset of the point nearest to the lens. A plane is lowered
-    until no measured point lies on the lens' side of it."""
+    """(a, b, c, kind, warning, highest): rise(x, y) = a x + b y + c, at most ``highest``, in the
+    "towards the sample is positive" sense. Three or more well-spread points give a plane, fewer
+    (or a plane that is too steep to be a slide) the offset of the point nearest to the lens. A
+    plane is lowered until no measured point lies on the lens' side of it."""
     pts = [(float(p["x"]), float(p["y"]), sign * float(p["dz"])) for p in points or []]
     if not pts:
-        return 0.0, 0.0, 0.0, "none", ""
-    nearest = min(p[2] for p in pts)
+        return 0.0, 0.0, 0.0, "none", "", 0.0
+    nearest, highest = min(p[2] for p in pts), max(p[2] for p in pts)
     if len(pts) < 3:
-        return 0.0, 0.0, nearest, "offset", ""
+        return 0.0, 0.0, nearest, "offset", "", nearest
     xyz = np.array(pts)
     centre = xyz[:, :2].mean(axis=0)
     spread = np.linalg.svd(xyz[:, :2] - centre, compute_uv=False) / math.sqrt(len(pts))
     if spread[-1] < MIN_BASELINE_UM / 2:
-        return 0.0, 0.0, nearest, "offset", "pointsTooClose"
+        return 0.0, 0.0, nearest, "offset", "pointsTooClose", nearest
     matrix = np.column_stack([xyz[:, :2] - centre, np.ones(len(pts))])
     (a, b, c), *_ = np.linalg.lstsq(matrix, xyz[:, 2], rcond=None)
     if math.hypot(a, b) > MAX_TILT:
-        return 0.0, 0.0, nearest, "offset", "tooSteep"
+        return 0.0, 0.0, nearest, "offset", "tooSteep", nearest
     c = c - a * centre[0] - b * centre[1]
     residual = xyz[:, 2] - (a * xyz[:, 0] + b * xyz[:, 1] + c)
     c += min(0.0, float(residual.min()))
-    return float(a), float(b), float(c), "plane", ""
+    return float(a), float(b), float(c), "plane", "", highest
 
 
 class HolderMap:

@@ -1113,8 +1113,7 @@
         "StageCenterCalibration",
         "SiLa2",
         "Deconvolution",
-        "LedPanel",
-        "SLM"
+        "LedPanel"
     ],
     "hypha": null,
     "HistoScan": null,

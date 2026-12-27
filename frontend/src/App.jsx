@@ -461,7 +461,7 @@ function App() {
   };
 
   const handleDownload = async (files) => {
-    await downloadFile(files, hostIP, apiPort);
+    await downloadFile(files);
   };
 
   const handleRefresh = () => getFiles();
@@ -607,6 +607,12 @@ function App() {
     setSelectedPlugin(plugin);
     if (navOverlay) setSidebarVisible(false);
   };
+
+  const mainRef = useRef(null);
+  // Every app opens at its top, not where the one before was scrolled to
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [selectedPlugin]);
 
   // Refresh files whenever the FileManager view is opened
   useEffect(() => {
@@ -813,6 +819,7 @@ function App() {
 
             <Box
               component="main"
+              ref={mainRef}
               sx={{
                 top: topBarHeight,
                 flexGrow: 1,

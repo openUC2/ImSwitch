@@ -367,7 +367,7 @@ const PixelCalibrationTab = () => {
                 backgroundColor: '#000',
               }}
             >
-              <LiveViewControlWrapper useFastMode={true} />
+              <LiveViewControlWrapper />
             </Box>
           </Paper>
           </Box>

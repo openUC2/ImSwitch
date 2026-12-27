@@ -911,7 +911,7 @@ const WellSelectorComponent = () => {
             <MenuItem value="Heidstar 4x Histosample">{t("4 Slide Heidstar")}</MenuItem>
             <MenuItem value="Ropod">{t("Ropod")}</MenuItem>
             <MenuItem value="DEP Chip">{t("DEP Chip (8x6)")}</MenuItem>
-            <ListSubheader>{t("Plates and slides")}</ListSubheader>
+            <ListSubheader>{t("Plates, slides and dishes")}</ListSubheader>
             {labwareList.map((lw) => (
               <MenuItem key={lw.load_name} value={`${LABWARE_PREFIX}${lw.load_name}`}>
                 {lw.display_name}

@@ -519,7 +519,7 @@ export default function FrameCalibrationApp() {
               </Typography>
             )}
             <Box sx={{ maxHeight: 360, overflow: "hidden" }}>
-              <LiveViewControlWrapper useFastMode={true} />
+              <LiveViewControlWrapper />
             </Box>
           </Paper>
         </Grid>

@@ -30,7 +30,7 @@ import {
   PhotoCamera,
   Settings,
 } from "@mui/icons-material";
-import StreamControlOverlay from "../components/StreamControlOverlay";
+import StreamSettings from "./StreamSettings";
 import StreamPresets from "./StreamPresets";
 import DetectorParameters from "./DetectorParameters";
 import CameraSettingsDialog from "./CameraSettingsDialog.jsx";
@@ -42,14 +42,6 @@ import { useSelector, useDispatch } from "react-redux";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
 import * as liveViewSlice from "../state/slices/LiveViewSlice.js";
 import { useT } from "../i18n";
-
-// the viewer does not report these here
-const NO_HUD = {
-  featureSupport: { webgl2: false, lz4: false },
-  isWebGL: false,
-  imageSize: { width: 0, height: 0 },
-  viewTransform: { scale: 1, translateX: 0, translateY: 0 },
-};
 
 export default function StreamControls({
   hostIP,
@@ -74,11 +66,6 @@ export default function StreamControls({
 }) {
   const t = useT();
   const dispatch = useDispatch();
-
-  // Redux state
-  const showHistogram = useSelector(
-    (state) => state.liveStreamState.showHistogram,
-  );
 
   // Internal state for file name
   // Default is empty - detector name is now automatically included in timestamp-based filename
@@ -466,21 +453,6 @@ export default function StreamControls({
             </span>
           </Tooltip>
 
-          <FormControlLabel
-            control={
-              <Switch
-                checked={showHistogram}
-                onChange={(e) =>
-                  dispatch(liveStreamSlice.setShowHistogram(e.target.checked))
-                }
-                size="small"
-                color="success"
-              />
-            }
-            label={t("Histogram")}
-            sx={{ ml: 1 }}
-          />
-
           <Tooltip arrow title={t("Heat map of the sharpness across the field, with a guide through the FRAME's alignment screws (JPEG stream)")}>
             <FormControlLabel
               control={
@@ -499,7 +471,7 @@ export default function StreamControls({
 
           <Tooltip
             arrow
-            title={t("All camera parameters (black level, trigger, cooling, …) and the live-stream format, compression and display range")}
+            title={t("All parameters of the camera (black level, trigger, cooling, …) and the format, size and rate of the live stream")}
           >
             <Button
               variant="outlined"
@@ -851,15 +823,7 @@ export default function StreamControls({
           setSettingsOpen(false);
           setParamsRefresh((n) => n + 1);
         }}
-        streamPanel={
-          <StreamControlOverlay
-            featureSupport={NO_HUD.featureSupport}
-            isWebGL={NO_HUD.isWebGL}
-            imageSize={NO_HUD.imageSize}
-            viewTransform={NO_HUD.viewTransform}
-            forceExpanded={true}
-          />
-        }
+        streamPanel={<StreamSettings />}
       />
     </Box>
   );

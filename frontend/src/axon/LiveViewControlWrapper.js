@@ -6,13 +6,13 @@ import {
   Box,
   Chip,
   Typography,
-  CircularProgress,
   LinearProgress,
   Stack,
 } from "@mui/material";
 import {
   Gamepad,
   GamepadOutlined,
+  PlayArrow,
   Videocam,
   ZoomIn,
   ZoomOut,
@@ -24,7 +24,11 @@ import LiveViewerGL from "../components/LiveViewerGL";
 import WebRTCViewer from "./WebRTCViewer";
 import MJPEGViewer from "./MJPEGViewer";
 import PositionControllerComponent from "./PositionControllerComponent";
-import { LiveBadge, LiveHistogram } from "../components/LiveFrameDisplays";
+import { LiveBadge } from "../components/LiveFrameDisplays";
+import DisplayRangeControl from "../components/DisplayRangeControl";
+import FocusSlider from "../components/FocusSlider";
+import LiveViewQuickBar from "../components/LiveViewQuickBar";
+import RegionMap from "../components/RegionMap";
 import AlignmentOverlay from "../components/AlignmentOverlay";
 import apiPositionerControllerMovePositionerXYZ from "../backendapi/apiPositionerControllerMovePositionerXYZ";
 import {
@@ -34,20 +38,21 @@ import {
 import { errorText } from "../components/slidescanner/slideScanner";
 import { setNotification } from "../state/slices/NotificationSlice";
 import { useSelector, useDispatch } from "react-redux";
-import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
 import * as liveViewSlice from "../state/slices/LiveViewSlice.js";
+import { getUIPreferences } from "../state/slices/UIPreferencesSlice.js";
+import { useDetailWindow, useStartLive } from "../hooks/useLiveStream";
+import getLiveViewActive from "../backendapi/apiViewControllerGetLiveViewActive";
+import { useUmPerCameraPixel } from "../utils/liveScale";
 import { SNAP_PREVIEW_EVENT } from "../utils/snapPreview.js";
 import { apiRecordingControllerCancelSnap } from "../backendapi/apiRecordingControllerSnapJob";
 import { useTourStep } from "../utils/tourStep";
 import { useT } from "../i18n";
 
-// Pulsing animation for LIVE indicator
 /**
  * LiveViewControlWrapper - Unified wrapper for different stream viewers
  * Automatically selects the appropriate viewer based on stream format (WebRTC, Binary/WebGL, JPEG)
  *
- * @param {boolean} useFastMode - Use optimized processing for better performance
  * @param {function} onClick - Callback for single click: (pixelX, pixelY, imageWidth, imageHeight, displayInfo)
  * @param {function} onImageLoad - Callback when image dimensions change: (width, height)
  * @param {React.ReactNode} overlayContent - Optional overlay content to render on top of the viewer
@@ -59,19 +64,29 @@ import { useT } from "../i18n";
  * @param {boolean} fill - Size the viewport to the parent's height instead of the
  *   default 480 px minimum / viewport-relative maximum (compact touch layouts,
  *   where the parent is a flex cell next to the control dock).
+ * @param {boolean} quickBar - The controls at the image (components/LiveViewQuickBar.jsx).
  */
 const LiveViewControlWrapper = ({
-  useFastMode = true,
   onClick,
   onImageLoad,
   overlayContent,
   enableStageMovement = true,
   enableZoomPan = true,
   fill = false,
+  quickBar = true,
 }) => {
   const dispatch = useDispatch();
   const t = useT();
-  const objectiveState = useSelector(objectiveSlice.getObjectiveState);
+  const umPerCameraPixel = useUmPerCameraPixel();
+  const { liveFocusSlider } = useSelector(getUIPreferences);
+  const { view, cropped, move: moveDetail, close: closeDetail } = useDetailWindow();
+  const startLive = useStartLive();
+  // also on pages other than Live View: is there a stream, or did the server restart?
+  useEffect(() => {
+    getLiveViewActive()
+      .then((active) => dispatch(liveViewSlice.setIsStreamRunning(Boolean(active))))
+      .catch(() => {});
+  }, [dispatch]);
   const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
   const liveViewState = useSelector(liveViewSlice.getLiveViewState);
   const transformFrameRef = useRef(null);
@@ -115,6 +130,14 @@ const LiveViewControlWrapper = ({
   const showInteractiveControls =
     showPositionController || (isHovering && canHover) || inGuide;
   const zoomPercent = Math.round(transformState.scale * 100);
+
+  // The whole field in small, sent now and then while only a detail window is streamed
+  const [overview, setOverview] = useState(null);
+  useEffect(() => {
+    const onOverview = (e) => setOverview(`data:image/jpeg;base64,${e.detail.image}`);
+    window.addEventListener("uc2:overview", onOverview);
+    return () => window.removeEventListener("uc2:overview", onOverview);
+  }, []);
 
   // ── Snap preview ────────────────────────────────────────────────────────
   // With the stream stopped (the long-exposure workflow) no frames ever reach
@@ -277,43 +300,23 @@ const LiveViewControlWrapper = ({
       return;
     }
 
+    if (!umPerCameraPixel) {
+      dispatch(setNotification({
+        message: t("Not moved: the pixel size of this objective is not known yet."), type: "warning",
+      }));
+      return;
+    }
+    // µm per pixel of the shown image: every n-th pixel of a part of the camera may be shown
+    const um = umPerCameraPixel * (view ? view.width / imageWidth : 1);
+    // The clicked point goes to the middle of the image. Image and stage axes point the same way
+    // (the camera flip comes from the affine calibration); flip a sign where they do not.
+    const IMAGE_TO_STAGE_SIGN_X = 1;
+    const IMAGE_TO_STAGE_SIGN_Y = 1;
     try {
-      // FOV (microns) for the full frame; derive FOV-Y from the aspect ratio
-      // when only fovX is known.
-      const fovX = objectiveState.fovX || 1000; // fallback FOV in microns
-      const fovY = objectiveState.fovY || (fovX * imageHeight) / imageWidth;
-
-      // Offset of the click from the image centre as a fraction of the frame
-      // (-0.5 .. 0.5), then scaled by the FOV to get the µm offset of the
-      // clicked feature from the current centre.
-      const relativeX = (pixelX - imageWidth / 2) / imageWidth;
-      const relativeY = (pixelY - imageHeight / 2) / imageHeight;
-
-      // Sign mapping from image axes to stage axes. To bring the clicked point
-      // to the centre, the stage must move opposite to the click offset, so
-      // BOTH default to -1 (previously X was not inverted while Y was, which
-      // made diagonal clicks move along the wrong direction). These signs are
-      // hardware-dependent (camera mirroring / stage wiring): flip the relevant
-      // constant if that axis goes the wrong way. The robust long-term source is
-      // the affine calibration flip (SetupInfo.getFlipFromAffineMatrix).
-      const IMAGE_TO_STAGE_SIGN_X = 1;
-      const IMAGE_TO_STAGE_SIGN_Y = 1;
-
-      const moveX = IMAGE_TO_STAGE_SIGN_X * relativeX * fovX;
-      const moveY = IMAGE_TO_STAGE_SIGN_Y * relativeY * fovY;
-
-      console.log(
-        `Image: ${imageWidth}x${imageHeight}, Click: (${pixelX}, ${pixelY}), ` +
-          `relative: (${relativeX.toFixed(3)}, ${relativeY.toFixed(3)}), ` +
-          `moving stage by X=${moveX.toFixed(2)}µm, Y=${moveY.toFixed(2)}µm`,
-      );
-
-      // Move stage so the clicked feature ends up at the centre (relative move).
-      // One coordinated XY move: sending X and Y as separate requests makes the
-      // stage travel an L-shape and stutter mid-way on a diagonal click.
+      // One coordinated XY move: X and Y as separate requests make the stage travel an L-shape.
       await apiPositionerControllerMovePositionerXYZ({
-        x: moveX,
-        y: moveY,
+        x: IMAGE_TO_STAGE_SIGN_X * (pixelX - imageWidth / 2) * um,
+        y: IMAGE_TO_STAGE_SIGN_Y * (pixelY - imageHeight / 2) * um,
         isAbsolute: false,
         isBlocking: false,
       });
@@ -383,12 +386,10 @@ const LiveViewControlWrapper = ({
           >
             {t("Stream not active")}
           </Typography>
-          <CircularProgress
-            size={24}
-            sx={{
-              color: "text.disabled",
-            }}
-          />
+          <Button variant="outlined" startIcon={<PlayArrow />}
+            onClick={() => startLive().catch((e) => console.error("The live view did not start:", e))}>
+            {t("Start")}
+          </Button>
         </Box>
       );
     }
@@ -407,7 +408,6 @@ const LiveViewControlWrapper = ({
 
     return (
       <LiveViewComponent
-        useFastMode={useFastMode}
         onClick={onClick}
         onDoubleClick={handleImageDoubleClick}
         onImageLoad={handleImageLoadInternal}
@@ -430,7 +430,13 @@ const LiveViewControlWrapper = ({
       onMouseEnter={() => setIsHovering(true)}
       onMouseLeave={() => setIsHovering(false)}
     >
-      {/* Toggle button for position controller (always visible) */}
+      {/* Always at hand: the stage pad, the palette and, below it, the histogram */}
+      <Box
+        sx={{
+          position: "absolute", top: 8, left: 8, right: 110, zIndex: 4, pointerEvents: "none",
+          display: "flex", alignItems: "flex-start", gap: 0.5, "& > *": { pointerEvents: "auto" },
+        }}
+      >
       <Tooltip
         title={showPositionController ? t("Hide controls") : t("Show controls")}
       >
@@ -440,12 +446,9 @@ const LiveViewControlWrapper = ({
               liveViewSlice.setShowPositionController(!showPositionController),
             )
           }
+          size="small"
           sx={{
-            position: "absolute",
-            top: 10,
-            left: 10,
-            zIndex: 3,
-            backgroundColor: "rgba(0, 0, 0, 0.5)",
+            backgroundColor: "rgba(0, 0, 0, 0.6)",
             color: "white",
             "&:hover": {
               backgroundColor: "rgba(0, 0, 0, 0.7)",
@@ -455,6 +458,31 @@ const LiveViewControlWrapper = ({
           {showPositionController ? <Gamepad /> : <GamepadOutlined />}
         </IconButton>
       </Tooltip>
+        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, minWidth: 0 }}>
+          {quickBar && <LiveViewQuickBar />}
+          {liveStreamState.showHistogram && (
+            <Box sx={{ p: 1, borderRadius: 1, bgcolor: "rgba(0,0,0,0.7)", width: "22rem", maxWidth: "100%" }}>
+              <DisplayRangeControl onDark />
+            </Box>
+          )}
+        </Box>
+      </Box>
+      {liveFocusSlider && quickBar && (
+        <Box sx={{ position: "absolute", right: 8, top: 44, zIndex: 4 }}>
+          <FocusSlider onDark height={fill ? 110 : 170} />
+        </Box>
+      )}
+      {cropped && liveViewState.isStreamRunning && (
+        <RegionMap
+          full={[view.sensorWidth, view.sensorHeight]} region={view} picture={overview}
+          label={t("Detail window in the whole field")} caption={`${view.width} × ${view.height} px`}
+          closeTitle={t("Show the whole field")} onClose={closeDetail}
+          onMove={(x, y) => moveDetail(
+            (x + view.width / 2) / view.sensorWidth, (y + view.height / 2) / view.sensorHeight,
+          )}
+          sx={{ right: liveFocusSlider && quickBar ? 120 : 8, bottom: 56 }}
+        />
+      )}
 
       {/* Live Stream Indicator */}
       <Box
@@ -515,9 +543,6 @@ const LiveViewControlWrapper = ({
           borderRadius: 1,
         }}
       >
-        {/* Histogram overlay */}
-        <LiveHistogram />
-
         <AlignmentOverlay />
 
         {/* Snap progress: a long exposure can run for a minute with no other
@@ -620,7 +645,6 @@ const LiveViewControlWrapper = ({
           </Box>
         ) : liveViewState.isStreamRunning && enableZoomPan ? (
           <TransformWrapper
-            key={`zoom-shell-${liveStreamState.imageFormat}-${liveViewState.isStreamRunning}`}
             initialScale={1}
             minScale={1}
             maxScale={8}

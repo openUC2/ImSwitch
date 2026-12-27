@@ -77,6 +77,7 @@ const liveStreamPersistConfig = {
     "minVal",
     "maxVal",
     "gamma",
+    "followRaw",
     "imageFormat", // Persist selected format (binary/jpeg/webrtc)
     "streamSettings", // Persist all stream settings
     "isLegacyBackend",

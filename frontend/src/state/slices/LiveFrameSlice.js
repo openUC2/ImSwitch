@@ -1,6 +1,6 @@
 import { createSlice } from "@reduxjs/toolkit";
 
-import { resetState, setShowSharpnessMap } from "./LiveStreamSlice";
+import { resetState, setFormat, setShowSharpnessMap } from "./LiveStreamSlice";
 
 /**
  * What changes with every picture of the live stream: its number, the rate, the
@@ -21,8 +21,9 @@ const initialState = {
     frameCount: 0,
     currentFrameId: null,
   },
-  histogramX: [],
-  histogramY: [],
+  histogram: null, // {counts, from, to, top}, in camera counts
+  // Levels the server uses for the 8-bit streams, in camera counts: {low, high, auto}
+  serverLevels: null,
   sharpnessGrid: null, // { cols, rows, values }
 };
 
@@ -46,9 +47,11 @@ const liveFrameSlice = createSlice({
     setStats: (state, action) => {
       Object.assign(state.stats, action.payload);
     },
-    setHistogramData: (state, action) => {
-      state.histogramX = action.payload.x;
-      state.histogramY = action.payload.y;
+    setHistogram: (state, action) => {
+      state.histogram = action.payload;
+    },
+    setServerLevels: (state, action) => {
+      state.serverLevels = action.payload;
     },
     setSharpnessGrid: (state, action) => {
       state.sharpnessGrid = action.payload;
@@ -59,11 +62,14 @@ const liveFrameSlice = createSlice({
       .addCase(setShowSharpnessMap, (state, action) => {
         if (!action.payload) state.sharpnessGrid = null;
       })
+      .addCase(setFormat, (state) => {
+        state.histogram = null; // of the old format
+      })
       .addCase(resetState, () => initialState);
   },
 });
 
-export const { setFrame, setStats, setHistogramData, setSharpnessGrid } = liveFrameSlice.actions;
+export const { setFrame, setStats, setHistogram, setServerLevels, setSharpnessGrid } = liveFrameSlice.actions;
 
 export const getLiveFrame = (state) => state.liveFrame ?? initialState;
 

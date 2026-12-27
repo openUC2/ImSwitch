@@ -44,6 +44,14 @@ const initialLiveStreamState = {
   perDetectorSettings: {},
   // Crop settings (applied before subsampling, shared across all formats)
   cropSize: 0, // 0 = no crop (full FOV), >0 = quadratic crop around center
+  // The part of the camera frame that is shown, in camera pixels (comes with every frame):
+  // {x, y, width, height, sensorWidth, sensorHeight, subsampling}
+  view: null,
+  streamDetector: null, // the camera the frames come from
+  // Brightness (hooks/useLiveStream.js), in camera counts. Raw frames use minVal/maxVal, which
+  // followRaw keeps at the image's own range; the 8-bit streams use what the server says
+  // (serverLevels in LiveFrameSlice.js).
+  followRaw: true,
   showHistogram: false,
   // Alignment aid: per-cell sharpness of the live frame (utils/sharpnessMap.js)
   showSharpnessMap: false,
@@ -109,6 +117,35 @@ const liveStreamSlice = createSlice({
     },
 
 
+    setFollowRaw: (state, action) => {
+      state.followRaw = Boolean(action.payload);
+    },
+
+    // Frame metadata: {view, detector}; dispatched only when it changed
+    setFrameView: (state, action) => {
+      const { view, detector } = action.payload;
+      state.view = view;
+      state.streamDetector = detector ?? state.streamDetector;
+      // Several apps multiply a click on the image with the subsampling they find here
+      const settings = state.streamSettings[state.imageFormat];
+      if (settings && view) {
+        settings.subsampling = { factor: view.subsampling };
+        settings.subsampling_factor = view.subsampling;
+      }
+    },
+
+    // The transport of the live view, and everything that depends on it
+    setFormat: (state, action) => {
+      const format = action.payload;
+      state.imageFormat = format;
+      state.streamSettings.current_compression_algorithm = format;
+      for (const name of ["binary", "jpeg", "mjpeg", "webrtc"]) {
+        if (state.streamSettings[name]) state.streamSettings[name].enabled = name === format;
+      }
+      state.backendCapabilities.binaryStreaming = format === "binary";
+      state.backendCapabilities.webglSupported = format === "binary";
+    },
+
     setShowHistogram: (state, action) => {
       state.showHistogram = action.payload;
     },
@@ -133,8 +170,7 @@ const liveStreamSlice = createSlice({
       };
     },
 
-    resetState: (state) => {
-      console.log("resetState");
+    resetState: () => {
       return { ...initialLiveStreamState }; // Reset to initial state
     },
   },
@@ -153,6 +189,9 @@ export const {
   setTranslate,
   setPixelSize,
   setFovY,
+  setFollowRaw,
+  setFrameView,
+  setFormat,
   setShowHistogram,
   setShowSharpnessMap,
   setCropSize,

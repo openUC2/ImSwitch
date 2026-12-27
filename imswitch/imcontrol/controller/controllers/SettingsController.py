@@ -410,6 +410,14 @@ class SettingsController(ImConWidgetController):
             except Exception:
                 return None, None
         mBitDepth = getattr(detector, "bitDepth", None)
+        # the part of the sensor that is read out, each (x, y) in px; None: not adjustable
+        mRegion = None
+        if getattr(detector, 'croppable', False):
+            try:
+                mRegion = {key: [int(v) for v in getattr(detector, key)[:2]]
+                           for key in ('frameStart', 'shape', 'fullShape')}
+            except Exception:
+                mRegion = None
         mExposureMin, mExposureMax = _limits('exposure')
         mGainMin, mGainMax = _limits('gain')
         mParameterDict = {
@@ -426,6 +434,7 @@ class SettingsController(ImConWidgetController):
             'exposureMax': mExposureMax,
             'gainMin': mGainMin,
             'gainMax': mGainMax,
+            'region': mRegion,
         }
 
         # Include white-balance info when available (RGB cameras)

@@ -139,7 +139,7 @@ describe("PositionControllerComponent", () => {
     render(<PositionControllerComponent />, { wrapper: WithLanguage });
     const zGroup = screen.getByText("Z").closest("div");
     expect(within(zGroup).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "5", "10", "50", "100", "500",
+      "1", "5", "10", "50", "100", "500",
     ]);
 
     fireEvent.click(within(zGroup).getByRole("button", { name: "5" }));

@@ -3953,6 +3953,98 @@ const de = {
   "The sample is out": "Die Probe ist draußen",
   "At the transport position a lens would touch a sample in the holder. Take it out before you go on.":
     "In der Transportposition würde ein Objektiv eine Probe im Halter berühren. Erst herausnehmen, dann weiter.",
+
+  // --- live view: controls on the image, stream settings, focus slider ---
+  "Set black and white once from the image": "Schwarz und Weiß einmal nach dem Bild setzen",
+  Follow: "Mitführen",
+  "Keep black and white at the image's own range while it changes":
+    "Schwarz und Weiß dem Bild nachführen, während es sich ändert",
+  "Histogram with the black and white levels in it": "Histogramm mit Schwarz- und Weißwert darin",
+  "Raw / JPEG": "Roh / JPEG",
+  "Raw: every bit of the camera, more bandwidth. JPEG: small and 8 bits":
+    "Roh: jedes Bit der Kamera, mehr Bandbreite. JPEG: klein und 8 Bit",
+  "Detail window": "Detailfenster",
+  "A part of the field at full resolution, with a map of the whole field":
+    "Ein Teil des Bildfelds in voller Auflösung, mit einer Karte des ganzen Felds",
+  "Camera region": "Kamerabereich",
+  "Says when the camera reads out only a part of its sensor, and resets it":
+    "Zeigt an, wenn die Kamera nur einen Teil ihres Sensors ausliest, und setzt das zurück",
+  "Exposure and gain": "Belichtung und Verstärkung",
+  "Exposure, gain and binning of the camera": "Belichtung, Verstärkung und Binning der Kamera",
+  "Lasers and lamps": "Laser und Lampen",
+  "Focus slider": "Fokusregler",
+  "Focus as a slider with absolute positions": "Fokus als Regler mit absoluten Positionen",
+  "Sharpness map": "Schärfekarte",
+  "Where the field is sharp, to align holder and objective":
+    "Wo das Bildfeld scharf ist, zum Ausrichten von Halter und Objektiv",
+  Raw: "Roh",
+  "Click to change; the camera goes on.": "Klicken zum Wechseln; die Kamera läuft weiter.",
+  "The camera reads out only this part of its sensor. × reads all of it again.":
+    "Die Kamera liest nur diesen Teil ihres Sensors aus. × liest wieder alles aus.",
+  "Camera: {size} px": "Kamera: {size} px",
+  "Choose what is shown here": "Auswählen, was hier gezeigt wird",
+  "Choose the controls": "Bedienelemente auswählen",
+  "{size} × {size} px, full resolution": "{size} × {size} px, volle Auflösung",
+  "Whole field": "Ganzes Bildfeld",
+  "Focus up by {um} µm": "Fokus um {um} µm nach oben",
+  "Focus down by {um} µm": "Fokus um {um} µm nach unten",
+  "Focus up": "Fokus nach oben",
+  "Focus down": "Fokus nach unten",
+  "Focus (µm)": "Fokus (µm)",
+  "Focus position": "Fokusposition",
+  "How far the slider reaches from its middle": "Wie weit der Regler von seiner Mitte aus reicht",
+  "Range of the focus slider": "Bereich des Fokusreglers",
+  "Put the current focus in the middle": "Den aktuellen Fokus in die Mitte setzen",
+  "Centre the focus slider": "Fokusregler zentrieren",
+  "Off: {reasons}": "Aus: {reasons}",
+  "Histogram of the live image": "Histogramm des Livebilds",
+  "camera counts, of {top}": "Kamerawerte, von {top}",
+  "No histogram: the live view is stopped, or its format (MJPEG, WebRTC) has none.":
+    "Kein Histogramm: Das Livebild ist angehalten, oder sein Format (MJPEG, WebRTC) hat keines.",
+  Black: "Schwarz",
+  White: "Weiß",
+  "The whole range of the camera: brightness is comparable, dim images look black":
+    "Der ganze Bereich der Kamera: Helligkeiten sind vergleichbar, dunkle Bilder erscheinen schwarz",
+  Full: "Voll",
+  "Keep black and white at the darkest and brightest pixels while the image changes":
+    "Schwarz und Weiß auf den dunkelsten und hellsten Pixeln halten, während sich das Bild ändert",
+  Log: "Log",
+  "The stream settings could not be read: {error}": "Die Stream-Einstellungen konnten nicht gelesen werden: {error}",
+  "Could not change to {format}: {error}": "Wechsel zu {format} fehlgeschlagen: {error}",
+  JPEG: "JPEG",
+  MJPEG: "MJPEG",
+  "8 bits, small. The server sets the brightness from all bits of the camera.":
+    "8 Bit, klein. Der Server setzt die Helligkeit aus allen Bits der Kamera.",
+  "Every bit of the camera, for dim samples. Needs several times the bandwidth.":
+    "Jedes Bit der Kamera, für schwach leuchtende Proben. Braucht ein Mehrfaches der Bandbreite.",
+  "JPEG over plain HTTP, for networks that block WebSockets. No histogram.":
+    "JPEG über einfaches HTTP, für Netzwerke, die WebSockets blockieren. Kein Histogramm.",
+  Automatic: "Automatisch",
+  "Every pixel": "Jedes Pixel",
+  "Every 2nd pixel": "Jedes 2. Pixel",
+  "Every 3rd pixel": "Jedes 3. Pixel",
+  "Every 4th pixel": "Jedes 4. Pixel",
+  "Every 8th pixel": "Jedes 8. Pixel",
+  "LZ4 (fast)": "LZ4 (schnell)",
+  "Zstandard (smaller)": "Zstandard (kleiner)",
+  "Size and rate": "Größe und Bildrate",
+  "Pixels sent": "Gesendete Pixel",
+  "At most": "Höchstens",
+  "frames/s": "Bilder/s",
+  "JPEG quality": "JPEG-Qualität",
+  "Now {shown} at {fps} frames/s, 1 of {step} pixels each way of {width} × {height} px.":
+    "Jetzt {shown} mit {fps} Bildern/s, 1 von {step} Pixeln je Richtung aus {width} × {height} px.",
+  "The live view is stopped.": "Das Livebild ist angehalten.",
+  "Automatic sends about 800 px, and every pixel of a detail window. Fewer pixels help a slow Wi-Fi more than a lower JPEG quality.":
+    "Automatisch sendet etwa 800 px, und jedes Pixel eines Detailfensters. Weniger Pixel helfen einem langsamen WLAN mehr als eine geringere JPEG-Qualität.",
+  "Not moved: the pixel size of this objective is not known yet.":
+    "Nicht bewegt: Die Pixelgröße dieses Objektivs ist noch nicht bekannt.",
+  "Detail window in the whole field": "Detailfenster im ganzen Bildfeld",
+  "Show the whole field": "Ganzes Bildfeld zeigen",
+  "One motor step, {label} µm": "Ein Motorschritt, {label} µm",
+  "Plates, slides and dishes": "Platten, Objektträger und Schalen",
+  "All parameters of the camera (black level, trigger, cooling, …) and the format, size and rate of the live stream":
+    "Alle Kameraparameter (Schwarzwert, Trigger, Kühlung, …) sowie Format, Größe und Bildrate des Livestreams",
 };
 
 export default de;

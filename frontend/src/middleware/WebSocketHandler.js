@@ -506,6 +506,7 @@ const WebSocketHandler = () => {
     // unaffected: every frame is still acknowledged below.
     const live = createLiveUpdates(dispatch);
     let lastFrameReduxTs = 0;
+    let lastViewKey = null;
     const FRAME_REDUX_THROTTLE_MS = 333; // ~3 Hz for HUD/latency/snapshot consumers
 
     socket.on("frame", (payload, ack) => {
@@ -601,6 +602,30 @@ const WebSocketHandler = () => {
           );
         }
 
+        // What goes along with the frame: the part of the camera it shows, the levels and
+        // the histogram of the 8-bit streams, and a small picture of the whole field.
+        if (metadata?.view) {
+          const key = `${metadata.protocol || metadata.format}:${metadata.detector_name}:${Object.values(metadata.view).join()}`;
+          if (key !== lastViewKey) {
+            lastViewKey = key;
+            dispatch(
+              liveStreamSlice.setFrameView({
+                view: metadata.view,
+                detector: metadata.detector_name,
+              }),
+            );
+          }
+        }
+        if (metadata?.histogram) {
+          dispatch(liveFrameSlice.setHistogram(metadata.histogram));
+          dispatch(liveFrameSlice.setServerLevels(metadata.levels));
+        }
+        if (metadata?.overview) {
+          window.dispatchEvent(
+            new CustomEvent("uc2:overview", { detail: { image: metadata.overview } }),
+          );
+        }
+
         // Handle based on protocol type in metadata
         if (
           metadata &&
@@ -692,29 +717,9 @@ const WebSocketHandler = () => {
           // Track image format and set appropriate defaults based on streaming capability
           if (dataJson.format === "jpeg") {
             dispatch(liveStreamSlice.setImageFormat("jpeg"));
-            // Only set defaults on first load or if values are at default
-            const currentState = store.getState().liveStreamState;
-            if (
-              currentState.minVal === 0 &&
-              (currentState.maxVal === 65535 || currentState.maxVal === 32768)
-            ) {
-              // Set initial defaults for JPEG
-              dispatch(liveStreamSlice.setMinVal(0));
-              dispatch(liveStreamSlice.setMaxVal(255));
-            }
           } else {
             // Binary streaming - use 16-bit range
             dispatch(liveStreamSlice.setImageFormat(dataJson.format || "raw"));
-            const currentState = store.getState().liveStreamState;
-            if (
-              currentState.minVal === 0 &&
-              currentState.maxVal === 65535 &&
-              currentState.backendCapabilities.binaryStreaming
-            ) {
-              // Set default range for binary streaming (common 16-bit range)
-              dispatch(liveStreamSlice.setMinVal(0));
-              dispatch(liveStreamSlice.setMaxVal(32768));
-            }
           }
 
           // Update pixel size if available (support both field names)
@@ -744,18 +749,6 @@ const WebSocketHandler = () => {
         */
           //----------------------------------------------
         }
-      } else if (dataJson.name === "sigHistogramComputed") {
-        //console.log("sigHistogramComputed", dataJson);
-        // Handle histogram data similar to image updates
-        if (dataJson.args && dataJson.args.p0 && dataJson.args.p1) {
-          dispatch(
-            liveFrameSlice.setHistogramData({
-              x: dataJson.args.p0, // units
-              y: dataJson.args.p1, // hist
-            }),
-          );
-        }
-        //----------------------------------------------
       } else if (dataJson.name === "sigExperimentWorkflowUpdate") {
         //Args: {"arg0":{"status":"completed","step_id":0,"name":"Move to point 0","total_step_number":2424}}
         debugLog("sigExperimentWorkflowUpdate", dataJson);

@@ -24,6 +24,8 @@ import { createSlice } from '@reduxjs/toolkit';
  * }
  */
 
+const EDITING_MS = 2000; // an edit reaches the server 0.3 s after the last key, and comes back
+
 const initialState = {
   // Map of laser name -> { power, enabled }
   lasers: {},
@@ -39,8 +41,6 @@ const laserSlice = createSlice({
      */
     setLaserState: (state, action) => {
       const { laserName, power, enabled } = action.payload;
-      console.log("LaserSlice.setLaserState:", action.payload);
-      
       if (!state.lasers[laserName]) {
         state.lasers[laserName] = { power: 0, enabled: false };
       }
@@ -54,40 +54,34 @@ const laserSlice = createSlice({
     },
     
     /**
-     * Batch update multiple lasers at once.
-     * @param {Object} action.payload - { "laserName": { power, enabled }, ... }
+     * What the server says about some lights: { "laserName": { power, enabled }, ... }.
+     * A power that is being typed or dragged here stays as it is.
      */
-    setLasersState: (state, action) => {
-      console.log("LaserSlice.setLasersState:", action.payload);
-      const lasersData = action.payload;
-      
-      Object.entries(lasersData).forEach(([laserName, laserData]) => {
-        if (!state.lasers[laserName]) {
-          state.lasers[laserName] = { power: 0, enabled: false };
-        }
-        
-        if (laserData.power !== undefined) {
-          state.lasers[laserName].power = laserData.power;
-        }
-        if (laserData.enabled !== undefined) {
-          state.lasers[laserName].enabled = laserData.enabled;
-        }
-      });
+    setLasersState: {
+      prepare: (lasers) => ({ payload: { lasers, at: Date.now() } }),
+      reducer: (state, action) => {
+        const { lasers, at } = action.payload;
+        Object.entries(lasers).forEach(([laserName, { power, enabled }]) => {
+          const laser = (state.lasers[laserName] ??= { power: 0, enabled: false });
+          if (power !== undefined && !(at - laser.editedAt < EDITING_MS)) laser.power = power;
+          if (enabled !== undefined) laser.enabled = enabled;
+        });
+      },
     },
-    
+
     /**
-     * Set laser power only.
-     * @param {Object} action.payload - { laserName: string, power: number }
+     * The user changes a power: { laserName: string, power: number }
      */
-    setLaserPower: (state, action) => {
-      const { laserName, power } = action.payload;
-      
-      if (!state.lasers[laserName]) {
-        state.lasers[laserName] = { power: 0, enabled: false };
-      }
-      state.lasers[laserName].power = power;
+    setLaserPower: {
+      prepare: (edit) => ({ payload: { ...edit, at: Date.now() } }),
+      reducer: (state, action) => {
+        const { laserName, power, at } = action.payload;
+        const laser = (state.lasers[laserName] ??= { power: 0, enabled: false });
+        laser.power = power;
+        laser.editedAt = at;
+      },
     },
-    
+
     /**
      * Set laser enabled state only.
      * @param {Object} action.payload - { laserName: string, enabled: boolean }

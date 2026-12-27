@@ -2,9 +2,10 @@ import { configureStore } from "@reduxjs/toolkit";
 import { act, render, screen } from "@testing-library/react";
 import { Provider } from "react-redux";
 
+import detectorParametersReducer from "../state/slices/DetectorParametersSlice";
 import languageReducer from "../state/slices/LanguageSlice";
 import liveFrameReducer from "../state/slices/LiveFrameSlice";
-import liveStreamReducer from "../state/slices/LiveStreamSlice";
+import liveStreamReducer, { setFrameView } from "../state/slices/LiveStreamSlice";
 import objectiveReducer from "../state/slices/ObjectiveSlice";
 import LiveViewComponent from "./LiveViewComponent";
 
@@ -13,9 +14,12 @@ const show = (objective) => {
     reducer: {
       liveStreamState: liveStreamReducer, liveFrame: liveFrameReducer,
       objectiveState: objectiveReducer, languageState: languageReducer,
+      detectorParametersState: detectorParametersReducer,
     },
     preloadedState: { objectiveState: { ...objectiveReducer(undefined, { type: "" }), ...objective } },
   });
+  // the server says with the frames what they show: here the whole sensor, pixel by pixel
+  store.dispatch(setFrameView({ view: { x: 0, y: 0, width: 100, height: 75, sensorWidth: 100, sensorHeight: 75, subsampling: 1 } }));
   render(<Provider store={store}><LiveViewComponent /></Provider>);
 };
 

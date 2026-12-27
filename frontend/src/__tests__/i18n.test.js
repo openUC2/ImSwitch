@@ -9,6 +9,8 @@ import { translate } from "../i18n";
 import { GUIDES, LAYOUTS } from "../components/holo/holoGuides";
 import { ROIS, calibrationTargets } from "../components/slidescanner/slideScanner";
 import { MISSING_LABELS } from "../components/objective/lensProtection";
+import { QUICK_ITEMS } from "../components/LiveViewQuickBar";
+import { COMPRESSIONS, FORMATS, SIZES } from "../components/StreamSettings";
 import { SIDE_LABELS } from "../components/objective/SampleSurfacePanel";
 import APP_REGISTRY from "../constants/appRegistry";
 import { ONBOARDING_TOUR_STEPS } from "../constants/onboardingTour";
@@ -51,11 +53,11 @@ describe("German catalog coverage", () => {
       "InfoHint.jsx", "EmergencyStopBar.jsx", "CameraHealthBanner.jsx", "RunNotifier.jsx", "VizarrViewer.jsx",
       // Live View and its panels
       "LiveView.js", "AxisControl.jsx", "JoystickControl.jsx", "VirtualJoystickControl.js", "AutofocusController.js",
-      "FindSampleButton.jsx", "StreamControls.js", "StreamControlOverlay.js", "StreamPresets.js", "DisplayRangeControl.js",
+      "FindSampleButton.jsx", "StreamControls.js", "StreamSettings.jsx", "StreamPresets.js", "DisplayRangeControl.js",
       "DetectorParameters.js", "DetectorStreamToggle.jsx", "DetectorTriggerController.js", "WhiteBalanceButton.js",
       "CameraSettingsDialog.jsx", "RecordingStatusLine.jsx", "IlluminationController.js", "CanPowerControl.jsx",
       "ObjectiveSwitcher.js",
-      "ExtendedLEDMatrixController.jsx", "TravelLimitsNote.jsx", "HistogramOverlay.js", "AlignmentOverlay.js",
+      "ExtendedLEDMatrixController.jsx", "TravelLimitsNote.jsx", "LiveViewQuickBar.jsx", "FocusSlider.jsx", "AlignmentOverlay.js",
       "StrobeSettingsButton.jsx", "touch/TouchStagePanel.jsx",
       // settings and calibration of the FRAME, objectives
       "FRAMESettingsController.js", "FrameCalibrationApp.jsx", "LaserSettingsController.jsx", "ObjectiveController.js",
@@ -97,6 +99,11 @@ describe("German catalog coverage", () => {
 
   it("covers the lens protection's labels that are not literals", () => {
     expect([...MISSING_LABELS, ...SIDE_LABELS].filter((s) => !(s in de))).toEqual([]);
+  });
+
+  it("covers the live view's labels that are not literals", () => {
+    const labels = [...Object.values(QUICK_ITEMS), ...[...FORMATS, ...SIZES, ...COMPRESSIONS].map(([, ...text]) => text)].flat();
+    expect(labels.filter((s) => !(s in de))).toEqual([]);
   });
 
   it("covers the labels the acquisition app keeps in lists", () => {

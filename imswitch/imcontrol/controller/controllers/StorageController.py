@@ -15,6 +15,7 @@ from imswitch.imcommon.framework import Signal, Timer
 from imswitch.imcommon.model import APIExport, initLogger
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
+from .storage_upload_api import UploadApiMixin
 import time
 
 from imswitch.imcommon.model.storage_paths import (
@@ -47,7 +48,7 @@ class UpdateConfigPathRequest(BaseModel):
     persist: bool = False
 
 
-class StorageController(ImConWidgetController):
+class StorageController(UploadApiMixin, ImConWidgetController):
     """
     Controller for storage management API endpoints.
     
@@ -62,6 +63,7 @@ class StorageController(ImConWidgetController):
         self._logger = initLogger(self, tryInheritParent=False)
         self._monitor_started = False
         self._speedTestLock = threading.Lock()
+        self._init_upload()
         self._status_emit_interval_ms = 5000
         self._storage_status_timer = Timer()
         self._storage_status_timer.timeout.connect(self._emit_storage_status_update)

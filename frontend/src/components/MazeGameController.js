@@ -650,7 +650,6 @@ const MazeGameController = ({ title = "Maze Game" }) => {
                       />
                     ) : (
                       <LiveViewComponent 
-                        useFastMode={true} 
                         onDoubleClick={handleImageDoubleClick}
                       />
                     )}

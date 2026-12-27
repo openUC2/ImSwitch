@@ -15,15 +15,21 @@ on:
         description: "Git ref (optional)"
         required: false
 
+# A newer push to a pull request replaces the run of the older one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
+    timeout-minutes: 45
     permissions:
       contents: read
       actions: read
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]     # macOS: test-macos.yml, once a night
         python-version: ["3.11", "3.12"]
     runs-on: ${{ matrix.os }}
 
@@ -39,10 +45,8 @@ jobs:
 
       - name: Install dependencies
         run: |
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            sudo apt install -y xvfb libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
-                libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xfixes0
-          fi
+          sudo apt install -y xvfb libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+              libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xfixes0
 
           python3 -m pip install --upgrade pip
           python3 -m pip install .
@@ -85,17 +89,10 @@ jobs:
           # Run unit tests using --pyargs to find the installed package
           # The -p no:arkitekt_next disables the arkitekt pytest plugin which requires arkitekt_server
           # Note: pytest.ini already configures this, but we add it explicitly for clarity
-          if [ "$RUNNER_OS" == "Linux" ]; then
-            xvfb-run --server-args "-screen 0 1920x1080x24" python3 -m pytest \
-              --pyargs imswitch.imcontrol._test.unit \
-              -p no:arkitekt_next \
-              -v --tb=short
-          else
-            python3 -m pytest \
-              --pyargs imswitch.imcontrol._test.unit \
-              -p no:arkitekt_next \
-              -v --tb=short
-          fi
+          xvfb-run --server-args "-screen 0 1920x1080x24" python3 -m pytest \
+            --pyargs imswitch.imcontrol._test.unit \
+            -p no:arkitekt_next \
+            -v --tb=short 2>&1 | tee test.log
         shell: bash
 
       - name: SiLA 2 check against the virtual microscope
@@ -103,5 +100,14 @@ jobs:
           # Starts ImSwitch (virtual setup + sila2 block) and runs every step of
           # imswitch-sila-check against it. On its own: the API test server is one per session.
           python3 -m pytest --pyargs imswitch.imcontrol._test.api.test_sila2 \
-            -p no:arkitekt_next -v --tb=short
+            -p no:arkitekt_next -v --tb=short 2>&1 | tee -a test.log
+        shell: bash
+
+      - name: Show which tests failed
+        # As annotations: they can be read without signing in, the log cannot
+        if: failure()
+        run: |
+          grep -hE '^(FAILED|ERROR) ' test.log | head -10 | while read -r line; do
+            echo "::error title=Test::$line"
+          done || true
         shell: bash

@@ -34,14 +34,11 @@ const selectDetector = (dispatch, getState, name) => {
 };
 
 async function startDetector(dispatch, getState, name, params, protocolOverride) {
-  const { imageFormat, perDetectorSettings = {} } = getState().liveStreamState;
+  const { imageFormat } = getState().liveStreamState;
   const protocol = protocolOverride || imageFormat || "jpeg";
-  const saved = perDetectorSettings[name];
-  const result = await apiLiveViewControllerStartLiveView(
-    name,
-    protocol,
-    params || (saved?.protocol === protocol ? saved : null),
-  );
+  // Without params the server uses what it keeps for this camera. The browser used to send its
+  // own copy, which put changes made elsewhere back to an older state with every start.
+  const result = await apiLiveViewControllerStartLiveView(name, protocol, params);
   if (result?.status === "long_exposure") {
     // This camera's exposure is too long to stream; the UI offers Snap.
     dispatch(liveViewSlice.setIsStreamRunning(false));

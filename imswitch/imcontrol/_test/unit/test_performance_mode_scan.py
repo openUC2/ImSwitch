@@ -20,6 +20,7 @@ from imswitch.imcontrol._test.unit.simulated_stage import AT_ONCE, make_stage, w
 from imswitch.imcontrol.controller.controllers import ExperimentController as module
 from imswitch.imcontrol.controller.controllers.aufgaben.host import ImSwitchMicroscope
 from imswitch.imcontrol.controller.controllers.experiment_controller import experiment_performance_mode as performance
+from imswitch.imcontrol.controller.controllers.experiment_controller.experiment_normal_mode import ExperimentNormalMode
 from imswitch.imcontrol.controller.controllers.experiment_controller.models import (
     Experiment, FocusMapConfig, NeighborPoint, ParameterValue, Point)
 from imswitch.imcontrol.model.io.background_finalizer import BackgroundFinalizer
@@ -234,6 +235,20 @@ def test_every_picture_is_at_its_place(scope, tmp_path, trigger):
     assert sorted(c.finished[0]["canvases"]) == _images(tmp_path)
     protocol = json.load(open(glob.glob(str(tmp_path / "**" / "*_run_protocol.json"), recursive=True)[0]))
     assert protocol["mode"] == "performance" and protocol["total_frames"] == 72 and len(protocol["scans"]) == 2
+
+
+def test_a_stack_has_the_scale_of_its_steps_in_both_modes(scope, tmp_path):
+    c, tile = scope(), {"region_id": "area", "x": 0, "y": 0, "iX": 0, "iY": 0}
+    c.run(zStack=True, zStackMin=-5, zStackMax=5, zStackStepSize=2.5)
+    _over(c)
+    normal, = ExperimentNormalMode(c)._setup_ome_writers(
+        [[tile]], {}, 0, "run", str(tmp_path / "normal"), "run", [5, 2.5, 0, -2.5, -5], [100], isRGB=False)
+    normal.finalize()
+    images = _images(tmp_path)
+    assert len(images) == 2
+    for image in images:
+        first, = zarr.open(image, mode="r").attrs["multiscales"][0]["datasets"]
+        assert first["coordinateTransformations"][0]["scale"][2] == 2.5
 
 
 def test_a_picture_has_the_number_of_its_field_in_the_protocol(scope, tmp_path):

@@ -388,6 +388,7 @@ class ExperimentNormalMode(ExperimentModeBase):
                 # here filled one slot of n_times and multiplied the canvas size
                 # by n_times, which also tripped the large-scan policy.
                 n_time_points=1, n_z_planes=len(z_positions),
+                z_step=(z_positions[-1] - z_positions[0]) / max(len(z_positions) - 1, 1),
                 n_channels=n_channels, channel_names=channel_names,
             )
             file_writers.append(OMEWriter(

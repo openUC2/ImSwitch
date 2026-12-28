@@ -99,6 +99,7 @@ class ExperimentModeBase(ABC):
                            min_period: float = 0.2,
                            n_time_points: int = 1,
                            n_z_planes: int = 1,
+                           z_step: float = 0,
                            n_channels: int = 1,
                            channel_names: Optional[List[str]] = None) -> OMEWriterConfig:
         """
@@ -115,6 +116,7 @@ class ExperimentModeBase(ABC):
             min_period: Minimum period between writes
             n_time_points: Number of time points
             n_z_planes: Number of Z planes
+            z_step: From plane to plane (µm), for the scale of the image
             n_channels: Number of channels
             
         Returns:
@@ -133,6 +135,7 @@ class ExperimentModeBase(ABC):
             pyramid=pyramid,
             min_period=min_period,
             pixel_size=pixel_size,
+            pixel_size_z=abs(z_step) or 1.0,
             n_time_points=n_time_points,
             n_z_planes=n_z_planes,
             n_channels=n_channels,

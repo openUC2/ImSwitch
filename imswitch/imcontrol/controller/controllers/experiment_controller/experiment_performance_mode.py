@@ -347,7 +347,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             write_zarr=c._ome_write_zarr or not grid.about,     # scan_grid has promised an OME-Zarr
             write_stitched_tiff=c._ome_write_stitched_tiff,
             write_individual_tiffs=c._ome_write_individual_tiffs, pyramid=c._ome_pyramid,
-            n_z_planes=scan["nz"], n_channels=len(grid.lights), channel_names=list(grid.lights))
+            n_z_planes=scan["nz"], z_step=scan["zstep"], n_channels=len(grid.lights), channel_names=list(grid.lights))
         writer = OMEWriter(
             file_paths=self.create_ome_file_paths(grid.path(t)), tile_shape=self.tile_shape(),
             grid_shape=(nx, ny), grid_geometry=(*fields[0], scan["xstep"], scan["ystep"]),

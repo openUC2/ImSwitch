@@ -37,10 +37,9 @@ class Lasers:
 def make_controller(controllers=None, positioners=None, scan=None):
     c = object.__new__(UC2ConfigController)
     c._logger = c._UC2ConfigController__logger = logging.getLogger("test")
-    can = SimpleNamespace(scan=lambda timeout=5, probe_range=False: scan or {},
-                          register_callback=lambda i, cb: None)
-    esp32 = SimpleNamespace(can=can, serial=SimpleNamespace(baudrate=921600))
-    manager = SimpleNamespace(ESP32=esp32, isConnected=lambda: True, serialport="/dev/ttyUSB0")
+    can = SimpleNamespace(scan=lambda timeout=5, probe_range=False: scan or {})
+    manager = SimpleNamespace(ESP32=SimpleNamespace(can=can), isConnected=lambda: True,
+                              serialport="/dev/ttyUSB0", problem=lambda: None)
     registry = controllers or {}
     positioner_map = positioners or {}
     c.lasers = Lasers()
@@ -50,7 +49,6 @@ def make_controller(controllers=None, positioners=None, scan=None):
             "getAllDeviceNames": lambda self: list(positioner_map),
             "__getitem__": lambda self, k: positioner_map[k]})())
     c._setupInfo = SimpleNamespace(uc2Config=UC2ConfigInfo(firmwareServerUrl="http://fw/firmware"))
-    c._commChannel = SimpleNamespace(sigUpdateCANDevices=Signal())
     c.sigOTAStatusUpdate, c.sigUSBFlashStatusUpdate = Signal(), Signal()
     c.sigFirmwareUpdatesAvailable = Signal()
     c.getFirmwareInfo = lambda: {"connected": True, "pindef": "UC2_canopen_master",
@@ -91,7 +89,8 @@ def test_usb_flash_is_refused_during_a_can_upload():
 
 def test_busy_hardware_refuses_the_update():
     experiment = SimpleNamespace(getExperimentStatus=lambda: {"status": "running"})
-    motor = SimpleNamespace(isBusy=lambda steps, timeout=1: True)
+    motor = SimpleNamespace(state=lambda: {0: SimpleNamespace(moving=False),
+                                           1: SimpleNamespace(moving=True)})
     c = make_controller(controllers={"Experiment": experiment},
                         positioners={"ESP32Stage": SimpleNamespace(_motor=motor)})
     result = c.startFirmwareUpdate()
@@ -137,6 +136,28 @@ def test_startup_check_stays_quiet_while_busy():
     assert c.getFirmwareUpdatePrompt() == {"updates_available": 0}
 
 
+def test_prompt_says_why_there_is_no_stage():
+    c = make_controller()
+    problem = {"message": "The firmware of this board does not fit.", "solution": "update"}
+    c._master.UC2ConfigManager.problem = lambda: problem
+    assert c.getFirmwareUpdatePrompt() == {"updates_available": 0, "problem": problem}
+
+
+def test_link_for_flashing():
+    c = make_controller()
+    calls, manager, link = [], c._master.UC2ConfigManager, c._can_network.usb.link
+    manager.closeSerial, manager.initSerial = lambda: calls.append("close"), lambda: calls.append("connect")
+    assert link.current_port() == "/dev/ttyUSB0"
+    link.release()
+    link.restore()
+
+    def nothing_to_close():
+        raise AttributeError("No UC2 board is connected")
+    manager.closeSerial = nothing_to_close
+    link.release()
+    assert calls == ["close", "connect"]
+
+
 def test_startup_timer_only_when_enabled(monkeypatch):
     started = []
     monkeypatch.setattr(threading.Timer, "start", lambda self: started.append(self))
@@ -172,6 +193,7 @@ def test_check_on_connect_save_failure_is_reported(monkeypatch):
 
 def test_recommended_firmware_for_the_connected_board_and_another_port(monkeypatch):
     c = make_controller()
+    c.getFirmwareInfo = lambda: {"pindef": "UC2_canopen_master", "canId": 1}
     usb, server = c._can_network.usb, c._can_network.server
     monkeypatch.setattr(usb, "detect_chip", lambda port: "esp32")
     seen = []
@@ -182,7 +204,7 @@ def test_recommended_firmware_for_the_connected_board_and_another_port(monkeypat
     own = c.getRecommendedFirmware()            # ImSwitch's board: read over the open link
     assert own["source"] == "imswitch" and own["port"] == "/dev/ttyUSB0"
     assert own["recommended"]["filename"] == "x.bin"
-    assert seen[-1]["canId"] == 1               # a master without a reported id is node 1
+    assert seen[-1]["canId"] == 1
     assert c.getRecommendedFirmware(port="/dev/ttyUSB0")["source"] == "imswitch"
 
     monkeypatch.setattr(usb, "identify", lambda port, **kw: {
@@ -194,5 +216,5 @@ def test_recommended_firmware_for_the_connected_board_and_another_port(monkeypat
 
     monkeypatch.setattr(usb, "identify", lambda port, **kw: {"status": "busy", "message": "m"})
     assert c.getRecommendedFirmware(port="/dev/ttyACM0")["status"] == "busy"
-    c.getFirmwareInfo = lambda: {"connected": False}
+    c.getFirmwareInfo = lambda: {}
     assert c.getRecommendedFirmware()["status"] == "error"

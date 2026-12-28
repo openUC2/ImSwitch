@@ -21,8 +21,8 @@ from .images import CAN_NODES, device_mapping, legacy_image, recommend_image, up
 from .network import CanNetwork
 from .ota import CanOta
 from .updater import FirmwareUpdater, UpdateHooks
-from .usb import UsbFlasher, parse_state_reply
+from .usb import UsbFlasher, board_identity
 
 __all__ = ["CanNetwork", "CanBus", "CanOta", "FirmwareServer", "FirmwareUpdater", "UpdateHooks",
            "UsbFlasher", "SerialPortGuard", "CAN_NODES", "device_mapping", "legacy_image",
-           "recommend_image", "parse_state_reply", "update_status"]
+           "recommend_image", "board_identity", "update_status"]

@@ -2,7 +2,7 @@
 
 Talks to the master through a uc2rest client (``client()`` returns it, or
 None when no board is connected). A bus scan SDO-reads every routed node's
-build, fwVersion (OD 0x2500), fwImage (OD 0x2501) and MAC.
+build, fwVersion (OD 0x2500), fwImage (OD 0x2501), MAC and protocol (uc2).
 """
 import logging
 import time
@@ -20,22 +20,16 @@ class CanBus:
 
     def scan(self, timeout=5, probe_range=False) -> dict:
         """{"master": {...}, "scan": [{canId, deviceTypeStr, statusStr, build,
-        fwVersion, fwImage, mac}], "detected_ids": [...]}; {} when there is no
+        fwVersion, fwImage, mac, uc2}], "detected_ids": [...]}; {} when there is no
         CAN master or the scan failed."""
         can = self._can()
         if can is None:
             self._log.error("CAN bus module not available in UC2 client")
             return {}
         try:
-            try:
-                response = can.scan(timeout=timeout, probe_range=probe_range)
-            except TypeError:  # uc2rest without probe_range
-                response = can.scan(timeout=timeout)
+            result = can.scan(timeout=timeout, probe_range=probe_range)
         except Exception as e:
             self._log.error(f"Error scanning CAN bus: {e}")
-            return {}
-        result = response[-1] if isinstance(response, (list, tuple)) and response else response
-        if not isinstance(result, dict):
             return {}
         result["detected_ids"] = [d["canId"] for d in result.get("scan", [])]
         self._log.info(f"Detected CAN devices: {result['detected_ids']}")
@@ -45,31 +39,21 @@ class CanBus:
         """Move a node to *new_id* over the bus, identified by MAC (preferred;
         the master finds it) or by its current id. The node persists the id and
         reappears there after ~0.3 s."""
-        client = self._client()
-        if self._can() is None:
+        can = self._can()
+        if can is None:
             return {"status": "error", "message": "CAN bus module not available"}
-        payload = {"task": "/can_act", "setRemoteNodeId": int(new_id)}
-        if mac:
-            payload["byMac"] = str(mac)
-        elif target is not None:
-            payload["target"] = int(target)
-            if expect_mac:
-                payload["expectMac"] = str(expect_mac)
-        else:
-            return {"status": "error", "message": "provide either 'mac' or 'target'"}
         self._log.info(f"Reassigning CAN node {mac or target} -> {new_id}")
         try:
-            response = client.post_json("/can_act", payload, getReturn=True, timeout=timeout,
-                                        nResponses=1)
+            reply = can.set_remote_node_id(new_id, target=None if mac else target, by_mac=mac or None,
+                                           expect_mac=expect_mac or None, timeout=timeout)
         except Exception as e:
             self._log.error(f"reassignCANId failed: {e}")
             return {"status": "error", "message": str(e)}
-        result = response[-1] if isinstance(response, (list, tuple)) and response else response
-        return result if isinstance(result, dict) else {"status": "success", "response": result}
+        return {**reply, "status": "success"}
 
     def restart(self, can_id) -> None:
         """Reboot node *can_id* (0 = the master itself)."""
-        self._can().reboot_remote(can_address=can_id, isBlocking=True, timeout=1)
+        self._can().reboot_remote(can_address=can_id)
 
     def wait_for_version(self, can_id, expected, cancel=None, settle=4, timeout=40):
         """After an OTA: wait until *can_id* answers the scan with *expected*.

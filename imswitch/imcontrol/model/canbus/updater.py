@@ -20,8 +20,8 @@ from .images import choose_image, legacy_image, update_status
 class UpdateHooks:
     """What the host (ImSwitch) contributes."""
     usb_info: Callable[[], dict] = dict
-    """Identity of the USB board: {connected, pindef, isMaster, fwVersion, fwImage, date,
-    serialport}."""
+    """Identity of the USB board (board_identity) with serialport; {} without a board. One whose
+    firmware does not fit counts: this is how it gets a new one."""
     blockers: Callable[[], list] = list
     """Reasons not to start now, e.g. an experiment is running."""
     before_update: Callable[[], None] = field(default=lambda: None)
@@ -69,18 +69,17 @@ class FirmwareUpdater:
 
         usb = self.hooks.usb_info() or {}
         pindef = str(usb.get("pindef") or "")
-        is_can_master = bool(usb.get("isMaster")) or "can" in pindef.lower()
-        scan = self.bus.scan(timeout=timeout, probe_range=probe_range) if is_can_master else {}
+        scan = self.bus.scan(timeout=timeout, probe_range=probe_range) if usb.get("isMaster") else {}
         master = scan.get("master") or {}
 
         devices = []
-        if usb.get("connected") or master:
+        if pindef or master:
             image, source = choose_image(usb.get("fwImage") or master.get("fwImage"), pindef,
                                          master.get("canId"), on_server)
             devices.append(entry(usb.get("fwVersion") or master.get("fwVersion"), image, source,
                                  canId=master.get("canId"), deviceTypeStr=pindef or "usb",
-                                 connection="usb", build=usb.get("date") or master.get("build"),
-                                 mac=master.get("mac")))
+                                 connection="usb", build=master.get("build"),
+                                 mac=usb.get("mac") or master.get("mac")))
         for node in scan.get("scan", []):
             devices.append(entry(node.get("fwVersion"),
                                  node.get("fwImage") or legacy_image(node.get("canId")),

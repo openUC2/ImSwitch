@@ -6,9 +6,9 @@ from imswitch.imcontrol.model import configfiletools
 
 class _Setup:
     @classmethod
-    def from_json(cls, text, infer_missing=True):
+    def from_dict(cls, setup, infer_missing=True):
         obj = cls()
-        obj.text = text
+        obj.which = setup["which"]
         return obj
 
 
@@ -23,10 +23,10 @@ def test_relative_config_file_is_the_one_in_the_working_directory(tmp_path, monk
     monkeypatch.chdir(work)
     loaded = configfiletools.loadSetupInfo(
         types.SimpleNamespace(setupFileName="setups/scope.json"), _Setup)
-    assert "asked for" in loaded.text
+    assert loaded.which == "the file that was asked for"
     # a bare name still means the setups folder
     loaded = configfiletools.loadSetupInfo(types.SimpleNamespace(setupFileName="scope.json"), _Setup)
-    assert "stale copy" in loaded.text
+    assert loaded.which == "stale copy in the setups folder"
 
 
 def test_a_port_another_server_listens_on_counts_as_in_use():

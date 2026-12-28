@@ -35,7 +35,7 @@ class FakeGalvo:
 
     def _do(self, name, **kwargs):
         self.calls.append((name, kwargs))
-        return {"return": 1, "qid": 1}
+        return {"qid": 1, "ok": 1}
 
     def set_circle(self, **kwargs):
         return self._do("set_circle", **kwargs)

@@ -170,27 +170,6 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
             self.__logger.error(f"Failed to start galvo scan: {e}")
             return {"error": str(e)}
 
-    @staticmethod
-    def _nack(result: Any) -> Optional[str]:
-        """
-        Why a UC2-REST reply is not an acknowledgement, or None when it is one.
-
-        post_json returns a dict, a list of dicts, a failure string ("No response
-        received", "communication interrupted ...", "Failed to Send") or a bare qid
-        when no reply was awaited. A CAN master answers {"return": 1|0, "qid"}, a
-        standalone board {"success": true|false}; either may carry an "error".
-        """
-        if isinstance(result, str):
-            return result
-        for reply in (result if isinstance(result, list) else [result]):
-            if not isinstance(reply, dict):
-                continue
-            if reply.get('error'):
-                return str(reply['error'])
-            if reply.get('return') == 0 or reply.get('success') is False:
-                return f"firmware rejected the command: {reply}"
-        return None
-
     def stop_scan(self, timeout: int = 1) -> Dict[str, Any]:
         """
         Stop the galvo scanner, then park the beam if park_on_stop is set.
@@ -209,10 +188,6 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         except Exception as e:
             self.__logger.error(f"Failed to stop galvo scan: {e}")
             return {"error": str(e)}
-        err = self._nack(result)
-        if err:
-            self.__logger.error(f"Stop galvo scan not acknowledged: {err}")
-            return {"error": f"Stop not acknowledged: {err}"}
 
         self._is_scanning = False
         self.__logger.info("Stopped galvo scan")
@@ -240,11 +215,6 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         except Exception as e:
             self.__logger.error(f"Failed to park galvo: {e}")
             return {"error": str(e)}
-        err = self._nack(result)
-        if err:
-            self.__logger.error(
-                f"Park at ({self._park_x}, {self._park_y}) not acknowledged: {err}")
-            return {"error": f"Park not acknowledged: {err}"}
         self._is_scanning = False
         self._arb_scan_running = False
         self.__logger.info(f"Parked galvo at ({self._park_x}, {self._park_y})")
@@ -266,10 +236,6 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         except Exception as e:
             self.__logger.error(f"Failed to move galvo: {e}")
             return {"error": str(e)}
-        err = self._nack(result)
-        if err:
-            self.__logger.error(f"Move to ({x}, {y}) not acknowledged: {err}")
-            return {"error": f"Move not acknowledged: {err}"}
         self._is_scanning = False
         self._arb_scan_running = False
         self._circle = None
@@ -295,16 +261,10 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         try:
             result = self._galvo.get_galvo_status(timeout=timeout)
 
-            # post_json may return a single dict, a list of response dicts, or an
-            # error string (on timeout / qid mismatch). Normalize to a dict so a
-            # non-dict never crashes with "'str' object has no attribute 'get'".
-            resp = self._extract_status_dict(result)
-
             # Update internal state from hardware response
-            if resp:
-                self._is_scanning = bool(resp.get('running', self._is_scanning))
-                self._current_frame = resp.get('current_frame', self._current_frame)
-                self._current_line = resp.get('current_line', self._current_line)
+            self._is_scanning = bool(result.get('running', self._is_scanning))
+            self._current_frame = result.get('current_frame', self._current_frame)
+            self._current_line = result.get('current_line', self._current_line)
 
             return {
                 "running": self._is_scanning,
@@ -320,30 +280,6 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
                 "running": self._is_scanning,
                 "config": self.get_config_dict()
             }
-
-    @staticmethod
-    def _extract_status_dict(result: Any) -> Optional[Dict[str, Any]]:
-        """
-        Normalize a UC2-REST post_json return value into a status dict.
-
-        post_json returns different shapes depending on the transport/timing:
-        - dict: use directly
-        - list of dicts: pick the entry carrying the galvo status/qid
-        - str (e.g. "communication interrupted by timeout ..."): no status
-        """
-        if isinstance(result, dict):
-            return result
-        if isinstance(result, list):
-            for item in result:
-                if isinstance(item, dict) and (
-                    'running' in item or 'scanActive' in item
-                ):
-                    return item
-            # Fall back to the first dict in the list (may just carry qid)
-            for item in result:
-                if isinstance(item, dict):
-                    return item
-        return None
 
     def set_dac(self, channel: int = 1, frequency: int = 1, offset: int = 0,
                 amplitude: float = 1.0, clk_div: int = 0, phase: int = 0,
@@ -444,10 +380,6 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         except Exception as e:
             self.__logger.error(f"Failed to start galvo circle: {e}")
             return {"error": str(e)}
-        err = self._nack(result)
-        if err:
-            self.__logger.error(f"Circle not acknowledged: {err}")
-            return {"error": f"Circle not acknowledged: {err}"}
 
         self._circle = nominal
         self._is_scanning = True
@@ -501,10 +433,6 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         except Exception as e:
             self.__logger.error(f"Failed to set arbitrary points: {e}")
             return {"error": str(e)}
-        err = self._nack(result)
-        if err:
-            self.__logger.error(f"Arbitrary points not acknowledged: {err}")
-            return {"error": f"Points not acknowledged: {err}"}
 
         self._arbitrary_points = points
         self._arb_laser_trigger = laser_trigger
@@ -523,10 +451,6 @@ class ESP32GalvoScannerManager(GalvoScannerManager):
         except Exception as e:
             self.__logger.error(f"Failed to stop arbitrary scan: {e}")
             return {"error": str(e)}
-        err = self._nack(result)
-        if err:
-            self.__logger.error(f"Stop arbitrary scan not acknowledged: {err}")
-            return {"error": f"Stop not acknowledged: {err}"}
         self._arb_scan_running = False
         self._arb_scan_paused = False
         return {"status": "stopped", "hardware_response": result}

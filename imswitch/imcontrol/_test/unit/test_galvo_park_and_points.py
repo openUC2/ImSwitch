@@ -14,6 +14,7 @@ import logging
 from types import SimpleNamespace
 
 import pytest
+from uc2rest import NoAnswer, Refused
 
 from imswitch.imcontrol.controller.controllers.GalvoScannerController import (
     GalvoScannerController,
@@ -24,20 +25,8 @@ from imswitch.imcontrol.model.managers.galvoscanners.ESP32GalvoScannerManager im
 )
 from imswitch.imcontrol.model.SetupInfo import GalvoScannerInfo, SetupInfo
 
-ACK_REPLIES = [
-    {"return": 1, "qid": 5},           # CAN master
-    [{"return": 1, "qid": 5}],         # post_json returns a list
-    {"success": True},                 # standalone board
-    17,                                # bare qid: sent, no reply awaited
-]
-NACK_REPLIES = [
-    "No response received",
-    "communication interrupted by timeout or reset: 5 and code:{}",
-    "Failed to Send",
-    [{"return": 0, "qid": 5}],         # master: no route / SDO write timed out
-    {"success": False, "error": "Invalid configuration values"},
-    [{"return": 1}, {"error": "node 0x15 unreachable"}],
-]
+NO_ANSWER = NoAnswer("the board did not answer")
+ERRORS = [NO_ANSWER, Refused({"error": "unreachable", "message": "node 21 does not answer"}), RuntimeError("serial closed")]
 
 
 class FakeGalvo:
@@ -49,7 +38,7 @@ class FakeGalvo:
 
     def _do(self, name, *args):
         self.calls.append((name, args))
-        reply = self.replies.get(name, {"return": 1, "qid": 1})
+        reply = self.replies.get(name, {"qid": 1, "ok": 1})
         if isinstance(reply, Exception):
             raise reply
         return reply
@@ -87,16 +76,14 @@ POINTS = [{"x": 100, "y": 200, "dwell_us": 500}, {"x": 300, "y": 400, "dwell_us"
 # park
 # --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("reply", ACK_REPLIES)
-def test_park_acknowledged(reply):
+def test_park_acknowledged():
     mgr, galvo = make_manager(park_x=1000, park_y=3000)
-    galvo.replies["set_position"] = reply
     out = mgr.park()
     assert out["status"] == "parked" and (out["x"], out["y"]) == (1000, 3000)
     assert galvo.calls == [("set_position", (1000, 3000))]
 
 
-@pytest.mark.parametrize("reply", NACK_REPLIES + [RuntimeError("serial closed")])
+@pytest.mark.parametrize("reply", ERRORS)
 def test_park_not_acknowledged_is_an_error(reply):
     mgr, galvo = make_manager()
     mgr._is_scanning = True
@@ -134,7 +121,7 @@ def test_stop_scan_without_park_on_stop_does_not_move_the_beam():
 def test_unacknowledged_stop_is_an_error_and_does_not_park():
     mgr, galvo = make_manager()
     mgr._is_scanning = True
-    galvo.replies["stop_galvo_scan"] = "No response received"
+    galvo.replies["stop_galvo_scan"] = NO_ANSWER
     out = mgr.stop_scan()
     assert "error" in out
     assert galvo.names() == ["stop_galvo_scan"]
@@ -144,7 +131,7 @@ def test_unacknowledged_stop_is_an_error_and_does_not_park():
 def test_failed_park_after_stop_is_reported():
     mgr, galvo = make_manager()
     mgr._is_scanning = True
-    galvo.replies["set_position"] = [{"return": 0, "qid": 3}]
+    galvo.replies["set_position"] = NO_ANSWER
     out = mgr.stop_scan()
     assert "error" in out and "parking failed" in out["error"]
     assert mgr._is_scanning is False         # the stop itself did succeed
@@ -236,7 +223,7 @@ def test_points_started_once_acknowledged():
     assert galvo.calls[0] == ("set_arbitrary_points", (POINTS, "HIGH"))
 
 
-@pytest.mark.parametrize("reply", NACK_REPLIES)
+@pytest.mark.parametrize("reply", ERRORS)
 def test_points_not_acknowledged_is_an_error(reply):
     mgr, galvo = make_manager()
     galvo.replies["set_arbitrary_points"] = reply
@@ -291,7 +278,7 @@ def test_resume_without_pause_is_an_error():
 def test_unacknowledged_pause_keeps_the_scan_marked_running():
     mgr, galvo = make_manager()
     mgr.set_arbitrary_points(POINTS)
-    galvo.replies["stop_galvo_scan"] = "No response received"
+    galvo.replies["stop_galvo_scan"] = NO_ANSWER
     assert "error" in mgr.pause_arbitrary_scan()
     state = mgr.get_arbitrary_scan_state()
     assert state["running"] is True and state["paused"] is False
@@ -328,7 +315,7 @@ def test_parkGalvo_reports_success_with_position():
 
 def test_parkGalvo_reports_an_unacknowledged_park_as_error():
     mgr, galvo = make_manager()
-    galvo.replies["set_position"] = "No response received"
+    galvo.replies["set_position"] = NO_ANSWER
     out = make_controller(mgr).parkGalvo()
     assert "error" in out and "status" not in out
 
@@ -341,7 +328,7 @@ def test_parkGalvo_without_a_board_is_an_error():
 
 def test_stopGalvoScan_surfaces_a_failed_stop():
     mgr, galvo = make_manager()
-    galvo.replies["stop_galvo_scan"] = [{"return": 0, "qid": 1}]
+    galvo.replies["stop_galvo_scan"] = NO_ANSWER
     assert "error" in make_controller(mgr).stopGalvoScan()
 
 
@@ -351,10 +338,10 @@ def test_setArbitraryPoints_surfaces_errors_and_enforces_the_firmware_limit():
     pts = json.dumps([{"x": 1, "y": 1, "dwell_us": 1}] * 257)
     assert "256" in ctrl.setArbitraryPoints(pts, apply_affine=False)["error"]
 
-    galvo.replies["set_arbitrary_points"] = "No response received"
+    galvo.replies["set_arbitrary_points"] = NO_ANSWER
     assert "error" in ctrl.setArbitraryPoints(json.dumps(POINTS), apply_affine=False)
 
-    galvo.replies["set_arbitrary_points"] = {"return": 1, "qid": 2}
+    del galvo.replies["set_arbitrary_points"]
     out = ctrl.setArbitraryPoints(json.dumps(POINTS), apply_affine=False)
     assert out["status"] == "points_set" and out["num_points"] == 2
 
@@ -364,7 +351,7 @@ def test_arbitrary_stop_and_pause_surface_errors(method):
     mgr, galvo = make_manager()
     ctrl = make_controller(mgr)
     ctrl.setArbitraryPoints(json.dumps(POINTS), apply_affine=False)
-    galvo.replies["stop_galvo_scan"] = "No response received"
+    galvo.replies["stop_galvo_scan"] = NO_ANSWER
     assert "error" in getattr(ctrl, method)()
 
 
@@ -391,7 +378,7 @@ def test_axis_scale_reaches_every_dac_write():
 def test_axis_scale_applies_to_the_raster_window():
     mgr, galvo = make_manager(scale_y=1.25)
     seen = {}
-    galvo.set_galvo_scan = lambda **kw: seen.update(kw) or {"return": 1}
+    galvo.set_galvo_scan = lambda **kw: seen.update(kw) or {"qid": 1, "ok": 1}
     mgr.start_scan(x_min=1048, x_max=3048, y_min=1048, y_max=3048)
     assert (seen["x_min"], seen["x_max"], seen["y_min"], seen["y_max"]) == (1048, 3048, 798, 3298)
     assert mgr.config.y_min == 1048                           # the config stays nominal

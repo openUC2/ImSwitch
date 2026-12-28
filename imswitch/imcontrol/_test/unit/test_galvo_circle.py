@@ -11,6 +11,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from uc2rest import NoAnswer, Refused
 
 from imswitch.imcontrol.controller.controllers.GalvoScannerController import (
     GalvoScannerController,
@@ -29,7 +30,7 @@ class FakeGalvo:
 
     def _do(self, name, **kwargs):
         self.calls.append((name, kwargs))
-        reply = self.replies.get(name, {"return": 1, "qid": 1})
+        reply = self.replies.get(name, {"qid": 1, "ok": 1})
         if isinstance(reply, Exception):
             raise reply
         return reply
@@ -81,9 +82,9 @@ def test_circle_needs_a_radius():
     assert galvo.calls == []
 
 
-@pytest.mark.parametrize("reply", ["No response received", [{"return": 0, "qid": 5}],
-                                   {"success": False, "error": "circle leaves the DAC range"},
-                                   ValueError("too fast")])
+@pytest.mark.parametrize("reply", [
+    NoAnswer("the board did not answer"), ValueError("too fast"),
+    Refused({"error": "bad_request", "message": "circle leaves the DAC range"})])
 def test_circle_not_acknowledged_is_an_error(reply):
     mgr, galvo = make_manager()
     galvo.replies["set_circle"] = reply
@@ -119,5 +120,5 @@ def test_controller_endpoints():
     state = GalvoScannerController.getGalvoCircleState(ctrl)
     assert state["circling"] is True and state["scannerName"] == "galvo"
     assert GalvoScannerController.stopGalvoCircle(ctrl)["status"] == "stopped"
-    galvo.replies["set_circle"] = "No response received"
+    galvo.replies["set_circle"] = NoAnswer("the board did not answer")
     assert "error" in GalvoScannerController.startGalvoCircle(ctrl, r=250)

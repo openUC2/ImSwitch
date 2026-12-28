@@ -50,9 +50,10 @@ class _Camera:
         self.board, self.lost, self.missed, self.numbers = board, lost, missed, numbers
         self.parameters = {"trigger_source": SimpleNamespace(value="Continuous")}
         self.exposure_ms, self.sources, self._running, self._tap = exposure_ms, ["Continuous"], False, None
-        if cable:
-            board.client.camera_trigger.register_callback(
-                "cable", lambda info: self.source == "External trigger" and self._expose())
+        if cable:                   # the pulse itself, not the message about it, which may come late
+            send = board._send
+            board._send = lambda line: (line.get("event") == "cam" and self.source == "External trigger"
+                                        and self._expose(), send(line))
 
     @property
     def source(self):

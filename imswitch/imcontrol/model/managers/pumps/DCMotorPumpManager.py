@@ -3,6 +3,7 @@ import threading
 import time
 
 import numpy as np
+from uc2rest import UC2Error
 
 from imswitch.imcommon.model import initLogger
 from .PumpManager import PumpManager
@@ -43,7 +44,7 @@ class DCMotorPumpManager(PumpManager):
         self.axis = self.properties.get("axis", "A")
         self._sign = -1 if self.properties.get("invert", False) else 1
         self.boardName = self.properties["rs232device"]
-        self._esp32 = rs232sManager[self.boardName]._esp32
+        self._board = rs232sManager[self.boardName]
         self._commandLock = threading.Lock()    # a stop never overtakes the start it is meant for
         try:
             self._motor()
@@ -51,12 +52,8 @@ class DCMotorPumpManager(PumpManager):
             self._logger.error(str(e))
 
     def _motor(self):
-        """The board's motor interface; raises unless the pump board is there."""
-        if not self._esp32.serial.is_connected:
-            raise RuntimeError(f"pump {self.name}: board {self.boardName} is not connected")
-        motor = self._esp32.motor
-        if not hasattr(motor, "run_dc"):
-            raise RuntimeError(f"pump {self.name}: this uc2-rest has no Motor.run_dc, update it")
+        """The board's motor interface; raises RuntimeError unless the pump board is there."""
+        motor = self._board._esp32.motor
         if not motor.is_dc_board():     # the same command would move a stage or the turret
             raise RuntimeError(f"pump {self.name}: board {self.boardName} is not an openUC2 XIAO "
                                "microscopy board; check its deviceID")
@@ -77,16 +74,16 @@ class DCMotorPumpManager(PumpManager):
         with self._commandLock:
             if self._stopped.is_set():
                 return
-            if motor.run_dc(self.axis, self._sign * duty, on_time_ms):
-                return
+            try:
+                return motor.run_dc(self.axis, self._sign * duty, on_time_ms)
+            except UC2Error as e:
+                why = e
         self._stop()        # it may have started without the answer reaching us
-        raise RuntimeError(f"pump {self.name}: the board did not confirm the start, stopped")
+        raise RuntimeError(f"pump {self.name}: the board did not confirm the start, stopped: {why}")
 
     def _on_time_ms(self):
-        """(signed ms the motor ran so far, stands still); raises when the board is silent."""
+        """(signed ms the motor ran so far, stands still)"""
         state = self._motor().get_dc(self.axis)
-        if state is None:
-            raise RuntimeError(f"pump {self.name}: board {self.boardName} does not answer")
         return self._sign * state["on_time_ms"], state["isDone"]
 
     def _pump_volume(self, volume_ul, rate_ul_min):
@@ -118,7 +115,10 @@ class DCMotorPumpManager(PumpManager):
     def _stop(self):
         motor = self._motor()
         with self._commandLock:
-            # a lost stop leaves the pump running: ask again once
-            if not (motor.run_dc(self.axis, 0) or motor.run_dc(self.axis, 0)):
-                raise RuntimeError(f"pump {self.name}: the board did not confirm the stop, "
-                                   "the pump may still run: switch off its power")
+            for _ in range(2):      # a lost stop leaves the pump running: ask again once
+                try:
+                    return motor.run_dc(self.axis, 0)
+                except UC2Error as e:
+                    why = e
+        raise RuntimeError(f"pump {self.name}: the board did not confirm the stop, "
+                           f"the pump may still run: switch off its power ({why})")

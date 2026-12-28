@@ -4,6 +4,7 @@ import time
 from types import SimpleNamespace
 
 import pytest
+from uc2rest import NoAnswer
 
 from imswitch.imcontrol.model.SetupInfo import PeripheralInfo, SetupInfo
 from imswitch.imcontrol.model.managers.PumpsManager import PumpsManager
@@ -96,6 +97,16 @@ def test_positioner_pump_moves_its_axis_in_positioner_units():
                               positionersManager=Devices(s=stage))
 
 
+def test_a_stepper_pump_whose_motor_did_not_arrive_says_so():
+    stage = FakeStage()
+    pump = PositionerPumpManager(info("PositionerPumpManager", stepsPerUl=1), "p", positionersManager=Devices(s=stage))
+    stage.move = lambda **kw: "error"               # its motor board stopped answering
+    with pytest.raises(RuntimeError, match="volume is wrong.*'error'"):
+        pump.pump_volume(10, 600)
+    stage.move = lambda **kw: "stopped"             # by stop()
+    pump.pump_volume(10, 600)
+
+
 def test_virtual_pump_counts_volume_and_stops_early():
     pump = VirtualPumpManager(info("VirtualPumpManager", speedup=600), "v")
     pump.pump_volume(100, 600)                       # 10 s of pumping in 1/60 s
@@ -150,9 +161,8 @@ class FakeDCBoard:
     """uc2rest's view of the XIAO microscopy board: the motor runs for its on-time in real time."""
 
     def __init__(self):
-        self.serial = SimpleNamespace(is_connected=True)
         self.motor = self
-        self.calls, self.acks, self.is_dc = [], True, True
+        self.calls, self.answers, self.is_dc = [], True, True
         self.booked, self.duty, self.since, self.end = 0.0, 0, 0.0, 0.0
 
     def is_dc_board(self):
@@ -168,7 +178,8 @@ class FakeDCBoard:
         self.calls.append((axis, duty, on_time_ms))
         self.duty, self.since = duty, time.monotonic()
         self.end = self.since + (1e9 if on_time_ms is None else on_time_ms / 1000) * (duty != 0)
-        return self.acks
+        if not self.answers:
+            raise NoAnswer("the board on COM3 did not answer")
 
     def get_dc(self, axis):
         self._book()
@@ -220,11 +231,20 @@ def test_dc_pump_reports_a_volume_it_did_not_pump():
     threading.Timer(0.2, reboot).start()
     with pytest.raises(RuntimeError, match="instead of 0.5 s"):
         pump.pump_volume(5, 600)
-    board.acks = False
-    with pytest.raises(RuntimeError, match="may still run"):
+    board.answers = False
+    with pytest.raises(RuntimeError, match="may still run.*COM3"):
         pump.pump_volume(5, 600)
-    board.serial.is_connected = False
-    with pytest.raises(RuntimeError, match="not connected"):
+    assert board.calls[-2:] == [("A", 0, None)] * 2         # the stop was sent twice
+
+
+def test_dc_pump_whose_board_is_not_there_says_why():
+    class Missing:                                          # an ESP32Manager without a board
+        @property
+        def _esp32(self):
+            raise RuntimeError("There is no UC2 board on COM3")
+    pump = DCMotorPumpManager(info("DCMotorPumpManager", rs232device="ESP32Pump", calibration=[[200, 60], [1000, 600]]),
+                              "p", rs232sManager={"ESP32Pump": Missing()})
+    with pytest.raises(RuntimeError, match="no UC2 board on COM3"):
         pump.pump_volume(5, 600)
 
 

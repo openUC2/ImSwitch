@@ -311,7 +311,7 @@ class Limits:
         for ax, span in ends.items() if travel else ():
             lo, hi = self.travel.get(ax, (-INF, INF))
             for v in span:
-                if not lo <= v <= hi:
+                if not lo - 0.5 <= v <= hi + 0.5:       # the end itself may arrive rounded
                     return Refusal(ax, v, lo if v < lo else hi, "travel")
         if not (self.protects and "Z" in where):
             return None

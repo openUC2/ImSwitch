@@ -125,6 +125,7 @@ def test_outside_the_travel():
     stand = frame()
     assert text(stand.refusal(HERE, {"X": 120001})) == "X 120001 µm is past the end of its travel at 120000 µm"
     assert text(stand.refusal(HERE, {"X": 1000, "Y": -1})) == "Y -1 µm is past the end of its travel at 0 µm"
+    assert stand.refusal(HERE, {"X": -0.004, "Y": (79000, 80000.01)}) is None       # its ends, rounded
     assert stand.refusal(HERE, {"X": (0, 120000)}) is None and stand.refusal(HERE, {"X": (0, 120001)}).axis == "X"
     del stand.travel["X"]
     assert stand.refusal(HERE, {"X": 1e9}) is None

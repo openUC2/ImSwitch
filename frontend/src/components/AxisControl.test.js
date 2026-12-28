@@ -20,12 +20,12 @@ const show = async (stage) => {
   await waitFor(() => expect(apiPositions).toHaveBeenCalled());
 };
 
-test("a stage without an A axis (MiniFrame) shows none and stops only what it has", async () => {
+test("a stage without an A axis (MiniFrame) shows none, and STOP ALL is one Stop", async () => {
   await show({ ESP32Stage: { X: 1, Y: 2, Z: 3 } });
   fireEvent.click(await screen.findByRole("button", { name: /stop all/i }));
-  await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(global.fetch).toHaveBeenCalled());
   expect(screen.queryByText("A Axis")).toBeNull();
-  expect(global.fetch.mock.calls.map(([url]) => /axis=(\w)/.exec(url)[1])).toEqual(["X", "Y", "Z"]);
+  expect(global.fetch.mock.calls.map(([url]) => url.split("/").pop())).toEqual(["stopAllAxes"]);
 });
 
 test("a FRAME shows its A axis", async () => {

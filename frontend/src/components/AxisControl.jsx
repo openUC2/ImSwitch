@@ -122,8 +122,7 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
       `${base}/startFrameHoming?positionerName=${positionerName}&isBlocking=false`,
     );
 
-  const stopAll = () =>
-    call(`${base}/stopAllAxes?positionerName=${positionerName}`);
+  const stopAll = () => call(`${base}/stopAllAxes`); // of the first stage, the one shown here
 
   // Position editing functions
   const startEditing = (axis) => {

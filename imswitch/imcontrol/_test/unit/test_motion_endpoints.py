@@ -70,6 +70,15 @@ def test_a_jog_of_one_axis_leaves_the_others_alone(rig):
     assert moving(board) == []
 
 
+def test_a_stop_from_a_page_that_does_not_know_the_stage_yet(rig):
+    call, board = rig
+    for endpoint in ("stopAxis", "stopAllAxes"):
+        call("movePositionerForever", axis="X", speed=3000)
+        assert moving(board) == [1]
+        assert call(endpoint, positionerName="")[0] == 200
+        assert moving(board) == []
+
+
 def test_a_stop_that_was_not_confirmed_is_an_error(rig):
     call, board = rig
     board.nodes[11] = 0             # the motor board of X is gone

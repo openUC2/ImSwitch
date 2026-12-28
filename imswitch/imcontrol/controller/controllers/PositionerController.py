@@ -297,7 +297,7 @@ class PositionerController(ImConWidgetController):
     @APIExport()
     def stopAxis(self, positionerName=None, axis="X"):
         self.__logger.debug(f"Stopping axis {axis}")
-        if positionerName is None:
+        if not positionerName:      # also "": a page that does not know the stage yet
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         self._master.positionersManager[positionerName].forceStop(axis)
 
@@ -834,7 +834,7 @@ class PositionerController(ImConWidgetController):
     @APIExport(runOnUIThread=True)
     def stopAllAxes(self, positionerName: Optional[str] = None):
         """Immediately stop all axes of the positioner."""
-        if positionerName is None:
+        if not positionerName:      # also "": a page that does not know the stage yet
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         self.__logger.debug(f"Stopping all axes for positioner {positionerName}")
         self._master.positionersManager[positionerName].forceStop("all")

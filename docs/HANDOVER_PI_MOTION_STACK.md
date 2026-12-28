@@ -411,6 +411,11 @@ hardware is done. **None of it has run on the FRAME yet**, and no board was flas
 | 5 | performance mode | check 12 |
 | 6 | a drawing of the pages, for the user to look at | their answer, then building it |
 
+The checks as rig tests (`imswitch/imcontrol/_test/hil/`): 3 and 5 `motor_state`, 4 `motor_ends`,
+6 `motor_stop`, 8 `stage_scan`, 9 `z_limit` and 10 `lens_change` (both `--sample-out`), 11 `frame_calibration`
+(with its target) and `focus_map` (`--sample-in`), 12 `performance_mode`. Against the simulated board all
+but `frame_calibration` pass. 2 and 7 are done by hand.
+
 To try it on the Pi, ImSwitch's environment needs the new UC2-REST:
 `uv pip install --python .venv --no-deps -e /home/pi/UC2-REST`. With the old one ImSwitch does not start (an
 `ImportError` from `uc2rest`); with the old firmware it starts without a stage and offers the update.

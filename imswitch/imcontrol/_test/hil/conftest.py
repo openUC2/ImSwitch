@@ -2,6 +2,7 @@
 
 Nothing here knows what a test checks.
 """
+import os
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ ORDER = [
     "motor_state", "motor_stop", "stage_scan",       #    what the board says of moves, Stops and scans,
     "motor_ends",                                    #    the end switch of X,
     "stage_homing",                                  #    homing, ending at the transport position,
+    "z_limit", "lens_change",                        #    the lenses close to where the sample would be
     "lightsource", "ledmatrix",                      # 4. the lights, at the transport position
     "frame_calibration",                             # 5. the calibration
 ]
@@ -29,9 +31,13 @@ NEEDS = {
     "stage_scan": ["motor_axis_move"],
     "motor_ends": ["motor_axis_move"],
     "stage_homing": ["motor_axis_move"],
+    "z_limit": ["motor_axis_move", "stage_homing"],
+    "lens_change": ["motor_axis_move", "stage_homing", "z_limit"],
     "frame_calibration": ["board_link", "camera_capture", "motor_axis_move", "stage_homing",
-                          "lightsource", "ledmatrix"],
+                          "z_limit", "lens_change", "lightsource", "ledmatrix"],
 }
+# These bring a lens past its focus: only when somebody said that nothing is there (--sample-out).
+SAMPLE_OUT = ["z_limit", "lens_change"]
 
 _failed = []  # the names of the tests that failed so far in this run
 
@@ -62,10 +68,13 @@ def pytest_runtest_logreport(report):
 
 
 def pytest_runtest_setup(item):
-    """Called before a test and its fixtures start: skip it when a test it needs failed."""
+    """Called before a test and its fixtures start: skip it when a test it needs failed, or when
+    a sample may be in its way."""
     failed = [name for name in NEEDS.get(name_of(item), []) if name in _failed]
     if failed:
         pytest.skip(f"not started, because {failed[0]} failed")
+    if name_of(item) in SAMPLE_OUT and not os.environ.get("HIL_SAMPLE_OUT"):
+        pytest.skip("it brings a lens past its focus: take the sample out and run it with --sample-out")
 
 
 @pytest.fixture(scope="session", autouse=True)

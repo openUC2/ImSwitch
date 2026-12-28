@@ -17,6 +17,8 @@ Each test file says at the top of its docstring what it checks and what it does 
 | `stage_scan` | a second scan is refused and the first ends where it was planned to; a Stop ends a scan | **moves** (X and Y, less than 1 mm) |
 | `motor_ends` | a move to where X is, a Stop at rest, and moves into and off the end switch of X | **moves** (homes X, into its end switch) |
 | `stage_homing` | "Safe Global Homing" (`startFrameHoming`) homes Z, X and Y and reports each as done | **moves** (to the end stops, then to the transport position) |
+| `z_limit` | with each lens in the beam Z goes up to the Z limit in 50 µm steps and no further, and the refusal names the lens that sets the limit | **moves** (turret, Z past the focus), only with `--sample-out` |
+| `lens_change` | an objective change close to the sample: the turret turns with Z back, and Z comes up again only as far as it may | **moves** (turret, Z past the focus), only with `--sample-out` |
 | `lightsource` | each laser and LED switches on and off; every camera sees each LED go on and off | **light** |
 | `ledmatrix` | every camera sees the LED matrix go on and off | **light** |
 | `frame_calibration` | the FRAME calibration runs from start to end; needs the calibration target in the holder | **moves** (homes, turret), **light**, **writes the setup** (backup: `setup_before_frame_calibration.json`) |
@@ -37,15 +39,20 @@ Some tests do not start after a failure; they are skipped and say which test fai
 The table is `NEEDS` in `conftest.py`:
 
 - `motor_state`, `motor_stop`, `stage_scan`, `motor_ends` and `stage_homing` need `motor_axis_move`.
-- `frame_calibration` needs `board_link`, `camera_capture`, the two motor tests and the two light tests.
+- `z_limit` and `lens_change` need `motor_axis_move` and `stage_homing`, and `lens_change` needs `z_limit`.
+- `frame_calibration` needs `board_link`, `camera_capture`, `motor_axis_move`, `stage_homing`, `z_limit`, `lens_change` and the two light tests.
   It does not need `firmware_server`: a board on another firmware version fails that test, but can still be calibrated.
   Only `--sync-firmware` stops every test, when the flashing fails.
+
+`z_limit` and `lens_change` bring a lens past its focus, close to where a sample would be.
+They are skipped unless you say that nothing is in the sample holder (`--sample-out`).
+The calibration needs its target in the holder, so run them on their own.
 
 `motor_axis_move` compares positions, which are the firmware's step count.
 `motor_state`, `motor_stop`, `stage_scan` and `motor_ends` test the board's motion commands with X and Y of an ESP32 stage.
 `motor_ends` sends X into its end switch by the board's own commands, past the travel range that ImSwitch keeps.
 `stage_homing` presses the same button as the FRAME settings page and checks the same per-axis "done".
-That "done" says that the homing command of the axis returned, not that its end stop was pressed.
+"Done" means that the board found the end switch of the axis and stands at 0; an axis without a switch has made its homing steps.
 The turret (A) is homed by the calibration.
 The calibration homes again and checks every axis, reads the position back after every move, follows X and Y in the observation camera, focuses with Z and switches the objective.
 A step the calibration skips (e.g. the second objective on a rig with one) is listed in the test's output as not tested.
@@ -53,13 +60,14 @@ A step the calibration skips (e.g. the second objective on a rig with one) is li
 ## Run
 
 ```bash
-python -m imswitch.imcontrol._test.hil REPORT_DIR [TEST ...] [--sync-firmware]
+python -m imswitch.imcontrol._test.hil REPORT_DIR [TEST ...] [--sync-firmware] [--sample-out]
 ```
 
 ```bash
 python -m imswitch.imcontrol._test.hil out                            # everything
 python -m imswitch.imcontrol._test.hil out board_link camera_capture  # only these tests
 python -m imswitch.imcontrol._test.hil out --sync-firmware            # FLASHES every board first
+python -m imswitch.imcontrol._test.hil out z_limit lens_change --sample-out  # nothing in the holder
 ```
 
 `TEST` is the name from the table: `board_link` runs `test_board_link.py`.

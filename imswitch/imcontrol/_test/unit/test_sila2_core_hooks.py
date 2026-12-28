@@ -5,31 +5,31 @@ from types import SimpleNamespace
 
 import pytest
 
-from imswitch.imcontrol._test.unit.test_stage_travel_limits import stage_with_signal
+from imswitch.imcontrol._test.unit.simulated_stage import make_stage
 from imswitch.imcontrol.model import workcell_lock
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 
 
 def test_focus_ceiling_refuses_z_past_it_with_a_reason():
-    stage, parent, refused = stage_with_signal(minZ=-5000, maxZ=12000, limitZenabled=True)
+    stage, _ = make_stage(minZ=-5000, maxZ=12000, limitZenabled=True)
     stage.focusCeilingZ, stage.zTowardSign = 4000.0, 1
     stage.move(3000, "Z", is_absolute=True)                 # below the ceiling: fine
     with pytest.raises(StageLimitError) as e:
         stage.move(4500, "Z", is_absolute=True)
-    assert e.value.reason == "focusCeiling" and refused[-1]["reason"] == "focusCeiling"
+    assert e.value.reason == "focusCeiling" and stage.ui.refused[-1]["reason"] == "focusCeiling"
     stage.zTowardSign = -1                                  # +Z now moves away
     stage.move(4500, "Z", is_absolute=True)
 
 
 def test_travel_limit_reason_code():
-    stage, parent, refused = stage_with_signal(minX=0, maxX=10000, limitXenabled=True)
+    stage, _ = make_stage(minX=0, maxX=10000, limitXenabled=True)
     with pytest.raises(StageLimitError) as e:
         stage.move(20000, "X", is_absolute=True)
     assert e.value.reason == "travelLimit"
 
 
 def test_set_travel_limits_emits_the_change():
-    stage, parent, _ = stage_with_signal()
+    stage, _ = make_stage()
     seen = []
     stage._commChannel.sigTravelLimitsChanged = SimpleNamespace(emit=seen.append)
     stage.setTravelLimits("X", 10, 900, True)
@@ -54,8 +54,7 @@ def test_http_refused_during_a_handover_reads_and_stops_open():
 
 
 def test_stage_reads_and_sets_its_focus_guard():
-    stage, parent, refused = stage_with_signal(minZ=-5000, maxZ=12000, limitZenabled=True,
-                                               zTowardSample="negative", focusCeilingZ=-4000)
+    stage, _ = make_stage(minZ=-5000, maxZ=12000, limitZenabled=True, zTowardSample="negative", focusCeilingZ=-4000)
     assert (stage.zTowardSign, stage.focusCeilingZ, stage.zTowardSampleKnown) == (-1, -4000, True)
     with pytest.raises(StageLimitError):
         stage.move(-4500, "Z", is_absolute=True)          # past the ceiling, toward the sample
@@ -69,7 +68,7 @@ def test_stage_reads_and_sets_its_focus_guard():
 
 def test_the_focus_ceiling_is_a_motor_setting_of_z():
     from imswitch.imcontrol.controller.controllers.UC2ConfigController import UC2ConfigController
-    stage, parent, refused = stage_with_signal(zTowardSample="positive", focusCeilingZ=11885.9)
+    stage, _ = make_stage(zTowardSample="positive", focusCeilingZ=11885.9)
     props = {"focusCeilingZ": 11885.9}
     saved = []
     fake = SimpleNamespace(stages=stage, _setupInfo=SimpleNamespace(
@@ -77,7 +76,7 @@ def test_the_focus_ceiling_is_a_motor_setting_of_z():
     fake.saveMotorSettings = lambda **kw: saved.append(kw)
     with pytest.raises(StageLimitError, match="11886 µm, a software limit"):
         stage.move(12732, "Z", is_absolute=True)
-    assert refused[-1]["axis"] == "Z"                     # the toast offers its settings
+    assert stage.ui.refused[-1]["axis"] == "Z"                     # the toast offers its settings
     limits = stage.getMotorSettingsForAxis("Z")["limits"]
     assert (limits["focusCeiling"], limits["zTowardSign"]) == (11885.9, 1)
     assert "focusCeiling" not in stage.getMotorSettingsForAxis("X")["limits"]
@@ -98,7 +97,7 @@ def test_the_focus_ceiling_is_saved_only_when_it_was_set(monkeypatch):
     from imswitch.imcommon.model import initLogger
     from imswitch.imcontrol.controller.controllers.UC2ConfigController import UC2ConfigController
     from imswitch.imcontrol.model import configfiletools
-    stage, _, _ = stage_with_signal(zTowardSample="positive", focusCeilingZ=11885.9)
+    stage, _ = make_stage(zTowardSample="positive", focusCeilingZ=11885.9)
     props, files = {"focusCeilingZ": 11885.9}, []
     monkeypatch.setattr(configfiletools, "loadOptions", lambda: (None, None))
     monkeypatch.setattr(configfiletools, "saveSetupInfo", lambda o, info: files.append(dict(props)))

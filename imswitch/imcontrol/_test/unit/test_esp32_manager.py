@@ -5,6 +5,7 @@ import pytest
 import uc2rest
 from uc2rest.simulated import SimulatedBoard
 
+from imswitch.imcontrol.model.managers.InstrumentMetadataManager import InstrumentMetadataManager
 from imswitch.imcontrol.model.managers.UC2ConfigManager import UC2ConfigManager
 from imswitch.imcontrol.model.managers.rs232.ESP32Manager import ESP32Manager
 
@@ -134,3 +135,10 @@ def test_a_setup_without_a_board():
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def test_the_metadata_of_the_pictures_name_the_firmware(start):
+    board, _ = start(SimulatedBoard())
+    known = InstrumentMetadataManager(lowLevelManagers={"rs232sManager": {"ESP32": board}})
+    assert known._instrument_info.firmware_version == "simulated"
+    assert InstrumentMetadataManager(lowLevelManagers={"rs232sManager": {}})._instrument_info.firmware_version == ""

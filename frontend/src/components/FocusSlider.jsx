@@ -1,7 +1,7 @@
 // Z as a slider with absolute positions (µm, the frame of getPositionerPositions). It shows a
 // window around the focus, not the whole travel, so that a slip of the finger stays small; the
-// stage moves once, when the handle is let go. The travel limits bound the slider, and the
-// backend still refuses what is outside them.
+// stage moves once, when the handle is let go. The travel limits and the Z limit of the lenses
+// bound the slider, and the backend still refuses what is outside them.
 import React, { useCallback, useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { Box, IconButton, MenuItem, Select, Slider, Tooltip, Typography } from "@mui/material";
@@ -15,15 +15,21 @@ import useStoredState from "../hooks/useStoredState";
 import { useT } from "../i18n";
 import useTravelLimits, { useStageMotionLock } from "../utils/useTravelLimits";
 import FreeNumberField from "./FreeNumberField";
+import useObjectiveGuard from "./objective/useObjectiveGuard";
 
 // half of the window, and the step of the arrow buttons that goes with it (µm)
 const SPANS = { 10: MOTOR_STEP, 50: 1, 200: 5, 1000: 20 };
 const ARRIVAL_MS = 8000; // a target that is not reached by then is forgotten
 
-/** [min, max] of the slider: `half` around `centre`, inside the enabled travel limits. */
-export function focusWindow(centre, half, limits) {
-  const low = limits?.enabled && limits.min != null ? limits.min : -Infinity;
-  const high = limits?.enabled && limits.max != null ? limits.max : Infinity;
+/** [min, max] of the slider: `half` around `centre`, inside the enabled travel limits and, towards
+ *  the sample, up to the Z limit here (`guard`, the state of the lens protection). */
+export function focusWindow(centre, half, limits, guard) {
+  let low = limits?.enabled && limits.min != null ? limits.min : -Infinity;
+  let high = limits?.enabled && limits.max != null ? limits.max : Infinity;
+  if (guard?.active && guard.limit) {
+    if (guard.zTowardSample === "negative") low = Math.max(low, guard.limit.z);
+    else high = Math.min(high, guard.limit.z);
+  }
   return [Math.max(low, centre - half), Math.min(high, centre + half)];
 }
 
@@ -32,6 +38,7 @@ export default function FocusSlider({ height = 220, onDark = false, speed }) {
   const dispatch = useDispatch();
   const { z } = useSelector(getPositionState);
   const { limits } = useTravelLimits();
+  const { guard } = useObjectiveGuard(30000);
   const { locked, reasons } = useStageMotionLock();
   const { stepOf } = useMotorSteps();
   const [half, setHalf] = useStoredState("imswitch-focus-slider-range", 50);
@@ -65,7 +72,7 @@ export default function FocusSlider({ height = 220, onDark = false, speed }) {
   }, [arrived, target]);
 
   // moved elsewhere (jog pad, autofocus): the window goes along
-  const [min, max] = focusWindow(centre, half, limits.Z);
+  const [min, max] = focusWindow(centre, half, limits.Z, guard);
   const outside = draft == null && target == null && (z < min || z > max);
   useEffect(() => {
     if (known && outside) setCentre(z);

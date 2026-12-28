@@ -3,7 +3,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 import "@testing-library/jest-dom";
+import objectiveState from "../state/slices/ObjectiveSlice";
 import position, { setPosition } from "../state/slices/PositionSlice";
+import { apiGetObjectiveGuard } from "../backendapi/apiObjectiveGuard";
 import getPositions from "../backendapi/apiPositionerControllerGetPositions";
 import movePositioner from "../backendapi/apiPositionerControllerMovePositioner";
 import movePositionerXYZ from "../backendapi/apiPositionerControllerMovePositionerXYZ";
@@ -11,6 +13,7 @@ import FocusSlider, { focusWindow } from "./FocusSlider";
 import { windowAt } from "./RegionMap";
 
 const mockGet = jest.fn();
+jest.mock("../backendapi/apiObjectiveGuard", () => ({ apiGetObjectiveGuard: jest.fn() }));
 jest.mock("../backendapi/createAxiosInstance", () => () => ({ get: mockGet }));
 jest.mock("../backendapi/apiPositionerControllerGetPositions", () => jest.fn());
 jest.mock("../backendapi/apiPositionerControllerMovePositioner", () => jest.fn());
@@ -21,14 +24,15 @@ jest.mock("../utils/useTravelLimits", () => ({
   useStageMotionLock: () => ({ locked: false, reasons: [] }),
 }));
 
-const open = () => {
+const open = (guard = null) => {
   jest.clearAllMocks();
   window.localStorage.clear();
   mockGet.mockResolvedValue({ data: { stage: { X: 0.5, Z: 0.3125 } } });
   getPositions.mockResolvedValue({ stage: { X: 0, Y: 0, Z: 1000 } });
+  apiGetObjectiveGuard.mockResolvedValue(guard);
   movePositioner.mockResolvedValue({});
   movePositionerXYZ.mockResolvedValue({});
-  const store = configureStore({ reducer: { position } });
+  const store = configureStore({ reducer: { position, objectiveState } });
   render(<Provider store={store}><FocusSlider /></Provider>);
   return store;
 };
@@ -36,6 +40,16 @@ const open = () => {
 test("the slider reaches around the focus, within the travel limits", () => {
   expect(focusWindow(1000, 50, { min: 0, max: 1020, enabled: true })).toEqual([950, 1020]);
   expect(focusWindow(1000, 50, { min: 0, max: 1020, enabled: false })).toEqual([950, 1050]);
+});
+
+test("towards the sample it ends at the Z limit of the lenses", async () => {
+  const guard = (over) => ({ active: true, zTowardSample: "positive", limit: { z: 1010 }, ...over });
+  const travel = { min: 0, max: 1020, enabled: true };
+  expect(focusWindow(1000, 50, travel, guard())).toEqual([950, 1010]);
+  expect(focusWindow(1000, 50, travel, guard({ zTowardSample: "negative", limit: { z: 990 } }))).toEqual([990, 1020]);
+  expect(focusWindow(1000, 50, travel, guard({ active: false }))).toEqual([950, 1020]);
+  open(guard());
+  await waitFor(() => expect(screen.getByRole("slider", { name: "Focus position" })).toHaveAttribute("aria-valuemax", "1010"));
 });
 
 test("it is off until the position is known, then moves once, when the handle is let go", async () => {

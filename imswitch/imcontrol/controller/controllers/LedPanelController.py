@@ -289,40 +289,19 @@ class LedPanelController(ImConWidgetController):
         if esp is None:
             self._noteFailure("no UC2 board in this setup", retryS=300.0)
             return None
-        payload: Dict[str, Any] = {"task": task}
+        payload: Dict[str, Any] = {}
         if display is not None:
             payload["display"] = display
         if self._presenter.config.node is not None:
             payload["node"] = int(self._presenter.config.node)
-        key = "display" if task == "/display_get" else "success"
-
-        def isReply(frame):
-            return isinstance(frame, dict) and (key in frame or "error" in frame)
         try:
-            try:
-                r = esp.post_json(task, payload, getReturn=True, timeout=3, accept=isReply)
-            except TypeError:                   # UC2-REST before 2026-11: no accept
-                r = esp.post_json(task, payload, getReturn=True, timeout=3)
+            return esp.post_json(task, payload, timeout=3)
         except Exception as e:
             self._noteFailure(f"{task}: {e}")
             return None
-        reply = next((f for f in (r if isinstance(r, list) else [r]) if isReply(f)), None)
-        if reply is None:
-            self._noteFailure(f"no answer to {task}")
-            return None
-        if "error" in reply:
-            abort = reply.get("abort")
-            self._noteFailure(str(reply.get("error"))
-                              + (f" (abort 0x{int(abort):08X})" if abort is not None else ""))
-            return None
-        return reply
 
     def _send(self, display: Dict[str, Any]) -> bool:
-        reply = self._request("/display_act", display)
-        if reply is None:
-            return False
-        if reply.get("success") not in (1, True):
-            self._noteFailure(f"refused: {reply}")
+        if self._request("/display_act", display) is None:
             return False
         with self._lock:
             self._lastSend = time.monotonic()

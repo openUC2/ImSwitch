@@ -250,7 +250,7 @@ def test_absent_panel_backs_off(make):
     c = make({"node": 33})                       # nothing answers on node 33
     assert not c._flush()
     st = c.getLedPanelStatus()
-    assert st["connected"] is False and "not on the bus" in st["lastError"]
+    assert st["connected"] is False and "does not answer" in st["lastError"]
     assert c._flush()                            # waits instead of asking again at once
     assert c._retryAt > time.monotonic() + 20
 

@@ -55,9 +55,9 @@ const FINAL = { success: "success", failed: "error", cancelled: "warning" };
 // "Update firmware": over the CAN bus (every board, through the master
 // ImSwitch is connected to; the backend compares versions and verifies the
 // result) or over a USB cable (one board on its own port: flash, CAN
-// address, test).
+// address, test). message: why the update is needed.
 const FirmwareUpdateDialog = ({ open, onClose, initialCheck = null, initialMethod = null,
-                                canAvailable = true }) => {
+                                canAvailable = true, message = "" }) => {
   const [method, setMethod] = useState(initialMethod);
   const flashing = useSelector(getUsbFlashState).isFlashing;
 
@@ -77,6 +77,7 @@ const FirmwareUpdateDialog = ({ open, onClose, initialCheck = null, initialMetho
       <DialogTitle>
         Update firmware{METHOD_TITLE[method] ? ` ${METHOD_TITLE[method]}` : ""}
       </DialogTitle>
+      {message && <Alert severity="warning" sx={{ mx: 3, mb: 2 }}>{message}</Alert>}
       {method === null && (
         <MethodChoice onChoose={setMethod} onClose={onClose} canAvailable={canAvailable} />
       )}

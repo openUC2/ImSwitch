@@ -154,7 +154,7 @@ const SystemUpdateController = () => {
         setNotification({
           message: ok
             ? `ESP32 ${persist ? "saved & " : ""}reconnected (${result?.port || "auto-detected port"} @ ${result?.baudrate || "default"} baud)`
-            : `Reconnect finished with status=${result?.status}, connected=${String(result?.connected)} — check backend logs.`,
+            : `Not connected: ${result?.message}`,
           type: ok ? "success" : "warning",
         }),
       );
@@ -176,7 +176,6 @@ const SystemUpdateController = () => {
   const busPower = uc2State.busPower; // 1=on, 0=off, null=unknown
   const busAvailable = uc2State.busAvailable;
   const emergencyActive = uc2State.emergencyActive;
-  const emergencyInfo = uc2State.emergencyInfo;
   const [isSettingBusPower, setIsSettingBusPower] = useState(false);
 
   const refreshBusStatus = async () => {
@@ -791,9 +790,7 @@ const SystemUpdateController = () => {
               sx={{ mb: 2 }}
             >
               <Typography variant="body2">
-                <strong>Emergency stop active.</strong>{" "}
-                {emergencyInfo?.msg ||
-                  "Release the E-stop button to restore bus power."}
+                <strong>Emergency stop active.</strong> Release the E-stop button to restore bus power.
               </Typography>
             </Alert>
           )}

@@ -9,6 +9,7 @@ import {
   Typography,
 } from "@mui/material";
 import apiUC2ConfigControllerGetFirmwareUpdatePrompt from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdatePrompt";
+import apiUC2ConfigControllerRestartImSwitch from "../backendapi/apiUC2ConfigControllerRestartImSwitch";
 import { getFirmwareUpdateState, setFirmwarePrompt } from "../state/slices/FirmwareUpdateSlice";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 import FirmwareUpdateDialog from "./FirmwareUpdateDialog";
@@ -26,28 +27,38 @@ const readSkipped = () => {
 // Asks once when the backend's opt-in check after startup found outdated
 // boards (uc2Config.checkFirmwareOnConnect). The result is pulled on connect —
 // the push signal is lost if no browser was open when the check ran.
+// And says why there is no stage, laser or LED (prompt.problem): the update
+// opens by itself when a firmware does not fit this ImSwitch.
 const FirmwareUpdatePrompt = () => {
   const dispatch = useDispatch();
   const { prompt } = useSelector(getFirmwareUpdateState);
   const { ip, apiPort } = useSelector(getConnectionSettingsState);
   const [closed, setClosed] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [seen, setSeen] = useState(null); // the message of the problem the user has closed
+  const [asked, setAsked] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     apiUC2ConfigControllerGetFirmwareUpdatePrompt()
       .then((result) => {
-        if (!cancelled && result?.updates_available > 0) dispatch(setFirmwarePrompt(result));
+        if (!cancelled && result) dispatch(setFirmwarePrompt(result));
       })
       .catch(() => {}); // no UC2 board / older backend: nothing to offer
     return () => {
       cancelled = true;
     };
-  }, [ip, apiPort, dispatch]);
+  }, [ip, apiPort, asked, dispatch]);
+
+  const problem = prompt?.problem?.message !== seen ? prompt?.problem : null;
+  const closeProblem = () => {
+    setSeen(problem.message);
+    setAsked((n) => n + 1); // after an update there may be something else to say
+  };
 
   const outdated = (prompt?.devices || []).filter((d) => d.update_status === "update_available");
   const show =
-    !closed && outdated.length > 0 && prompt.server_version !== readSkipped();
+    !closed && !prompt?.problem && outdated.length > 0 && prompt.server_version !== readSkipped();
 
   const skipVersion = () => {
     try {
@@ -93,6 +104,39 @@ const FirmwareUpdatePrompt = () => {
       {/* Re-checks on open: the startup result may be hours old. */}
       {reviewOpen && (
         <FirmwareUpdateDialog open initialMethod="can" onClose={() => setReviewOpen(false)} />
+      )}
+      {problem?.solution === "update" && (
+        <FirmwareUpdateDialog open initialMethod="can" message={problem.message} onClose={closeProblem} />
+      )}
+      {problem && problem.solution !== "update" && (
+        <Dialog open onClose={closeProblem} maxWidth="xs" fullWidth>
+          <DialogTitle>
+            {problem.solution === "restart" ? "Restart ImSwitch" : "The microscope is not connected"}
+          </DialogTitle>
+          <DialogContent>
+            <Typography variant="body2">{problem.message}</Typography>
+            {problem.solution !== "restart" && (
+              <Typography variant="body2" sx={{ mt: 1.5 }}>
+                There is no stage, laser or LED until it is. Check its USB cable and its power. The serial
+                port is set in System, Board &amp; firmware.
+              </Typography>
+            )}
+          </DialogContent>
+          <DialogActions>
+            <Button onClick={closeProblem}>Not now</Button>
+            {problem.solution === "restart" && (
+              <Button
+                variant="contained"
+                onClick={() => {
+                  apiUC2ConfigControllerRestartImSwitch().catch(() => {}); // the connection drops by design
+                  setSeen(problem.message);
+                }}
+              >
+                Restart ImSwitch
+              </Button>
+            )}
+          </DialogActions>
+        </Dialog>
       )}
     </>
   );

@@ -211,8 +211,7 @@ const MobileSystemPage = () => {
           <Box sx={{ mb: 1.5 }}>
             <ConnectionDot ok={uc2State.uc2Connected} labelOn="Connected" labelOff="Not connected" />
           </Box>
-          <InfoRow label="Firmware" value={firmwareInfo?.fwVersion || firmwareInfo?.version} />
-          <InfoRow label="Build date" value={firmwareInfo?.date} />
+          <InfoRow label="Firmware" value={firmwareInfo?.fwVersion} />
           <InfoRow label="Serial port" value={firmwareInfo?.serialport} />
           <InfoRow
             label="Board temperature"
@@ -339,7 +338,6 @@ const MobileSystemPage = () => {
           <SectionLabel>About</SectionLabel>
           <InfoRow label="Backend" value={backendVersion} />
           <InfoRow label="Frontend" value={APP_VERSION} />
-          <InfoRow label="Controller firmware" value={firmwareInfo?.name} />
           <Divider sx={{ my: 1.5 }} />
           <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
             <Button

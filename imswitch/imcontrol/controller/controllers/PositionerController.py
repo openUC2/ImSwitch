@@ -9,7 +9,7 @@ from imswitch.imcommon.model import initLogger
 from typing import Optional
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import (PositionerManager,
-                                                                             StageLimitError)
+                                                                             StageLimitError, mustArrive)
 from ..busy import guard_manual_motion, stage_busy_reasons
 
 
@@ -250,15 +250,11 @@ class PositionerController(ImConWidgetController):
         self.__logger.debug(f"Homing axis {axis}")
         if positionerName is None or positionerName == "" or positionerName not in self._master.positionersManager:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
-        self._master.positionersManager[positionerName].doHome(axis, 
-                                                               isBlocking=isBlocking, 
-                                                               homeDirection=homeDirection, 
-                                                               homeSpeed=homeSpeed, 
-                                                               homeEndstoppolarity=homeEndstoppolarity, 
-                                                               homeEndposRelease=homeEndposRelease, 
-                                                               homeTimeout=homeTimeout,
-                                                               # only forwarded when set: other managers' doHome lack the kwarg
-                                                               **({} if hardHome is None else {"hardHome": hardHome}))
+        mustArrive(f"Homing {axis}", self._master.positionersManager[positionerName].doHome(
+            axis, isBlocking=isBlocking, homeDirection=homeDirection, homeSpeed=homeSpeed,
+            homeEndstoppolarity=homeEndstoppolarity, homeEndposRelease=homeEndposRelease, homeTimeout=homeTimeout,
+            # only forwarded when set: other managers' doHome lack the kwarg
+            **({} if hardHome is None else {"hardHome": hardHome})))
         self._hasHomedSinceStartup = True
         self._homingRecommendationDismissed = False
         #self.updatePosition(positionerName, axis)

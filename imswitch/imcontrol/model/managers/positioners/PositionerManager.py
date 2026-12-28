@@ -20,6 +20,13 @@ class StageLimitError(ValueError):
         self.reason = reason
 
 
+def mustArrive(what: str, end):
+    """For a move or a homing that was waited for: StageLimitError, with how it ended as the
+    reason, unless that is "reached". None: this stage does not say how its moves end."""
+    if end not in (None, "reached"):
+        raise StageLimitError(f"{what} ended with {end!r}", str(end))
+
+
 class PositionerManager(ABC):
     """ Abstract base class for managers that control positioners. Each type of
     positioner corresponds to a manager derived from this class. """
@@ -131,8 +138,9 @@ class PositionerManager(ABC):
 
     @abstractmethod
     def move(self, dist: float, axis: str):
-        """ Moves the positioner by the specified distance and returns the new
-        position. Derived classes will update the position field manually. If
+        """ Moves the positioner by the specified distance. Returns the word for how a move that
+        was waited for ended ("reached", "limit", "stopped", ...), None from a stage that does
+        not say (mustArrive). Derived classes will update the position field manually. If
         the positioner controls multiple axes, the axis must be specified. """
         pass
 

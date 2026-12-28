@@ -15,6 +15,7 @@ import numpy as np
 import useq
 
 from imswitch.imcontrol.model.aufgaben.hardware import DerivedImage
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import mustArrive
 
 LED_KINDS = {"ring": "ring", "dpc": "halves", "off": "off"}   # Aufgaben kind -> LED matrix call
 
@@ -175,15 +176,16 @@ class ImSwitchMicroscope:
         if "Z" in rest:
             exp.move_stage_z(rest.pop("Z"), relative=relative)
         for axis, value in rest.items():
-            exp.mStage.move(value=value, axis=axis, is_absolute=not relative, is_blocking=True,
-                            **({"speed": speed_um_s} if speed_um_s else {}))
+            mustArrive(f"The move of {axis}", exp.mStage.move(
+                value=value, axis=axis, is_absolute=not relative, is_blocking=True,
+                **({"speed": speed_um_s} if speed_um_s else {})))
         return self.get_position()
 
     def stop_stage(self) -> None:
         self._exp.mStage.stopAll()
 
     def home(self, axis: str) -> None:
-        self._exp.mStage.doHome(axis=axis, isBlocking=True)
+        mustArrive(f"Homing {axis}", self._exp.mStage.doHome(axis=axis, isBlocking=True))
 
     def plate_wells(self, plate: str) -> Optional[Dict[str, Tuple[float, float]]]:
         """Stage µm of a plate type's wells where its placement puts them: measured with Place

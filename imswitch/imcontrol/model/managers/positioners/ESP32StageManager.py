@@ -15,7 +15,7 @@ from uc2rest import NoAnswer, Refused, UC2Error
 
 from imswitch.imcommon.model import initLogger
 from .GuardedStage import _Way, ARRIVED_UM, GUARD_REASON, JOG_REACH_UM, GuardedStageMixin
-from .PositionerManager import PositionerManager, StageLimitError
+from .PositionerManager import PositionerManager, StageLimitError, mustArrive
 
 MAX_ACCEL = 1000000
 FOLLOW_S = 0.2      # how often the board is asked where an axis is that moves
@@ -549,12 +549,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
 
     def _go(self, targets, speed, asked, **kwargs):
         """A move that a procedure waits for, and cannot go on without."""
-        self._must(f"The move of {'/'.join(targets)}", self._ended(self._moveDevice(targets, speed, asked=asked, **kwargs)))
-
-    @staticmethod
-    def _must(what, end):
-        if end != "reached":
-            raise StageLimitError(f"{what} ended with {end!r}", str(end))
+        mustArrive(f"The move of {'/'.join(targets)}", self._ended(self._moveDevice(targets, speed, asked=asked, **kwargs)))
 
     # ------------------------------------------------------------------ #
     # Jogs and Stop
@@ -664,7 +659,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         start = self.getDevicePositionAxis(axis)
         ended = self._sweep(axis, away * maxUm, speed, asked)
         if ended != "limit":
-            self._must(f"The search for the end switch of {axis}", ended)
+            mustArrive(f"The search for the end switch of {axis}", ended)
         end = self.getDevicePositionAxis(axis)
         self._go({axis: -away * backoffUm}, speed, asked, is_absolute=False)
         return start, (end if ended == "limit" else None)
@@ -691,7 +686,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             self._go({"Z": z}, self.homeParams["Z"]["speed"], asked, limited=True)
         if hp["steps"]:
             # no end switch: move by homeSteps into the mechanical stop, release, call that 0
-            self._must(f"Homing {axis}", self._sweep(axis, hp["steps"], speed, asked))
+            mustArrive(f"Homing {axis}", self._sweep(axis, hp["steps"], speed, asked))
             if hp["endposrelease"]:
                 self._go({axis: -side * abs(hp["endposrelease"])}, speed, asked, is_absolute=False)
             self._motor.set_position(self.axisIds[axis], 0)
@@ -976,7 +971,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             ended = self._homeAxis(axis, isBlocking=True, asked=asked)
             if ended is None and axis == "Z":
                 raise RuntimeError("Z has no homing set up, so there is no safe height for X and Y")
-            self._must(f"Homing {axis}", ended or "reached")
+            mustArrive(f"Homing {axis}", ended)
 
         def homingThreadFunction():
             try:
@@ -1151,7 +1146,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                 self._emitZSyncState(phase="enabling_limit", message="Re-enabling Z limit switch")
                 self._setHardLimits("Z", restoreHard)
                 self._emitZSyncState(phase="homing", message="Homing Z axis")
-                self._must("Homing Z", self._homeAxis("Z", isBlocking=True, asked=asked))
+                mustArrive("Homing Z", self._homeAxis("Z", isBlocking=True, asked=asked) or "no homing set up")
                 self._emitZSyncState(phase="restoring", message=f"Returning to previous Z ({before:.0f} um)")
                 self._go({"Z": before}, speed, asked, limited=True)
                 self._emitZSyncState(phase="done", active=False,

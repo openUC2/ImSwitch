@@ -11,6 +11,7 @@ import os
 from imswitch.imcontrol.model.managers.WorkflowManager import WorkflowContext
 from imswitch.imcommon.model import APIExport
 from imswitch.imcontrol.model.managers.detectors.DetectorManager import getDetectorExposureSeconds
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import mustArrive
 
 from imswitch.imcontrol.controller.controllers.experiment_controller import ExperimentWorkflowParams, SyntheticChannel
 
@@ -630,7 +631,7 @@ class HardwareMixin:
             self._logger.error(f"Invalid axis '{axis}' specified for movement")
             return None
         self._logger.debug(f"Moving axis {axis} to home position with blocking={isBlocking}")
-        self.mStage.doHome(axis=axis, isBlocking=isBlocking)
+        mustArrive(f"Homing {axis}", self.mStage.doHome(axis=axis, isBlocking=isBlocking))
 
     @APIExport(requestType="POST")
     def homeAllAxes(self):
@@ -653,12 +654,12 @@ class HardwareMixin:
         # tiles), but stages that cannot do it — e.g. MMCore — would silently
         # drop an axis="XY" move, so those fall back to sequential axes.
         if "XY" in (getattr(self.mStage, "combinedAxes", None) or []):
-            self.mStage.move(value=(posX, posY), speed=(self.SPEED_X, self.SPEED_Y), axis="XY", is_absolute=not relative, is_blocking=True, acceleration=(self.ACCELERATION, self.ACCELERATION))
+            mustArrive("The move of X/Y", self.mStage.move(value=(posX, posY), speed=(self.SPEED_X, self.SPEED_Y), axis="XY", is_absolute=not relative, is_blocking=True, acceleration=(self.ACCELERATION, self.ACCELERATION)))
         else:
             for axis, value, speed in (("X", posX, self.SPEED_X), ("Y", posY, self.SPEED_Y)):
                 if value is None:
                     continue
-                self.mStage.move(value=value, speed=speed, axis=axis, is_absolute=not relative, is_blocking=True, acceleration=self.ACCELERATION)
+                mustArrive(f"The move of {axis}", self.mStage.move(value=value, speed=speed, axis=axis, is_absolute=not relative, is_blocking=True, acceleration=self.ACCELERATION))
         #newPosition = self.mStage.getPosition()
         #self._commChannel.sigUpdateMotorPosition.emit([posX, posY])
         return (posX, posY) # TODO: Need to adjust in case of relative move
@@ -672,9 +673,10 @@ class HardwareMixin:
             self.move_stage_xy(posX=posX, posY=posY, relative=False)
             return self.move_stage_z(posZ, relative=False, maxSpeedZ=maxSpeedZ)
         self._logger.info(f"Moving stage to X={posX}, Y={posY}, Z={posZ}")
-        self.mStage.move(value=(posX, posY, posZ), axis="XYZ", is_absolute=True, is_blocking=True,
-                         speed=(self.SPEED_X, self.SPEED_Y, np.min((self.SPEED_Z, maxSpeedZ))),
-                         acceleration=(self.ACCELERATION, self.ACCELERATION, self.ACCELERATION_Z))
+        mustArrive("The move of X/Y/Z", self.mStage.move(
+            value=(posX, posY, posZ), axis="XYZ", is_absolute=True, is_blocking=True,
+            speed=(self.SPEED_X, self.SPEED_Y, np.min((self.SPEED_Z, maxSpeedZ))),
+            acceleration=(self.ACCELERATION, self.ACCELERATION, self.ACCELERATION_Z)))
         return posZ
 
     def move_stage_z(self, posZ: float, relative: bool = False, maxSpeedZ=5000,
@@ -686,7 +688,7 @@ class HardwareMixin:
         if af_region_id is not None and not relative:
             posZ = posZ + float(self._experiment_af_offsets.get(af_region_id, 0.0))
         self._logger.info(f"Moving stage to Z={posZ}")
-        self.mStage.move(value=posZ, speed=np.min((self.SPEED_Z, maxSpeedZ)), axis="Z", is_absolute=not relative, is_blocking=True, acceleration=self.ACCELERATION_Z)
+        mustArrive("The move of Z", self.mStage.move(value=posZ, speed=np.min((self.SPEED_Z, maxSpeedZ)), axis="Z", is_absolute=not relative, is_blocking=True, acceleration=self.ACCELERATION_Z))
         #newPosition = self.mStage.getPosition()
         #self._commChannel.sigUpdateMotorPosition.emit([newPosition["Z"]])
         return posZ # TODO: Need to adjust in case of relative move

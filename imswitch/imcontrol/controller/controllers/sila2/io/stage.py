@@ -14,6 +14,8 @@ from .errors import (HomingFailed, LimitReached, MotionFailed, NotAvailable, Obj
                      Stopped)
 
 AXES = ("X", "Y", "Z")
+# why the board of an ESP32 stage did not start or not finish a move, that is not a limit
+BOARD = ("busy", "unreachable", "estop", "bad_request", "replaced", "error")
 
 
 class StageIO:
@@ -142,7 +144,7 @@ class StageIO:
     def _move(self, targets: Dict[str, float], speed: Optional[float] = None) -> None:
         """Absolute device-frame move of the given axes, blocking."""
         from imswitch.imcontrol.model.managers.positioners.PositionerManager import (
-            StageLimitError)
+            StageLimitError, mustArrive)
         if self.stop_event.is_set():
             raise Stopped("Stopped before the move started.")
         offset = self.offset()
@@ -158,11 +160,13 @@ class StageIO:
                 kwargs = {"is_absolute": True, "is_blocking": True}
                 if speed:
                     kwargs["speed"] = (speed,) * len(axis) if len(axis) > 1 else speed
-                m.move(value=value, axis=axis, **kwargs)
+                end = m.move(value=value, axis=axis, **kwargs)
                 if self.stop_event.is_set():
                     raise Stopped("Stop ended the move; the axes stand still.")
+                mustArrive(f"The move of {axis}", end)
         except StageLimitError as e:
-            raise LimitReached(str(e)) from None
+            kind = Stopped if e.reason == "stopped" else MotionFailed if e.reason in BOARD else LimitReached
+            raise kind(str(e)) from None
         except (Stopped, LimitReached):
             raise
         except Exception as e:
@@ -263,13 +267,15 @@ class StageIO:
             raise Stopped("Stopped before homing.")
         self.moving += 1
         try:
-            self.manager.doHome(axis, isBlocking=True)
+            end = self.manager.doHome(axis, isBlocking=True)
         except Exception as e:
             raise HomingFailed(f"{axis}: {type(e).__name__}: {e}") from None
         finally:
             self.moving -= 1
         if self.stop_event.is_set():
             raise Stopped(f"Stop ended the homing of {axis}.")
+        if end not in (None, "reached"):
+            raise HomingFailed(f"{axis}: it ended with {end!r}")
 
 
 class ObjectiveIO:

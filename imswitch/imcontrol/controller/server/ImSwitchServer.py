@@ -28,6 +28,8 @@ from typing import Dict, Tuple
 from imswitch import __ssl__, __httpport__, __version__
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.io.zip_stream import folder_entries, zip_length, zip_stream
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from uc2rest import UC2Error
 from fastapi.responses import RedirectResponse
 try:
     # On-the-fly thumbnails + OME metadata for the FileManager (optional: never block startup).
@@ -665,6 +667,20 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
             "errors": exc.errors()
         },
     )
+
+
+# A move, a Stop or a homing that was refused, by ImSwitch or by the board
+@app.exception_handler(StageLimitError)
+async def stage_limit_handler(request: Request, exc: StageLimitError):
+    return JSONResponse(status_code=409, content={"detail": {"reason": exc.reason, "message": str(exc)}})
+
+
+# Anything else a UC2 board refused, or did not answer
+@app.exception_handler(UC2Error)
+async def board_error_handler(request: Request, exc: UC2Error):
+    initLogger("ImSwitchServer").warning(f"{request.url.path}: {exc}")
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
 
 # Redirect root URL "/" to "/imswitch"
 @app.get("/", include_in_schema=False)

@@ -457,9 +457,14 @@ class PositionerController(ImConWidgetController):
 
     @APIExport(runOnUIThread=True)
     def movePositionerForever(self, positionerName: str=None, axis: str="X", speed: int=0, is_stop: bool=False):
+        """Jogs one axis until it gets speed 0, or is_stop, which ends whatever moves it."""
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
+        manager = self._master.positionersManager[positionerName]
         speed = float(speed)
+        if hasattr(manager, "moveForeverByAxis"):       # the others go on with what they do
+            manager.moveForeverByAxis(speed=speed, axis=axis, is_stop=is_stop)
+            return
         if axis == "X": speed = (0, speed, 0, 0)
         elif axis == "Y": speed = (0, 0, speed, 0)
         elif axis == "Z": speed = (0, 0, 0, speed)

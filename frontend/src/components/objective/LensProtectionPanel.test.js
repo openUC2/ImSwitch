@@ -1,5 +1,5 @@
-// The lens protection panel against states the backend really sends (fixture written from
-// ObjectiveController with a fake board).
+// The lens protection panel against states the backend really sends (the fixture comes from
+// imswitch/imcontrol/_test/unit/test_objective_guard_api.py, which also checks it).
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Provider } from "react-redux";
@@ -86,13 +86,23 @@ test("a move seen meanwhile counts more than the state that was on its way", asy
   expect(store.getState().position.z).toBe(7650);
 });
 
-test("without working distances it says what is missing and cannot be switched on", async () => {
+test("it names a lens that nothing keeps away, and what a lens may do before its working distance is set", async () => {
   await show(STATES.fresh);
-  expect(mainSwitch()).toBeDisabled();
-  expect(screen.getByRole("alert")).toHaveTextContent("4x: set the working distance. 20x: set the working distance.");
-  // the drawn lens says so too, and a lens that fits is suggested
+  expect(mainSwitch()).toBeChecked();
+  expect(screen.getByRole("alert")).toHaveTextContent(/^Nothing keeps 20x away from the sample while no focus is stored/);
+  expect(within(card("4x")).getByText(/^May go 300 µm past its focus, half the working distance once that is set/)).toBeInTheDocument();
+  expect(within(card("20x")).queryByText(/^May go/)).toBeNull();
+  // the drawn lens has no working distance either, and a lens that fits is suggested
   expect(within(card("20x")).getByText("WD ?")).toBeInTheDocument();
   expect(within(card("20x")).getByText(/Nikon Plan Apo λ 20x\/0.75 has 1/)).toBeInTheDocument();
+});
+
+test("it does not work before the direction of Z is known, and asks for it", async () => {
+  await show({ ...STATES.on, active: false, zTowardSample: null, problem: { code: "direction", message: "" } });
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent(/^The protection is switched on but cannot work: Set which way Z moves/);
+  fireEvent.click(within(alert).getByRole("button", { name: "Larger Z is closer" }));
+  await waitFor(() => expect(api.apiSetObjectiveGuardSettings).toHaveBeenCalledWith({ zTowardSample: "positive" }));
 });
 
 test("a working distance is stored when the field is left, a wrong one is not", async () => {
@@ -155,15 +165,9 @@ test("switching it on needs no second question", async () => {
   await waitFor(() => expect(mainSwitch()).toBeChecked());
 });
 
-test("the range past the focus: own range starts at the half, no limit is asked about", async () => {
+test("each lens says how far it may go past its focus", async () => {
   await show(STATES.on);
-  const twenty = within(card("20x"));
-  fireEvent.click(twenty.getByRole("button", { name: "Own range" }));
-  await waitFor(() => expect(setParameters).toHaveBeenCalledWith({ objectiveSlot: 1, limitMode: "custom", limitMargin: 500 }));
-  fireEvent.click(twenty.getByRole("button", { name: "No limit" }));
-  expect(setParameters).toHaveBeenCalledTimes(1);
-  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "No limit" }));
-  await waitFor(() => expect(setParameters).toHaveBeenLastCalledWith({ objectiveSlot: 1, limitMode: "off" }));
+  expect(within(card("20x")).getByText(/^May go 500 µm past its focus. 500 µm stay free to the glass/)).toBeInTheDocument();
 });
 
 test("the sample: which side it is on goes along with the place", async () => {
@@ -182,13 +186,6 @@ test("the holder: a map from above and its edges", async () => {
   await waitFor(() => expect(map.querySelectorAll("rect").length).toBeGreaterThan(24)); // 6 × 4 cells and the window
   fireEvent.click(screen.getByRole("button", { name: /X end/ }));
   await waitFor(() => expect(api.apiTeachHolderEdge).toHaveBeenCalledWith("xMax"));
-});
-
-test("the lens beside the beam can be left out", async () => {
-  await show(STATES.on);
-  fireEvent.click(screen.getByText("More settings"));
-  fireEvent.click(await screen.findByRole("checkbox", { name: "The lens beside the beam counts too" }));
-  await waitFor(() => expect(api.apiSetObjectiveGuardSettings).toHaveBeenCalledWith({ parkedLens: false }));
 });
 
 test("the clearance: near, past and through the lens beside the beam", () => {

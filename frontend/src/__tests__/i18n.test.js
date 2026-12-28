@@ -8,7 +8,6 @@ import de from "../i18n/de";
 import { translate } from "../i18n";
 import { GUIDES, LAYOUTS } from "../components/holo/holoGuides";
 import { ROIS, calibrationTargets } from "../components/slidescanner/slideScanner";
-import { MISSING_LABELS } from "../components/objective/lensProtection";
 import { QUICK_ITEMS } from "../components/LiveViewQuickBar";
 import { COMPRESSIONS, FORMATS, SIZES } from "../components/StreamSettings";
 import { SIDE_LABELS } from "../components/objective/SampleSurfacePanel";
@@ -98,7 +97,7 @@ describe("German catalog coverage", () => {
   });
 
   it("covers the lens protection's labels that are not literals", () => {
-    expect([...MISSING_LABELS, ...SIDE_LABELS].filter((s) => !(s in de))).toEqual([]);
+    expect(SIDE_LABELS.filter((s) => !(s in de))).toEqual([]);
   });
 
   it("covers the live view's labels that are not literals", () => {

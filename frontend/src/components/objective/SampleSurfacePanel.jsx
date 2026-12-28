@@ -116,7 +116,7 @@ export default function SampleSurfacePanel({ guard, busy, onAdd, onClear }) {
                   key={`${p.x}/${p.y}`}
                   size="small"
                   variant="outlined"
-                  label={`X ${fmt(p.x / 1000, 1)} · Y ${fmt(p.y / 1000, 1)} mm: ${p.dz >= 0 ? "+" : ""}${fmt(p.dz, 0)} µm`}
+                  label={`X ${fmt(p.x / 1000, 1)} · Y ${fmt(p.y / 1000, 1)} mm: Z ${fmt(p.z, 0)} µm`}
                 />
               ))}
             </Box>

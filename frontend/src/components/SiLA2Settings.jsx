@@ -59,7 +59,7 @@ function StatusTable({ status, settings }) {
   if (status.focusGuard) {
     const g = status.focusGuard;
     rows.push(["Focus guard", `towards the sample ${g.zTowardSample === "negative" ? "-Z" : "+Z"}`
-      + `${g.measured ? "" : " (not measured)"}; ceiling ${g.focusCeilingZ == null ? "not set" : `Z ${Math.round(g.focusCeilingZ)} µm`}`]);
+      + `${g.measured ? "" : " (not measured)"}; ${g.zLimit == null ? "no Z limit" : `Z limit here ${Math.round(g.zLimit)} µm`}`]);
   }
   (status.cloud || []).forEach((c) => rows.push([`Cloud ${c.name}`, `${c.target} - ${c.connected ? "connected" : "not connected"}`]));
   if (status.constraintRevision != null) rows.push(["Constraint revision", String(status.constraintRevision)]);

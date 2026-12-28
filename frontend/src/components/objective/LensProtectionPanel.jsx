@@ -29,7 +29,7 @@ import HolderPanel from "./HolderPanel.jsx";
 import NumberSetting from "./NumberSetting.jsx";
 import useObjectiveGuard from "./useObjectiveGuard.js";
 import { fmt } from "./objectiveSlots";
-import { length, problemText, sameOptics } from "./lensProtection";
+import { problemText, sameOptics } from "./lensProtection";
 import apiObjectiveControllerSetObjectiveParameters from "../../backendapi/apiObjectiveControllerSetObjectiveParameters.js";
 import * as api from "../../backendapi/apiObjectiveGuard.js";
 import { useT } from "../../i18n";
@@ -103,26 +103,11 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
     }
     setConfirm({
       title: t("Switch the lens protection off?"),
-      text:
-        guard.focusCeiling === null
-          ? t("Nothing will then stop an objective before it touches the sample, neither here nor in a scan.")
-          : t("Only the one Z limit for all lenses from the motor settings ({z} µm) counts then.", { z: fmt(guard.focusCeiling, 0) }),
+      text: t("Nothing will then stop an objective before it touches the sample, neither here nor in a scan."),
       confirmLabel: t("Switch off"),
       danger: true,
       onConfirm: () => run(api.apiSetObjectiveGuardEnabled(false), t("Lens protection is off")),
     });
-  };
-
-  const setMode = (lens, values) => {
-    if (values.limitMode !== "off") return setLens(lens.slot, values);
-    setConfirm({
-      title: t("No limit for {name}?", { name: lens.name }),
-      text: t("This lens can then be driven into the sample. With the turret it also no longer counts while it stands beside the beam."),
-      confirmLabel: t("No limit"),
-      danger: true,
-      onConfirm: () => setLens(lens.slot, values),
-    });
-    return undefined;
   };
 
   const pick = async (choice) => {
@@ -165,7 +150,7 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
             control={
               <Switch
                 checked={Boolean(guard.enabled)}
-                disabled={busy || (!guard.enabled && Boolean(problem))}
+                disabled={busy || !guard.supported}
                 onChange={(e) => toggle(e.target.checked)}
               />
             }
@@ -173,13 +158,13 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
           />
         </Box>
         <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          {t("Stops every stage move before an objective reaches the sample: by hand, while focusing, when switching lenses and in scans. The gamepad reaches the motors directly and is only stopped with limits on the motor board (“More settings”).")}
+          {t("Stops every stage move before an objective reaches the sample: by hand, while focusing, when switching lenses and in scans. The gamepad reaches the motors directly and is not stopped.")}
         </Typography>
       </Box>
 
       {problem && (
         <Alert severity={guard.enabled ? "warning" : "info"}>
-          {guard.enabled ? t("The protection is switched on but cannot work:") : t("Still needed before it can be switched on:")} {problem}
+          {paused ? `${t("The protection is switched on but cannot work:")} ` : ""}{problem}
           {guard.problem?.code === "direction" && (
             <Box sx={{ mt: 1 }}>
               <ZDirection guard={guard} busy={busy} onSettings={settings} />
@@ -204,7 +189,7 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
                 guard={guard}
                 lens={lens}
                 z={z}
-                onChange={(values) => ("limitMode" in values ? setMode(lens, values) : setLens(lens.slot, values))}
+                onChange={(values) => setLens(lens.slot, values)}
                 onPick={() => setPicking(lens)}
                 onUseFocus={async () => {
                   await onUseFocus?.(lens.slot);
@@ -261,25 +246,16 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
               <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
                 <ZDirection guard={guard} busy={busy} onSettings={settings} />
                 {guard.hasTurret && (
-                  <Box>
-                    <FormControlLabel
-                      control={<Switch checked={Boolean(guard.parkedLens)} disabled={busy} onChange={(e) => settings({ parkedLens: e.target.checked })} />}
-                      label={t("The lens beside the beam counts too")}
-                    />
-                    <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                      {t("Both lenses rise together and stand {distance} apart. Without this, focusing with the long working distance can lift the other lens into the slide. Switch it off only if there is no sample or holder above the second lens.", { distance: length(guard.parkedDistance) })}
-                    </Typography>
-                    <NumberSetting
-                      label={t("Free height for the turret")}
-                      value={guard.turretClearanceUm / 1000}
-                      unit="mm"
-                      min={0}
-                      max={20}
-                      helper={t("The lens goes this far below the sample before the turret turns")}
-                      onSave={(v) => settings({ turretClearanceUm: v * 1000 })}
-                      sx={{ mt: 1.5, maxWidth: 340 }}
-                    />
-                  </Box>
+                  <NumberSetting
+                    label={t("Free height for the turret")}
+                    value={guard.turretClearanceUm / 1000}
+                    unit="mm"
+                    min={0}
+                    max={20}
+                    helper={t("The lens goes this far below the sample before the turret turns")}
+                    onSave={(v) => settings({ turretClearanceUm: v * 1000 })}
+                    sx={{ maxWidth: 340 }}
+                  />
                 )}
               </Box>
             </Fold>

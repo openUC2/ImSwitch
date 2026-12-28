@@ -56,7 +56,7 @@ export default function HolderPanel({ guard, position, busy, onSettings, onTeach
   const file = useRef(null);
 
   // everything the map depends on, except where the stage is
-  const basis = JSON.stringify([holder, guard.surface.points, guard.lenses.map((l) => [l.limit === null, l.focus, l.workingDistance, l.noseDiameter, l.mode, l.margin]), guard.slot, guard.parkedLens]);
+  const basis = JSON.stringify([holder, guard.surface.points, guard.lenses.map((l) => [l.limit === null, l.focus, l.workingDistance, l.noseDiameter]), guard.slot]);
   useEffect(() => {
     let gone = false;
     apiGetObjectiveGuardMap({ nx: 60, ny: 40 })

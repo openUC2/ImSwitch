@@ -72,7 +72,6 @@ const FIELDS = [
   ["travelMaxUm", "Travel probe: max distance from home (µm)"],
   ["travelMarginUm", "Travel limit margin inside the end switch (µm)"],
   ["zProbeUm", "Z direction check: move off the end switch (µm)"],
-  ["focusCeilingMarginUm", "Focus ceiling: margin beyond the nearest focus (µm)"],
 ];
 const FLAGS = [
   ["maxGain", "Maximum camera gain during the run"],
@@ -83,7 +82,6 @@ const FLAGS = [
   ["placementCheck", "Placement check"],
   ["measureTilt", "Z tilt: measure the focus plane, re-sync the Z lifts if > 50 µm apart"],
   ["measureBacklash", "Measure backlash"],
-  ["setFocusGuard", "Store the Z direction and the focus ceiling (every interface stops there)"],
   ["manualFocusFallback", "Ask me when autofocus fails"],
 ];
 
@@ -348,9 +346,8 @@ function Results({ result }) {
   if (result.xyOffsets) rows.push([t("Parcentricity"), result.xyOffsets.map((o, i) => `${t("slot {n}", { n: i })}: (${fmt(o[0], 1)}, ${fmt(o[1], 1)})`).join(", ") + " µm"]);
   if (result.overview) rows.push([t("Overview camera"), t("homography from {n} points, residual {px} px", { n: result.overview.nPoints, px: fmt(result.overview.rmsPx) })]);
   if (Number.isFinite(result.verifyUm)) rows.push([t("Re-find via"), t("{um} µm from image centre", { um: fmt(result.verifyUm, 1) })]);
-  if (result.focusGuard) rows.push([t("Focus guard"), t("towards the sample: {direction} ({source}); ceiling Z {z} µm, device frame (nearest focus + {margin} µm)", {
-    direction: result.focusGuard.zTowardSample === "positive" ? "+Z" : "-Z", source: result.focusGuard.source,
-    z: fmt(result.focusGuard.focusCeilingZ, 0), margin: fmt(result.focusGuard.marginUm, 0),
+  if (result.zDirection) rows.push([t("Z direction"), t("towards the sample: {direction} ({source})", {
+    direction: result.zDirection.towardSample, source: result.zDirection.source,
   })]);
   return (
     <Table size="small">

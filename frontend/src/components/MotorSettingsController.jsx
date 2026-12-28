@@ -362,28 +362,6 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
                 label="Refuse moves and stop jogs outside Min/Max Position (travel range)"
               />
             </Grid>
-            {"focusCeiling" in limits && (
-              <Grid item xs={12}>
-                <TextField
-                  label="Focus ceiling (µm, device frame)"
-                  type="number"
-                  size="small"
-                  InputLabelProps={{ shrink: true }}
-                  sx={{ width: 260 }}
-                  value={limits.focusCeiling ?? ""}
-                  placeholder="none"
-                  onChange={(e) =>
-                    handleChange("limits", "focusCeiling", e.target.value === "" ? null : Number(e.target.value))
-                  }
-                />
-                <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-                  Software limit: Z moves {limits.zTowardSign < 0 ? "below" : "above"} it are refused, whether the travel
-                  range is on or not. Jogging and the gamepad are not stopped by it. The FRAME calibration sets it to the focus
-                  nearest the objective plus a margin, and overwrites it the next time. Empty = no ceiling. Before you
-                  move it: check the gap to the objective, and do not switch objectives while Z is past the old value.
-                </Typography>
-              </Grid>
-            )}
             <Grid item xs={12}>
               <Divider sx={{ my: 1 }} />
               <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>

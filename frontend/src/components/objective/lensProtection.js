@@ -54,13 +54,7 @@ export const length = (um) => {
     : `${value.toLocaleString(undefined, { maximumFractionDigits: Math.abs(value) < 10 ? 1 : 0 })} µm`;
 };
 
-const MISSING = {
-  focus: "the focus position",
-  workingDistance: "the working distance",
-  margin: "the allowed range",
-};
-
-/** One sentence why the protection cannot be switched on; "" when it can. */
+/** One sentence on what keeps the protection from working, or from knowing a lens or the holder. */
 export const problemText = (guard, t) => {
   if (!guard) return "";
   if (!guard.supported) return t("The stage of this microscope cannot be protected: its driver does not check moves.");
@@ -68,13 +62,9 @@ export const problemText = (guard, t) => {
   if (!code) return "";
   if (code === "direction") return t("Set which way Z moves the lens towards the sample (under “More settings”).");
   if (code === "holder") return t("Set the window of the sample holder, or switch “Keep clear of the holder” off.");
-  if (code === "noLens") return t("Both lenses are set to “No limit”.");
-  if (code === "lenses") {
-    return guard.lenses
-      .filter((l) => l.missing?.length)
-      .map((l) => t("{name}: set {what}.", { name: l.name, what: l.missing.map((m) => t(MISSING[m] || m)).join(` ${t("and")} `) }))
-      .join(" ");
+  if (code === "focus") {
+    const names = guard.lenses.filter((l) => l.focus === null).map((l) => l.name).join(` ${t("and")} `);
+    return t("Nothing keeps {names} away from the sample while no focus is stored. Focus with it and press “Use current”.", { names });
   }
   return guard.problem.message;
 };
-export const MISSING_LABELS = Object.values(MISSING); // for the translation test

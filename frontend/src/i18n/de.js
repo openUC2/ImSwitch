@@ -3207,9 +3207,8 @@ const de = {
   "homography from {n} points, residual {px} px": "Homographie aus {n} Punkten, Restfehler {px} px",
   "Re-find via": "Loch wiedergefunden",
   "{um} µm from image centre": "{um} µm neben der Bildmitte",
-  "Focus guard": "Fokusschutz",
-  "towards the sample: {direction} ({source}); ceiling Z {z} µm, device frame (nearest focus + {margin} µm)":
-    "Richtung Probe: {direction} ({source}); Obergrenze Z {z} µm in Motorkoordinaten (nächster Fokus + {margin} µm)",
+  "Z direction": "Z-Richtung",
+  "towards the sample: {direction} ({source})": "zur Probe: {direction} ({source})",
   "target: {name}": "Vorlage: {name}",
   "Backend not reachable: {message}": "Server nicht erreichbar: {message}",
   "FrameCalibrationController not available: {message}":
@@ -3523,8 +3522,6 @@ const de = {
   "Travel probe: max distance from home (µm)": "Fahrwegmessung: größter Abstand von der Referenz (µm)",
   "Travel limit margin inside the end switch (µm)": "Abstand der Fahrgrenze zum Endschalter (µm)",
   "Z direction check: move off the end switch (µm)": "Prüfung der Z-Richtung: Weg vom Endschalter (µm)",
-  "Focus ceiling: margin beyond the nearest focus (µm)":
-    "Fokus-Obergrenze: Abstand über dem nächsten Fokus (µm)",
   "Maximum camera gain during the run": "Höchste Kameraverstärkung während der Kalibrierung",
   "Set the camera exposure automatically": "Belichtung der Kamera automatisch einstellen",
   "Measure X/Y travel range (drives to the far end switches)":
@@ -3533,8 +3530,6 @@ const de = {
   "Placement check": "Lage der Platte prüfen",
   "Z tilt: measure the focus plane, re-sync the Z lifts if > 50 µm apart":
     "Z-Kippung: Fokusebene messen, Hubeinheiten ab 50 µm Unterschied synchronisieren",
-  "Store the Z direction and the focus ceiling (every interface stops there)":
-    "Z-Richtung und Fokus-Obergrenze speichern (jede Bedienung hält dort an)",
   "Ask me when autofocus fails": "Nachfragen, wenn der Autofokus scheitert",
 
   // FrameCalibrationController.py: steps, states, questions
@@ -3768,21 +3763,17 @@ const de = {
   "Lens protection:": "Objektivschutz:",
   "Protect the lenses": "Objektive schützen",
   "On, but not working": "Ein, aber ohne Wirkung",
-  "Stops every stage move before an objective reaches the sample: by hand, while focusing, when switching lenses and in scans. The gamepad reaches the motors directly and is only stopped with limits on the motor board (“More settings”).":
-    "Hält jede Tischbewegung an, bevor ein Objektiv die Probe erreicht: von Hand, beim Fokussieren, beim Objektivwechsel und in Scans. Das Gamepad spricht direkt mit den Motoren und wird nur mit Grenzen auf der Motorplatine angehalten („Weitere Einstellungen“).",
+  "Stops every stage move before an objective reaches the sample: by hand, while focusing, when switching lenses and in scans. The gamepad reaches the motors directly and is not stopped.":
+    "Hält jede Tischbewegung an, bevor ein Objektiv die Probe erreicht: von Hand, beim Fokussieren, beim Objektivwechsel und in Scans. Das Gamepad spricht direkt mit den Motoren und wird nicht angehalten.",
   "The protection is switched on but cannot work:": "Der Schutz ist eingeschaltet, kann aber nicht arbeiten:",
-  "Still needed before it can be switched on:": "Das fehlt noch, bevor er eingeschaltet werden kann:",
   "The stage of this microscope cannot be protected: its driver does not check moves.":
     "Der Tisch dieses Mikroskops kann nicht geschützt werden: sein Treiber prüft Bewegungen nicht.",
   "Set which way Z moves the lens towards the sample (under “More settings”).":
     "Angeben, in welche Richtung Z das Objektiv zur Probe bewegt (unter „Weitere Einstellungen“).",
   "Set the window of the sample holder, or switch “Keep clear of the holder” off.":
     "Das Fenster des Probenhalters angeben oder „Halter freihalten“ ausschalten.",
-  "Both lenses are set to “No limit”.": "Beide Objektive stehen auf „Keine Grenze“.",
-  "{name}: set {what}.": "{name}: {what} angeben.",
-  "the focus position": "die Fokusposition",
-  "the working distance": "den Arbeitsabstand",
-  "the allowed range": "den erlaubten Bereich",
+  "Nothing keeps {names} away from the sample while no focus is stored. Focus with it and press “Use current”.":
+    "Nichts hält {names} von der Probe fern, solange kein Fokus gespeichert ist. Damit fokussieren und „Aktuellen Wert“ drücken.",
   "Z was not homed since the motor board started, so the height of the lens is not known. Home Z before you focus or change the lens.":
     "Seit dem Start der Motorplatine gab es keine Referenzfahrt von Z, die Höhe des Objektivs ist also nicht bekannt. Z referenzieren, bevor du fokussierst oder das Objektiv wechselst.",
   "Lens protection is on": "Objektivschutz ist eingeschaltet",
@@ -3791,11 +3782,6 @@ const de = {
   "Switch off": "Ausschalten",
   "Nothing will then stop an objective before it touches the sample, neither here nor in a scan.":
     "Dann hält nichts mehr ein Objektiv an, bevor es die Probe berührt, weder hier noch in einem Scan.",
-  "Only the one Z limit for all lenses from the motor settings ({z} µm) counts then.":
-    "Dann gilt nur noch die eine Z-Grenze für alle Objektive aus den Motoreinstellungen ({z} µm).",
-  "No limit for {name}?": "Keine Grenze für {name}?",
-  "This lens can then be driven into the sample. With the turret it also no longer counts while it stands beside the beam.":
-    "Dieses Objektiv kann dann in die Probe gefahren werden. Es zählt auch nicht mehr mit, während es neben dem Strahlengang steht.",
   "Slot {n} now holds {name}. Its pixel size and focus still belong to the lens before: calibrate them.":
     "Platz {n} enthält jetzt {name}. Pixelgröße und Fokus gehören noch zum vorigen Objektiv: bitte kalibrieren.",
   "Retract lens": "Objektiv zurückziehen",
@@ -3819,14 +3805,10 @@ const de = {
   "“WD” on the lens; {name} has {wd}": "„WD“ auf dem Objektiv; {name} hat {wd}",
   "In focus at Z": "Im Fokus bei Z",
   "not set": "nicht gesetzt",
-  "How far may it go past the focus?": "Wie weit darf es über den Fokus hinaus?",
-  "Half way to the glass": "Halber Weg bis zum Glas",
-  "Own range": "Eigener Bereich",
-  "No limit": "Keine Grenze",
-  "Nothing stops this lens before it touches the sample.":
-    "Nichts hält dieses Objektiv an, bevor es die Probe berührt.",
-  "Z stops {past} past the focus. {rest} stay free to the glass.":
-    "Z hält {past} hinter dem Fokus. Bis zum Glas bleiben {rest} frei.",
+  "May go {past} past its focus. {rest} stay free to the glass.":
+    "Darf {past} über seinen Fokus hinaus. Bis zum Glas bleiben {rest} frei.",
+  "May go {past} past its focus, half the working distance once that is set.":
+    "Darf {past} über seinen Fokus hinaus, den halben Arbeitsabstand, sobald er gesetzt ist.",
   "Depth of field: {dof}.": "Schärfentiefe: {dof}.",
   "{lens}, working distance {wd}": "{lens}, Arbeitsabstand {wd}",
   glass: "Glas",
@@ -3917,9 +3899,6 @@ const de = {
   "Smaller Z is closer": "Kleineres Z ist näher",
   "Which way does Z bring the lens closer to the sample? If you are not sure: retract, move Z by 100 µm and look at the lens.":
     "In welche Richtung bringt Z das Objektiv näher an die Probe? Wenn du nicht sicher bist: zurückziehen, Z um 100 µm bewegen und auf das Objektiv schauen.",
-  "The lens beside the beam counts too": "Das Objektiv neben dem Strahlengang zählt mit",
-  "Both lenses rise together and stand {distance} apart. Without this, focusing with the long working distance can lift the other lens into the slide. Switch it off only if there is no sample or holder above the second lens.":
-    "Beide Objektive heben sich gemeinsam und stehen {distance} auseinander. Ohne das kann beim Fokussieren mit dem langen Arbeitsabstand das andere Objektiv in den Objektträger gehoben werden. Nur ausschalten, wenn über dem zweiten Objektiv weder Probe noch Halter ist.",
   "Free height for the turret": "Freie Höhe für den Wechsler",
   "The lens goes this far below the sample before the turret turns":
     "So weit geht das Objektiv unter die Probe, bevor der Wechsler fährt",

@@ -27,7 +27,7 @@ beforeEach(() => {
   api.apiSiLa2GetSettings.mockResolvedValue(SETTINGS);
   api.apiSiLa2GetStatus.mockResolvedValue({
     running: true, state: "not ready", handover: "idle", locked: false,
-    focusGuard: { zTowardSample: "positive", measured: false, focusCeilingZ: null },
+    focusGuard: { zTowardSample: "positive", measured: false, zLimit: null },
     readiness: [{ Code: "focus guard not set", Message: "run the FRAME calibration" }],
   });
   api.apiSiLa2SetSettings.mockImplementation(async (body) => ({

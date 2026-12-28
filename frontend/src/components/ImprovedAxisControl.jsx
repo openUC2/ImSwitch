@@ -113,9 +113,8 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
     Object.keys(positions).forEach((axis) => homeAxis(axis));
   };
 
-  const stopAll = () => {
-    Object.keys(positions).forEach((axis) => stopAxis(axis));
-  };
+  const stopAll = () =>
+    call(`${base}/stopAllAxes?positionerName=${positionerName}`);
 
   // Position editing functions
   const startEditing = (axis) => {

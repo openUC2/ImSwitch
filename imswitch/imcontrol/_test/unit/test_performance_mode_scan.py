@@ -311,6 +311,26 @@ def test_without_pictures_it_stops_and_says_why(scope, camera, trigger, why):
     assert c._runError is None
 
 
+def test_the_stage_waits_for_a_computer_that_triggers_late(scope, tmp_path):
+    """With the SD card busy it was up to 0.45 s late, once 2.4 s."""
+    c, late = scope(cable=False), iter([0, 0.2, 0, 0, 0.1, 0])
+    trigger = c.mDetector.sendSoftwareTrigger
+    c.mDetector.sendSoftwareTrigger = lambda: (time.sleep(next(late)), trigger())
+    c.run(trigger="software")
+    _over(c)
+    assert c._runError is None
+    assert all(shows[:2] == [STEP * key[3], STEP * key[2]] for key, shows in _pictures(_images(tmp_path)[0]).items())
+
+
+def test_a_light_that_does_not_switch_ends_the_scan(scope):
+    c = scope()
+    c.board.answers["/laser_act"] = {"ok": 0, "error": "unreachable", "message": "node 60 did not answer"}
+    c.run([(0, 0), (1000, 0)])
+    _over(c)
+    assert c._runError == "The stage controller ended the scan: node 60 did not answer."
+    assert len(_scans(c)) == 1 and c.performance_mode.get_scan_status()["triggers"] == 0
+
+
 def test_lost_pictures_leave_their_places_empty(scope, tmp_path):
     c = scope(lost=(1, 4))
     c.run()
@@ -382,7 +402,7 @@ def test_light_and_stage_wait_for_the_exposure(scope):
     c.mDetector.getResultingFrameRate = lambda: 20              # with its readout: 50 ms a picture
     c.run(nx=2, ny=1, trigger="software")
     _over(c)
-    assert _scans(c)[1]["tPost"] == 80
+    assert _scans(c)[1]["tPost"] == 55
     c.run(nx=2, ny=1, performanceTPostMs=100)
     _over(c)
     assert _scans(c)[2]["tPost"] == 100
@@ -493,7 +513,7 @@ def test_the_step_of_a_job(scope, tmp_path):
     path = step(trigger="computer")
     assert all(shows[:2] == [8 + STEP * column, 12 + STEP * row]
                for (_, _, row, column), shows in _pictures(str(tmp_path) + path).items())
-    assert _scans(c)[0]["illumination"] == [0, 0, 0, 0, 50] and _scans(c)[0]["tPost"] == 50     # exposure 20, reaction 30
+    assert _scans(c)[0]["illumination"] == [0, 0, 0, 0, 50] and _scans(c)[0]["tPost"] == 25     # exposure 20, reaction 5
     assert c.mDetector.source == "software" and c.mDetector._running        # the job's next picture
     with pytest.raises(RuntimeError, match="no trigger signal"):
         step()

@@ -779,7 +779,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                              ystart=None, ystep=1, ny=100,
                              zstart=None, zstep=0, nz=1,
                              tsettle=0.1, tExposure=50, illumination=None, led=None,
-                             speed=20000, acceleration=None, tTrig=None, on_frame=None):
+                             speed=20000, acceleration=None, tTrig=None, on_frame=None, host_trigger=False):
         """
         Start a stage scanning operation with the given parameters. Returns uc2rest's Move when the
         board has accepted it: ``wait()`` tells how it ended, ``result["frames"]`` how many pictures
@@ -803,6 +803,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         :param acceleration: Motor acceleration (None = default).
         :param tTrig: Camera trigger pulse width (ms); None = firmware default.
         :param on_frame: Called with the number of every picture, from 0, when the board triggers it.
+        :param host_trigger: on_frame triggers the camera, there is no cable. The stage stands and the
+            light is on until it returns; tExposure begins then.
         """
         asked = self.guardAsk()
         xstep, ystep, zstep = (self.scanStep(ax, step) for ax, step in (("X", xstep), ("Y", ystep), ("Z", zstep)))
@@ -822,13 +824,19 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
 
             def over(motion=None):
                 pictures.unregister_callback(this)
+
+            def triggered(info):
+                on_frame(info["frame"])
+                if host_trigger:
+                    self._motor.scan_triggered(info["frame"])
             if on_frame is not None:
-                pictures.register_callback(this, lambda info: on_frame(info["frame"]))
+                pictures.register_callback(this, triggered)
             try:
                 return self._send(area, asked, lambda unless: self._motor.scan(
                     xstart=first.get("X"), xstep=xstep, nx=nx, ystart=first.get("Y"), ystep=ystep, ny=ny,
                     zstart=first.get("Z"), zstep=zstep, nz=nz, tsettle=tsettle, tExposure=tExposure,
-                    illumination=illumination or (), led=led or 0, speed=speed, on_end=over, unless=unless, **optional))
+                    illumination=illumination or (), led=led or 0, speed=speed, host_trigger=host_trigger,
+                    on_end=over, unless=unless, **optional))
             except Exception:
                 over()
                 raise

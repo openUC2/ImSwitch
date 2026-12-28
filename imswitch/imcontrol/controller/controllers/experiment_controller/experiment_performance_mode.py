@@ -7,7 +7,8 @@ height for an area, every area is scanned as its full rectangle, and there is no
 map or flat-field correction.
 
 The camera is triggered by a cable from the controller or, without one, by the computer whenever
-the controller tells it of a picture (message "cam").
+the controller asks it for a picture (message "cam"). It goes on when the computer has done so: a
+busy computer is a few 100 ms late now and then, and the stage must not move during the exposure.
 
 A slow disk costs time, not pictures: an area is scanned in parts whose pictures fit into the
 memory, and the next part begins when those of the last one are written.
@@ -31,7 +32,7 @@ from imswitch.imcontrol.model.managers.positioners.PositionerManager import Stag
 from .experiment_mode_base import ExperimentModeBase
 from .scan_plan import stage_scan_frame_count, stage_scan_frame_table
 
-REACTION_MS = 5.0, 30.0     # from the trigger to the exposure, at most: by cable, by the computer
+REACTION_MS = 5.0           # from the trigger to the exposure, at most
 PICTURE_TIMEOUT_S = 10.0    # a trigger that brings no picture for so long ends the scan
 LAST_PICTURE_S = 2.0        # how long after the end of a scan its last picture may come
 MAX_SPEED_Z = 5000          # steps/s, as move_stage_z; the controller has one speed for all axes
@@ -304,7 +305,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         """How long the stage and the light have to stay for a picture: exposure and readout."""
         rate = getattr(self.controller.mDetector, "getResultingFrameRate", lambda: None)()
         camera_ms = 1000 / rate if rate else self.controller._getExposureTimeSec() * 1000
-        return camera_ms + REACTION_MS[self._by_software]
+        return camera_ms + REACTION_MS
 
     def _show(self, path: str) -> str:
         """Tell the web app's viewer which image grows now."""
@@ -424,7 +425,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         scanning = None
         try:
             scanning = stage.start_stage_scanning(**scan, speed=min(speeds), acceleration=c.ACCELERATION,
-                                                  on_frame=triggered)
+                                                  on_frame=triggered, host_trigger=self._by_software)
             self._follow(scanning, pictures, failed, len(rows), PICTURE_TIMEOUT_S + scan["tExposure"] / 1000)
         finally:
             if scanning is not None and scanning.end is None:
@@ -459,6 +460,6 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         if scanning.end == "stopped":
             raise StageLimitError(STOPPED, "stopped")
         if scanning.end not in (None, "reached"):
-            raise RuntimeError(scanning.result.get("message") or f"The stage ended the scan ({scanning.end}).")
+            raise RuntimeError(f"The stage controller ended the scan: {scanning.result.get('message') or scanning.end}.")
         if scanning.end is None or not pictures.received:
             raise RuntimeError(NO_PICTURES if self._by_software or self._pictures else NO_SIGNAL)

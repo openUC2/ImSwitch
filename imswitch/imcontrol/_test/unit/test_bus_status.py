@@ -16,10 +16,10 @@ def test_press_and_release_on_the_virtual_board():
     manager = UC2ConfigManager(None, {"rs232sManager": {"ESP32": esp}})
     try:
         assert _bus_status(manager)["emergencyActive"] is False
-        esp._esp32.serial.writeSerial({"task": "/estop_sim", "active": 1})
+        esp._esp32.serial.request({"task": "/estop_sim", "active": 1})
         status = _bus_status(manager)
         assert status["emergencyActive"] is True and status["available"] is False
-        esp._esp32.serial.writeSerial({"task": "/estop_sim", "active": 0})
+        esp._esp32.serial.request({"task": "/estop_sim", "active": 0})
         assert _bus_status(manager)["emergencyActive"] is False
     finally:
         esp.finalize()
@@ -28,7 +28,7 @@ def test_press_and_release_on_the_virtual_board():
 def test_button_pressed_before_imswitch_connected():
     # the press event went out before the serial port was open: only the reading knows it
     manager = types.SimpleNamespace(getBusPower=lambda: 1, isEmergencyActive=lambda: False,
-                                    getEstop=lambda: {"estopActive": 1})
+                                    getEstop=lambda: {"active": 1})
     status = _bus_status(manager)
     assert status["emergencyActive"] is True and status["available"] is False
 

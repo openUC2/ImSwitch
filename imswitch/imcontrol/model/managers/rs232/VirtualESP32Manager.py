@@ -10,7 +10,7 @@ Simulated:
   target (or ambient when off) with a first-order lag, plus sensor noise.
 - digital outputs 1..3: latched; -1 is a pulse (counted, ends low).
 - digital inputs 1..3: a loopback of an output, a time schedule, or set by a
-  simulated firmware message sent through ``serial.writeSerial``:
+  request of the simulation sent through ``serial.request``:
   ``{"task": "/digitalin_sim", "digitalinid": 1, "digitalinval": 1}``.
   ``{"task": "/estop_sim", "active": 1}`` raises the emergency stop.
 - I2C sensors (SHT45 temperature/humidity, TSL2591 light), fan, bus power.
@@ -20,9 +20,9 @@ Simulated:
   ``collisionCountsPerUm`` per µm (the objective pushed into the slide). AUTO
   and MANUAL detection as in the firmware, evaluated on every status read;
   trip edges go to the registered collision callbacks.
-- LED boards: the lamp (CAN node 30) and further ones by node id (``ledNodes``)
-  confirm their commands, any other node does not answer. Nothing lights up in
-  the simulated pictures; ``_esp32.leds.shown`` has the last command per node.
+- LED boards: the lamp (CAN node 30) and further ones by node id (``ledNodes``);
+  any other node does not answer. Nothing lights up in the simulated pictures;
+  ``_esp32.leds.shown`` has the last command per node.
 
 - the LED panel display on CAN node 32 (uc2-esp32 DOCS/LED_PANEL_DISPLAY.md):
   ``post_json("/display_act", {"node": 32, "display": {...}})`` answers like the
@@ -47,11 +47,17 @@ import random
 import threading
 import time
 
+from uc2rest import PROTOCOL, Refused
 from uc2rest.ledmatrix import LedMatrix
 
 from imswitch.imcommon.model import initLogger
 
 N_DIGITAL = 3
+
+
+def refused(error, message):
+    """What uc2rest raises for {"ok": 0, "error": error, "message": message}."""
+    return Refused({"ok": 0, "error": error, "message": message})
 
 
 class _Temperature:
@@ -108,10 +114,8 @@ class _Temperature:
 class _DigitalOut:
     def __init__(self):
         self.values = {i: 0 for i in range(1, N_DIGITAL + 1)}
-        self.pins = {i: None for i in range(1, N_DIGITAL + 1)}
         self.pulses = {i: 0 for i in range(1, N_DIGITAL + 1)}
         self.trigger_table = {}
-        self.triggers_sent = []
 
     def reset(self):
         self.__init__()
@@ -123,57 +127,44 @@ class _DigitalOut:
             raise ValueError(f"digital output {digitaloutid} does not exist (1..{N_DIGITAL})")
         return digitaloutid
 
-    def setup_digitaloutpin(self, id=1, pin=4):
-        id = self._check(id)
-        self.pins[id] = pin
-        return {"digitalout": {"digitaloutid": id, "digitaloutpin": pin}}
-
-    def set_digitalout(self, digitaloutid=1, digitaloutval=0, timeout=1, is_blocking=False):
+    def set_digitalout(self, digitaloutid=1, digitaloutval=0, timeout=1):
         digitaloutid = self._check(digitaloutid)
         if int(digitaloutval) == -1:
             self.pulses[digitaloutid] += 1
             self.values[digitaloutid] = 0
         else:
             self.values[digitaloutid] = 1 if int(digitaloutval) else 0
-        return {"digitalout": {"digitaloutid": digitaloutid,
-                               "digitaloutval": self.values[digitaloutid]}, "qid": 0}
+        return {"ok": 1}
 
-    def get_digitalout(self, digitaloutid=1, timeout=1, is_blocking=True):
+    def get_digitalout(self, digitaloutid=1, timeout=1):
         digitaloutid = self._check(digitaloutid)
-        return {"digitalout": {"digitaloutid": digitaloutid,
-                               "digitaloutval": self.values[digitaloutid],
-                               "digitaloutpin": self.pins[digitaloutid]}, "qid": 0}
+        return {"digitaloutid": digitaloutid, "digitaloutval": self.values[digitaloutid],
+                "digitaloutpin": -1}
 
     def reset_triggertable(self):
         self.trigger_table = {}
-        return {"digitalout": {"digitaloutistriggerreset": 1}}
+        return {"ok": 1}
 
     def set_trigger(self, trigger1=False, delayOn1=0, delayOff1=0, trigger2=False, delayOn2=0,
                     delayOff2=0, trigger3=False, delayOn3=0, delayOff3=0):
         self.trigger_table = {1: (trigger1, delayOn1, delayOff1), 2: (trigger2, delayOn2, delayOff2),
                               3: (trigger3, delayOn3, delayOff3)}
-        return {"digitalout": {"triggers": self.trigger_table}}
+        return {"ok": 1}
 
-    def sendTrigger(self, triggerId=0):
-        self.triggers_sent.append((time.time(), triggerId))
-        return {"digital": {"digitalid": triggerId, "digitalval": -1}}
-
-    def register_callback(self, key, callbackfct):
-        return None
+    def sendTrigger(self, triggerId=1):
+        return self.set_digitalout(triggerId, -1)
 
 
 class _DigitalIn:
     def __init__(self, client, config):
         self._client = client
         self._manual = {}
-        self._callbacks = {}
         self._config = {int(k): v for k, v in (config or {}).items()}
-        self._last = {i: None for i in range(1, N_DIGITAL + 1)}
         self._t0 = client.clock()
 
     def value(self, digitalinid):
         digitalinid = int(digitalinid)
-        if digitalinid not in self._last:
+        if not 1 <= digitalinid <= N_DIGITAL:
             raise ValueError(f"digital input {digitalinid} does not exist (1..{N_DIGITAL})")
         if digitalinid in self._manual:
             return self._manual[digitalinid]
@@ -188,43 +179,14 @@ class _DigitalIn:
         return value
 
     def set_input(self, digitalinid, value):
-        """Simulate a level on an input and notify callbacks on a change."""
+        """Simulate a level on an input."""
         digitalinid = int(digitalinid)
         self.value(digitalinid)  # validates the id
         self._manual[digitalinid] = 1 if int(value) else 0
-        self.poll()
-
-    def poll(self):
-        values = [self.value(i) for i in range(1, N_DIGITAL + 1)]
-        changed = any(self._last[i] is not None and self._last[i] != values[i - 1]
-                      for i in range(1, N_DIGITAL + 1))
-        for i in range(1, N_DIGITAL + 1):
-            self._last[i] = values[i - 1]
-        if changed:
-            for callbacks in self._callbacks.values():
-                for fct in list(callbacks):
-                    try:
-                        fct(list(values))
-                    except Exception as e:  # mirror uc2rest: a bad callback never breaks the loop
-                        print(f"Error in digitalin callback: {e}")
-        return values
 
     # uc2rest API
-    def get_digitalin(self, digitalinid=1, timeout=1, is_blocking=True):
-        self.poll()
-        digitalinid = int(digitalinid)
-        return {"digitalin": {"digitalinid": digitalinid,
-                              "digitalinval": self.value(digitalinid)}, "qid": 0}
-
-    def act_digitalin(self, timeout=1, is_blocking=False):
-        values = self.poll()
-        return {"digitalin": [{"digitalinid": i + 1, "digitalinval": v}
-                              for i, v in enumerate(values)], "qid": 0}
-
-    def register_callback(self, key, callbackfct):
-        self._callbacks.setdefault(key, [])
-        if callbackfct not in self._callbacks[key]:
-            self._callbacks[key].append(callbackfct)
+    def get_digitalin(self, digitalinid=1, timeout=1):
+        return {"digitalinid": int(digitalinid), "digitalinval": self.value(digitalinid)}
 
 
 class _I2C:
@@ -255,7 +217,7 @@ class _Fan:
         self._client = client
         self.mode, self.wiper = "auto", 64
 
-    def get_fan(self, timeout=1, blocking=True):
+    def get_fan(self, timeout=1):
         rpm = 0 if self.mode == "off" else int(3000 * self.wiper / 127)
         return {"mode": self.mode, "wiper": self.wiper, "manual": int(self.mode == "manual"),
                 "rpm": rpm, "stalled": 0, "kick": 1,
@@ -271,7 +233,7 @@ class _Fan:
         self.mode = mode
         if wiper is not None:
             self.wiper = int(max(0, min(127, wiper)))
-        return {"fan": {"mode": self.mode, "wiper": self.wiper}}
+        return {"ok": 1}
 
 
 class _Display:
@@ -324,10 +286,9 @@ class _LedPanel:
     def act(self, display):
         text = json.dumps(display, separators=(",", ":"))
         if len(text) > self.JSON_MAX:
-            return {"node": self.NODE, "error": "display object longer than 1000 bytes as JSON",
-                    "length": len(text)}
+            raise refused("bad_request", "display object longer than 1000 bytes as JSON")
         if not isinstance(display, dict):
-            return {"node": self.NODE, "error": "display must be an object"}
+            raise refused("bad_request", "display must be an object")
         self.commands.append(dict(display))
         for key, value in display.items():
             if key == "mode" and value not in self.MODES:
@@ -341,7 +302,7 @@ class _LedPanel:
         if any(k in display for k in ("title", "status", "detail", "progress", "level",
                                       "steps", "step", "mode")):
             self.updates += 1
-        return {"node": self.NODE, "success": 1}
+        return {"node": self.NODE}
 
     def get(self):
         mode = self.MODES.index(self.screen["mode"]) if self.screen["mode"] in self.MODES else 1
@@ -360,16 +321,15 @@ class _State:
         self.estop_active = False
         self._emergency_callbacks = []
 
-    def set_power(self, power=1, getReturn=True, timeout=1):
+    def set_power(self, power=1, timeout=1):
         self.power = 1 if int(power) else 0
-        return {"state": {"power": self.power}}
+        return {"ok": 1}
 
     def get_power(self, timeout=1):
         return self.power
 
     def get_estop(self, timeout=1):
-        return {"estopPolarity": 0, "estopRaw": int(self.estop_active),
-                "estopActive": int(self.estop_active)}
+        return {"active": int(self.estop_active), "polarity": 0, "raw": int(self.estop_active)}
 
     def is_emergency_active(self):
         return self.estop_active
@@ -380,7 +340,7 @@ class _State:
             self.power = 0
         for fct in list(self._emergency_callbacks):
             try:
-                fct({"active": int(self.estop_active), "power": self.power})
+                fct({"event": "estop", "active": int(self.estop_active)})
             except Exception as e:
                 print(f"Error in emergency callback: {e}")
 
@@ -392,41 +352,32 @@ class _State:
         if callbackfct in self._emergency_callbacks:
             self._emergency_callbacks.remove(callbackfct)
 
-    def get_firmware_info(self, timeout=3):
-        return {"name": "UC2_Virtual", "version": "V2.0", "fwVersion": "virtual",
-                "fwImage": "", "date": "", "author": "ImSwitch", "pindef": "virtual",
-                "isMaster": False}
+    def get_state(self, timeout=1):
+        return {"uc2": PROTOCOL, "firmware": "virtual", "image": "", "board": "virtual",
+                "role": "standalone", "node": 0, "mac": "",
+                "power": self.power, "estop": self.get_estop()}
 
-    def get_state(self, timeout=3):
-        return {"identifier_name": "UC2_Virtual", "identifier_id": "V2.0", "pindef": "virtual"}
-
-    def is_master(self, timeout=1):
-        return False
-
-    def isBusy(self, timeout=1):
-        return False
-
-    def espRestart(self, timeout=1):
+    def espRestart(self):
         self._client.digitalout.reset()
-        return True
+        return {"ok": 1}
 
-    def pairBT(self, timeout=1):
-        return True
+    def pairBT(self):
+        return None
 
 
 class _Serial:
-    """Connection stub; writeSerial also takes the simulation messages."""
+    """Connection stub; request takes the requests of the simulation."""
 
     def __init__(self, client):
         self._client = client
         self.is_connected = True
         self.serialport = "virtual"
-        self.firmware_info = client.state.get_firmware_info()
+        self.info = client.state.get_state()
         self.DEBUG = False
         self._write_cb = self._read_cb = None
 
     def ping(self, timeout=0.5):
-        return True
+        return self.is_connected
 
     def setWriteCallback(self, fct):
         self._write_cb = fct
@@ -434,33 +385,28 @@ class _Serial:
     def setReadCallback(self, fct):
         self._read_cb = fct
 
-    def register_callback(self, *args, **kwargs):
+    def register_callback(self, callback, event):
         return None
 
-    def reconnect(self, *args, **kwargs):
+    def reconnect(self, port=None, baudrate=None):
         self.is_connected = True
-        return True
 
-    def closeSerial(self):
+    def close(self):
         self.is_connected = False
 
-    def interruptCurrentSerialCommunication(self):
-        return None
-
-    def writeSerial(self, payload):
+    def request(self, payload, timeout=1):
         if self._write_cb:
-            self._write_cb(payload)
-        msg = json.loads(payload) if isinstance(payload, str) else dict(payload)
-        task = msg.get("task")
+            self._write_cb(json.dumps(payload))
+        task = payload.get("task")
         if task == "/digitalin_sim":
-            self._client.digitalin.set_input(int(msg.get("digitalinid", 1)),
-                                             int(msg.get("digitalinval", 0)))
-            reply = self._client.digitalin.get_digitalin(int(msg.get("digitalinid", 1)))
+            self._client.digitalin.set_input(int(payload.get("digitalinid", 1)),
+                                             int(payload.get("digitalinval", 0)))
+            reply = {"digitalin": self._client.digitalin.get_digitalin(payload.get("digitalinid", 1))}
         elif task == "/estop_sim":
-            self._client.state.set_emergency(bool(msg.get("active", 1)))
-            reply = {"emergency": self._client.state.get_estop()}
+            self._client.state.set_emergency(bool(payload.get("active", 1)))
+            reply = {"estop": self._client.state.get_estop()}
         else:
-            reply = {"error": f"the virtual ESP32 does not simulate {task!r}"}
+            raise refused("unknown_task", f"the virtual ESP32 does not simulate {task!r}")
         if self._read_cb:
             self._read_cb(json.dumps(reply))
         return reply
@@ -476,18 +422,17 @@ class _LedBoards:
         self.nodes = nodes
         self.shown = {}
 
-    def post_json(self, path, payload, **_):
+    def post_json(self, path, payload, getReturn=True, timeout=1):
         node = payload.get("node", self.LAMP)
-        confirmed = node in self.nodes and "led" in payload
-        if confirmed:
+        if node in self.nodes:
             self.shown[node] = payload["led"]
-        return [{"return": int(confirmed), **({"node": node} if "node" in payload else {})}]
+        elif getReturn:
+            raise refused("unreachable", f"node {node} does not answer")
+        return {"node": node} if getReturn else None
 
 
 class _CallbackStub:
     """message / camera_trigger: accept registrations; nothing fires them."""
-
-    nCallbacks = 10
 
     def __init__(self):
         self.callbacks = {}
@@ -497,27 +442,15 @@ class _CallbackStub:
 
 
 class _NotModelled:
-    """gpio (collision), ptz, motor, config: empty reads, setters refuse."""
+    """ptz, motor: empty reads, setters refuse."""
 
     def __init__(self, what):
         self._what = what
-
-    def register_collision_callback(self, *args, **kwargs):
-        return None
 
     def register_event_callback(self, *args, **kwargs):
         return None
 
     def get_status(self, *args, **kwargs):
-        return {}
-
-    def get_joystick_direction(self, *args, **kwargs):
-        return {}
-
-    def get_speed_multiplier(self, *args, **kwargs):
-        return {}
-
-    def loadDefaultConfig(self, *args, **kwargs):
         return {}
 
     def __getattr__(self, name):
@@ -639,50 +572,48 @@ class VirtualUC2Client:
         self.led = LedMatrix(self.leds)
         self.ptz = _NotModelled("PTZ keyboard")
         self.motor = _NotModelled("motor settings")
-        self.config = _NotModelled("config store")
         self.can = None
-        self.is_connected = True
         self.ledpanel = _LedPanel()
-        self._qid = 0
 
-    def post_json(self, path, payload, getReturn=True, nResponses=1, timeout=1, accept=None):
+    @property
+    def is_connected(self):
+        return self.serial.is_connected
+
+    def post_json(self, path, payload=None, getReturn=True, timeout=1):
         """Raw JSON commands: the LED panel node (/display_act, /display_get with "node": 32).
-        Anything else answers an error, like a firmware without that module."""
-        self._qid = self._qid % 254 + 1
-        payload = dict(payload or {})
+        Anything else is refused, like by a firmware without that module."""
+        payload = payload or {}
         node = payload.get("node")
-        if path == "/display_act" and node == _LedPanel.NODE:
-            reply = self.ledpanel.act(payload.get("display"))
-        elif path == "/display_get" and node == _LedPanel.NODE:
-            reply = self.ledpanel.get()
-        elif path in ("/display_act", "/display_get") and node is not None:
-            reply = {"node": node, "error": "display node not on the bus (no answer to 0x2A01)"}
-        else:
-            reply = {"error": f"the virtual ESP32 does not simulate {path!r} here"}
-        reply["qid"] = self._qid
-        return [reply] if getReturn else None
+        if path not in ("/display_act", "/display_get") or node is None:
+            raise refused("unknown_task", f"the virtual ESP32 does not simulate {path!r} here")
+        if node != _LedPanel.NODE:
+            raise refused("unreachable", f"node {node} does not answer")
+        return self.ledpanel.act(payload.get("display")) if path == "/display_act" else self.ledpanel.get()
 
     def get_led(self, node, Nx=8, Ny=8):
         return LedMatrix(self.leds, node=node, Nx=Nx, Ny=Ny)
 
     def close(self):
-        self.serial.closeSerial()
+        self.serial.close()
 
 
 class VirtualESP32Manager:
-    """rs232 device manager that provides the simulated client as ``_esp32``."""
+    """ESP32Manager with the simulated client."""
 
     def __init__(self, rs232Info, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
         props = dict(getattr(rs232Info, "managerProperties", None) or {})
-        self._esp32 = VirtualUC2Client(props)
+        self.client = self._esp32 = VirtualUC2Client(props)
         self.__logger.info("Virtual ESP32: temperature, digital I/O, I2C sensors, fan, bus power, LED boards")
 
-    def query(self, arg: str) -> str:
-        return ""
+    def connect(self, port=None, baudrate=None):
+        self.client.serial.reconnect(port, baudrate)
 
-    def write(self, arg: str) -> None:
+    def info(self):
+        return {**self.client.serial.info, "port": self.client.serial.serialport}
+
+    def problem(self):
         return None
 
     def finalize(self):
-        self._esp32.close()
+        self.client.close()

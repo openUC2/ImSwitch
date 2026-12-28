@@ -15,6 +15,7 @@ except ImportError:
 
 
 baseLogger = logging.getLogger('imswitch')
+logging.getLogger('uc2rest').parent = baseLogger    # what the UC2 boards say goes to the same places
 _file_handler = None
 _signal_handler = None
 objLoggers = {}

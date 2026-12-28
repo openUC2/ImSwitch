@@ -1,62 +1,93 @@
-import uc2rest as uc2  # pip install UC2-REST
+import uc2rest  # pip install UC2-REST
+
 from imswitch.imcommon.model import initLogger
 
+
 class ESP32Manager:
-    """ A low-level wrapper for TCP-IP communication (ESP32 REST API)
+    """One UC2 board on a USB port, and the boards behind it on its CAN bus.
+
+    managerProperties: ``serialport`` (its name; "auto" or none: the first UC2 board found),
+    ``deviceID`` (only the board with this USB serial number, or a part of it), ``requireMaster``
+    (only a CAN master), ``baudrate``, ``debug`` (every line to and from the board goes to the log).
+
+    Without a board, or with a firmware that does not fit this ImSwitch, there is no stage, laser or
+    LED on it: ``_esp32``, which their managers take, raises why. ``client`` is there as soon as the
+    board on USB fits, so that the others can be updated through it, and problem() is for the web app.
     """
 
     def __init__(self, rs232Info, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
-        self._settings = rs232Info.managerProperties
-        self._name = name
+        properties = rs232Info.managerProperties
+        self._settings = {
+            "serialport": properties.get("serialport"),
+            "baudrate": properties.get("baudrate", 115200),
+            "device_id": properties.get("deviceID"),
+            "requireMaster": properties.get("requireMaster", False),
+            "DEBUG": bool(properties.get("debug", False))}
+        self.client = None
+        self._error = None
+        self._incomplete = False
         try:
-            self._host = rs232Info.managerProperties['host']
-        except:
-            self._host = None
-        try:
-            self._port = rs232Info.managerProperties['port']
-        except:
-            self._port = None
-        try:
-            self._serialport = rs232Info.managerProperties['serialport']
-        except:
-            self._serialport = None
+            self.connect()
+        except uc2rest.UC2Error:
+            pass        # kept in _error
+        problem = self.problem()
+        if problem:
+            self._incomplete = True
+            self.__logger.error(f"No stage, laser or LED on this board: {problem['message']}")
 
+    def connect(self, port=None, baudrate=None):
+        """Connects, or connects again; without arguments as before. Raises uc2rest.UC2Error."""
+        if port:
+            self._settings["serialport"] = port
+        if baudrate:
+            self._settings["baudrate"] = baudrate
         try:
-            self._identity = rs232Info.managerProperties['identity']
-        except:
-            self._identity = "UC2_Feather"
+            if self.client is None:
+                self.client = uc2rest.UC2Client(**self._settings)
+            else:
+                self.client.connect(port, baudrate)
+        except uc2rest.UC2Error as e:
+            self._error = e
+            raise
+        self._error = None
 
-        try:
-            self._debugging = rs232Info.managerProperties['debug']
-        except:
-            self._debugging = False
+    @property
+    def _esp32(self):
+        if self.client is None or self.client.outdated_nodes:
+            raise RuntimeError(self.problem()["message"])
+        return self.client
 
-        try:
-            override_firmwarecheck = rs232Info.managerProperties['override_firmwarecheck']
-        except:
-            override_firmwarecheck = False
-            
-        try:
-            baudrate = rs232Info.managerProperties['baudrate']
-        except:
-            baudrate = 115200
+    def info(self):
+        """What the board on USB says it is (the reply to /state_get), and "port"."""
+        if isinstance(self._error, uc2rest.FirmwareMismatch):
+            return {**self._error.info, "port": self._error.port}
+        if self.client is None:
+            return {}
+        return {**self.client.serial.info, "port": self.client.serial.serialport}
 
-        # Optional: pin a specific board by USB serial number / port (deviceID)
-        # and/or only ever connect to the CANopen master (requireMaster), so a
-        # motor/slave board is never picked during auto-discovery.
-        device_id = rs232Info.managerProperties.get('deviceID', None)
-        require_master = rs232Info.managerProperties.get('requireMaster', False)
-        if self._serialport is None and device_id:
-            self._serialport = "auto"   # no such port: uc2rest searches for the deviceID
+    def problem(self):
+        """Why there is no stage, laser or LED on this board, or None: {"message", "solution"}.
 
-        # initialize the ESP32 device adapter
-        self.__logger.info(f"Initializing ESP32 device adapter with host: {self._host}, port: {self._port}, identity: {self._identity}, serialport: {self._serialport}, baudrate: {baudrate}, deviceID: {device_id}, requireMaster: {require_master}")
-        self._esp32 = uc2.UC2Client(host=self._host, port=80, identity=self._identity, serialport=self._serialport, baudrate=baudrate, DEBUG=self._debugging, logger=self.__logger, skipFirmwareCheck=override_firmwarecheck, device_id=device_id, requireMaster=require_master)
-
+        solution: "update" its firmware, "restart" ImSwitch (the board fits by now), or None."""
+        if self._error is not None:
+            update = isinstance(self._error, uc2rest.FirmwareMismatch)
+            return {"message": str(self._error), "solution": "update" if update else None}
+        if self.client.outdated_nodes:
+            boards = ", ".join(f"{node.get('deviceTypeStr') or 'node'} {node['canId']}"
+                               for node in self.client.outdated_nodes)
+            return {"message": f"The firmware of these boards on the CAN bus does not fit this ImSwitch: {boards}. "
+                               "There is no stage, laser or LED until they are updated.",
+                    "solution": "update"}
+        if self._incomplete:
+            return {"message": "The microscope is connected now. Restart ImSwitch, so that it finds its stage, "
+                               "lasers and LEDs.",
+                    "solution": "restart"}
+        return None
 
     def finalize(self):
-        self._esp32.close()
+        if self.client is not None:
+            self.client.close()
 
 
 # Copyright (C) 2020-2024 ImSwitch developers

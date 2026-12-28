@@ -44,7 +44,7 @@
         "ESP32": {
             "managerName": "ESP32Manager",
             "managerProperties": {
-                "serialport": "/dev/cu.usbmodem114401",
+                "serialport": "auto",
                 "baudrate": 115200,
                 "debug": false
             }

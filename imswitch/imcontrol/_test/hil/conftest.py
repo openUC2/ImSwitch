@@ -13,6 +13,8 @@ ORDER = [
     "board_link", "firmware_server",                 # 1. the boards and their firmware versions
     "camera_capture",                                # 2. the cameras
     "motor_axis_move",                               # 3. the motors: 10 µm steps,
+    "motor_state", "motor_stop", "stage_scan",       #    what the board says of moves, Stops and scans,
+    "motor_ends",                                    #    the end switch of X,
     "stage_homing",                                  #    homing, ending at the transport position,
     "lightsource", "ledmatrix",                      # 4. the lights, at the transport position
     "frame_calibration",                             # 5. the calibration
@@ -22,6 +24,10 @@ ORDER = [
 # but can still move and be calibrated.
 # Only --sync-firmware stops every test, when flashing fails (__main__.py).
 NEEDS = {
+    "motor_state": ["motor_axis_move"],
+    "motor_stop": ["motor_axis_move"],
+    "stage_scan": ["motor_axis_move"],
+    "motor_ends": ["motor_axis_move"],
     "stage_homing": ["motor_axis_move"],
     "frame_calibration": ["board_link", "camera_capture", "motor_axis_move", "stage_homing",
                           "lightsource", "ledmatrix"],

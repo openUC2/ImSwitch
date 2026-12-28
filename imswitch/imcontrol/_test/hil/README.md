@@ -12,6 +12,10 @@ Each test file says at the top of its docstring what it checks and what it does 
 | `firmware_server` | the firmware server has firmware files, and each board runs the server's version | reads |
 | `camera_capture` | each camera takes a picture as large as its sensor | reads |
 | `motor_axis_move` | each axis moves 10 µm and back, and ImSwitch reports the position it moved to | **moves** (10 µm) |
+| `motor_state` | the board says where each axis is and which one moves, 500 times at rest and while X moves | **moves** (X, up to 15 mm) |
+| `motor_stop` | a Stop ends a move of X whenever it comes, and the move says so; 200 times | **moves** (X, up to 2 mm) |
+| `stage_scan` | a second scan is refused and the first ends where it was planned to; a Stop ends a scan | **moves** (X and Y, less than 1 mm) |
+| `motor_ends` | a move to where X is, a Stop at rest, and moves into and off the end switch of X | **moves** (homes X, into its end switch) |
 | `stage_homing` | "Safe Global Homing" (`startFrameHoming`) homes Z, X and Y and reports each as done | **moves** (to the end stops, then to the transport position) |
 | `lightsource` | each laser and LED switches on and off; every camera sees each LED go on and off | **light** |
 | `ledmatrix` | every camera sees the LED matrix go on and off | **light** |
@@ -32,12 +36,14 @@ A camera that ImSwitch serves as a mock, that cannot report its status or that c
 Some tests do not start after a failure; they are skipped and say which test failed.
 The table is `NEEDS` in `conftest.py`:
 
-- `stage_homing` needs `motor_axis_move`.
+- `motor_state`, `motor_stop`, `stage_scan`, `motor_ends` and `stage_homing` need `motor_axis_move`.
 - `frame_calibration` needs `board_link`, `camera_capture`, the two motor tests and the two light tests.
   It does not need `firmware_server`: a board on another firmware version fails that test, but can still be calibrated.
   Only `--sync-firmware` stops every test, when the flashing fails.
 
 `motor_axis_move` compares positions, which are the firmware's step count.
+`motor_state`, `motor_stop`, `stage_scan` and `motor_ends` test the board's motion commands with X and Y of an ESP32 stage.
+`motor_ends` sends X into its end switch by the board's own commands, past the travel range that ImSwitch keeps.
 `stage_homing` presses the same button as the FRAME settings page and checks the same per-axis "done".
 That "done" says that the homing command of the axis returned, not that its end stop was pressed.
 The turret (A) is homed by the calibration.

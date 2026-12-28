@@ -430,42 +430,81 @@ const LiveViewControlWrapper = ({
       onMouseEnter={() => setIsHovering(true)}
       onMouseLeave={() => setIsHovering(false)}
     >
-      {/* Always at hand: the stage pad, the palette and, below it, the histogram */}
+      {/* Always at hand: the stage pad, the palette and, below it, the histogram. The state of the
+          stream is in the same row, so that the palette wraps instead of running under it. */}
       <Box
         sx={{
-          position: "absolute", top: 8, left: 8, right: 110, zIndex: 4, pointerEvents: "none",
-          display: "flex", alignItems: "flex-start", gap: 0.5, "& > *": { pointerEvents: "auto" },
+          position: "absolute", top: 8, left: 8, right: 8, zIndex: 4, pointerEvents: "none",
+          display: "flex", flexDirection: "column", gap: 0.5,
         }}
       >
-      <Tooltip
-        title={showPositionController ? t("Hide controls") : t("Show controls")}
-      >
-        <IconButton
-          onClick={() =>
-            dispatch(
-              liveViewSlice.setShowPositionController(!showPositionController),
-            )
-          }
-          size="small"
-          sx={{
-            backgroundColor: "rgba(0, 0, 0, 0.6)",
-            color: "white",
-            "&:hover": {
-              backgroundColor: "rgba(0, 0, 0, 0.7)",
-            },
-          }}
-        >
-          {showPositionController ? <Gamepad /> : <GamepadOutlined />}
-        </IconButton>
-      </Tooltip>
-        <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5, minWidth: 0 }}>
-          {quickBar && <LiveViewQuickBar />}
-          {liveStreamState.showHistogram && (
-            <Box sx={{ p: 1, borderRadius: 1, bgcolor: "rgba(0,0,0,0.7)", width: "22rem", maxWidth: "100%" }}>
+        <Box sx={{ display: "flex", alignItems: "flex-start", gap: 0.5, "& > *": { pointerEvents: "auto" } }}>
+          <Tooltip
+            title={showPositionController ? t("Hide controls") : t("Show controls")}
+          >
+            <IconButton
+              onClick={() =>
+                dispatch(
+                  liveViewSlice.setShowPositionController(!showPositionController),
+                )
+              }
+              size="small"
+              sx={{
+                backgroundColor: "rgba(0, 0, 0, 0.6)",
+                color: "white",
+                "&:hover": {
+                  backgroundColor: "rgba(0, 0, 0, 0.7)",
+                },
+              }}
+            >
+              {showPositionController ? <Gamepad /> : <GamepadOutlined />}
+            </IconButton>
+          </Tooltip>
+          {quickBar && <Box sx={{ minWidth: 0 }}><LiveViewQuickBar /></Box>}
+          <Box sx={{ ml: "auto", flexShrink: 0 }}>
+            {liveViewState.isStreamRunning ? (
+              <LiveBadge />
+            ) : liveViewState.isLongExposure ? (
+              <Tooltip
+                title={t("Exposure is {exposureMs} ms (> {longExposureThresholdMs} ms). Live streaming is disabled at this exposure — use Snap to capture single frames.", { exposureMs: Math.round(liveViewState.exposureMs), longExposureThresholdMs: liveViewState.longExposureThresholdMs })}
+                arrow
+              >
+                <Chip
+                  label={t("LONG EXPOSURE • {exposureMs} s", { exposureMs: (liveViewState.exposureMs / 1000).toFixed(1) })}
+                  size="small"
+                  sx={{
+                    backgroundColor: "warning.main",
+                    color: "white",
+                    fontWeight: "bold",
+                  }}
+                />
+              </Tooltip>
+            ) : (
+              <Chip
+                label={t("PAUSED")}
+                size="small"
+                sx={{
+                  backgroundColor: "rgba(128, 128, 128, 0.8)",
+                  color: "white",
+                  fontWeight: "bold",
+                }}
+              />
+            )}
+          </Box>
+        </Box>
+        {liveStreamState.showHistogram && (
+          // on the right the focus slider, if it is shown
+          <Box sx={{ ml: 5, mr: liveFocusSlider && quickBar ? 17 : 0 }}>
+            <Box
+              sx={{
+                p: 1, borderRadius: 1, bgcolor: "rgba(0,0,0,0.7)", width: "22rem", maxWidth: "100%",
+                pointerEvents: "auto",
+              }}
+            >
               <DisplayRangeControl onDark />
             </Box>
-          )}
-        </Box>
+          </Box>
+        )}
       </Box>
       {liveFocusSlider && quickBar && (
         <Box sx={{ position: "absolute", right: 8, top: 44, zIndex: 4 }}>
@@ -483,47 +522,6 @@ const LiveViewControlWrapper = ({
           sx={{ right: liveFocusSlider && quickBar ? 120 : 8, bottom: 56 }}
         />
       )}
-
-      {/* Live Stream Indicator */}
-      <Box
-        sx={{
-          position: "absolute",
-          top: 10,
-          right: 10,
-          zIndex: 3,
-          display: "flex",
-          gap: 1,
-        }}
-      >
-        {liveViewState.isStreamRunning ? (
-          <LiveBadge />
-        ) : liveViewState.isLongExposure ? (
-          <Tooltip
-            title={t("Exposure is {exposureMs} ms (> {longExposureThresholdMs} ms). Live streaming is disabled at this exposure — use Snap to capture single frames.", { exposureMs: Math.round(liveViewState.exposureMs), longExposureThresholdMs: liveViewState.longExposureThresholdMs })}
-            arrow
-          >
-            <Chip
-              label={t("LONG EXPOSURE • {exposureMs} s", { exposureMs: (liveViewState.exposureMs / 1000).toFixed(1) })}
-              size="small"
-              sx={{
-                backgroundColor: "warning.main",
-                color: "white",
-                fontWeight: "bold",
-              }}
-            />
-          </Tooltip>
-        ) : (
-          <Chip
-            label={t("PAUSED")}
-            size="small"
-            sx={{
-              backgroundColor: "rgba(128, 128, 128, 0.8)",
-              color: "white",
-              fontWeight: "bold",
-            }}
-          />
-        )}
-      </Box>
 
       <Box
         sx={{

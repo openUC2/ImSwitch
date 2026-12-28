@@ -35,7 +35,7 @@ describe("persisted state migration 1 (FRAME defaults)", () => {
   it("copes with a state that has none of these slices", () => {
     expect(migrations[1]({ themeState: {} })).toEqual({ themeState: {} });
     expect(migrations[1](undefined)).toBeUndefined();
-    expect(PERSIST_VERSION).toBe(4);
+    expect(PERSIST_VERSION).toBe(5);
   });
 });
 
@@ -63,5 +63,15 @@ describe("persisted state migration 4 (glass reference opt-in)", () => {
     expect(migrations[4](on).experimentState.parameterValue).toEqual({ flatField: false, flatFieldX: 5, flatFieldY: 6 });
     const off = { experimentState: { parameterValue: { flatField: false } } };
     expect(migrations[4](off)).toBe(off);
+  });
+});
+
+describe("persisted state migration 5 (stream settings at the live image)", () => {
+  it("adds the button to a stored quick bar once", () => {
+    const stored = { uiPreferencesState: { uiScale: 1.1, liveQuickItems: ["auto", "detail"] } };
+    const next = migrations[5](stored);
+    expect(next.uiPreferencesState).toEqual({ uiScale: 1.1, liveQuickItems: ["auto", "detail", "stream"] });
+    expect(migrations[5](next)).toBe(next);
+    expect(migrations[5]({ uiPreferencesState: { uiScale: 1 } })).toEqual({ uiPreferencesState: { uiScale: 1 } });
   });
 });

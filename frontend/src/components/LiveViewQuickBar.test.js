@@ -16,6 +16,7 @@ jest.mock("../backendapi/apiLiveViewControllerSetDetectorStreamParameters", () =
 jest.mock("../backendapi/apiSettingsControllerSetDetectorROI", () => jest.fn());
 jest.mock("./DetectorParameters", () => () => null);
 jest.mock("./IlluminationController", () => () => null);
+jest.mock("./StreamSettings", () => () => "stream settings shown");
 
 const VIEW = { x: 0, y: 0, width: 3000, height: 3000, sensorWidth: 3000, sensorHeight: 3000, subsampling: 4 };
 
@@ -56,6 +57,16 @@ test("a detail window is cut from the middle of the field", async () => {
   await waitFor(() => expect(setDetectorStreamParameters).toHaveBeenCalledWith(
     "cam", expect.objectContaining({ crop_size: 512 }),
   ));
+});
+
+test("the detail window goes up to the sensor's size, and the stream settings open on the image", () => {
+  open();
+  fireEvent.click(screen.getByRole("button", { name: "Detail window" }));
+  expect(screen.getByText("2048 × 2048 px")).toBeInTheDocument(); // sent with fewer pixels
+  expect(screen.queryByText(/^4096/)).toBeNull(); // the sensor has 3000
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Stream settings" }));
+  expect(screen.getByText("stream settings shown")).toBeInTheDocument();
 });
 
 test("a camera that reads out only a part of its sensor says so, and goes back with one click", async () => {

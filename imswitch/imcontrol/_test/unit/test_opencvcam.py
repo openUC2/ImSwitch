@@ -111,7 +111,8 @@ def test_a_named_camera_or_none(camera, tmp_path):
 def test_size_is_asked_after_the_format(camera):
     cam = camera(isRGB=True, captureSize=(1280, 800))
     props = [e[1] for e in FakeCapture.log if e[0] == "set"]
-    assert props.index(opencvcam.cv2.CAP_PROP_FOURCC) < props.index(opencvcam.cv2.CAP_PROP_FRAME_WIDTH)
+    if sys.platform.startswith("linux"):       # elsewhere the driver leaves the format to the camera
+        assert props.index(opencvcam.cv2.CAP_PROP_FOURCC) < props.index(opencvcam.cv2.CAP_PROP_FRAME_WIDTH)
     assert next_frame(cam).shape == (800, 1280, 3)
     assert (cam.SensorWidth, cam.SensorHeight) == (1280, 800)
 

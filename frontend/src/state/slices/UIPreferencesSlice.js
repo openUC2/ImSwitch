@@ -21,7 +21,7 @@ const initialState = {
   // Scales like the browser's zoom but leaves canvases alone (themes/appTheme.js).
   uiScale: 1,
   // Controls shown at the live image (components/LiveViewQuickBar.jsx)
-  liveQuickItems: ["auto", "follow", "histogram", "format", "detail", "region", "light", "focus"],
+  liveQuickItems: ["auto", "follow", "histogram", "format", "detail", "stream", "region", "light", "focus"],
   liveFocusSlider: false,
 };
 

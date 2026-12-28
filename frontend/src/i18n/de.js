@@ -3966,6 +3966,9 @@ const de = {
   "Detail window": "Detailfenster",
   "A part of the field at full resolution, with a map of the whole field":
     "Ein Teil des Bildfelds in voller Auflösung, mit einer Karte des ganzen Felds",
+  "Stream settings": "Stream-Einstellungen",
+  "Format, pixels sent (subsampling), frame rate and quality of the live stream":
+    "Format, gesendete Pixel (Unterabtastung), Bildrate und Qualität des Livebilds",
   "Camera region": "Kamerabereich",
   "Says when the camera reads out only a part of its sensor, and resets it":
     "Zeigt an, wenn die Kamera nur einen Teil ihres Sensors ausliest, und setzt das zurück",
@@ -3985,6 +3988,7 @@ const de = {
   "Choose what is shown here": "Auswählen, was hier gezeigt wird",
   "Choose the controls": "Bedienelemente auswählen",
   "{size} × {size} px, full resolution": "{size} × {size} px, volle Auflösung",
+  "{size} × {size} px": "{size} × {size} px",
   "Whole field": "Ganzes Bildfeld",
   "Focus up by {um} µm": "Fokus um {um} µm nach oben",
   "Focus down by {um} µm": "Fokus um {um} µm nach unten",

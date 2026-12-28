@@ -48,7 +48,7 @@ describe("WiFiController", () => {
 
     const iframe = screen.getByTitle("Internet Access Configuration");
     expect(iframe).toBeInTheDocument();
-    expect(iframe).toHaveAttribute("src", `${testIP}/admin/panel/internet`);
+    expect(iframe).toHaveAttribute("src", `${testIP}/admin/panel/internet?nav=hidden&theme=dark`);
   });
 
   it("displays info alert with button to open in new tab", () => {
@@ -74,7 +74,7 @@ describe("WiFiController", () => {
     fireEvent.click(openButton);
 
     expect(mockOpen).toHaveBeenCalledWith(
-      `${testIP}/admin/panel/internet`,
+      `${testIP}/admin/panel/internet?nav=hidden&theme=dark`,
       "_blank"
     );
   });
@@ -95,7 +95,7 @@ describe("WiFiController", () => {
       );
 
       const iframe = screen.getByTitle("Internet Access Configuration");
-      expect(iframe).toHaveAttribute("src", `${testIP}/admin/panel/internet`);
+      expect(iframe).toHaveAttribute("src", `${testIP}/admin/panel/internet?nav=hidden&theme=dark`);
 
       rerender(<div />); // Clean up for next iteration
     });

@@ -7,8 +7,8 @@ import {
   Box, Button, Checkbox, Chip, Divider, IconButton, ListItemText, Menu, MenuItem, Popover, Tooltip,
 } from "@mui/material";
 import {
-  AutoFixHigh, BarChart, CenterFocusStrong, Height, PhotoCamera, PictureInPictureAlt, Sync, Tune,
-  WbIncandescent,
+  AutoFixHigh, BarChart, CenterFocusStrong, Height, NetworkCheck, PhotoCamera, PictureInPictureAlt, Sync,
+  Tune, WbIncandescent,
 } from "@mui/icons-material";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 import { getDetectorParameters } from "../state/slices/DetectorParametersSlice";
@@ -20,6 +20,7 @@ import { useT } from "../i18n";
 import setDetectorROI from "../backendapi/apiSettingsControllerSetDetectorROI";
 import DetectorParameters from "./DetectorParameters";
 import IlluminationController from "./IlluminationController";
+import StreamSettings from "./StreamSettings";
 
 // id: [name in the menu, what it does]
 export const QUICK_ITEMS = {
@@ -28,13 +29,16 @@ export const QUICK_ITEMS = {
   histogram: ["Histogram", "Histogram with the black and white levels in it"],
   format: ["Raw / JPEG", "Raw: every bit of the camera, more bandwidth. JPEG: small and 8 bits"],
   detail: ["Detail window", "A part of the field at full resolution, with a map of the whole field"],
+  stream: ["Stream settings", "Format, pixels sent (subsampling), frame rate and quality of the live stream"],
   region: ["Camera region", "Says when the camera reads out only a part of its sensor, and resets it"],
   exposure: ["Exposure and gain", "Exposure, gain and binning of the camera"],
   light: ["Light", "Lasers and lamps"],
   focus: ["Focus slider", "Focus as a slider with absolute positions"],
   sharpness: ["Sharpness map", "Where the field is sharp, to align holder and objective"],
 };
-const DETAIL_SIZES = [256, 512, 1024];
+const DETAIL_SIZES = [256, 512, 1024, 2048, 4096]; // those smaller than the sensor are offered
+// A larger window is streamed with fewer pixels (LiveViewController.SHOWN_PX).
+const FULL_RESOLUTION_UP_TO = 1024;
 
 export default function LiveViewQuickBar() {
   const t = useT();
@@ -112,6 +116,7 @@ export default function LiveViewQuickBar() {
         </Tooltip>
       )}
       {icon("detail", PictureInPictureAlt, openMenu("detail"), cropped)}
+      {icon("stream", NetworkCheck, openMenu("stream"))}
       {icon("exposure", PhotoCamera, openMenu("exposure"))}
       {icon("light", WbIncandescent, openMenu("light"))}
       {icon("focus", Height, () => dispatch(setLiveFocusSlider(!liveFocusSlider)), liveFocusSlider)}
@@ -132,18 +137,24 @@ export default function LiveViewQuickBar() {
         {DETAIL_SIZES.filter((size) => size < largest).map((size) => (
           <MenuItem key={size} selected={cropped && view.width === size}
             onClick={() => { open(size); closeMenu(); }}>
-            {t("{size} × {size} px, full resolution", { size })}
+            {size <= FULL_RESOLUTION_UP_TO
+              ? t("{size} × {size} px, full resolution", { size })
+              : t("{size} × {size} px", { size })}
           </MenuItem>
         ))}
         <Divider />
         <MenuItem disabled={!cropped} onClick={() => { close(); closeMenu(); }}>{t("Whole field")}</MenuItem>
       </Menu>
-      <Popover open={menu?.name === "exposure" || menu?.name === "light"} anchorEl={menu?.anchor} onClose={closeMenu}
+      <Popover open={["exposure", "light", "stream"].includes(menu?.name)} anchorEl={menu?.anchor} onClose={closeMenu}
         anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>
-        <Box sx={{ p: 2, width: "26rem", maxWidth: "90vw" }}>
-          {menu?.name === "exposure" && <DetectorParameters hostIP={ip} hostPort={apiPort} />}
-          {menu?.name === "light" && <IlluminationController hostIP={ip} hostPort={apiPort} />}
-        </Box>
+        {menu?.name === "stream" ? (
+          <Box sx={{ width: "38rem", maxWidth: "90vw" }}><StreamSettings /></Box>
+        ) : (
+          <Box sx={{ p: 2, width: "26rem", maxWidth: "90vw" }}>
+            {menu?.name === "exposure" && <DetectorParameters hostIP={ip} hostPort={apiPort} />}
+            {menu?.name === "light" && <IlluminationController hostIP={ip} hostPort={apiPort} />}
+          </Box>
+        )}
       </Popover>
       <Menu open={menu?.name === "items"} anchorEl={menu?.anchor} onClose={closeMenu}>
         {Object.entries(QUICK_ITEMS).map(([id, [name, hint]]) => (

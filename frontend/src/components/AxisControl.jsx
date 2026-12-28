@@ -176,97 +176,96 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
           >
             {t("POSITION CONTROL (µm) - Click to Edit Target")}
           </Typography>
-          <Grid container spacing={2}>
+          {/* as many side by side as have room for a whole position ("-127000.00") */}
+          <Box sx={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(7.5rem, 1fr))", gap: 2 }}>
             {axes.map((axis) => (
-              <Grid item xs={12 / axes.length} key={axis}>
-                <Box sx={{ textAlign: "center" }}>
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      color: (theme) =>
-                        theme.palette.mode === "dark"
-                          ? "grey.400"
-                          : "text.secondary",
-                      mb: 1,
-                      display: "block",
-                    }}
-                  >
-                    {t("{axis}-AXIS", { axis })}
-                  </Typography>
+              <Box key={axis} sx={{ textAlign: "center" }}>
+                <Typography
+                  variant="caption"
+                  sx={{
+                    color: (theme) =>
+                      theme.palette.mode === "dark"
+                        ? "grey.400"
+                        : "text.secondary",
+                    mb: 1,
+                    display: "block",
+                  }}
+                >
+                  {t("{axis}-AXIS", { axis })}
+                </Typography>
 
-                  {editingAxis === axis ? (
-                    // Edit Mode
-                    <Box
-                      sx={{ display: "flex", flexDirection: "column", gap: 1 }}
-                    >
-                      <TextField
-                        size="small"
-                        type="number"
-                        value={tempPositions[axis] || 0}
-                        onChange={(e) =>
-                          updateTempPosition(axis, Number(e.target.value))
-                        }
-                        sx={{
-                          "& .MuiInputBase-root": {
-                            color: "white",
-                            fontFamily: "monospace",
-                            fontSize: "0.9rem",
-                          },
-                          "& .MuiOutlinedInput-notchedOutline": {
-                            borderColor: "success.light",
-                          },
-                        }}
-                      />
-                      <Box
-                        sx={{
-                          display: "flex",
-                          gap: 0.5,
-                          justifyContent: "center",
-                        }}
-                      >
-                        <IconButton
-                          size="small"
-                          onClick={confirmMove}
-                          sx={{ color: "success.light" }}
-                        >
-                          <Check fontSize="small" />
-                        </IconButton>
-                        <IconButton
-                          size="small"
-                          onClick={cancelEditing}
-                          sx={{ color: "error.light" }}
-                        >
-                          <Close fontSize="small" />
-                        </IconButton>
-                      </Box>
-                    </Box>
-                  ) : (
-                    // Display Mode
-                    <Box
-                      sx={{ cursor: "pointer" }}
-                      onClick={() => startEditing(axis)}
-                    >
-                      <Typography
-                        variant="h6"
-                        sx={{
+                {editingAxis === axis ? (
+                  // Edit Mode
+                  <Box
+                    sx={{ display: "flex", flexDirection: "column", gap: 1 }}
+                  >
+                    <TextField
+                      size="small"
+                      type="number"
+                      value={tempPositions[axis] || 0}
+                      onChange={(e) =>
+                        updateTempPosition(axis, Number(e.target.value))
+                      }
+                      sx={{
+                        "& .MuiInputBase-root": {
+                          color: "white",
                           fontFamily: "monospace",
-                          color: "success.light",
-                          fontWeight: "bold",
-                          "&:hover": { color: "warning.light" },
-                        }}
+                          fontSize: "0.9rem",
+                        },
+                        "& .MuiOutlinedInput-notchedOutline": {
+                          borderColor: "success.light",
+                        },
+                      }}
+                    />
+                    <Box
+                      sx={{
+                        display: "flex",
+                        gap: 0.5,
+                        justifyContent: "center",
+                      }}
+                    >
+                      <IconButton
+                        size="small"
+                        onClick={confirmMove}
+                        sx={{ color: "success.light" }}
                       >
-                        <AxisPosition axis={axis} />
-                      </Typography>
-                      <Edit
-                        fontSize="small"
-                        sx={{ color: "grey.500", mt: 0.5 }}
-                      />
+                        <Check fontSize="small" />
+                      </IconButton>
+                      <IconButton
+                        size="small"
+                        onClick={cancelEditing}
+                        sx={{ color: "error.light" }}
+                      >
+                        <Close fontSize="small" />
+                      </IconButton>
                     </Box>
-                  )}
-                </Box>
-              </Grid>
+                  </Box>
+                ) : (
+                  // Display Mode
+                  <Box
+                    sx={{ cursor: "pointer" }}
+                    onClick={() => startEditing(axis)}
+                  >
+                    <Typography
+                      variant="h6"
+                      sx={{
+                        fontFamily: "monospace",
+                        color: "success.light",
+                        fontWeight: "bold",
+                        "&:hover": { color: "warning.light" },
+                      }}
+                    >
+                      <AxisPosition axis={axis} />
+                    </Typography>
+                    <Edit
+                      fontSize="small"
+                      sx={{ color: "grey.500", mt: 0.5 }}
+                    />
+                  </Box>
+                )}
+              </Box>
             ))}
-          </Grid>
+          </Box>
         </Paper>
 
         <Grid container spacing={1.5}>

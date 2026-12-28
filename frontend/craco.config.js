@@ -7,7 +7,7 @@ module.exports = {
   jest: {
     configure: (config) => {
       config.transformIgnorePatterns = [
-        "[/\\\\]node_modules[/\\\\](?!(uuid|nanoid|axios)[/\\\\])",
+        "[/\\\\]node_modules[/\\\\](?!(uuid|nanoid|axios|chartjs-adapter-date-fns|three)[/\\\\]).+\\.(js|jsx|mjs|cjs|ts|tsx)$",
         "^.+\\.module\\.(css|sass|scss)$",
       ];
       return config;

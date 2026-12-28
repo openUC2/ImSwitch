@@ -123,27 +123,9 @@ class PositionerController(ImConWidgetController):
         For non-blocking moves, the position will be updated asynchronously via 
         sigUpdateMotorPosition signal from the positioner manager.
         """
-        if positionerName is None or positionerName == "" or positionerName not in self._master.positionersManager:
-            positionerName = self._master.positionersManager.getAllDeviceNames()[0]
-
-        # get all speed values from the GUI
-        if speed is None:
-            speed = 5000 # FIXME: default speed for headless mode
-        # set speed for the positioner
-        # self.setSpeed(positionerName=positionerName, speed=speed, axis=axis)
-                
-        try:
-            # special case for UC2 positioner that takes more arguments
-            self._master.positionersManager[positionerName].move(value=dist, axis=axis, is_absolute=isAbsolute, is_blocking=isBlocking, speed=speed)
-            if dist is None:
-                self.__logger.info(f"Moving {positionerName}, axis {axis}, at speed {str(speed)}")
-                self._master.positionersManager[positionerName].moveForeverByAxis(speed=speed, axis=axis, is_stop=abs(speed) == 0)
-        except StageLimitError:
-            raise   # refused: never retry as another move
-        except Exception as e:
-            # if the positioner does not have the move method, use the default move method
-            self._logger.error(e)
-            self._master.positionersManager[positionerName].move(value=dist, axis=axis)
+        manager = self._master.positionersManager[self._resolvePositionerName(positionerName)]
+        manager.move(value=dist, axis=axis, is_absolute=bool(isAbsolute), is_blocking=isBlocking,
+                     speed=5000 if speed is None else speed)     # FIXME: default speed for headless mode
         # self._commChannel.sigUpdateMotorPosition.emit(self.getPos()) # TODO: Unsure if this is needed - for the ESP motor not as it will update the position itself asynchronously
 
     # ------------------------------------------------------------------
@@ -189,21 +171,12 @@ class PositionerController(ImConWidgetController):
         """Send one (possibly combined) move to the manager.
 
         A scalar ``speed`` is expanded to one entry per axis of a combined
-        group, since the managers expect a tuple there. Managers whose ``move``
-        predates the speed/blocking kwargs raise TypeError; only then do we
-        retry with the minimal signature — the motion cannot have started yet,
-        so this can never double-move.
+        group, since the managers expect a tuple there.
         """
         kwargs = {"is_absolute": isAbsolute, "is_blocking": isBlocking}
         if speed is not None:
             kwargs["speed"] = (speed,) * len(axis) if len(axis) > 1 else speed
-        try:
-            manager.move(value=value, axis=axis, **kwargs)
-        except TypeError:
-            self.__logger.debug(
-                f"{manager.name}.move() does not accept {sorted(kwargs)}; retrying without them"
-            )
-            manager.move(value=value, axis=axis)
+        manager.move(value=value, axis=axis, **kwargs)
 
     def _readPosition(self, manager) -> Dict[str, float]:
         """Best-effort current position as a plain {axis: µm} dict."""
@@ -418,15 +391,10 @@ class PositionerController(ImConWidgetController):
         micrometers. """
         if axis is None or dist is None:
             raise ValueError("Both axis and dist must be specified.")
-        if positionerName is None:
-            positionerName = self._master.positionersManager.getAllDeviceNames()[0]
-        try: # uc2 only
+        try:
             self.move(positionerName, axis, dist, isAbsolute=isAbsolute, isBlocking=isBlocking, speed=speed)
         except StageLimitError as e:
             raise HTTPException(status_code=409, detail=_limit_detail(e))
-        except Exception as e:
-            self.__logger.error(e)
-            self.move(positionerName, axis, dist)
 
     @APIExport(runOnUIThread=True)
     def movePositionerXYZ(self,

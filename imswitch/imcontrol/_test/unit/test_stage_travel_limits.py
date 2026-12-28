@@ -200,3 +200,26 @@ def test_the_smallest_step_of_every_motor_is_known():
     steps = PositionerController.getPositionerMotorSteps(controller)
     assert steps["stage"]["X"] == 0.3125 and steps["stage"]["Z"] == 0.05
     assert steps["other"] == {}
+
+
+def test_a_move_that_failed_is_sent_only_once():
+    """The second try left out ``is_absolute``: it would have gone the absolute target as a distance."""
+    from imswitch.imcontrol.controller.controllers.PositionerController import PositionerController
+    sent = []
+
+    class Stage:
+        name = "stage"
+
+        def move(self, **command):
+            sent.append(command)
+            raise RuntimeError("the board does not answer")
+
+    class Stages(dict):
+        def getAllDeviceNames(self):
+            return list(self)
+
+    controller = PositionerController.__new__(PositionerController)
+    controller._master = SimpleNamespace(positionersManager=Stages(stage=Stage()))
+    with pytest.raises(RuntimeError):
+        controller.movePositioner("stage", "Z", 9746, isAbsolute=True)
+    assert [(c["value"], c["is_absolute"]) for c in sent] == [(9746, True)]

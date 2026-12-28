@@ -336,9 +336,10 @@ Z direction leads to the sample (`zTowardSample` in its managerProperties, measu
 calibration or set on the Objective page). It follows the height and the tilt of the sample in place:
 every autofocus that finds it, a scan's focus map and "The sample is in focus here" on the Objective page
 are points of its surface, until the transport position or `clearObjectiveGuardSurface` says that another
-sample is in. Asked before every move, for every interface; checked is the way, not only the target. A move that brings a lens too close returns 409 `{reason: "objectiveGuard"}`:
-retract (`ObjectiveController/retractObjective`) or stop and report. Never switch the protection off or
-add a surface point to get a move through. The calibration's Z-direction question
+sample is in. Asked before every move, for every interface; checked is the way, not only the target. A
+move that brings a lens too close returns 409 `{reason: "objectiveGuard"}`: retract
+(`ObjectiveController/retractObjective`) or stop and report. Never switch the protection off or add a
+surface point to get a move through. The calibration's Z-direction question
 (`getFrameCalibrationStatus` → `question`, answered with `answerFrameCalibrationQuestion(answer)`) is
 for the operator who sees the objective: never answer it on their behalf.
 

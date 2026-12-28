@@ -398,7 +398,13 @@ After each package: `AGENTS.md` section 4 and the documents it names say what is
 
 ### Package 5: is the performance mode working?
 
-Not known to. What the repositories say:
+**State 2026-12-28, branch `feat/protocol-3`: rewritten, check 12 is left.** How it works now and what
+was measured is in `docs/SLIDE_SCANNER.md`, "Performance mode". With the FRAME's camera on a simulated
+controller, trigger by the computer, no picture was lost in runs of 120 and 300 fields. Not tried: the
+FRAME's own controller, stage and light, and a trigger cable. Check 12 is the rig test
+`performance_mode`.
+
+Before that it was not known to work. What the repositories said:
 
 - `docs/SLIDE_SCANNER.md` (2026-12-23): tested with a simulated camera and stage only. A run on the
   FRAME on 2026-12-22 had no trigger at the camera; it waited 300 s, reported success and saved live
@@ -409,7 +415,7 @@ Not known to. What the repositories say:
 It needs one of two things: the camera's trigger input wired to GPIO27 of the master ("hardware"),
 or the trigger mode "software", in which the board reports each field and ImSwitch triggers.
 
-Known from the code, to look at in this order:
+Known from the code, all of it fixed on that branch (the places are of the old code):
 
 | What | Where |
 |---|---|

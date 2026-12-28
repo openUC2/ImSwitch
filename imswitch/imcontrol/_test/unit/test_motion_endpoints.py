@@ -1,6 +1,7 @@
 """What the web app gets from the stage endpoints when the stage or its board refuses, and jogs
 of single axes. Through the server's own routes and error handlers, on uc2rest's simulated board."""
 import asyncio
+import inspect
 from types import SimpleNamespace
 
 import httpx
@@ -28,7 +29,8 @@ class Other:
 
 @pytest.fixture
 def rig():
-    """(call, board): call(endpoint, **query) returns the status and the body."""
+    """(call, board): call(endpoint, **query) returns the status and the body; call.get is the
+    same to be awaited, for requests at the same time."""
     stage, board = make_stage()
     ctrl = PositionerController.__new__(PositionerController)
     ctrl._PositionerController__logger = initLogger(ctrl)
@@ -41,12 +43,14 @@ def rig():
     api = FastAPI(exception_handlers=app.exception_handlers)
     api.include_router(router)
 
-    def call(endpoint, **query):
-        async def get():
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
-                return await client.get(f"/{endpoint}", params=query)
-        answer = asyncio.run(get())
+    async def get(endpoint, **query):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url="http://test") as client:
+            answer = await client.get(f"/{endpoint}", params=query)
         return answer.status_code, answer.json()
+
+    def call(endpoint, **query):
+        return asyncio.run(get(endpoint, **query))
+    call.get = get
     return call, board
 
 
@@ -73,6 +77,25 @@ def test_a_stop_that_was_not_confirmed_is_an_error(rig):
         assert (status, body["detail"]["reason"]) == (409, "unreachable"), body
         assert "not confirmed" in body["detail"]["message"]
     assert call("stopAxis", axis="Y")[0] == 200
+
+
+def test_a_stop_passes_while_a_move_is_waited_for(rig):
+    call, board = rig
+
+    async def both():
+        move = asyncio.create_task(call.get("movePositionerXYZ", x=5000, speed=1000, isBlocking="true"))
+        await asyncio.sleep(0.2)
+        return await call.get("stopAxis"), await move
+    stop, (status, body) = asyncio.run(both())
+    assert (stop[0], status, body["end"]) == (200, 200, "stopped")
+    assert 0 < board.at("X") < 5000
+
+
+def test_what_can_wait_for_the_stage_does_not_hold_up_the_server():
+    for name, func in vars(PositionerController).items():
+        if getattr(func, "_APIExport", False) and func._APIRequestType == "GET" \
+                and {"isBlocking", "is_blocking"} & set(inspect.signature(func).parameters):
+            assert func._APIRunInThreadpool, name
 
 
 def test_a_move_that_was_waited_for_says_how_it_ended(rig):

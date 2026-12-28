@@ -417,7 +417,7 @@ class DMDPrintController(ImConWidgetController):
                     self._logger.warning(f"DMD print stop: light off failed: {e}")
         return self._state
 
-    @APIExport()
+    @APIExport(runInThreadpool=True)
     def liftPart(self) -> dict:
         """After a print with ``lift`` was stopped or failed: Z up by its liftUm at its
         liftSpeedUmS (less at home or the Z limit), because the part may still stick to the film.

@@ -322,7 +322,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         self._currentObjective = None       # it is between the slots: the next change moves it
         return False
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def calibrateObjective(self, homeDirection: int = None, homePolarity: int = None,
                            isBlocking: bool = False):
         """

@@ -247,7 +247,7 @@ class PositionerController(ImConWidgetController):
         newSpeed = self._master.positionersManager[positionerName].speed[axis]
         self.setSharedAttr(positionerName, axis, _speedAttr, newSpeed)
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def homeAxis(self, positionerName:str=None, axis:str="X", isBlocking:bool=False, homeDirection:int=None, homeSpeed:float=None, homeEndstoppolarity:int=None, homeEndposRelease:float=None, homeTimeout:int=None, hardHome:bool=None):
         self.__logger.debug(f"Homing axis {axis}")
         if positionerName is None or positionerName == "" or positionerName not in self._master.positionersManager:
@@ -377,7 +377,7 @@ class PositionerController(ImConWidgetController):
         """Step size in µm used by stepPositionerUp/Down for this positioner."""
         self._stepSizes[positionerName] = float(stepSize)
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def movePositioner(self, positionerName: Optional[str]=None, axis: Optional[str]="X", dist: Optional[float] = None, isAbsolute: bool = False, isBlocking: bool=False, speed: float=None) -> None:
         """ Moves the specified positioner axis by the specified number of
         micrometers. """
@@ -388,7 +388,7 @@ class PositionerController(ImConWidgetController):
         except StageLimitError as e:
             raise HTTPException(status_code=409, detail=_limit_detail(e))
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def movePositionerXYZ(self,
                           positionerName: Optional[str] = None,
                           x: Optional[float] = None,
@@ -683,7 +683,7 @@ class PositionerController(ImConWidgetController):
         self.__logger.debug(f"Stopping stage scan for positioner {positionerName}")
         self._master.positionersManager[positionerName].stop_stage_scanning()
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def moveToSampleLoadingPosition(self, positionerName=None, speed=10000, is_blocking=True):
         """ Move to sample loading position. """
         if positionerName is None:
@@ -698,7 +698,7 @@ class PositionerController(ImConWidgetController):
     # Frame homing (collision-safe Z-first global homing) and transport position
     # ========================================================================
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def startFrameHoming(self, positionerName: Optional[str] = None, isBlocking: bool = False):
         """Run the collision-safe global homing procedure (Z first, lift, then XY).
 
@@ -738,7 +738,7 @@ class PositionerController(ImConWidgetController):
             return manager.getFrameHomingState()
         return {"active": False, "axes": {}, "phase": "idle", "message": "", "cancelled": False}
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def moveToTransportPosition(self, positionerName: Optional[str] = None, speed: float = 10000, isBlocking: bool = True,
                                 sampleRemoved: bool = False):
         """Move the stage to the stored transportation (locking) position. With the lens

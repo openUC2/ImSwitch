@@ -76,7 +76,7 @@ class MazeGameController(ImConWidgetController):
             return {"ok": False, "error": str(e)}
 
 
-    @APIExport()
+    @APIExport(runInThreadpool=True)
     def startGame(self, startX: int = None, startY: int = None):
         """Reset counter + timer and start background grab/process."""
         if startX is not None and startX != 0:

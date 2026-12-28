@@ -3012,7 +3012,7 @@ class StageMapController(ImConWidgetController):
                 tiles.append(entry)
         return {"tiles": tiles, "sessionPath": self._sessionPath or ""}
 
-    @APIExport()
+    @APIExport(runInThreadpool=True)
     def gotoStagePosition(self, x: float, y: float, isAbsolute: bool = True,
                           isBlocking: bool = False, speed: float = 0.0) -> bool:
         """Move the XY stage (used for map double-click / arrow-key navigation).

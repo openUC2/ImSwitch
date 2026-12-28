@@ -11,6 +11,7 @@ from fastapi import Response
 import threading
 from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import initLogger, APIExport, dirtools
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
 
@@ -35,7 +36,6 @@ class FocusLockParams:
     update_freq: float = 1.0
     two_foci_enabled: bool = False
     z_stack_enabled: bool = False
-    z_step_limit_nm: float = 40.0
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -47,7 +47,6 @@ class FocusLockParams:
             "update_freq": self.update_freq,
             "two_foci_enabled": self.two_foci_enabled,
             "z_stack_enabled": self.z_stack_enabled,
-            "z_step_limit_nm": self.z_step_limit_nm,
         }
 
 
@@ -833,7 +832,12 @@ class FocusLockController(ImConWidgetController):
 
                     if step_um != 0.0:
                         # Use relative movement with motion lock
-                        self._safe_move_z(step_um, is_absolute=False, speed=MAX_SPEED, blocking=False)
+                        try:
+                            self._safe_move_z(step_um, is_absolute=False, speed=MAX_SPEED, blocking=False)
+                        except StageLimitError as e:    # the Z limit, or the stage does not move
+                            self._logger.error(f"Focus lock ended: {e}")
+                            self.unlockFocus()
+                            continue
                         self._travel_used_um += abs(step_um)
                         # Travel budget acts like safety_distance_limit
                         if self._pi_params.safety_motion_active and self._travel_used_um > self._pi_params.safety_distance_limit:
@@ -1039,15 +1043,6 @@ class FocusLockController(ImConWidgetController):
         y_start = max(0, y_end - crop_size)
         # NumPy indexing is [row, col] = [y, x]
         return marray[y_start:y_end, x_start:x_end]
-
-    @APIExport(runOnUIThread=True)
-    def setZStepLimit(self, limit_nm: float):
-        self._focus_params.z_step_limit_nm = float(limit_nm)
-        return self._focus_params.z_step_limit_nm
-
-    @APIExport(runOnUIThread=True)
-    def getZStepLimit(self) -> float:
-        return self._focus_params.z_step_limit_nm
 
     @APIExport(runOnUIThread=True)
     def returnLastCroppedImage(self) -> Response:

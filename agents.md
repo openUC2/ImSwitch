@@ -482,8 +482,8 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
 - `runFocusCalibrationDynamic(scan_range_um, num_steps, settle_time, …)` /
   `stopFocusCalibration` / `getCalibrationStatus` / `getCalibrationResults` — the calibration
   moves Z; it is refused while an experiment, job, recording or stage-map scan runs
-- `setZStepLimit(limit_nm)` / `getZStepLimit` — **the safety clamp on lock-driven Z moves.
-  Do not raise it to make the lock converge.**
+- A step is at most `safety_move_limit` µm (`getPIControllerParams`) and asks the stage's limits like
+  every move; one that is refused ends the lock. **Do not raise the limit to make the lock converge.**
 - `returnLastImage` / `returnLastCroppedImage` — the spot image, for diagnosing a bad lock
 
 ### 4.7 Objectives — `ObjectiveController`

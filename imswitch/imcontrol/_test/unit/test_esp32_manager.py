@@ -114,6 +114,17 @@ def test_the_emergency_stop(start):
     assert events[0]["active"] == 1 and config.isEmergencyActive()
 
 
+def test_a_raw_command_returns_what_the_board_says(start):
+    from imswitch.imcontrol.controller.controllers.UC2ConfigController import UC2ConfigController
+    _, config = start(SimulatedBoard())
+    ctrl = UC2ConfigController.__new__(UC2ConfigController)
+    ctrl._master = types.SimpleNamespace(UC2ConfigManager=config)
+    assert ctrl.writeSerial('{"task": "/state_get"}')["ok"] == 1
+    refused = ctrl.writeSerial({"task": "/motr_act"})
+    assert (refused["ok"], refused["error"]) == (0, "unknown_task")
+    assert "error" in ctrl.writeSerial("{no JSON") and "error" in ctrl.writeSerial("{}")
+
+
 def test_a_setup_without_a_board():
     config = UC2ConfigManager(None, {"rs232sManager": {}})
     assert not hasattr(config, "ESP32") and config.problem() is None

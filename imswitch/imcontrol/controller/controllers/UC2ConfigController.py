@@ -4,6 +4,7 @@ import re
 import threading
 import datetime
 import requests
+from uc2rest import Refused
 from imswitch.imcommon.model import APIExport, initLogger, dirtools, ostools
 from imswitch.imcommon.framework import Signal
 from ..basecontrollers import ImConWidgetController
@@ -1173,10 +1174,13 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
 
     @APIExport(runOnUIThread=True)
     def writeSerial(self, payload):
-        """Sends one command to the board, as JSON with its "task", and returns the reply of the board."""
+        """Sends one command to the board, as JSON with its "task", and returns the reply of the board
+        ("ok": 0 when it refused); {"error": why} when there is none."""
         try:
             command = json.loads(payload) if isinstance(payload, str) else payload
             return self._master.UC2ConfigManager.ESP32.serial.request(command)
+        except Refused as e:
+            return e.reply
         except Exception as e:
             return {"error": str(e)}
 

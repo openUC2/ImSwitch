@@ -59,7 +59,6 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
     sigUC2SerialIsConnected = Signal(bool)
     sigOTAStatusUpdate = Signal(object)  # CAN streaming OTA status (canbus.CanOta)
     sigUSBFlashStatusUpdate = Signal(object)  # USB flash status (canbus.UsbFlasher)
-    sigCameraTrigger = Signal(object)  # Emits camera trigger events from hardware
     sigBusStatusUpdate = Signal(object)  # Emits CAN-bus power / emergency-stop status changes
     sigCollisionStatusUpdate = Signal(object)  # Emits collision-detector events/state (GPIO slave)
     sigAxisEncoderEvent = Signal(object)  # axis fault (STALL, LOST_STEPS, ...) of an encoder axis
@@ -81,9 +80,6 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         #
         # register the callback to take a snapshot triggered by the ESP32
         self.registerCaptureCallback()
-
-        # register camera trigger callback for performance mode
-        self.registerCameraTriggerCallback()
 
         # register emergency-stop callback (CAN-bus power / E-stop button)
         self.registerEmergencyCallback()
@@ -159,43 +155,6 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
             self._master.UC2ConfigManager.ESP32.message.register_callback(1, snapImage)
         except Exception as e:
             self.__logger.error(f"Could not register callback: {e}")
-
-
-
-    def registerCameraTriggerCallback(self):
-        """
-        Register callback for camera trigger events from firmware.
-        
-        For every picture of a scan that runs on the board, this callback emits
-        a signal that can be used by the ExperimentController for
-        software-triggered acquisition in performance mode.
-        """
-        def camera_trigger_callback(trigger_info):
-            """
-            Handle camera trigger events from ESP32.
-            
-            :param trigger_info: Dictionary containing:
-                - frame: Number of the picture in this scan, from 0
-                - frame_id: Number of the picture since the start, from 1
-                - timestamp: Unix timestamp
-            """
-            try:
-                self.__logger.debug(f"Camera trigger received: frame {trigger_info.get('frame_id')}")
-                
-                # Emit signal for ExperimentController or other listeners
-                self.sigCameraTrigger.emit(trigger_info)
-                
-            except Exception as e:
-                self.__logger.error(f"Error in camera trigger callback: {e}")
-
-        try:
-            if hasattr(self._master.UC2ConfigManager, "ESP32") and hasattr(self._master.UC2ConfigManager.ESP32, "camera_trigger"):
-                self._master.UC2ConfigManager.ESP32.camera_trigger.register_callback(0, camera_trigger_callback)
-                self.__logger.debug("Camera trigger callback registered successfully")
-            else:
-                self.__logger.debug("ESP32 camera_trigger module not available - hardware camera triggers won't work")
-        except Exception as e:
-            self.__logger.error(f"Could not register camera trigger callback: {e}")
 
     def registerEmergencyCallback(self):
         """

@@ -729,12 +729,6 @@ class UC2CANOpenStageManager(PositionerManager):
     def stop_stage_scanning(self):
         self.__logger.warning("stop_stage_scanning(): not supported over CANopen (v1).")
 
-    def register_stagescan_callback(self, on_stagescan_complete_fct):
-        self._stagescan_callback = on_stagescan_complete_fct
-
-    def unregister_stagescan_callback(self, on_stagescan_complete_fct=None):
-        self._stagescan_callback = None
-
     # ------------------------------------------------------------------
     # Convenience positions
     # ------------------------------------------------------------------

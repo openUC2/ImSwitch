@@ -370,22 +370,18 @@ def test_z_sync_that_is_cancelled_leaves_the_end_switches_on():
 
 def test_a_stage_scan():
     stage, board = make_stage(offsets={"X": 500}, limitXenabled=True, minX=0, maxX=5000)
-    ends = []
-    stage.register_stagescan_callback(ends.append)
     stage.move((1000, 2000), "XY", is_absolute=True)
     scan = {"xstep": 100, "nx": 3, "ystep": 50, "ny": 2, "tsettle": 0, "tExposure": 0, "speed": 1e9}
-    stage.start_stage_scanning(**scan)      # from here
-    wait_for(lambda: ends)
-    assert ends == [{"end": "reached", "frames": 6, "message": ""}]
-    assert (stage.position["X"], stage.position["Y"]) == (1000, 2050)
+    running = stage.start_stage_scanning(**scan)      # from here
+    assert running.wait() == "reached" and running.result["frames"] == 6
+    assert (stage.getPosition()["X"], stage.getPosition()["Y"]) == (1000, 2050)
     sent = [r["stagescan"] for r in board.requests if "stagescan" in r][-1]
     assert (sent["xStart"], sent["yStart"], "zStart" in sent) == (1500, 2000, False)
-    stage.start_stage_scanning(xstart=0, ystart=0, **scan)      # the places of move(), 0 is one of them
-    wait_for(lambda: len(ends) == 2)
-    assert (stage.position["X"], stage.position["Y"]) == (0, 50)
+    # the places of move(), 0 is one of them
+    assert stage.start_stage_scanning(xstart=0, ystart=0, **scan).wait() == "reached"
+    assert (stage.getPosition()["X"], stage.getPosition()["Y"]) == (0, 50)
     with pytest.raises(StageLimitError, match="X 4600 µm is past the end of its travel at 4500 µm"):
         stage.start_stage_scanning(xstart=4400, ystart=0, **scan)       # its last column
-    stage.unregister_stagescan_callback(ends.append)
 
 
 def test_a_scan_tells_of_every_picture():
@@ -413,19 +409,15 @@ def test_a_scan_makes_whole_motor_steps():
 
 def test_while_a_scan_runs_nothing_else_moves_and_a_stop_ends_it():
     stage, board = make_stage()
-    ends = []
-    stage.register_stagescan_callback(ends.append)
     scan = {"xstep": 100, "nx": 50, "ystep": 50, "ny": 50, "tsettle": 5, "tExposure": 5}
     for stop in (stage.stop_stage_scanning, stage.stopAll):
-        stage.start_stage_scanning(**scan)
+        running = stage.start_stage_scanning(**scan)
         for other in (lambda: stage.move(100, "Z"), lambda: stage.start_stage_scanning(**scan)):
             with pytest.raises(StageLimitError) as refused:
                 other()
             assert refused.value.reason == "busy"
-        del ends[:]
         stop()
-        wait_for(lambda: ends)
-        assert ends[0]["end"] == "stopped"
+        assert running.wait(3) == "stopped"
         stage.move(100, "Z")
 
 

@@ -58,7 +58,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         # Grab motor object
         self._motor = self._rs232manager._esp32.motor
         self._jogs = {}     # {axis: guardAsk() of its jog}, until it was stopped or another motion came
-        self._homingCallbacks, self._scanCallbacks, self._strobeCallbacks = [], [], []
+        self._homingCallbacks, self._strobeCallbacks = [], []
         mp = positionerInfo.managerProperties
 
         # Axis name -> firmware stepperid. Several stages can share one board (e.g. the
@@ -822,8 +822,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
 
             def over(motion=None):
                 pictures.unregister_callback(this)
-                if motion is not None:
-                    self._scanEnded(motion)
             if on_frame is not None:
                 pictures.register_callback(this, lambda info: on_frame(info["frame"]))
             try:
@@ -851,24 +849,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         except UC2Error as e:
             raise self._refused("The Stop of the stage scan was not confirmed", e) from e
         self.__logger.info("Stage scanning stopped.")
-
-    def _scanEnded(self, motion):
-        """uc2rest: a stage scan is over, or the board is gone."""
-        if self._neverSent(motion):
-            return
-        result = {"end": motion.end or "error", "frames": motion.result.get("frames", 0),
-                  "message": motion.result.get("message") or motion.result.get("lost") or ""}
-        for callback in list(self._scanCallbacks):
-            callback(result)
-
-    def register_stagescan_callback(self, on_stagescan_complete_fct):
-        """``on_stagescan_complete_fct({"end", "frames", "message"})`` when a stage scan is over:
-        "reached", or the word for what ended it early ("stopped", "limit", "error", ...)."""
-        self._scanCallbacks.append(on_stagescan_complete_fct)
-
-    def unregister_stagescan_callback(self, on_stagescan_complete_fct=None):
-        if on_stagescan_complete_fct in self._scanCallbacks:
-            self._scanCallbacks.remove(on_stagescan_complete_fct)
 
     # ------------------------------------------------------------------ #
     # Stored positions, frame homing

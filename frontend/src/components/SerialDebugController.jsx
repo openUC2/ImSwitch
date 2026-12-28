@@ -281,8 +281,8 @@ Press Ctrl+Enter to send`}
               {[
                 '{"task":"/state_get"}',
                 '{"task":"/motor_get"}',
-                '{"task":"/led_get"}',
-                '{"task":"/home_xyz"}',
+                '{"task":"/ledarr_get"}',
+                '{"task":"/modules_get"}',
               ].map((cmd, index) => (
                 <Button
                   key={index}

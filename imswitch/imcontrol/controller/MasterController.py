@@ -25,7 +25,6 @@ from imswitch.imcontrol.model import (
     UC2ConfigManager,
     AutofocusManager,
     StresstestManager,
-    PixelCalibrationManager,
     LightsheetManager,
     NidaqManager,
     FOVLockManager,
@@ -175,13 +174,6 @@ class MasterController:
                     getattr(self.__setupInfo, "spectrometer", None), self.detectorsManager)
             except Exception as e:
                 self.__logger.error(f"SpectrometerManager could not start: {e}")
-        # PixelCalibration is the single source of truth for per-detector
-        # affine calibration (pixel size + flip). Always instantiate so that
-        # downstream code can rely on its presence regardless of the setup
-        # JSON having a "PixelCalibration" entry.
-        self.PixelCalibrationManager = PixelCalibrationManager(
-            self.__setupInfo.PixelCalibration
-        )
         if "AutoFocus" in self.__setupInfo.availableWidgets:
             self.AutoFocusManager = AutofocusManager(self.__setupInfo.autofocus)
         if "FOV" in self.__setupInfo.availableWidgets:

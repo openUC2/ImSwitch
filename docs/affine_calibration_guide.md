@@ -1,308 +1,97 @@
-# Robust Affine Stage-to-Camera Calibration
+# Pixel size, rotation and flip of a camera
 
-## Overview
+How a camera's picture lies on the stage: what is measured, where it is kept, who uses it, and
+how to get a good calibration. The code is `PixelCalibrationController` (storage, endpoints, the
+run) and `camera_stage_mapping/affine_stage_calibration.py` (the mathematics). The calibration of a
+whole FRAME, which does this for every lens, is in `FRAME_CALIBRATION_HANDOVER_PI.md`.
 
-This implementation provides a production-ready automated calibration system that determines the relationship between microscope stage movement and camera pixel coordinates. The system computes a full 2×3 affine transformation matrix and supports per-objective calibration persistence.
+## The matrix
 
-## Key Features
+A calibration is one 2×3 matrix from pixels to stage µm:
 
-### 1. Robust Calibration Protocol
-- **Phase Correlation**: Uses FFT-based phase correlation for sub-pixel displacement accuracy (0.01 pixel precision)
-- **Outlier Detection**: RANSAC-like robust fitting with automatic outlier rejection
-- **Quality Metrics**: Comprehensive validation including RMSE, correlation quality, and condition number
-- **Structured Patterns**: Supports both "cross" and "grid" movement patterns
-
-### 2. Per-Objective Storage
-- **Multiple Objectives**: Store separate calibration for each objective (10x, 20x, etc.)
-- **JSON Format**: Human-readable calibration files with versioning
-- **Backward Compatible**: Automatically migrates legacy calibration data
-- **Metadata**: Stores timestamp, quality metrics, and objective information
-
-### 3. Production Ready
-- **Error Handling**: Comprehensive validation and error reporting
-- **Low-Power Friendly**: Efficient algorithms suitable for Raspberry Pi
-- **Logging**: Detailed progress logging for debugging
-- **Thread-Safe**: Can run in background threads
-
-## Architecture
-
-### Core Modules
-
-1. **affine_stage_calibration.py**
-   - `calibrate_affine_transform()`: Main calibration routine
-   - `compute_displacement_phase_correlation()`: Sub-pixel image displacement
-   - `robust_affine_from_correspondences()`: Outlier-resistant affine fitting
-   - `validate_calibration()`: Quality validation
-   - `apply_affine_transform()`: Transform pixel coordinates to stage units
-
-2. **calibration_storage.py**
-   - `CalibrationStorage`: Manages per-objective calibration data
-   - JSON file format with versioning
-   - Backward compatibility layer
-   - CRUD operations for calibration data
-
-3. **OFMStageMapping.py** (updated)
-   - `calibrate_affine()`: New calibration method
-   - `get_affine_matrix()`: Retrieve per-objective transformation
-   - `list_calibrated_objectives()`: List available calibrations
-   - `move_in_image_coordinates_affine()`: Move using affine transform
-
-4. **PixelCalibrationController.py** (updated)
-   - `stageCalibrationAffine()`: UI hook for new calibration
-   - Integration with existing controller architecture
-
-## Usage
-
-### Basic Calibration
-
-```python
-from imswitch.imcontrol.controller.controllers.camera_stage_mapping.OFMStageMapping import StageMappingCalibration
-
-# Initialize stage mapping
-stage_mapping = StageMappingCalibration(
-    calibration_file_path="my_calibration.json",
-    effPixelsize=1.0,  # Effective pixel size in microns
-    stageStepSize=1.0,  # Stage step size in microns
-    mDetector=detector,
-    mStage=stage
-)
-
-# Perform calibration for 10x objective
-result = stage_mapping.calibrate_affine(
-    objective_id="10x",
-    step_size_um=100.0,  # Move 100 microns per step
-    pattern="cross",      # Use cross pattern
-    n_steps=4,           # 4 steps in each direction
-    validate=True        # Run validation checks
-)
-
-# Check calibration quality
-print(f"Quality: {result['metrics']['quality']}")
-print(f"RMSE: {result['metrics']['rmse_um']:.3f} µm")
-print(f"Rotation: {result['metrics']['rotation_deg']:.2f}°")
+```
+stage_x = a11 * pixel_x + a12 * pixel_y + tx
+stage_y = a21 * pixel_x + a22 * pixel_y + ty
 ```
 
-### Using Calibration for Movement
+The pixels are those of the camera's raw picture, before any flip. From the matrix come
+(`signed_scales`):
 
-```python
-# Get calibration matrix
-affine_matrix = stage_mapping.get_affine_matrix("10x")
+- the pixel size: the length of each column in µm per pixel; the camera gets the mean of the two,
+- the flip: a negative `a11` is a flip in X, a negative `a22` one in Y,
+- the rotation that is left, a few degrees for an aligned camera. A camera that is turned by about
+  90° cannot be described by flips.
 
-# Move 50 pixels right, 30 pixels up
-pixel_displacement = np.array([50, 30])
-stage_mapping.move_in_image_coordinates_affine(
-    pixel_displacement,
-    objective_id="10x"
-)
-```
+`tx` and `ty` are close to 0 and not used.
 
-### Managing Multiple Objectives
+## Where it is kept
 
-```python
-# Calibrate multiple objectives
-for objective_id, step_size in [("10x", 150), ("20x", 75), ("40x", 40)]:
-    stage_mapping.calibrate_affine(
-        objective_id=objective_id,
-        step_size_um=step_size
-    )
-
-# List all calibrated objectives
-objectives = stage_mapping.list_calibrated_objectives()
-print(f"Calibrated objectives: {objectives}")
-
-# Switch between objectives
-current_objective = "20x"
-affine_matrix = stage_mapping.get_affine_matrix(current_objective)
-```
-
-## Calibration File Format
-
-The calibration data is stored in JSON format:
+In the setup file, in the record of the lens the camera looks through:
 
 ```json
-{
-    "format_version": "2.0",
-    "objectives": {
-        "10x": {
-            "affine_matrix": [
-                [0.500, 0.010, 0.0],
-                [-0.010, 0.500, 0.0]
-            ],
-            "metrics": {
-                "rmse_um": 0.234,
-                "rotation_deg": 1.15,
-                "scale_x_um_per_pixel": 0.500,
-                "scale_y_um_per_pixel": 0.500,
-                "quality": "excellent"
-            },
-            "timestamp": "2024-10-13T19:00:00",
-            "objective_info": {
-                "name": "10x",
-                "magnification": 10
-            }
-        }
-    },
-    "legacy_data": {}
-}
+"objective": {"slots": [
+  {"name": "4x",  "cameras": {"WidefieldCamera": [[0.5982, 0.0011, 0.0], [-0.0009, 0.5941, 0.0]]}},
+  {"name": "20x", "cameras": {"WidefieldCamera": [[0.1216, 0.0002, 0.0], [-0.0002, 0.1199, 0.0]]}}
+]}
 ```
 
-## Calibration Protocol Details
+- A camera without a lens (the overview camera, every camera of a stand without objectives) has its
+  matrix in `PixelCalibration.cameras`, in the same form.
+- A single number instead of a matrix is a pixel size that somebody typed. The pictures get that
+  scale, the flip stays as it is, and the camera does not count as calibrated. A size typed for a
+  lens that is calibrated scales its matrix.
+- The quality numbers of a run are shown for the decision to keep it and are not stored.
+- Files from before December 2026 (`PixelCalibration.affineCalibrations["<camera>::<slot>"]`) are
+  converted when they are read (`model/setup_conversion.py`).
 
-### Movement Pattern
+## Who uses it
 
-**Cross Pattern** (default, recommended):
-```
-    5
-    |
-1---0---2
-    |
-    3
-    (+ diagonals: 6, 7, 8, 9)
-```
-- Center position (reference)
-- 4 cardinal directions (±X, ±Y)
-- 4 diagonal positions for better conditioning
-- Total: 9 positions
+`PixelCalibrationController` gives every camera its pixel size and its flip (`setPixelSizeUm`,
+`setFlipImage`) at start, after a lens change and after a calibration. Scans, snaps, their metadata,
+stitching and the field of view of a lens ask the camera; nothing else keeps a pixel size.
 
-**Grid Pattern**:
-- Regular grid of n_steps × n_steps positions
-- More measurements but takes longer
-- Use for high-precision requirements
+The flip belongs to the camera and its light path, so the calibrations of all lenses must agree on
+it. If they do not, one of them is wrong, and its stitched scans have every tile mirrored: there is
+a warning at start, in the calibration tab, and as `flipWarnings` in `getAvailableDetectors`.
 
-### Algorithm Steps
+## Endpoints
 
-1. **Initialize**: Capture reference image at starting position
-2. **Move**: Execute structured movement pattern
-3. **Measure**: Use phase correlation to compute sub-pixel displacement for each position
-4. **Fit**: Least-squares fit of 2×3 affine matrix with outlier rejection
-5. **Validate**: Check RMSE, correlation, condition number, scaling consistency
-6. **Store**: Save calibration data with metadata
+All under `/PixelCalibrationController/`. `objectiveId` is the slot as text, `"0"` or `"1"`; left
+out it is the lens in the beam. Errors come as `{"success": false, "error" or "message": …}`.
 
-### Quality Metrics
+| Endpoint | |
+|---|---|
+| `POST calibrateStageAffine` | starts a run in the background: `detectorName`, `objectiveId`, `stepSizeUm` (100), `pattern` (`cross` or `grid`), `nSteps` (points per side of the grid), `backlashUm`. **Moves the stage** in X and Y |
+| `GET getCalibrationProgress`, `POST stopPixelCalibration` | the step it is at; ends it |
+| `GET getPendingCalibration`, `POST applyPendingCalibration`, `POST discardPendingCalibration` | a result waits until somebody accepts it, if needed with corrected pixel sizes |
+| `POST manualPixelSizeCalibration` | the pixel size from the same feature clicked before and after a known move |
+| `POST manualFourPointCalibration` | the whole matrix from one such pair in X and one in Y |
+| `GET getCalibrationData`, `POST setCalibrationData`, `GET deleteCalibration` | the stored matrix |
+| `GET getPixelSizeUm` | pixel size and signed scales of a calibrated camera |
+| `GET getAvailableDetectors`, `GET getCalibratedDetectors` | the cameras and which lenses are calibrated for them |
+| `POST resetDetectorFlip` | flip off, for clicking on the raw picture |
+| `POST measureBacklash` | the play of one axis, for information. **Moves the stage** |
 
-The system computes comprehensive quality metrics:
+## A good calibration
 
-- **RMSE**: Root mean square error in microns
-- **Mean/Max Error**: Statistical error measures
-- **Correlation**: Image correlation quality (0-1)
-- **Rotation**: Estimated rotation angle in degrees
-- **Scale X/Y**: Microns per pixel in each direction
-- **Condition Number**: Matrix conditioning (stability)
-- **Inliers/Outliers**: Number of valid/rejected measurements
+The run takes a picture, moves by known steps, and measures by how many pixels the picture shifted
+(phase correlation against the first one, slow brightness changes filtered out). A least-squares fit
+gives the matrix; points further off than three times the usual error are left out.
 
-### Quality Classification
+- **Sample**: in focus, with fine structure over the whole field, evenly lit, not overexposed.
+- **Step**: 10 to 20 % of the field of view: about 100–150 µm with a 10x, 50–100 µm with a 20x,
+  25–50 µm with a 40x.
+- **Pattern**: `cross` is fast (one step to each side); `grid` with 3 × 3 points or more is better
+  when the result will be used for stitching.
 
-- **Excellent**: RMSE < 1.0 µm, correlation > 0.5
-- **Good**: RMSE < 2.0 µm, correlation > 0.3
-- **Acceptable**: RMSE < 5.0 µm
-- **Poor**: RMSE ≥ 5.0 µm (calibration should be redone)
+The result is refused as unreliable (`validation_ok` in the metrics) when the error (`rmse_um`) is
+above 10 µm, the mean correlation below 0.2, the condition number above 100, or fewer than 4 points
+are left. A good one has an error below 1 to 2 µm and a correlation above 0.3 to 0.5.
 
-## Best Practices
-
-### Sample Preparation
-- Use structured calibration sample (e.g., grid pattern, dots)
-- Ensure sample is in focus
-- Adequate illumination (auto-exposure will adjust if available)
-- Sample should have sufficient features for correlation
-
-### Step Size Selection
-- **10x objective**: 100-150 µm recommended
-- **20x objective**: 50-100 µm recommended
-- **40x objective**: 25-50 µm recommended
-- General rule: step size should be ~10-20% of field of view
-
-### Troubleshooting
-
-**High RMSE / Poor Quality**:
-- Check focus
-- Verify sample has sufficient features
-- Try different step size
-- Check for mechanical issues (loose stage, vibration)
-- Ensure stage axes are correctly configured
-
-**Low Correlation**:
-- Improve illumination
-- Check sample contrast
-- Verify camera is capturing images correctly
-- Try different region of sample
-
-**Anisotropic Scaling**:
-- May indicate camera/stage misalignment
-- Check that stage axes are perpendicular
-- Verify camera sensor is not skewed
-
-## API Reference
-
-### calibrate_affine_transform()
-
-```python
-def calibrate_affine_transform(
-    tracker: Tracker,
-    move: Callable,
-    step_size_um: float = 100.0,
-    pattern: str = "cross",
-    n_steps: int = 4,
-    settle_time: float = 0.2,
-    logger: Optional[logging.Logger] = None
-) -> Dict
-```
-
-**Returns**: Dictionary with keys:
-- `affine_matrix`: 2×3 numpy array
-- `metrics`: Quality metrics dictionary
-- `pixel_displacements`: Measured pixel shifts
-- `stage_displacements`: Commanded stage shifts
-- `correlation_values`: Correlation quality for each measurement
-- `inlier_mask`: Boolean mask of valid measurements
-
-### CalibrationStorage
-
-```python
-class CalibrationStorage:
-    def save_calibration(objective_id, affine_matrix, metrics, objective_info)
-    def load_calibration(objective_id) -> Optional[Dict]
-    def list_objectives() -> List[str]
-    def delete_calibration(objective_id) -> bool
-    def get_affine_matrix(objective_id) -> Optional[np.ndarray]
-```
-
-## Migration from Legacy Calibration
-
-The system automatically migrates legacy calibration data:
-
-1. Detects old format (v1.0) with `image_to_stage_displacement` field
-2. Converts 2×2 matrix to 2×3 by adding zero translation
-3. Stores in `legacy_data` section
-4. Creates default objective entry if possible
-
-Legacy code accessing `image_to_stage_displacement_matrix` continues to work:
-- First tries to use new affine calibration
-- Falls back to legacy data if available
-- Raises error if no calibration found
-
-## Performance Considerations
-
-- **Calibration Time**: ~30-60 seconds depending on pattern and number of steps
-- **Memory**: Minimal (<10 MB for calibration data)
-- **CPU**: Efficient FFT-based correlation works well on Raspberry Pi
-- **Storage**: ~5 KB per objective in JSON format
-
-## Future Enhancements
-
-Potential improvements for future versions:
-- Auto-exposure integration (hardware-dependent)
-- Multi-scale calibration for zoom systems
-- Temperature compensation
-- Real-time drift correction
-- Machine learning-based quality prediction
-- Interactive calibration wizard UI
-
-## License
-
-Copyright 2024, released under GNU GPL v3
-
-## See Also
-
-- `camera_stage_calibration_1d.py`: Legacy 1D calibration
-- `camera_stage_tracker.py`: Image tracking utilities
-- `fft_image_tracking.py`: FFT-based correlation
+| What you see | What to check |
+|---|---|
+| large error | focus, structure in the sample, a smaller step, a loose stage |
+| low correlation | light, contrast, another place on the sample |
+| X and Y sizes differ by more than about 2 % | step size of the stage axes (`stepsizeX`, `stepsizeY`) |
+| more than about 10° rotation | turn the camera back in its mount, then calibrate again |
+| "< 1 px image displacement" | the stage did not move, the picture did not change, or there is nothing to see |

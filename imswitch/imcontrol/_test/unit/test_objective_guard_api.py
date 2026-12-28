@@ -39,6 +39,7 @@ def make(slot=1, z=F20, wd=(17.3, 1.0), enabled=True, offsets=None, **props):
     c._master = types.SimpleNamespace(positionersManager=Stages(ESP32Stage=stage), _controllersRegistry={})
     c._currentObjective = slot
     c._isHomed, c._hasMotor, c._positioner = True, True, stage
+    c.detector = types.SimpleNamespace(name="Cam")
     c._moveStateLock = threading.Lock()
     c._pendingMoveRequestId = c._pendingTargetSlot = c._lastMoveError = c._lastFocusError = None
     c._isMovingObjective = False

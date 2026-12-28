@@ -1819,14 +1819,9 @@ class FrameCalibrationController(ImConWidgetController):
         k0 = self._ctx.get("slot0")
         if k0 is not None and k0 in self._ctx["obj"] and slot != k0:
             return self._ctx["obj"][k0]["metrics"]["scale_x_um_per_pixel"] * mags[k0] / mags[slot]
-        pc = self._master.getController("PixelCalibration")
-        if pc is not None:
-            sx, sy = pc.getPixelSize(self._ctx["det"], str(slot))
-            ps = (abs(sx) + abs(sy)) / 2
-            if 0.02 < ps < 20 and ps != 1.0:
-                return ps
-        sizes = list(getattr(self._setupInfo.objective, "pixelsizes", None) or [])
-        return float(sizes[slot]) if slot < len(sizes) and sizes[slot] else 1.0
+        lenses = self._lenses()
+        ps = lenses[slot].pixelSizeUm(self._ctx["det"]) if lenses else None
+        return ps if ps and 0.02 < ps < 20 else 1.0
 
     def _slots(self):
         oc = self._master.getController("Objective")

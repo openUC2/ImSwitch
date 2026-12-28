@@ -19,6 +19,11 @@ OLD = {
     "guard": {"enabled": False, "parkedLens": False, "turretClearanceUm": 1500, "holder": {"enabled": True}},
     "homeDirection": 1, "moveSpeed": 15000, "calibrateOnStart": False, "active": True,
 }
+AFFINE = [[-0.12, 0.001, 0.0], [0.002, -0.12, 0.0]]
+
+
+def _entry(matrix):
+    return {"affine_matrix": matrix, "metrics": {"scale_x_um_per_pixel": 1.0}, "timestamp": "2026-12-01"}
 
 
 def test_the_lists_become_one_record_per_lens():
@@ -33,10 +38,32 @@ def test_the_lists_become_one_record_per_lens():
     assert (o.homeDirection, o.moveSpeed, o.calibrateOnStart, o.active) == (1, 15000, False, True)
 
 
+def test_a_calibration_goes_to_the_lens_it_was_made_with():
+    setup = convertSetup({
+        "detectors": {"Wide": {}, "ObservationCamera": {}}, "objective": copy.deepcopy(OLD),
+        "PixelCalibration": {"defaultAffineMatrix": [[1, 0, 0], [0, 1, 0]], "affineCalibrations": {
+            "Wide::1": _entry(AFFINE), "ObservationCamera::1": _entry([[9, 0, 0], [0, 9, 0]]),
+            "0": _entry([[1, 0, 0], [0, 1, 0]])}}})
+    four, twenty = setup["objective"]["slots"]
+    assert twenty["cameras"] == {"Wide": AFFINE}        # measured: the pixel size of the list is not needed
+    assert four["cameras"] == {"Wide": 1}               # not measured: only the pixel size is known
+    assert setup["PixelCalibration"] == {"cameras": {"ObservationCamera": [[9, 0, 0], [0, 9, 0]]}}
+
+
+def test_a_stand_without_objectives_keeps_its_calibration():
+    setup = convertSetup({"detectors": {"Cam": {}}, "PixelCalibration": {"affineCalibrations": {
+        "Cam::default": _entry(AFFINE)}}})
+    assert setup["PixelCalibration"] == {"cameras": {"Cam": AFFINE}} and "objective" not in setup
+
+
 def test_only_the_new_form_is_written_and_it_reads_the_same_again():
-    setup = ViewSetupInfo.from_dict(convertSetup({"objective": copy.deepcopy(OLD)}), infer_missing=True)
+    setup = ViewSetupInfo.from_dict(convertSetup({
+        "detectors": {"Wide": {"managerName": "VirtualCameraManager", "managerProperties": {}}},
+        "objective": copy.deepcopy(OLD), "PixelCalibration": {"affineCalibrations": {"Wide::1": _entry(AFFINE)}}}),
+        infer_missing=True)
     written = json.loads(setup.to_json())
-    assert not isOldSetup(written) and "guard" not in written["objective"]
+    assert not isOldSetup(written) and not {"guard", "pixelsizes"} & set(written["objective"])
+    assert written["objective"]["slots"][1]["cameras"] == {"Wide": AFFINE}
     assert "slot" not in written["objective"]["slots"][0]       # it is the place in the list
     before = copy.deepcopy(written)
     assert convertSetup(written) == before

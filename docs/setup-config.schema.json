@@ -316,7 +316,7 @@
           "type": "null"
         }
       ],
-      "description": "PixelCalibration settings. Required to be defined to use PixelCalibration functionality."
+      "description": "Calibrations of the cameras that do not look through an objective."
     },
     "experiment": {
       "anyOf": [
@@ -1152,10 +1152,6 @@
     "ObjectiveInfo": {
       "type": "object",
       "properties": {
-        "pixelsizes": {
-          "type": "array",
-          "description": "Pixel size (\u00b5m) per slot, for a camera that PixelCalibration does not know yet."
-        },
         "slots": {
           "type": "array",
           "items": {
@@ -1590,23 +1586,10 @@
     "PixelCalibrationInfo": {
       "type": "object",
       "properties": {
-        "affineCalibrations": {
+        "cameras": {
           "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": {}
-          },
-          "description": "Per-detector affine calibration data, keyed by detector name. Format: { \"<detectorName>\": { \"affine_matrix\": [[a11, a12, tx], [a21, a22, ty]], # 2x3 matrix \"metrics\": {...}, # scale_x_um_per_pixel, scale_y_um_per_pixel, ... \"timestamp\": \"...\", \"detector_name\": \"<detectorName>\" } } The affine matrix transforms pixel coordinates to stage coordinates: [stage_x] [a11 a12 tx] [pixel_x] [stage_y] = [a21 a22 ty] \u00d7 [pixel_y] [ 1 ] Sign of metrics.scale_x_um_per_pixel / scale_y_um_per_pixel encodes flip (negative => flip on that axis)."
-        },
-        "defaultAffineMatrix": {
-          "type": "array",
-          "items": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
-          },
-          "description": "Default identity transformation when no calibration is available."
+          "additionalProperties": {},
+          "description": "{detector: 2x3 affine}, which transforms pixel coordinates to stage \u00b5m: [stage_x] [a11 a12 tx] [pixel_x] [stage_y] = [a21 a22 ty] \u00d7 [pixel_y] [ 1 ] A negative a11 / a22 is an image flip on that axis."
         }
       }
     },
@@ -2694,16 +2677,8 @@
         },
         "cameras": {
           "type": "object",
-          "additionalProperties": {
-            "type": "array",
-            "items": {
-              "type": "array",
-              "items": {
-                "type": "number"
-              }
-            }
-          },
-          "description": "{detector: 2x3 affine from pixels to stage \u00b5m}, as measured by the calibrations."
+          "additionalProperties": {},
+          "description": "{detector: 2x3 affine from pixels to stage \u00b5m} as measured by a calibration, or only the pixel size (\u00b5m) while nothing was measured: then rotation and flip are not known."
         }
       }
     }

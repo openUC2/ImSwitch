@@ -175,9 +175,8 @@ class HardwareMixin:
     def getDetectorPixelSize(self) -> dict:
         """Return the calibrated pixel size (µm/px) for the primary acquisition detector.
 
-        PixelCalibrationController injects the per-objective value from
-        PixelCalibration.affineCalibrations into the detector at startup and
-        whenever the objective changes, so this always reflects the current
+        PixelCalibrationController gives the detector the value of the lens in the beam at
+        startup and whenever the objective changes, so this always reflects the current
         calibration.
         """
         try:

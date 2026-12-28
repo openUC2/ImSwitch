@@ -6,34 +6,36 @@ and the stitched scans looked as if their rows were in the wrong order.
 """
 from imswitch.imcontrol.controller.controllers.PixelCalibrationController import (
     flip_disagreements)
+from imswitch.imcontrol.model.stage_limits import Objective
 
 
-def _calib(sx, sy):
-    return {"metrics": {"scale_x_um_per_pixel": sx, "scale_y_um_per_pixel": sy}}
+def _affine(sx, sy):
+    return [[sx, 0.0, 0.0], [0.0, sy, 0.0]]
+
+
+def _lenses(*cameras):
+    return [Objective(slot=slot, cameras=known) for slot, known in enumerate(cameras)]
 
 
 def test_the_frame_case_is_reported():
-    warnings = flip_disagreements({
-        "WidefieldCamera::0": _calib(0.598, 0.594),
-        "WidefieldCamera::1": _calib(0.134, -0.132),
-    })
+    warnings = flip_disagreements(_lenses({"WidefieldCamera": _affine(0.598, 0.594)},
+                                          {"WidefieldCamera": _affine(0.134, -0.132)}))
     assert len(warnings) == 1
     assert "objective 0 no flip" in warnings[0] and "objective 1 flips Y" in warnings[0]
 
 
 def test_agreeing_or_single_calibrations_are_fine():
-    assert flip_disagreements({"Cam::0": _calib(-1, -1), "Cam::1": _calib(-0.5, -0.5)}) == []
-    assert flip_disagreements({"Cam::0": _calib(1, -1)}) == []
-    assert flip_disagreements({}) == []
+    assert flip_disagreements(_lenses({"Cam": _affine(-1, -1)}, {"Cam": _affine(-0.5, -0.5)})) == []
+    assert flip_disagreements(_lenses({"Cam": _affine(1, -1)}, {})) == []
+    # a pixel size that was typed in says nothing about the flip
+    assert flip_disagreements(_lenses({"Cam": _affine(1, -1)}, {"Cam": 0.32})) == []
 
 
 def test_each_camera_on_its_own():
-    warnings = flip_disagreements({
-        "A::0": _calib(1, 1), "A::1": _calib(1, 1),
-        "B::0": _calib(1, 1), "B": _calib(-1, 1),
-    })
+    warnings = flip_disagreements(_lenses({"A": _affine(1, 1), "B": _affine(1, 1)},
+                                          {"A": _affine(1, 1), "B": _affine(-1, 1)}))
     assert len(warnings) == 1 and warnings[0].startswith("B:")
-    assert "objective default flips X" in warnings[0]
+    assert "objective 1 flips X" in warnings[0]
 
 
 # --- the signs a calibration stores -------------------------------------------------

@@ -379,16 +379,16 @@ Grouped by theme; field lists are exhaustive per the dataclass, required fields
 - `ObjectiveInfo`: `slots`, one record per turret slot (`stage_limits.Objective`): `name`,
   `magnification`, `NA`, `immersion`, `turretA` (µm on axis A), `focusZ` (µm on the reference
   sample, `null`: never stored), `xyOffset` (µm), `workingDistanceMm`, `noseDiameterMm`,
-  `exposureMs`, `gain`; for the Z limit that keeps the lenses off the sample
+  `exposureMs`, `gain`, `cameras` (camera name → the measured 2×3 matrix, or a plain number: a
+  pixel size that was typed, `docs/affine_calibration_guide.md`); for the Z limit that keeps the lenses off the sample
   (`docs/LIMITS_AND_OBJECTIVE_MODEL.md`) `protect`, `retractUm`, `glassUm`, `holder`; and
   `homeDirection`, `homePolarity`, `homeSpeed`, `homeAcceleration`, `moveSpeed`,
   `calibrateOnStart`, `active`. Files from before December 2026, with one list per value
   (`objectiveNames`, `zPositions`, …), are converted when they are read
   (`model/setup_conversion.py`); the first save keeps the old file as
   `<name>.json.before-objective-records`.
-- `PixelCalibrationInfo`: `affineCalibrations` (per-detector 2×3 affine matrix +
-  metrics, normally written by the calibration wizard, not hand-authored),
-  `defaultAffineMatrix`.
+- `PixelCalibrationInfo`: `cameras`, the same for cameras that do not look through an objective
+  (the overview camera, stands without objectives). Written by the calibration, not by hand.
 - `FocusLockInfo`: **`camera`, `positioner`, `updateFreq`, `cropCenter`,
   `cropSize`, `piKp`, `piKi`, `focusLockMetric`, `laserName`, `laserValue`**,
   `fovWidth`, `fovCenter`, `calibrationData`. See §5 — several "required" fields

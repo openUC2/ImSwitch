@@ -14,9 +14,9 @@ Status: implemented (FrameCalibrationController + frame_calibration_tools + Fram
 | # | Result | Where it is stored (existing unless marked NEW) |
 |---|--------|--------------------------------------------------|
 | 1 | Stage offset: device → user frame, **user frame = plate frame** (origin = A1-notch corner, X along 127.76 mm, Y along 85.48 mm, µm) | `positioners.ESP32Stage.stageOffsets` via `PositionerController.setStageOffsetAxis` |
-| 2 | Camera↔stage affine per objective (scale x/y, rotation, shear, flip) for `WidefieldCamera` | `PixelCalibration.affineCalibrations["WidefieldCamera::<slot>"]` via `PixelCalibrationController.setCalibrationData` |
-| 3 | Parfocality: plate-surface Z per objective | `objective.zPositions` via `ObjectiveController.saveCurrentZPosition` |
-| 4 | Parcentricity: XY offset of objective 1 relative to objective 0 | NEW `objective.xyOffsets = [[0,0],[dx,dy]]` (µm); optionally applied in `moveToObjective` |
+| 2 | Camera↔stage affine per objective (scale x/y, rotation, shear, flip) for `WidefieldCamera` | `objective.slots[<slot>].cameras["WidefieldCamera"]` via `PixelCalibrationController.setCalibrationData` |
+| 3 | Parfocality: plate-surface Z per objective | `objective.slots[<slot>].focusZ` via `ObjectiveController.saveCurrentZPosition` |
+| 4 | Parcentricity: XY offset of objective 1 relative to objective 0 | `objective.slots[<slot>].xyOffset = [dx, dy]` (µm); optionally applied in `moveToObjective` |
 | 5 | Backlash X/Y (optional step) | the run's report (`frameCalibration.result.backlash`); no move adds it |
 | 6 | Overview camera → stage homography `H` with the stage-translation model (see §2) | NEW entry in `overviewRegistration` (`ObservationCamera__FRAME calibration plate`) |
 | 7 | Long-baseline checks: plate-vs-stage rotation θ, stage scale error (stepsize) | NEW `frameCalibration` report block (measure + warn only in v1) |
@@ -63,7 +63,7 @@ Phase correlation reported 0 px for the Y move because the fixed LED glare domin
 motion direction is therefore always measured on a landmark (round hole, via).
 
 Measured on the rig (2026-10-30, 4x, Hik 3072x2048, 0.617 µm/px):
-- The plate focuses at Z ≈ -4450 µm, 3.6 mm below the stored 4x `zPositions` (-871,
+- The plate focuses at Z ≈ -4450 µm, 3.6 mm below the stored 4x focus (-871,
   set on another sample). The Laplacian focus metric peaks sharply (FWHM ~300 µm); the
   frame contrast (std/mean) rises monotonically and is useless. Hence: a coarse sweep from
   the homed Z towards the sample that stops after the peak, then a fine sweep; the
@@ -126,7 +126,7 @@ with a new sample: surface points measured before are forgotten, the new foci ar
 
 Decisions (2026-10-29): holder repeats within ±1 mm; Z home = farthest from the sample,
 negative Z = towards the sample (on the rig of that day; FRAME 10 homes the other way, see above); manual-focus pause when autofocus fails; parcentricity
-stored as `objective.xyOffsets` and applied with the existing Z-follow toggle; stepsize
+stored as `objective.slots[1].xyOffset` and applied with the existing Z-follow toggle; stepsize
 is trusted (3200 steps/mm), rotation is measured and reported, not applied; the old
 FRAME-Settings calibration tabs and StageCenterCalibration were removed.
 
@@ -164,8 +164,8 @@ Selected with the setting `target` = `"slides"` (wizard: "Calibration target"). 
   full frame height, so it can't be centred or gridded. Parcentricity is measured against
   that pinhole's plate position from the placement step (through the first objective, it
   is centred there).
-- **Search centre, both targets:** the second objective's search starts where the stored
-  `objective.xyOffsets` put the landmark, not at the nominal via. With a previous
+- **Search centre, both targets:** the second objective's search starts where its
+  stored offset put the landmark, not at the nominal via. With a previous
   calibration it is found in the first tiles.
 - **Overview:** the motion check and the overview mapping are skipped (no landmark the
   overview camera sees yet). Follow-up: track the slides' QR codes.

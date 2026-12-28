@@ -231,7 +231,6 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
     pc = SimpleNamespace(
         _defaultDetectorName=lambda: "Cam", _validateCameraIntensity=lambda n: (True, ""),
         _restoreAppliedFlip=lambda n: None, raw=False,
-        getPixelSize=lambda det, obj: (PS, PS),
         setCalibrationData=lambda **kw: stored.update({kw["objectiveId"]: kw}))
 
     def keep_raw(name, on):
@@ -263,8 +262,8 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
 
     ctrl = FrameCalibrationController.__new__(FrameCalibrationController)
     ctrl._master = master
-    objective = ObjectiveInfo(pixelsizes=[PS, PS / MAG[1]], slots=[
-        Lens(name="4x", magnification=4, focusZ=0),
+    objective = ObjectiveInfo(slots=[
+        Lens(name="4x", magnification=4, focusZ=0, cameras={"Cam": PS}),
         *([Lens(name="6x", magnification=6, focusZ=-z_in * DZ[1])] if two_objectives else [])])
     master.objectiveManager = ObjectiveManager(objective)
     if two_objectives:

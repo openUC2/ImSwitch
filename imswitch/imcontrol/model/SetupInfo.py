@@ -310,8 +310,6 @@ class DPCInfo:
 
 @dataclass(frozen=False)
 class ObjectiveInfo:
-    pixelsizes: List = field(default_factory=lambda: [None, None])
-    """ Pixel size (µm) per slot, for a camera that PixelCalibration does not know yet. """
     slots: List[Objective] = field(default_factory=list)
     """ One record per turret slot with everything about the lens in it. The turret has two slots;
     one without a name or magnification is empty. Files with one list per value from before are
@@ -595,42 +593,22 @@ class StorageInfo:
 @dataclass(frozen=False)
 class PixelCalibrationInfo:
     """
-    Configuration for stage-to-camera affine calibration.
+    Calibrations of the cameras that do not look through an objective: the overview camera,
+    or every camera of a stand without objectives. The others are kept with their lens
+    (ObjectiveInfo.slots, ``cameras``).
 
-    Stores per-detector affine transformation matrices that map pixel coordinates
-    to stage micron coordinates. The affine matrix handles rotation, scaling, shear,
-    and translation between camera and stage coordinate systems.
-
-    PixelCalibration is the single source of truth for pixel size and flip
-    settings of each detector. On startup, PixelCalibrationController reads the
-    stored calibration for each detector by name and applies the derived flip
-    and pixel size to the matching DetectorManager via setFlipImage() and
-    setPixelSizeUm(). DetectorManagers must NOT read flip / pixelsize from their
-    own managerProperties any more.
+    PixelCalibrationController applies the pixel size and flip that come out of a
+    calibration to the DetectorManager (setPixelSizeUm(), setFlipImage()).
+    DetectorManagers must NOT read them from their own managerProperties.
     """
 
-    affineCalibrations: Dict[str, Dict[str, Any]] = field(default_factory=dict)
-    """ Per-detector affine calibration data, keyed by detector name.
-    Format: {
-        "<detectorName>": {
-            "affine_matrix": [[a11, a12, tx], [a21, a22, ty]],  # 2x3 matrix
-            "metrics": {...},                                    # scale_x_um_per_pixel, scale_y_um_per_pixel, ...
-            "timestamp": "...",
-            "detector_name": "<detectorName>"
-        }
-    }
-
-    The affine matrix transforms pixel coordinates to stage coordinates:
+    cameras: Dict[str, Any] = field(default_factory=dict)
+    """ {detector: 2x3 affine}, which transforms pixel coordinates to stage µm:
     [stage_x]   [a11 a12 tx]   [pixel_x]
     [stage_y] = [a21 a22 ty] × [pixel_y]
                                [   1   ]
-
-    Sign of metrics.scale_x_um_per_pixel / scale_y_um_per_pixel encodes flip
-    (negative => flip on that axis).
+    A negative a11 / a22 is an image flip on that axis.
     """
-
-    defaultAffineMatrix: List[List[float]] = field(default_factory=lambda: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-    """ Default identity transformation when no calibration is available. """
 
 
 @dataclass(frozen=False)
@@ -1260,7 +1238,7 @@ class SetupInfo:
     """ Lepmon settings. Required to be defined to use Lepmon functionality. """
 
     PixelCalibration: Optional[PixelCalibrationInfo] = field(default_factory=lambda: None)
-    """ PixelCalibration settings. Required to be defined to use PixelCalibration functionality. """
+    """ Calibrations of the cameras that do not look through an objective. """
 
     experiment: Optional[ExperimentInfo] = field(default_factory=lambda: None)
     """ Experiment settings including OMERO configuration. Required to be defined for experiment functionality. """
@@ -1399,107 +1377,6 @@ class SetupInfo:
 
         return devices
 
-    def setAffineCalibration(self, key: str, calibrationData: dict):
-        """
-        Save affine calibration data for a specific detector to the setup configuration.
-
-        Args:
-            key: Detector name (e.g., "WidefieldCamera", "HikCam0"). Legacy callers
-                may also pass an objective id; the value is used verbatim as the
-                dictionary key in ``affineCalibrations``.
-            calibrationData: Dictionary containing:
-                - affine_matrix: 2x3 transformation matrix
-                - metrics: Quality metrics (incl. signed scale_x/y_um_per_pixel)
-                - timestamp: ISO format timestamp
-                - detector_name: Detector this calibration belongs to
-        """
-        if self.PixelCalibration is None:
-            self.PixelCalibration = PixelCalibrationInfo()
-
-        self.PixelCalibration.affineCalibrations[key] = calibrationData
-
-    def getAffineCalibration(self, key: str = "default"):
-        """
-        Get affine calibration data for a specific detector (or legacy objective id).
-        """
-        if self.PixelCalibration is None:
-            return None
-
-        return self.PixelCalibration.affineCalibrations.get(key, None)
-
-    def getAffineMatrix(self, objectiveId: str = "default"):
-        """
-        Get the affine transformation matrix for a specific objective.
-        Returns the default identity matrix if no calibration exists.
-        
-        Args:
-            objectiveId: Identifier for the objective
-            
-        Returns:
-            2x3 numpy array representing the affine transformation
-        """
-        import numpy as np
-
-        # Try to get calibration
-        calib = self.getAffineCalibration(objectiveId)
-        if calib and "affine_matrix" in calib:
-            return np.array(calib["affine_matrix"])
-
-        # Return default identity matrix
-        if self.PixelCalibration and self.PixelCalibration.defaultAffineMatrix:
-            return np.array(self.PixelCalibration.defaultAffineMatrix)
-
-        # Fallback to identity
-        return np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-
-    def getFlipFromAffineMatrix(self, objectiveId: str = "default"):
-        """
-        Extract flip information from affine matrix.
-        
-        The affine matrix encodes flips as negative scale factors:
-        - Negative scale in X-axis (M[0,0] < 0): flipX = True
-        - Negative scale in Y-axis (M[1,1] < 0): flipY = True
-        
-        Args:
-            objectiveId: Identifier for the objective
-            
-        Returns:
-            Tuple (flipX, flipY) where each is a boolean
-        """
-
-        matrix = self.getAffineMatrix(objectiveId)
-
-        # Extract scale components (diagonal elements)
-        scale_x = matrix[0, 0]
-        scale_y = matrix[1, 1]
-
-        # Flip is indicated by negative scale
-        flipX = bool(scale_x < 0)
-        flipY = bool(scale_y < 0)
-
-        return (flipY, flipX)  # Return as (flipY, flipX) to match axis convention
-
-    def getPixelSizeFromAffineMatrix(self, objectiveId: str = "default"):
-        """
-        Extract pixel size from affine calibration metrics.
-        
-        Args:
-            objectiveId: Identifier for the objective
-            
-        Returns:
-            Pixel size in micrometers (average of X and Y) or None if not available
-        """
-        calib = self.getAffineCalibration(objectiveId)
-        if calib and "metrics" in calib:
-            metrics = calib["metrics"]
-            scale_x = metrics.get("scale_x_um_per_pixel", None)
-            scale_y = metrics.get("scale_y_um_per_pixel", None)
-
-            if scale_x is not None and scale_y is not None:
-                # Return average pixel size (for isotropic pixels)
-                return (abs(scale_x) + abs(scale_y)) / 2.0
-
-        return None
 
 # Copyright (C) 2020-2024 ImSwitch developers
 # This file is part of ImSwitch.

@@ -60,8 +60,7 @@ class AshlarMixin:
             }
 
         # Resolve pixel size: when the UI still shows the default (1.0) read the
-        # calibrated value that PixelCalibrationController pushed into the detector
-        # from PixelCalibration.affineCalibrations in the ImSwitchConfig file.
+        # calibrated value that PixelCalibrationController pushed into the detector.
         resolved_pixel_size = pixelSize
         if pixelSize == 1.0:
             try:

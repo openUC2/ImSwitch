@@ -244,10 +244,9 @@ setupInfoWithoutWidgets = ViewSetupInfo.from_json("""
     "piKi": 1
   },
   "objective": {
-    "pixelsizes": [0.2, 0.1],
     "slots": [
-      {"name": "10x", "magnification": 10, "NA": 0.5, "turretA": 0},
-      {"name": "20x", "magnification": 20, "NA": 0.8, "turretA": 1}
+      {"name": "10x", "magnification": 10, "NA": 0.5, "turretA": 0, "cameras": {"WidefieldCamera": 0.2}},
+      {"name": "20x", "magnification": 20, "NA": 0.8, "turretA": 1, "cameras": {"WidefieldCamera": 0.1}}
     ],
     "homeDirection": -1,
     "homePolarity": 1,

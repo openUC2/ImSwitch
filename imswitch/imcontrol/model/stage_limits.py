@@ -14,7 +14,7 @@ the stage asks before every move (managers/positioners/GuardedStage.py).
 """
 import math
 from dataclasses import dataclass, field
-from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
 from dataclasses_json import config
@@ -49,8 +49,9 @@ class Objective:
     noseDiameterMm: Optional[float] = None      # of the lens front; None: not known, NOSE_MM counts
     exposureMs: Optional[float] = None          # camera settings this lens was last used with
     gain: Optional[float] = None
-    cameras: Dict[str, List[List[float]]] = field(default_factory=dict)
-    """ {detector: 2x3 affine from pixels to stage µm}, as measured by the calibrations. """
+    cameras: Dict[str, Any] = field(default_factory=dict)
+    """ {detector: 2x3 affine from pixels to stage µm} as measured by a calibration, or only the pixel
+    size (µm) while nothing was measured: then rotation and flip are not known. """
 
     @property
     def configured(self) -> bool:
@@ -59,14 +60,23 @@ class Objective:
 
     def pixelSizeUm(self, detector: str) -> Optional[float]:
         a = self.cameras.get(detector)
-        if a is None:
-            return None
+        if not isinstance(a, list):
+            return a
         return (math.hypot(a[0][0], a[1][0]) + math.hypot(a[0][1], a[1][1])) / 2
+
+    def withPixelSize(self, detector: str, um: float) -> dict:
+        """``cameras`` with a pixel size that was typed in; rotation and flip stay as measured."""
+        a = self.cameras.get(detector)
+        if isinstance(a, list):
+            f = um / self.pixelSizeUm(detector)
+            um = [[row[0] * f, row[1] * f, row[2]] for row in a]
+        return {**self.cameras, detector: um}
 
     def missing(self) -> List[str]:
         """What a calibration still has to find before this lens is fully known."""
+        measured = any(isinstance(a, list) for a in self.cameras.values()) or None
         return [name for name, value in (("focusZ", self.focusZ), ("workingDistanceMm", self.workingDistanceMm),
-                                         ("cameras", self.cameras)) if value is None or value == {}]
+                                         ("cameras", measured)) if value is None]
 
 
 NOSE_MM = 22.0      # diameter taken for a lens front that is not known

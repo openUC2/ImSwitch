@@ -6,13 +6,13 @@ Single source of truth for per-detector pixel size and image flip in ImSwitch.
 
 Design
 ------
-* Calibrations are keyed by **(detector name, objective id)** in the form
-  ``"<detectorName>::<objectiveId>"``. Legacy entries that only store the
-  detector name are still recognised and treated as objective ``"default"``.
-* On startup, and whenever the active objective changes, the controller reads
-  ``setupInfo.PixelCalibration.affineCalibrations`` and pushes the derived
-  ``flipX``/``flipY`` and average pixel size into every matching
-  ``DetectorManager`` via ``setFlipImage()`` / ``setPixelSizeUm()``.
+* A calibration is the 2x3 affine from pixels to stage µm; pixel size and flip come out
+  of it. It is kept with the lens the camera looks through (``cameras`` of the objective's
+  record in the setup), that of a camera without a lens (the overview camera, a stand
+  without objectives) in the setup's ``PixelCalibration``.
+* On startup, and whenever the active objective changes, the controller pushes ``flipX``/
+  ``flipY`` and the average pixel size into every ``DetectorManager`` via
+  ``setFlipImage()`` / ``setPixelSizeUm()``.
 * New calibrations run via ``calibrateStageAffine`` are stored in a *pending*
   state. The frontend reviews the result and may edit pixel size / flip / matrix
   before calling ``applyPendingCalibration`` to persist and apply it. A
@@ -34,6 +34,8 @@ import NanoImagingPack as nip
 from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model.managers.detectors.DetectorManager import getDetectorExposureSeconds
+from imswitch.imcontrol.model import configfiletools
+from imswitch.imcontrol.model.SetupInfo import PixelCalibrationInfo
 from imswitch.imcontrol.controller.controllers.camera_stage_mapping.affine_stage_calibration import (
     compute_affine_matrix,
     measure_pixel_shift,
@@ -51,8 +53,8 @@ _FLIP_NAMES = {(False, False): "no flip", (True, False): "flips Y", (False, True
                (True, True): "flips X and Y"}
 
 
-def flip_disagreements(calibrations: dict) -> list:
-    """Warnings for cameras whose objectives' calibrations disagree on the image flip.
+def flip_disagreements(lenses) -> list:
+    """Warnings for cameras whose calibrations with the different ``lenses`` disagree on the flip.
 
     The flip is a property of the camera and the light path, the same for
     every objective, so a disagreement means one calibration is wrong; its
@@ -60,12 +62,10 @@ def flip_disagreements(calibrations: dict) -> list:
     (the FRAME's hand-clicked 20x said "flips Y", the 4x grid none; 2026-11-28).
     """
     by_detector = {}
-    for key, calib in (calibrations or {}).items():
-        detector, objective = key.split("::", 1) if "::" in key else (key, "default")
-        metrics = (calib or {}).get("metrics", {}) or {}
-        flip = (float(metrics.get("scale_y_um_per_pixel", 1.0)) < 0,
-                float(metrics.get("scale_x_um_per_pixel", 1.0)) < 0)
-        by_detector.setdefault(detector, []).append((objective, flip))
+    for lens in lenses:
+        for detector, matrix in lens.cameras.items():
+            if isinstance(matrix, list):
+                by_detector.setdefault(detector, []).append((lens.slot, (matrix[1][1] < 0, matrix[0][0] < 0)))
     warnings = []
     for detector, entries in sorted(by_detector.items()):
         if len({flip for _, flip in entries}) > 1:
@@ -102,6 +102,9 @@ def _convert_to_native(obj):
     return obj
 
 
+_IDENTITY = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+
+
 class _CalibrationAborted(Exception):
     """Raised inside the calibration loop when the user requests a stop."""
 
@@ -121,10 +124,8 @@ class PixelCalibrationController(LiveUpdatedController):
             raise RuntimeError("PixelCalibrationController requires at least one detector")
         self.detector = self._master.detectorsManager[all_detector_names[0]]
 
-        # In-memory calibration store, keyed by ``"<detectorName>::<objectiveId>"``.
-        self.affineCalibrations: dict = {}
-        # Pending (not yet applied) calibrations awaiting frontend approval.
-        # Also keyed by the composite key so multiple objectives can be in flight.
+        # Pending (not yet applied) calibrations awaiting frontend approval, by "<detector>::<objective>"
+        # so that several objectives can be in flight.
         self._pendingCalibration: dict = {}
 
         # Cooperative abort for the automatic calibration loop + pollable progress
@@ -142,15 +143,15 @@ class PixelCalibrationController(LiveUpdatedController):
         # Currently selected objective (string key).
         self.currentObjective = self._getCurrentObjectiveId()
 
-        # Reachable before the main controller registers it: applying the stored
-        # calibrations below refreshes the objective's shared attributes, and
-        # ObjectiveController asks this controller for the calibrated pixel size.
+        # Reachable before the main controller registers it
         try:
             self._master.registerController("PixelCalibration", self)
         except Exception as exc:  # pragma: no cover - defensive
             self._logger.debug(f"Early registration failed: {exc}")
 
-        self._loadAffineCalibrations()
+        for warning in flip_disagreements(self._lenses()):
+            self._logger.warning(warning)
+        self._applyCalibrations()
 
         # React to objective changes -> re-apply matching calibration per detector.
         try:
@@ -185,12 +186,47 @@ class PixelCalibrationController(LiveUpdatedController):
     def _makeKey(self, detectorName: str, objectiveId: str) -> str:
         return f"{detectorName}::{objectiveId}"
 
-    def _splitKey(self, key: str):
-        """Split a composite key into ``(detectorName, objectiveId)``; legacy keys -> ``"default"``."""
-        if "::" in key:
-            det, obj = key.split("::", 1)
-            return det, obj
-        return key, "default"
+    def _lenses(self) -> list:
+        """The records of the objectives; none on a stand without the Objective widget."""
+        return getattr(getattr(self._master, "objectiveManager", None), "slots", [])
+
+    def _lens(self, detectorName: str, objectiveId: str):
+        """The record of the lens in slot ``objectiveId`` for a camera that looks through it; None for
+        the overview camera, and while no objective is known."""
+        overview = getattr(getattr(self._master, "experimentManager", None), "overviewCameraName", None)
+        if detectorName == (overview or "ObservationCamera"):
+            return None
+        return next((lens for lens in self._lenses() if str(lens.slot) == objectiveId), None)
+
+    def _cameras(self, detectorName: str, objectiveId: str) -> dict:
+        """What is known about the cameras, in the place where it is kept for this one: {detector:
+        2x3 affine, or the pixel size alone where nothing was measured}."""
+        lens = self._lens(detectorName, objectiveId)
+        return lens.cameras if lens else (self._setupInfo.PixelCalibration or PixelCalibrationInfo()).cameras
+
+    def _affine(self, detectorName: str, objectiveId: str) -> Optional[list]:
+        """The measured affine of a camera with an objective, None: not calibrated."""
+        matrix = self._cameras(detectorName, objectiveId).get(detectorName)
+        return matrix if isinstance(matrix, list) else None
+
+    def _store(self, detectorName: str, objectiveId: str, matrix: Optional[list]):
+        """Keeps a calibration in the setup (None: removes it) and applies it to the camera when that
+        objective is in place."""
+        cameras = {k: v for k, v in self._cameras(detectorName, objectiveId).items() if k != detectorName}
+        if matrix is not None:
+            cameras[detectorName] = matrix
+        lens = self._lens(detectorName, objectiveId)
+        if lens:
+            self._master.objectiveManager.update(lens.slot, cameras=cameras)
+        else:
+            self._setupInfo.PixelCalibration = PixelCalibrationInfo(cameras)
+            try:
+                options, _ = configfiletools.loadOptions()
+                configfiletools.saveSetupInfo(options, self._setupInfo)
+            except Exception as exc:
+                self._logger.warning(f"Could not save calibration to disk: {exc}")
+        if lens is None or objectiveId == self.currentObjective:
+            self._applyCalibration(detectorName, matrix or _IDENTITY)
 
     def _onObjectiveChanged(self, _status: dict = None):
         """Re-apply per-detector calibration matching the newly selected objective."""
@@ -199,48 +235,21 @@ class PixelCalibrationController(LiveUpdatedController):
             return
         self.currentObjective = new_obj
         self._logger.info(f"Objective changed to '{new_obj}' - re-applying calibrations")
+        self._applyCalibrations()
+
+    def _applyCalibrations(self):
+        """Give every detector what is known about it with the present objective."""
         for detector_name in self._master.detectorsManager.getAllDeviceNames():
-            key = self._makeKey(detector_name, new_obj)
-            calib = self.affineCalibrations.get(key)
-            if calib is None:
-                # Try legacy detector-only key as a fallback.
-                calib = self.affineCalibrations.get(detector_name)
-            if calib is not None:
-                self._applyCalibrationToDetector(detector_name, calib)
-
-    def _loadAffineCalibrations(self):
-        """Load persisted calibrations and push them into matching detectors."""
-        pixel_calibration = getattr(self._setupInfo, "PixelCalibration", None)
-        if pixel_calibration is None or not getattr(pixel_calibration, "affineCalibrations", None):
-            self._logger.info("No PixelCalibration data on disk - all detectors start uncalibrated")
-            self.affineCalibrations = {}
-            return
-
-        self.affineCalibrations = dict(pixel_calibration.affineCalibrations)
-        self._logger.info(
-            f"Loaded {len(self.affineCalibrations)} affine calibration(s) from setup config"
-        )
-        for warning in flip_disagreements(self.affineCalibrations):
-            self._logger.warning(warning)
-
-        known_detectors = set(self._master.detectorsManager.getAllDeviceNames())
-        current_obj = self.currentObjective
-        # Apply only the calibration that matches the *current* objective for each detector.
-        for detector_name in known_detectors:
-            key = self._makeKey(detector_name, current_obj)
-            calib = self.affineCalibrations.get(key)
-            if calib is None:
-                # Legacy detector-only entry (no objective suffix).
-                calib = self.affineCalibrations.get(detector_name)
-            if calib is not None:
-                self._applyCalibrationToDetector(detector_name, calib)
+            known = self._cameras(detector_name, self.currentObjective).get(detector_name)
+            if known is None:
+                self._logger.info(f"No calibration for detector '{detector_name}' @ objective "
+                                  f"'{self.currentObjective}' - defaults kept")
             else:
-                self._logger.info(
-                    f"No calibration for detector '{detector_name}' @ objective '{current_obj}' - defaults kept"
-                )
+                self._applyCalibration(detector_name, known)
 
-    def _applyCalibrationToDetector(self, detector_name: str, calib_data: dict):
-        """Push pixel size + flip from a calibration entry to the named detector."""
+    def _applyCalibration(self, detector_name: str, known):
+        """Push pixel size and flip of a calibration to the named detector; from a pixel size alone
+        (not a matrix) the flip is not known and stays as it is."""
         try:
             detector = self._master.detectorsManager[detector_name]
         except Exception:
@@ -249,14 +258,16 @@ class PixelCalibrationController(LiveUpdatedController):
             )
             return
 
-        metrics = calib_data.get("metrics", {}) or {}
-        scale_x = float(metrics.get("scale_x_um_per_pixel", 1.0))
-        scale_y = float(metrics.get("scale_y_um_per_pixel", 1.0))
+        if isinstance(known, list):
+            scales = signed_scales(known)
+            scale_x, scale_y = scales["scale_x_um_per_pixel"], scales["scale_y_um_per_pixel"]
+        else:
+            scale_x = scale_y = known
         avg_pixel_size = (abs(scale_x) + abs(scale_y)) / 2.0
         flip_x = scale_x < 0
         flip_y = scale_y < 0
 
-        if hasattr(detector, "setFlipImage") and detector_name not in self._rawDetectors:
+        if isinstance(known, list) and hasattr(detector, "setFlipImage") and detector_name not in self._rawDetectors:
             try:
                 detector.setFlipImage(flip_y, flip_x)
                 self._logger.info(
@@ -337,11 +348,9 @@ class PixelCalibrationController(LiveUpdatedController):
         pending calibration. Falls back to leaving the sensor unflipped when no
         calibration is stored for the active objective.
         """
-        calib = self.affineCalibrations.get(
-            self._makeKey(detector_name, self.currentObjective)
-        ) or self.affineCalibrations.get(detector_name)
-        if calib is not None:
-            self._applyCalibrationToDetector(detector_name, calib)
+        matrix = self._affine(detector_name, self.currentObjective)
+        if matrix is not None:
+            self._applyCalibration(detector_name, matrix)
         else:
             self._resetDetectorFlip(detector_name)
 
@@ -364,55 +373,19 @@ class PixelCalibrationController(LiveUpdatedController):
             "message": "Image flip reset to off for calibration.",
         }
 
-    # ------------------------------------------------------------------ #
-    # Lookup helpers (used by other controllers)                          #
-    # ------------------------------------------------------------------ #
-
-    def _resolveCalibration(self, detectorName: str, objectiveId: str):
-        """Return the stored calibration for a (detector, objective) pair, or ``None``."""
-        key = self._makeKey(detectorName, objectiveId)
-        calib = self.affineCalibrations.get(key)
-        if calib is None:
-            # Legacy detector-only key.
-            calib = self.affineCalibrations.get(detectorName)
-        return calib
-
-    def getAffineMatrix(self, detectorName: str = None, objectiveId: str = None) -> np.ndarray:
-        """Return the persisted affine matrix for a (detector, objective) pair."""
-        if detectorName is None:
-            detectorName = self._defaultDetectorName()
-        objectiveId = self._resolveObjectiveId(objectiveId)
-        calib = self._resolveCalibration(detectorName, objectiveId)
-        if calib and "affine_matrix" in calib:
-            return np.array(calib["affine_matrix"], dtype=float)
-        return self._setupInfo.getAffineMatrix(self._makeKey(detectorName, objectiveId))
-
-    def getPixelSize(self, detectorName: str = None, objectiveId: str = None) -> tuple:
-        """Return ``(scale_x, scale_y)`` in µm/px (signed)."""
-        if detectorName is None:
-            detectorName = self._defaultDetectorName()
-        objectiveId = self._resolveObjectiveId(objectiveId)
-        calib = self._resolveCalibration(detectorName, objectiveId) or {}
-        metrics = calib.get("metrics", {}) if calib else {}
-        return (
-            float(metrics.get("scale_x_um_per_pixel", 1.0)),
-            float(metrics.get("scale_y_um_per_pixel", 1.0)),
-        )
-
     @APIExport()
     def getPixelSizeUm(self, detectorName: str = None, objectiveId: str = None):
-        """Public lookup used by other controllers (e.g. ObjectiveController).
-
-        Returns the *unsigned* average pixel size for the (detector, objective)
-        pair, or ``None`` if no calibration is stored.
+        """The *unsigned* average pixel size of a detector with an objective, and its signed scales;
+        ``None`` if no calibration is stored.
         """
         if detectorName is None:
             detectorName = self._defaultDetectorName()
         objectiveId = self._resolveObjectiveId(objectiveId)
-        calib = self._resolveCalibration(detectorName, objectiveId)
-        if calib is None:
+        matrix = self._affine(detectorName, objectiveId)
+        if matrix is None:
             return {"success": False, "pixelSizeUm": None}
-        sx, sy = self.getPixelSize(detectorName, objectiveId)
+        scales = signed_scales(matrix)
+        sx, sy = scales["scale_x_um_per_pixel"], scales["scale_y_um_per_pixel"]
         return {
             "success": True,
             "detectorName": detectorName,
@@ -679,29 +652,14 @@ class PixelCalibrationController(LiveUpdatedController):
                 "message": f"Pending calibration has error: {pending['error']}",
             }
 
-        final_matrix = affineMatrix if affineMatrix is not None else pending["affine_matrix"]
         final_metrics = metrics if metrics is not None else pending["metrics"]
-
-        calib_data = {
-            "affine_matrix": final_matrix,
-            "metrics": final_metrics,
-            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "detector_name": detectorName,
-            "objective_id": objectiveId,
-        }
-
-        self._setupInfo.setAffineCalibration(key, calib_data)
-        try:
-            import imswitch.imcontrol.model.configfiletools as configfiletools
-            options, _ = configfiletools.loadOptions()
-            configfiletools.saveSetupInfo(options, self._setupInfo)
-        except Exception as exc:
-            self._logger.warning(f"Could not save calibration to disk: {exc}")
-
-        self.affineCalibrations[key] = calib_data
-        # Apply only if this matches the currently selected objective.
-        if objectiveId == self.currentObjective:
-            self._applyCalibrationToDetector(detectorName, calib_data)
+        final_matrix = np.array(affineMatrix if affineMatrix is not None else pending["affine_matrix"], float)
+        for column, name in enumerate(("scale_x_um_per_pixel", "scale_y_um_per_pixel")):
+            size = float(np.linalg.norm(final_matrix[:, column]))      # as measured; the operator may have corrected it
+            if size and final_metrics.get(name):
+                final_matrix[:, column] *= abs(float(final_metrics[name])) / size
+        final_matrix = final_matrix.tolist()
+        self._store(detectorName, objectiveId, final_matrix)
 
         del self._pendingCalibration[key]
 
@@ -737,10 +695,8 @@ class PixelCalibrationController(LiveUpdatedController):
     @APIExport()
     def getCalibratedDetectors(self):
         """Return a list of (detector, objective) entries that have a persisted calibration."""
-        entries = []
-        for key in self.affineCalibrations.keys():
-            det, obj = self._splitKey(key)
-            entries.append({"detectorName": det, "objectiveId": obj, "key": key})
+        entries = [{"detectorName": det, "objectiveId": obj, "key": self._makeKey(det, obj)}
+                   for det, obj in self._calibrated()]
         return {
             "success": True,
             "entries": entries,
@@ -755,31 +711,29 @@ class PixelCalibrationController(LiveUpdatedController):
         and manual calibration tabs.
         """
         names = list(self._master.detectorsManager.getAllDeviceNames())
-        out = []
-        for name in names:
-            calibrated_objectives = []
-            for key in self.affineCalibrations.keys():
-                det, obj = self._splitKey(key)
-                if det == name:
-                    calibrated_objectives.append(obj)
-            out.append({
-                "detectorName": name,
-                "calibratedObjectives": sorted(set(calibrated_objectives)),
-            })
+        out = [{"detectorName": name, "calibratedObjectives": sorted(obj for det, obj in self._calibrated() if det == name)}
+               for name in names]
         return {
             "success": True,
             "detectors": out,
             "detectorNames": names,
             "currentObjective": self.currentObjective,
-            "flipWarnings": flip_disagreements(self.affineCalibrations),
+            "flipWarnings": flip_disagreements(self._lenses()),
         }
+
+    def _calibrated(self) -> list:
+        """(detector, objective id) of every stored calibration."""
+        without = self._setupInfo.PixelCalibration
+        places = [(str(lens.slot), lens.cameras) for lens in self._lenses()] + [("default", without.cameras if without else {})]
+        return [(detector, objectiveId) for objectiveId, cameras in places
+                for detector, matrix in cameras.items() if isinstance(matrix, list)]
 
     @APIExport()
     def getCalibrationData(self, detectorName: str = "default", objectiveId: str = None):
         """Return persisted calibration data for the given (detector, objective) pair."""
         objectiveId = self._resolveObjectiveId(objectiveId)
-        calib = self._resolveCalibration(detectorName, objectiveId)
-        if calib is None:
+        matrix = self._affine(detectorName, objectiveId)
+        if matrix is None:
             return {
                 "success": False,
                 "error": f"No calibration found for '{detectorName}' @ '{objectiveId}'",
@@ -788,9 +742,8 @@ class PixelCalibrationController(LiveUpdatedController):
             "success": True,
             "detectorName": detectorName,
             "objectiveId": objectiveId,
-            "affineMatrix": calib.get("affine_matrix", [[1, 0, 0], [0, 1, 0]]),
-            "metrics": calib.get("metrics", {}),
-            "timestamp": calib.get("timestamp", "unknown"),
+            "affineMatrix": matrix,
+            "metrics": signed_scales(matrix),
         })
 
     @APIExport(requestType="POST")
@@ -816,29 +769,10 @@ class PixelCalibrationController(LiveUpdatedController):
         except (ValueError, TypeError) as exc:
             return {"success": False, "error": f"affineMatrix contains non-numeric values: {exc}"}
 
-        key = self._makeKey(detectorName, objectiveId)
-        calib_data = {
-            "affine_matrix": affineMatrix,
-            "metrics": metrics if metrics is not None else {},
-            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
-            "detector_name": detectorName,
-            "objective_id": objectiveId,
-        }
-        self._setupInfo.setAffineCalibration(key, calib_data)
-        try:
-            import imswitch.imcontrol.model.configfiletools as configfiletools
-            options, _ = configfiletools.loadOptions()
-            configfiletools.saveSetupInfo(options, self._setupInfo)
-        except Exception as exc:
-            self._logger.warning(f"Could not save calibration to disk: {exc}")
-
-        self.affineCalibrations[key] = calib_data
-        if objectiveId == self.currentObjective:
-            self._applyCalibrationToDetector(detectorName, calib_data)
+        self._store(detectorName, objectiveId, affineMatrix)
         # Surface common derived values so the frontend can render them directly.
-        m = calib_data["metrics"] or {}
-        sx = float(m.get("scale_x_um_per_pixel", 1.0))
-        sy = float(m.get("scale_y_um_per_pixel", 1.0))
+        m = {**(metrics or {}), **signed_scales(affineMatrix)}
+        sx, sy = m["scale_x_um_per_pixel"], m["scale_y_um_per_pixel"]
         return _convert_to_native({
             "success": True,
             "detectorName": detectorName,
@@ -847,8 +781,8 @@ class PixelCalibrationController(LiveUpdatedController):
             "pixelSizeUm": (abs(sx) + abs(sy)) / 2.0,
             "scaleXUmPerPixel": sx,
             "scaleYUmPerPixel": sy,
-            "affineMatrix": calib_data["affine_matrix"],
-            "metrics": calib_data["metrics"],
+            "affineMatrix": affineMatrix,
+            "metrics": m,
             "displacementPx": m.get("displacement_px"),
             "movementDistanceUm": m.get("movement_distance_um"),
             "movementAxis": m.get("movement_axis"),
@@ -858,40 +792,12 @@ class PixelCalibrationController(LiveUpdatedController):
     def deleteCalibration(self, detectorName: str, objectiveId: str = None):
         """Delete a calibration and reset the detector to defaults."""
         objectiveId = self._resolveObjectiveId(objectiveId)
-        key = self._makeKey(detectorName, objectiveId)
-        # Look up the right key (composite or legacy detector-only).
-        store_key = key if key in self.affineCalibrations else (
-            detectorName if detectorName in self.affineCalibrations else None
-        )
-        if store_key is None:
+        if self._affine(detectorName, objectiveId) is None:
             return {
                 "success": False,
                 "message": f"No calibration found for '{detectorName}' @ '{objectiveId}'",
             }
-
-        del self.affineCalibrations[store_key]
-        if (
-            self._setupInfo.PixelCalibration is not None
-            and store_key in self._setupInfo.PixelCalibration.affineCalibrations
-        ):
-            del self._setupInfo.PixelCalibration.affineCalibrations[store_key]
-        try:
-            import imswitch.imcontrol.model.configfiletools as configfiletools
-            options, _ = configfiletools.loadOptions()
-            configfiletools.saveSetupInfo(options, self._setupInfo)
-        except Exception as exc:
-            self._logger.warning(f"Could not persist deletion: {exc}")
-
-        identity = {
-            "affine_matrix": [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            "metrics": {
-                "scale_x_um_per_pixel": 1.0,
-                "scale_y_um_per_pixel": 1.0,
-                "rotation_deg": 0.0,
-            },
-        }
-        if objectiveId == self.currentObjective:
-            self._applyCalibrationToDetector(detectorName, identity)
+        self._store(detectorName, objectiveId, None)
         return {
             "success": True,
             "detectorName": detectorName,
@@ -952,8 +858,7 @@ class PixelCalibrationController(LiveUpdatedController):
 
         pixel_size_um = abs(movementDistanceUm) / displacement_px
         # Preserve previous rotation/flip if a calibration already exists for this (detector, objective).
-        existing_calib = self._resolveCalibration(detectorName, objectiveId) or {}
-        existing = existing_calib.get("affine_matrix")
+        existing = self._affine(detectorName, objectiveId)
         rotation_deg = 0.0
         if existing is not None and len(existing) >= 2:
             a = np.array(existing, dtype=float)

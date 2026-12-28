@@ -408,7 +408,7 @@ field and seconds per image, the lights that are on, and about 8 s per focus poi
 
 Tiles are placed by stage position, so every camera frame must have the stage's
 orientation. The flip comes from the pixel calibration of the objective in use
-(`PixelCalibration.affineCalibrations`, the sign of the scale in X and Y). The
+(`cameras` in its record, the sign of the scale in X and Y). The
 camera and light path are the same for every objective, so all objectives of one
 camera must agree. On the FRAME the hand-clicked 20x calibration (June 2026) said
 "flips Y" and the 4x grid calibration none: every 20x frame was turned upside

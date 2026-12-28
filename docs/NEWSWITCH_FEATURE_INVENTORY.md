@@ -454,7 +454,6 @@ exist ([STREAMING_REVIEW.md](STREAMING_REVIEW.md), [STREAMING_4B_NOTES.md](STREA
 - [PixelCalibrationController.py](imswitch/imcontrol/controller/controllers/PixelCalibrationController.py) (12) — pixel-size measurement, AprilTag grid detection, four-point calibration, manual pixel-size, affine stage→camera, identify-axes-from-overview, verify-homing, toggle AprilTag overlay, get/set calibration data, pending-vs-applied state.
 - [StageCenterCalibrationController.py](imswitch/imcontrol/controller/controllers/StageCenterCalibrationController.py) (6) — find stage centre via heatmap of focus metric.
 - (Stage-offset and Galvo-affine wizards live in the Galvo / Pixel controllers + frontend wizards.)
-- Manager: [PixelCalibrationManager.py](imswitch/imcontrol/model/managers/PixelCalibrationManager.py)
 - Subpackage: [controllers/pixelcalibration/](imswitch/imcontrol/controller/controllers/pixelcalibration), [camera_stage_mapping/](imswitch/imcontrol/controller/controllers/camera_stage_mapping)
 
 ### Frontend

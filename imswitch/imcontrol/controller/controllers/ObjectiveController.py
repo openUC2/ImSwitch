@@ -172,39 +172,8 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         return slot in (0, 1) and self._lenses[slot].configured
 
     def _getCurrentPixelSize(self) -> Optional[float]:
-        """Get the pixel size for the current objective.
-
-        PixelCalibration is the single source of truth: ask it first for a
-        per-(detector, objective) calibration. Fall back to the legacy
-        ``ObjectiveInfo.pixelsizes`` list only for migration of old setups.
-        """
-        if self._currentObjective is None:
-            return None
-
-        # Try PixelCalibrationController first.
-        try:
-            pix_ctrl = self._master._controllersRegistry.get("PixelCalibration", None)
-            if pix_ctrl is not None and hasattr(pix_ctrl, "getPixelSize"):
-                detector_name = self._master.detectorsManager.getAllDeviceNames()[0]
-                sx, sy = pix_ctrl.getPixelSize(detector_name, str(self._currentObjective))
-                avg = (abs(sx) + abs(sy)) / 2.0
-                if avg > 0 and avg != 1.0:
-                    return avg
-        except Exception:
-            pass
-
-        # Legacy fallback (deprecated): static config-driven pixel sizes.
-        if 0 <= self._currentObjective < len(self._configManager.info.pixelsizes):
-            value = self._configManager.info.pixelsizes[self._currentObjective]
-            if not getattr(self, "_warnedLegacyPixelsize", False):
-                self._logger.warning(
-                    "ObjectiveInfo.pixelsizes is DEPRECATED - use the PixelCalibration "
-                    "controller as the single source of truth. Falling back to the "
-                    "value from the setup file (this warning is shown once)."
-                )
-                self._warnedLegacyPixelsize = True
-            return value
-        return None
+        """Get the pixel size of the main camera with the current objective; None: not known."""
+        return self._lens.pixelSizeUm(self.detector.name) if self._lens else None
 
     def _getCurrentNA(self) -> Optional[float]:
         """Get the NA for the current objective."""
@@ -830,7 +799,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         
         Args:
             objectiveSlot: Objective slot number (0 or 1)
-            pixelsize: Pixel size in micrometers
+            pixelsize: Pixel size of the main camera in micrometers
             objectiveName: Name of the objective
             NA: Numerical aperture
             magnification: Magnification value
@@ -845,36 +814,17 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             raise ValueError("Objective slot must be 0 or 1")
         self._checkProtectionValues(workingDistance, noseDiameter)
 
-        if pixelsize is not None:
-            self._configManager.info.pixelsizes[objectiveSlot] = pixelsize
-            self._configManager.save()
-            self._onConfigParametersChanged(objectiveSlot)
+        lens = self._lenses[objectiveSlot]
         self._configManager.update(objectiveSlot, **_given(
             NA=NA, magnification=magnification, name=objectiveName, turretA=position,
-            workingDistanceMm=workingDistance, noseDiameterMm=noseDiameter))
+            workingDistanceMm=workingDistance, noseDiameterMm=noseDiameter,
+            cameras=lens.withPixelSize(self.detector.name, pixelsize) if pixelsize else None))
         self._guardChanged(save=False)
 
-        lens = self._lenses[objectiveSlot]
-        return {"objectiveSlot": objectiveSlot, "pixelsize": self._getPerSlotPixelSizes()[objectiveSlot],
+        return {"objectiveSlot": objectiveSlot, "pixelsize": lens.pixelSizeUm(self.detector.name),
                 "objectiveName": lens.name, "NA": lens.NA, "magnification": lens.magnification,
                 "position": lens.turretA, "zPosition": lens.focusZ, "exposure": lens.exposureMs, "gain": lens.gain,
                 "workingDistance": lens.workingDistanceMm, "noseDiameter": lens.noseDiameterMm}
-
-    def _getPerSlotPixelSizes(self):
-        """Get pixel sizes for all slots, preferring PixelCalibrationController."""
-        result = list(self._configManager.info.pixelsizes)
-        try:
-            pix_ctrl = self._master._controllersRegistry.get("PixelCalibration", None)
-            if pix_ctrl is not None and hasattr(pix_ctrl, "getPixelSize"):
-                detector_name = self._master.detectorsManager.getAllDeviceNames()[0]
-                for slot in range(len(result)):
-                    sx, sy = pix_ctrl.getPixelSize(detector_name, str(slot))
-                    avg = (abs(sx) + abs(sy)) / 2.0
-                    if avg > 0 and avg != 1.0:
-                        result[slot] = avg
-        except Exception:
-            pass
-        return result
 
     @APIExport(runOnUIThread=True)
     def getstatus(self):
@@ -922,7 +872,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             "availableObjectiveGains": [lens.gain for lens in lenses],
             "availableObjectiveMagnifications": [lens.magnification for lens in lenses],
             "availableObjectiveNAs": [lens.NA for lens in lenses],
-            "availableObjectivePixelSizes": self._getPerSlotPixelSizes(),
+            "availableObjectivePixelSizes": [lens.pixelSizeUm(self.detector.name) for lens in lenses],
 
             # Legacy API aliases for x0, x1, z0, z1 (for frontend compatibility)
             "x0": lenses[0].turretA,

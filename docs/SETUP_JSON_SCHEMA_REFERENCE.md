@@ -446,7 +446,7 @@ Concrete examples pulled from the example configs, to show the range:
   "rs232device": "ESP32", "isEnable": true, "enableauto": false,
   "stepsizeX": 0.396, "stepsizeY": 0.396, "stepsizeZ": 0.3125,
   "homeSpeedX": 10000, "homeDirectionX": -1, "homeEndstoppolarityX": 1,
-  "backlashX": 0, "initialSpeed": {"X": 15000, "Y": 15000, "Z": 15000, "A": 15000}
+  "initialSpeed": {"X": 15000, "Y": 15000, "Z": 15000, "A": 15000}
 }
 
 // HikCamManager (detectors.*.managerProperties) — FRAME.json

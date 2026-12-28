@@ -73,12 +73,6 @@ class UC2CANOpenStageManager(PositionerManager):
         self.minA = positionerInfo.managerProperties.get('minA', -np.inf)
         self.maxA = positionerInfo.managerProperties.get('maxA', np.inf)
 
-        # Calibrated backlash (stored only; no CANopen OD for backlash)
-        self.backlashX = positionerInfo.managerProperties.get('backlashX', 0)
-        self.backlashY = positionerInfo.managerProperties.get('backlashY', 0)
-        self.backlashZ = positionerInfo.managerProperties.get('backlashZ', 0)
-        self.backlashA = positionerInfo.managerProperties.get('backlashA', 0)
-
         # maximum speed per axis
         self.maxSpeed = {}
         self.maxSpeed["X"] = positionerInfo.managerProperties.get('maxSpeedX', 10000)
@@ -191,10 +185,8 @@ class UC2CANOpenStageManager(PositionerManager):
         self._position = self.getPosition()
 
         # Setup motors (soft limits via SDO where finite)
-        self.setupMotor(self.minX, self.maxX, self.stepSizes["X"], self.backlashX, "X")
-        self.setupMotor(self.minY, self.maxY, self.stepSizes["Y"], self.backlashY, "Y")
-        self.setupMotor(self.minZ, self.maxZ, self.stepSizes["Z"], self.backlashZ, "Z")
-        self.setupMotor(self.minA, self.maxA, self.stepSizes["A"], self.backlashA, "A")
+        for axis in "XYZA":
+            self.setupMotor(axis)
 
         # Setup Motor drivers (TMC) from config if provided
         try:
@@ -366,11 +358,12 @@ class UC2CANOpenStageManager(PositionerManager):
     def enalbeMotors(self, enable=None, enableauto=None):
         self.enableMotors(enable=enable, autoenable=enableauto)
 
-    def setupMotor(self, minPos, maxPos, stepSize, backlash, axis):
-        """ Push soft limits to the device (step size / backlash are host-side). """
+    def setupMotor(self, axis):
+        """ Push the soft limits of an axis to its node (the step size is host-side). """
         node = self._node(axis)
         if node is None or OD is None:
             return
+        minPos, maxPos = getattr(self, f'min{axis}'), getattr(self, f'max{axis}')
         try:
             if np.isfinite(minPos):
                 self._rs232manager.sdo_write(node, OD.MOTOR_MIN_POSITION, 1, int(minPos), "i32")
@@ -969,19 +962,15 @@ class UC2CANOpenStageManager(PositionerManager):
         if axis == 'X':
             motion['minPos'] = self.minX if self.minX != float('-inf') else None
             motion['maxPos'] = self.maxX if self.maxX != float('inf') else None
-            motion['backlash'] = self.backlashX
         elif axis == 'Y':
             motion['minPos'] = self.minY if self.minY != float('-inf') else None
             motion['maxPos'] = self.maxY if self.maxY != float('inf') else None
-            motion['backlash'] = self.backlashY
         elif axis == 'Z':
             motion['minPos'] = self.minZ if self.minZ != float('-inf') else None
             motion['maxPos'] = self.maxZ if self.maxZ != float('inf') else None
-            motion['backlash'] = self.backlashZ
         elif axis == 'A':
             motion['minPos'] = self.minA if self.minA != float('-inf') else None
             motion['maxPos'] = self.maxA if self.maxA != float('inf') else None
-            motion['backlash'] = self.backlashA
 
         homing = {
             'enabled': getattr(self, f'home{axis}enabled', False),
@@ -1017,9 +1006,6 @@ class UC2CANOpenStageManager(PositionerManager):
                 if 'acceleration' in motion:
                     self.acceleration[axis] = motion['acceleration']
                     result['updated'].append('acceleration')
-                if 'backlash' in motion:
-                    setattr(self, f'backlash{axis}', motion['backlash'])
-                    result['updated'].append('backlash')
                 if 'minPos' in motion:
                     minPos = motion['minPos'] if motion['minPos'] is not None else float('-inf')
                     setattr(self, f'min{axis}', minPos)
@@ -1028,10 +1014,9 @@ class UC2CANOpenStageManager(PositionerManager):
                     maxPos = motion['maxPos'] if motion['maxPos'] is not None else float('inf')
                     setattr(self, f'max{axis}', maxPos)
                     result['updated'].append('maxPos')
-                if any(k in motion for k in ['minPos', 'maxPos', 'stepSize', 'backlash']):
+                if 'minPos' in motion or 'maxPos' in motion:
                     try:
-                        self.setupMotor(getattr(self, f'min{axis}'), getattr(self, f'max{axis}'),
-                                        self.stepSizes[axis], getattr(self, f'backlash{axis}'), axis)
+                        self.setupMotor(axis)
                     except Exception as e:
                         result['errors'].append(f'Failed to update motor setup: {str(e)}')
 

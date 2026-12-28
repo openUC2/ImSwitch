@@ -84,7 +84,6 @@ const FLAGS = [
   ["measureTilt", "Z tilt: measure the focus plane, re-sync the Z lifts if > 50 µm apart"],
   ["measureBacklash", "Measure backlash"],
   ["setFocusGuard", "Store the Z direction and the focus ceiling (every interface stops there)"],
-  ["applyBacklash", "Apply backlash"],
   ["manualFocusFallback", "Ask me when autofocus fails"],
 ];
 

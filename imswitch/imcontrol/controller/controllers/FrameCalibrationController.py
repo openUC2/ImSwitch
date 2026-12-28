@@ -81,7 +81,6 @@ DEFAULT_SETTINGS = {
     "measureTilt": False,        # Z tilt: focus at points spread over the target; re-sync the Z lifts when they disagree
     "tiltSearchUm": 1000,        # Z tilt: focus window around the predicted focus at each point
     "measureBacklash": True,
-    "applyBacklash": False,
     "manualFocusFallback": True,
 }
 
@@ -897,11 +896,7 @@ class FrameCalibrationController(ImConWidgetController):
             hi = self._disc(d_px)
             out[ax] = float(abs(np.linalg.solve(J, hi - lo)[i]))
         self._ctx["backlash"] = out
-        if s["applyBacklash"]:
-            pc = self._master.getController("PixelCalibration")
-            for ax, b in out.items():
-                pc.applyBacklash(axis=ax, backlashUm=b)
-        return f"X {out['X']:.1f} µm, Y {out['Y']:.1f} µm" + (" (applied)" if s["applyBacklash"] else "")
+        return f"X {out['X']:.1f} µm, Y {out['Y']:.1f} µm"
 
     def _step_objective1(self, s):
         """Second objective. When any part of it fails, nothing of it is kept: its matrix,
@@ -980,8 +975,7 @@ class FrameCalibrationController(ImConWidgetController):
         self._viaFigure(f"Back on objective {k0} with the stored offsets", r0, self._ctx["switchBackUm"], 10)
         if self._ctx["switchBackUm"] > 10:
             self._warn(f"after switching back the via is {self._ctx['switchBackUm']:.1f} µm off centre - an objective "
-                       "switch's X/Y compensation that reverses an axis adds its backlash (see 'Backlash X/Y'; "
-                       "'Apply backlash' compensates it)")
+                       "switch's X/Y compensation that reverses an axis adds its backlash (see 'Backlash X/Y')")
         return (self._objSummary(k, r) + f"; parcentricity ({offs[k][0]:+.1f}, {offs[k][1]:+.1f}) µm; "
                 f"switch-back residual {self._ctx['switchBackUm']:.1f} µm")
 

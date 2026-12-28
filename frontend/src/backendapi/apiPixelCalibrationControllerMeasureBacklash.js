@@ -6,10 +6,9 @@ const apiPixelCalibrationControllerMeasureBacklash = async ({
   stepSizeUm = 20.0,
   nSteps = 8,
   detectorName = null,
-  applyToStage = false,
 }) => {
   const axiosInstance = createAxiosInstance();
-  const params = { axis, stepSizeUm, nSteps, applyToStage };
+  const params = { axis, stepSizeUm, nSteps };
   if (detectorName) params.detectorName = detectorName;
   const response = await axiosInstance.post(
     '/PixelCalibrationController/measureBacklash',

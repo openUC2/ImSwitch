@@ -25,7 +25,6 @@ import apiPixelCalibrationControllerGetAvailableDetectors from '../../backendapi
 import apiPixelCalibrationControllerGetCalibrationProgress from '../../backendapi/apiPixelCalibrationControllerGetCalibrationProgress';
 import apiPixelCalibrationControllerStopCalibration from '../../backendapi/apiPixelCalibrationControllerStopCalibration';
 import apiPixelCalibrationControllerMeasureBacklash from '../../backendapi/apiPixelCalibrationControllerMeasureBacklash';
-import apiPixelCalibrationControllerApplyBacklash from '../../backendapi/apiPixelCalibrationControllerApplyBacklash';
 import apiObjectiveControllerGetStatus from '../../backendapi/apiObjectiveControllerGetStatus';
 import HowItWorks from '../HowItWorks';
 import { InfoTitle } from '../InfoHint';
@@ -61,8 +60,6 @@ const PixelCalibrationTab = () => {
   const [blNSteps, setBlNSteps] = useState(8);
   const [blRunning, setBlRunning] = useState(false);
   const [blResult, setBlResult] = useState(null);
-  const [blManualUm, setBlManualUm] = useState('');
-  const [blApplying, setBlApplying] = useState(false);
 
   // --- objective info ---
   const [objectiveInfo, setObjectiveInfo] = useState(null);
@@ -249,43 +246,19 @@ const PixelCalibrationTab = () => {
         stepSizeUm: blStepUm,
         nSteps: blNSteps,
         detectorName,
-        applyToStage: false,
       });
       if (resp && resp.success === false) {
         setError(resp.error || resp.message || t("Backlash measurement failed."));
         setStatus('');
       } else {
         setBlResult(resp);
-        setBlManualUm(Number(resp.backlash_um).toFixed(1));
-        setStatus(t("Measured {axis} backlash: {backlashUm} µm — review, then Apply.", { axis: resp.axis, backlashUm: Number(resp.backlash_um).toFixed(1) }));
+        setStatus(t("Measured {axis} backlash: {backlashUm} µm", { axis: resp.axis, backlashUm: Number(resp.backlash_um).toFixed(1) }));
       }
     } catch (err) {
       setError(t("Failed to measure backlash: {message}", { message: err.message }));
       setStatus('');
     } finally {
       setBlRunning(false);
-    }
-  };
-
-  const handleApplyBacklash = async (axis, um) => {
-    const value = Number(um);
-    if (!Number.isFinite(value)) {
-      setError(t("Enter a numeric backlash value."));
-      return;
-    }
-    try {
-      setError('');
-      setBlApplying(true);
-      const resp = await apiPixelCalibrationControllerApplyBacklash({ axis, backlashUm: value });
-      if (resp && resp.success === false) {
-        setError(resp.message || resp.error || t("Could not apply backlash."));
-      } else {
-        setStatus(resp.message || t("Backlash {value} µm applied to {axis}.", { value: value.toFixed(1), axis }));
-      }
-    } catch (err) {
-      setError(t("Failed to apply backlash: {message}", { message: err.message }));
-    } finally {
-      setBlApplying(false);
     }
   };
 
@@ -557,12 +530,12 @@ const PixelCalibrationTab = () => {
             )}
           </Paper>
 
-          {/* Backlash measurement + apply */}
+          {/* Backlash measurement */}
           <Paper sx={{ p: 2, mb: 2 }}>
             <InfoTitle
               info={
                 <>
-                  {t("Camera-tracked reversing scan to measure one axis' backlash, then apply it to the stage (UC2 motor.py compensates it on every reversal). Measure with the stage's own backlash compensation disabled (config backlash = 0), otherwise this reports the residual.")}
+                  {t("Camera-tracked reversing scan to measure one axis' backlash. The value is only shown; it changes no move.")}
                 </>
               }
             >
@@ -609,7 +582,7 @@ const PixelCalibrationTab = () => {
               variant="outlined"
               color="primary"
               onClick={handleMeasureBacklash}
-              disabled={blRunning || blApplying || loading || !detectorName}
+              disabled={blRunning || loading || !detectorName}
               fullWidth
               sx={{ mt: 2 }}
             >
@@ -628,16 +601,6 @@ const PixelCalibrationTab = () => {
                 severity={Number(blResult.quality_min) >= 0.2 ? 'success' : 'warning'}
                 sx={{ mt: 2 }}
                 onClose={() => setBlResult(null)}
-                action={(
-                  <Button
-                    color="inherit"
-                    size="small"
-                    disabled={blApplying}
-                    onClick={() => handleApplyBacklash(blResult.axis, blResult.backlash_um)}
-                  >
-                    {t("Apply to stage")}
-                  </Button>
-                )}
               >
                 <Typography variant="body2">
                   <strong>
@@ -653,37 +616,6 @@ const PixelCalibrationTab = () => {
                 </Typography>
               </Alert>
             )}
-
-            <Divider sx={{ my: 2 }}>{t("or set manually")}</Divider>
-
-            <Grid container spacing={1} alignItems="center">
-              <Grid item xs={7}>
-                <TextField
-                  label={t("Backlash {blAxis} (µm)", { blAxis })}
-                  type="number"
-                  value={blManualUm}
-                  onChange={(e) => setBlManualUm(e.target.value)}
-                  fullWidth
-                  size="small"
-                  inputProps={{ step: 5, min: 0 }}
-                />
-              </Grid>
-              <Grid item xs={5}>
-                <Button
-                  variant="contained"
-                  color="primary"
-                  fullWidth
-                  disabled={blApplying || blManualUm === ''}
-                  onClick={() => handleApplyBacklash(blAxis, blManualUm)}
-                >
-                  {blApplying ? (
-                    <CircularProgress size={20} sx={{ color: 'inherit' }} />
-                  ) : (
-                    t("Apply")
-                  )}
-                </Button>
-              </Grid>
-            </Grid>
           </Paper>
 
           {/* Pending calibration review */}

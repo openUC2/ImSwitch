@@ -120,9 +120,8 @@ What is expected to be weak, and what to do:
   search near focus, so a first plate run helps.
 - **Switch-back residual of about the backlash** (warned above 10 µm). The objective
   switch's XY compensation reverses an axis against the approach direction (simulation:
-  exactly the Y backlash). The alternatives are 'Apply backlash', or making
-  `ObjectiveController` finish its XY offset moves from the negative side. The second
-  changes every objective switch: ask the user first.
+  exactly the Y backlash). The alternative is making `ObjectiveController` finish its XY
+  offset moves from the negative side. That changes every objective switch: ask the user first.
 
 ## 4. Findings from the Mac session that need a decision (not changed yet)
 

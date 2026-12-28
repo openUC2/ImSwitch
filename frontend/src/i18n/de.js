@@ -2907,13 +2907,8 @@ const de = {
   "Measuring {blAxis} backlash — the stage will scan back and forth…":
     "Umkehrspiel in {blAxis} wird gemessen: Der Tisch fährt hin und her …",
   "Backlash measurement failed.": "Die Messung des Umkehrspiels ist fehlgeschlagen.",
-  "Measured {axis} backlash: {backlashUm} µm — review, then Apply.":
-    "Umkehrspiel in {axis} gemessen: {backlashUm} µm. Prüfen, dann übernehmen.",
+  "Measured {axis} backlash: {backlashUm} µm": "Umkehrspiel in {axis} gemessen: {backlashUm} µm",
   "Failed to measure backlash: {message}": "Das Umkehrspiel ließ sich nicht messen: {message}",
-  "Enter a numeric backlash value.": "Das Umkehrspiel als Zahl eingeben.",
-  "Could not apply backlash.": "Das Umkehrspiel ließ sich nicht übernehmen.",
-  "Backlash {value} µm applied to {axis}.": "Umkehrspiel {value} µm für {axis} übernommen.",
-  "Failed to apply backlash: {message}": "Das Umkehrspiel ließ sich nicht übernehmen: {message}",
   "Affine matrix is not valid JSON: {message}": "Die affine Matrix ist kein gültiges JSON: {message}",
   "Calibration applied to detector.": "Kalibrierung für die Kamera übernommen.",
   "Pending calibration discarded.": "Wartende Kalibrierung verworfen.",
@@ -2944,18 +2939,15 @@ const de = {
   "Start calibration": "Kalibrierung starten",
   "Stopping…": "Stoppt …",
   "Step {n}/{total}": "Schritt {n}/{total}",
-  "Camera-tracked reversing scan to measure one axis' backlash, then apply it to the stage (UC2 motor.py compensates it on every reversal). Measure with the stage's own backlash compensation disabled (config backlash = 0), otherwise this reports the residual.":
-    "Misst das Umkehrspiel einer Achse: Der Tisch fährt hin und her, die Kamera verfolgt ihn. Danach kann der Tisch den Wert übernehmen (motor.py von UC2 gleicht ihn bei jeder Umkehr aus). Beim Messen muss der eigene Ausgleich des Tischs aus sein (Umkehrspiel in der Konfiguration = 0), sonst misst dies nur den Rest.",
+  "Camera-tracked reversing scan to measure one axis' backlash. The value is only shown; it changes no move.":
+    "Misst das Umkehrspiel einer Achse: Der Tisch fährt hin und her, die Kamera verfolgt ihn. Der Wert wird nur angezeigt und ändert keine Fahrt.",
   Backlash: "Umkehrspiel",
   "Steps / dir": "Schritte / Richtung",
   "Measuring…": "Misst …",
   "Measure backlash": "Umkehrspiel messen",
-  "Apply to stage": "Für den Tisch übernehmen",
   "{axis} backlash: {backlashUm} µm": "Umkehrspiel in {axis}: {backlashUm} µm",
   "Scale {scale} px/µm · residual {before}→{after} px · min corr {quality}":
     "Maßstab {scale} px/µm · Rest {before}→{after} px · kleinste Korrelation {quality}",
-  "or set manually": "oder von Hand setzen",
-  "Backlash {blAxis} (µm)": "Umkehrspiel {blAxis} (µm)",
   "Review pending calibration": "Ausstehende Kalibrierung prüfen",
   "Verify the values below. Nothing is applied to the detector until you press “Apply”.":
     "Die Werte unten prüfen. Die Kamera übernimmt sie erst mit „Übernehmen“.",
@@ -3543,7 +3535,6 @@ const de = {
     "Z-Kippung: Fokusebene messen, Hubeinheiten ab 50 µm Unterschied synchronisieren",
   "Store the Z direction and the focus ceiling (every interface stops there)":
     "Z-Richtung und Fokus-Obergrenze speichern (jede Bedienung hält dort an)",
-  "Apply backlash": "Umkehrspiel übernehmen",
   "Ask me when autofocus fails": "Nachfragen, wenn der Autofokus scheitert",
 
   // FrameCalibrationController.py: steps, states, questions

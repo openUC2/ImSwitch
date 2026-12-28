@@ -974,11 +974,11 @@ role with physical consequences.
     startup for every other user.
   - Every manager needs a mock/virtual counterpart or a documented degradation path.
   - Respect units: stage distances are **µm** at the ImSwitch layer, **steps** at the
-    firmware layer. Conversion (`stepSize`, direction sign, backlash) belongs in the manager
+    firmware layer. Conversion (`stepSize`, direction sign) belongs in the manager
     or in `uc2rest`, never sprinkled through controllers.
 - **Always:** test with the device absent as well as present.
 - **Ask first:** editing setup JSONs that describe a user's real instrument; changing
-  `stepSize`, `homeDirection`, `homeEndstoppolarity`, or backlash values.
+  `stepSize`, `homeDirection` or `homeEndstoppolarity`.
 - **Never:** hardcode COM ports, IPs, or serial numbers into managers — those are setup-JSON
   properties.
 

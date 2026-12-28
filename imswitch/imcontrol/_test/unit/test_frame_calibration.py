@@ -230,7 +230,7 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
     pc = SimpleNamespace(
         _defaultDetectorName=lambda: "Cam", _validateCameraIntensity=lambda n: (True, ""),
         _restoreAppliedFlip=lambda n: None, raw=False,
-        getPixelSize=lambda det, obj: (PS, PS), applyBacklash=lambda **kw: None,
+        getPixelSize=lambda det, obj: (PS, PS),
         setCalibrationData=lambda **kw: stored.update({kw["objectiveId"]: kw}))
 
     def keep_raw(name, on):

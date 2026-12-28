@@ -365,10 +365,11 @@ Two bugs found on the way, to fix where they are:
 - Firmware: a `hardlimits` entry without `enabled` switches the end switches of that axis **off**,
   although the comment says the default is on (`MotorJsonParser.cpp:602`, `DeviceRouter.cpp:256`).
 
-Open, to decide with the user when section 4 is filled in: **backlash.** UC2-REST adds steps when an
-axis reverses and never takes them back, so the position the board reports is off by the backlash
-after a reversal (`motor.py:903-915`). If the setup's backlash is 0 this does not matter. If it is
-not, a position has two meanings today, and that has to end before ImSwitch trusts reports.
+**Backlash: gone.** UC2-REST added steps when an axis reversed and never took them back, so the
+position the board reports was off by the backlash after a reversal: a position had two meanings.
+Every setup but one old example has it at 0. A move is now the way that was asked for and nothing else; the keys
+`backlash<axis>` of a setup are ignored. The backlash can still be measured (pixel calibration, FRAME
+calibration) and is shown.
 
 ### 6.7 A board for tests without hardware
 

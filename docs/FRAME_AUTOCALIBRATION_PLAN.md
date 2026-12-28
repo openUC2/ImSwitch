@@ -17,7 +17,7 @@ Status: implemented (FrameCalibrationController + frame_calibration_tools + Fram
 | 2 | Camera↔stage affine per objective (scale x/y, rotation, shear, flip) for `WidefieldCamera` | `PixelCalibration.affineCalibrations["WidefieldCamera::<slot>"]` via `PixelCalibrationController.setCalibrationData` |
 | 3 | Parfocality: plate-surface Z per objective | `objective.zPositions` via `ObjectiveController.saveCurrentZPosition` |
 | 4 | Parcentricity: XY offset of objective 1 relative to objective 0 | NEW `objective.xyOffsets = [[0,0],[dx,dy]]` (µm); optionally applied in `moveToObjective` |
-| 5 | Backlash X/Y (optional step) | positioner backlash via `PixelCalibrationController.applyBacklash` |
+| 5 | Backlash X/Y (optional step) | the run's report (`frameCalibration.result.backlash`); no move adds it |
 | 6 | Overview camera → stage homography `H` with the stage-translation model (see §2) | NEW entry in `overviewRegistration` (`ObservationCamera__FRAME calibration plate`) |
 | 7 | Long-baseline checks: plate-vs-stage rotation θ, stage scale error (stepsize) | NEW `frameCalibration` report block (measure + warn only in v1) |
 | 8 | Report (per step: status, numbers, thresholds, images) | `~/imswitch_calibrations/frame_calibration/<timestamp>/` + summary in setup JSON |
@@ -232,11 +232,8 @@ Measured on the Pi rig (2026-11-04, slides in slots 1 and 4, reports `20261104_1
   "Centre via", "Round hole", "Rect hole". Measured positions from the last placement check are used
   where there are any; `getFrameCalibrationPlate().landmarks` lists them. The move is refused while
   anything runs.
-- **Backlash:** measured (X/Y, arriving at the via from both sides), reported, not applied unless
-  `applyBacklash`. Every calibration move arrives from -X/-Y (`approachUm`), so no measurement
-  depends on it. If applied, it lasts only until the next restart (`ESP32StageManager.setBacklash`
-  does not write `backlash<ax>` to the setup). Also, uc2rest adds the overshoot to the motor's
-  position count, so a reversal shifts the reported position by the backlash.
+- **Backlash:** measured (X/Y, arriving at the via from both sides) and reported. No stage move
+  adds it. Every calibration move arrives from -X/-Y (`approachUm`), so no measurement depends on it.
 
 ## 4. The routine (v1), step by step
 
@@ -255,7 +252,7 @@ Estimated total 4–7 min.
 | S6 | Affine, objective 0 (30–60 s) | existing `PixelCalibrationClass.calibrate_affine(pattern="grid", n_steps=3, step=0.25·FOV)` with software trigger + FFT tracking on the sunburst; cross-check: L1 circle-center tracked over the same grid → second affine; validate: existing `validate_calibration` + both methods agree (scale 1 %, rotation 0.5°) + nominal scale ±15 % | valid, consistent | numbers + "texture/exposure" or "scale far from nominal (wrong objective selected?)" |
 | S7 | Stage offset (1 s) | L1 centered → `setStageOffsetAxis(X, knownPosition=63850, currentDevicePosition=d_x)`, same Y | — | — |
 | S8 | Long baseline (20 s, optional) | drive to the 4 edge midpoints of L3 (±X, ±Y, 3.0/3.5 mm from its center); 1-D intensity profile across each straight edge → sub-pixel edge point in user µm (via `A_0`); → L3 center, width, height; AF-refine at L3 if contrast is low | center within 0.3 mm of nominal; width/height within 1 % | warn: plate rotation θ > 0.3° (holder), stepsize error > 0.5 % (measure only in v1) |
-| S9 | Backlash (40 s, optional, default on) | existing `measure_backlash` X and Y at L1; apply with `applyBacklash` when > 2 µm and the fit improves the residual | — | — |
+| S9 | Backlash (40 s, optional, default on) | existing `measure_backlash` X and Y at L1 | — | — |
 | S10 | Objective 1 (60–120 s) | retreat Z 1 mm → `moveToObjective(1, skipZ=True)` → poll `getstatus()` until `lastCompletedObjectiveRequestId` matches; Z: `zPositions[1]` if known else coarse+fine AF from far; spiral for L1 within 1.5 mm (step 0.8·FOV₁); center (circle fit); **parcentricity** Δ = d_now − d_S7 → `objective.xyOffsets[1]`; `saveCurrentZPosition(1)`; affine as S6 with step 0.25·FOV₁; validate scale₁/scale₀ ≈ mag₀/mag₁ ±10 %; switch back to slot 0 and re-center L1 → round-trip residual | residual < 5 µm | "L1 not found after switching (parcentricity > 1.5 mm?)", "objective move timeout" |
 | S11 | Overview homography (5 s) | from frames collected at S1/S3/S7/S8/S10 (stage at known `u_i`, L2/L3 centers + ArUco corners detected) fit `H` with `cv2.findHomography(RANSAC)` on `(p_j − u_i) → o_ij`; store with `rmse_px`; add `overview_px_to_user` / `user_to_overview_px` helpers | ≥ 4 inlier correspondences, rmse < 1.5 px | warn only; later runs use `H` for S1/S2 verification |
 | S12 | Verify + report (10 s) | move to L1 by plate coordinates with slot 0 → detect → residual; write report JSON + PNGs (tiles, focus curves, affine residuals, overview detections); summary into setup JSON | residual < 3 µm | headline fail |

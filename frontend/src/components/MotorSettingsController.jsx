@@ -2,7 +2,7 @@
  * Motor Settings Controller Component
  * 
  * Provides a unified interface for configuring motor parameters per axis including:
- * - Motion settings (stepsize, speed, acceleration, backlash)
+ * - Motion settings (stepsize, speed, acceleration)
  * - Homing settings (direction, speed, endstop polarity, timeout)
  * - TMC driver settings (microsteps, current, stallguard)
  * - Global settings (axis order, CoreXY mode, enable settings)
@@ -172,19 +172,6 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
                 onChange={(e) =>
                   handleChange("motion", "acceleration", parseInt(e.target.value))
                 }
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Backlash (steps)"
-                type="number"
-                size="small"
-                value={motion.backlash ?? 0}
-                onChange={(e) =>
-                  handleChange("motion", "backlash", parseInt(e.target.value))
-                }
-                helperText="Compensation for mechanical play"
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>

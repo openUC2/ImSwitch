@@ -1457,8 +1457,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
             "motion": {
                 "stepSize": 1.0,
                 "maxSpeed": 10000,
-                "acceleration": 1000000,
-                "backlash": 0
+                "acceleration": 1000000
             },
             "homing": {
                 "enabled": true,
@@ -1665,7 +1664,6 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
                 motorSettings[f'max{ax}'] = motion.get('maxPos')
                 motorSettings[f'limit{ax}enabled'] = bool(limits.get('enabled', False))
                 motorSettings[f'hardLimitsEnabled{ax}'] = bool(limits.get('hardLimitsEnabled', True))
-                motorSettings[f'backlash{ax}'] = motion.get('backlash', 0)
                 motorSettings[f'homeSpeed{ax}'] = homing.get('speed', 15000)
                 motorSettings[f'homeDirection{ax}'] = homing.get('direction', -1)
                 motorSettings[f'homeEndstoppolarity{ax}'] = homing.get('endstopPolarity', 1)

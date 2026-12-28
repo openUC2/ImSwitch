@@ -529,13 +529,10 @@ class PixelCalibrationController(LiveUpdatedController):
         nSteps: int = 8,
         detectorName: str = None,
         crop_size: int = 1024,
-        applyToStage: bool = False,
     ):
         """Measure one axis' backlash (µm) from a reversing, camera-tracked scan.
 
-        Synchronous: returns the estimate directly. When ``applyToStage`` is true
-        the value is pushed to the active positioner (which converts µm -> steps);
-        UC2-REST ``motor.py`` then applies it as a reversal overshoot from then on.
+        Synchronous: returns the estimate directly. The stage does not use the value.
         """
         if detectorName is None or detectorName == "":
             detectorName = self._defaultDetectorName()
@@ -573,58 +570,7 @@ class PixelCalibrationController(LiveUpdatedController):
                 helper._end_triggered_acquisition()
             self._calibrationProgress["running"] = False
 
-        applied = False
-        if applyToStage:
-            applied = self._applyBacklashToStage(axis, result["backlash_um"])
-        return _convert_to_native({"success": True, "applied": applied, **result})
-
-    def _applyBacklashToStage(self, axis: str, backlash_um: float) -> bool:
-        """Push a measured backlash (µm) to the active positioner, if supported."""
-        try:
-            stage = self._master.positionersManager[
-                self._master.positionersManager.getAllDeviceNames()[0]
-            ]
-        except Exception:
-            return False
-        if hasattr(stage, "setBacklash"):
-            try:
-                stage.setBacklash(axis, float(backlash_um))
-                self._logger.info(
-                    f"Applied backlash {backlash_um:.1f} µm to stage axis {axis}"
-                )
-                return True
-            except Exception as exc:
-                self._logger.warning(f"setBacklash failed: {exc}")
-        else:
-            self._logger.warning(
-                "Active positioner has no setBacklash(); measured backlash not applied."
-            )
-        return False
-
-    @APIExport(requestType="POST")
-    def applyBacklash(self, axis: str = "X", backlashUm: float = 0.0):
-        """Apply a known backlash (µm) to the active positioner for one axis.
-
-        Unlike ``measureBacklash`` this performs no stage motion — it just pushes
-        the value to the positioner (converted µm -> steps), where UC2-REST
-        motor.py applies it as a reversal overshoot. Use it to apply a measured
-        value on demand, or to set a known value by hand.
-        """
-        axis = (axis or "X").upper()
-        if axis not in ("X", "Y", "Z", "A"):
-            return {"success": False, "error": "axis must be one of X/Y/Z/A"}
-        applied = self._applyBacklashToStage(axis, float(backlashUm))
-        return {
-            "success": bool(applied),
-            "applied": bool(applied),
-            "axis": axis,
-            "backlashUm": float(backlashUm),
-            "message": (
-                f"Backlash {backlashUm:.1f} µm applied to axis {axis}."
-                if applied else
-                "Active positioner has no setBacklash(); not applied."
-            ),
-        }
+        return _convert_to_native({"success": True, **result})
 
     def _calibrateStageAffineInThread(
         self,
@@ -1552,9 +1498,8 @@ class PixelCalibrationClass:
         with the high-pass FFT tracker; the backlash is the value that best
         linearises commanded-stage -> observed-image (see ``fit_backlash_1d``).
 
-        .. note:: Measure with the stage's own backlash compensation **disabled**
-            (config backlash = 0). With compensation enabled this reports the
-            *residual* backlash that remains after compensation.
+        .. note:: On a stage that takes up its own backlash (``backlashX`` of the
+            ``StepperXYStageManager``) this reports what remains of it.
         """
         axis = (axis or "X").upper()
         if axis not in ("X", "Y"):

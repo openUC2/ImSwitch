@@ -98,7 +98,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 self._currentObjective = self._slotAtStart()
                 self._logger.info(f"Skipping calibration, objective at slot {self._currentObjective}")
         else:
-            # No motor, just set default slot
+            # No motor, just set default slot (that of the limits: _initObjectiveGuard)
             self._currentObjective = 0
             self._logger.info("No motor control available, defaulting to objective slot 0")
 
@@ -448,25 +448,19 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 if not skipZ and leaving is not None and None not in (leaving.focusZ, lens.focusZ):
                     z_delta = lens.focusZ - leaving.focusZ
                     self._logger.debug(f"Z delta: {z_delta} µm (from {leaving.focusZ} to {lens.focusZ})")
-                startZ = None
                 try:        # lens protection: back from the sample before anything moves sideways
                     startZ = self._retractForSwitch()
                     if not skipZ and leaving is not None:
                         self._moveParcentric(leaving, lens)
+                    # Without protection turret (A) and focus difference (Z) in one move where the
+                    # stage can: both arrive together (FRAME, 2026-11-30)
+                    success = (self._moveTurretAndFocus(slot, z_delta) if startZ is None
+                               else self._moveTurretGuarded(slot, startZ, z_delta))
+                    if not success and self._hasMotor:
+                        last_error = f"Failed to move objective motor to slot {slot}"
                 except Exception as e:
                     last_error = f"Objective not changed: {e}"
                     self._logger.warning(last_error)
-
-                if last_error is not None:
-                    success = False
-                elif startZ is not None:
-                    success = self._moveTurretGuarded(slot, startZ, z_delta)
-                else:
-                    # Turret (A) and focus difference (Z) in one move where the
-                    # stage can: both arrive together (FRAME, 2026-11-30)
-                    success = self._moveTurretAndFocus(slot, z_delta)
-                if not success and self._hasMotor and last_error is None:
-                    last_error = f"Failed to move objective motor to slot {slot}"
 
         # no turret motor (virtual or manual turret): a valid slot counts as reached
         success = success or (not self._hasMotor and last_error is None)
@@ -518,6 +512,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 return self._moveMotorToSlot(slot)
         if z_delta:
             self._moveFocusBy(z_delta)
+            self._switchGoesOn()
         return self._moveMotorToSlot(slot)
 
     def _moveFocusBy(self, z_delta):
@@ -537,6 +532,8 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         """The turret is at ``slot``: pixel size, and that lens's camera settings."""
         moved = slot != self._currentObjective
         self._currentObjective = slot
+        if self._guardStage is not None and not self._hasMotor:
+            self._guardStage.inBeam = slot
         self._updatePixelSize()
         if moved:
             self._applyCameraSettings(slot)
@@ -618,9 +615,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         self._updateSharedAttrs()
 
     def _onConfigParametersChanged(self, slot: int):
-        """The record of ``slot`` was changed: the limits and, if it is in the beam, the camera
-        follow."""
-        self._refreshGuard()
+        """The record of ``slot`` was changed: if it is in the beam, the camera follows."""
         if slot == self._currentObjective:
             self._updatePixelSize()
 
@@ -698,14 +693,12 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             z1: Z focus position in µm for objective slot 1
             isBlocking: Not used, kept for API compatibility
         """
+        if z0 is not None and z1 is not None:       # both are new: what was measured on the sample means nothing
+            self.forgetSample()
         for slot, turretA, focusZ in ((0, x0, z0), (1, x1, z1)):
-            self._configManager.update(slot, **_given(turretA=turretA, focusZ=focusZ))
-
-        if z0 is not None and z1 is not None:       # both are new: the old surface means nothing
-            self._clearSurface()
-            self._focusStored(0, z0)
-        elif z0 is not None or z1 is not None:
-            self._focusStored(*((0, z0) if z0 is not None else (1, z1)))
+            self._configManager.update(slot, **_given(turretA=turretA))
+            if focusZ is not None:
+                self._storeFocus(slot, focusZ)
 
         self._logger.info(f"Set objective positions: x0={x0}, x1={x1}, z0={z0}, z1={z1} µm")
 
@@ -730,20 +723,20 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             self._logger.error(f"Invalid slot {slot}, must be 0 or 1")
             return {"success": False, "error": "Invalid slot"}
 
-        if self._positioner is None:
+        stage = self._positioner or self._guardStage       # a lens changed by hand has a focus, too
+        if stage is None:
             self._logger.error("No positioner available to read Z position")
             return {"success": False, "error": "No positioner"}
 
         try:
-            positions = self._positioner.getPosition()
+            positions = stage.getPosition()
             if "Z" not in positions:
                 self._logger.error("Z axis not available")
                 return {"success": False, "error": "Z axis not available"}
 
             current_z = positions["Z"]
 
-            self._configManager.update(slot, focusZ=current_z)
-            self._focusStored(slot, current_z)
+            self._storeFocus(slot, current_z)
 
             self._logger.info(f"Saved Z position {current_z} µm for objective slot {slot}")
 
@@ -911,7 +904,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             "zPosition": None,
 
             # Lens protection (getObjectiveGuard has the details)
-            "guardEnabled": self._guard is not None and self._guard.enabled
+            "guardEnabled": info.protect
         }
 
         # Get current motor positions from positioner if available

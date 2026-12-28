@@ -367,7 +367,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             return None
         return None if state is None or state.position is None else state.homed
 
-    # what the lens protection needs to know (GuardedStage.py)
+    # what the limits need to know (GuardedStage.py)
 
     def _device(self, axis):
         return self._reported().get(axis, super()._device(axis))
@@ -376,15 +376,16 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         moving = self._motor.moving
         return any(moving.get(motor) for motor in self._motorsOf(axis))
 
-    def _zLost(self):
-        return self._motor.homed.get(self.axisIds["Z"]) is False
+    def _lost(self, axis):
+        hp = self.homeParams.get(axis)      # without an end switch for it the counter has to be right
+        return bool(hp and hp["enabled"] and not hp["steps"]) and self._motor.homed.get(self.axisIds[axis]) is not True
 
-    def _homeSide(self, axis):
-        hp = self.homeParams[axis]      # steps: µm of this axis; direction: that of the motor
-        return int(np.sign(hp["steps"] or hp["direction"] * self.stepSizes[axis]))
+    def _zEnd(self):
+        hp = self.homeParams.get("Z")
+        return 0.0 if hp and (hp["enabled"] or hp["steps"]) and self._homeSide("Z") * self.zTowardSign < 0 else None
 
     def _guardLook(self):
-        self._look(self._guardAxes)
+        self._look([ax for ax in ("X", "Y", "Z") if ax in self._axes])      # a turret that is gone does not move
         for ax, way in list(self._ways.items()):    # a motion without an answer: did it start?
             if way.motion is None and not (self._isMoving(ax) and
                                            way.lo - ARRIVED_UM <= self._device(ax) <= way.hi + ARRIVED_UM):
@@ -447,9 +448,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
 
         speed, acceleration: {axis: value} or one value for all.
         asked: guardAsk() of the procedure this move is a part of: a Stop since then calls it off.
-        limited: only within the travel limits.
-        guarded: with the lens protection. It may make two moves of it, the lens back first: then this
-            waits for the first one (``timeout``).
+        guarded: asks the limits (not ``limited``: only for the lenses, not for the travel ranges). That
+            may make two moves of it, the lens back first: then this waits for the first one (``timeout``).
         StageLimitError when it must not start, or the board does not start it.
         """
         if asked is None:
@@ -458,16 +458,14 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             if not is_absolute:
                 start = self._whereFrom(targets)
                 targets = {ax: start[ax] + v for ax, v in targets.items()}
-            if limited:
-                self.checkTravelLimits(targets)
-            legs = self.guardLegs(targets) if guarded else [targets]
+            legs = self.guardLegs(targets, travel=limited) if guarded else [targets]
             motion = self._startMove(legs[0], speed, acceleration, asked)
         for before, leg in zip(legs, legs[1:]):
             if self._ended(motion, timeout) != "reached" or self.guardCalledOff(asked, targets):
                 raise self._limitBlocked(f"{'/'.join(leg)} not moved: {'/'.join(before)} had to go first and was "
                                          "stopped. Lens protection, Objective page.", reason=GUARD_REASON, axis="Z")
             with self._guardMutex:      # something else may have moved meanwhile
-                self.checkGuard(leg)
+                self.checkMove(leg, travel=limited)
                 motion = self._startMove(leg, speed, acceleration, asked)
         return motion
 
@@ -585,11 +583,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         with self._guardMutex:
             if self._jogs.get(axis) is not asked:
                 return      # let go meanwhile, or a newer one came
-            end = self._jogEnd(axis, speed, self.guardJogEnd(axis, speed))
+            end = self.guardJogEnd(axis, speed)
             if np.isfinite(end):
-                if (end - self._guardRange(axis)[0 if speed > 0 else 1]) * speed <= 0:
-                    raise self._limitBlocked(f"{self._name} {axis}: at the travel limit {end:.0f} µm (device frame), "
-                                             "jog refused", axis=axis)
                 self._startMove({axis: end}, abs(speed), None, asked, goal=False)
                 return
             speeds = dict.fromkeys(self._motorsOf(axis), speed)
@@ -598,16 +593,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                 speeds = dict(zip(self._motorsOf(axis), belts))
             self._send({axis: self._device(axis) + np.sign(speed) * JOG_REACH_UM}, asked,
                        lambda unless: self._motor.jog(speeds, unless=unless))
-
-    def _jogEnd(self, axis, speed, guardEnd=None) -> float:
-        """Where a jog ends (device µm): the travel limit or ``guardEnd`` (where a lens has to
-        stop), the nearer; ±inf: nowhere."""
-        end = np.sign(speed) * np.inf
-        if self.limitEnabled.get(axis):
-            end = self.maxPos[axis] if speed > 0 else self.minPos[axis]
-        if guardEnd is not None:
-            end = min(end, guardEnd) if speed > 0 else max(end, guardEnd)
-        return end
 
     def forceStop(self, axis):
         self._stopAxes([axis] if axis in self._axes else self._axes)
@@ -631,6 +616,11 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
     # ------------------------------------------------------------------ #
     # Homing
     # ------------------------------------------------------------------ #
+
+    def _homeSide(self, axis):
+        """The side on which ``axis`` homes, -1 or 1; it is at 0 there."""
+        hp = self.homeParams[axis]      # steps: µm of this axis; direction: that of the motor
+        return int(np.sign(hp["steps"] or hp["direction"] * self.stepSizes[axis]))
 
     def _sweep(self, axis, distance, speed, asked):
         """Drives ``axis`` by ``distance`` (µm) whatever its limits: into the end switch, or a
@@ -681,7 +671,9 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             asked = self.guardAsk()
         side, speed = self._homeSide(axis), hp["speed"]
         # move z prior to homing X/Y?
-        if axis in ("X", "Y") and self._safeDistanceZHoming != 0 and "Z" in self.homeParams:
+        if axis in ("X", "Y") and self.limits.protects:
+            self.guardRetract()
+        elif axis in ("X", "Y") and self._safeDistanceZHoming != 0 and "Z" in self.homeParams:
             z = self._zPositionPriorHoming + self._safeDistanceZHoming + self.stageOffsetPositions["Z"]
             self._go({"Z": z}, self.homeParams["Z"]["speed"], asked, limited=True)
         if hp["steps"]:
@@ -837,10 +829,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             first = self._whereFrom([ax for ax, (start, _, _) in lines.items() if start is None])
             first.update({ax: start + self.stageOffsetPositions[ax] for ax, (start, _, _) in lines.items() if start is not None})
             last = {ax: first[ax] + step * (n - 1) for ax, (_, step, n) in lines.items()}
-            self.checkTravelLimits(first)
-            self.checkTravelLimits(last)
             area = {ax: (min(first[ax], last[ax]), max(first[ax], last[ax])) for ax in lines}
-            self.checkGuard(area)
+            self.checkMove(area)
             return self._send(area, asked, lambda unless: self._motor.scan(
                 xstart=first.get("X"), xstep=xstep, nx=nx, ystart=first.get("Y"), ystep=ystep, ny=ny,
                 zstart=first.get("Z"), zstep=zstep, nz=nz, tsettle=tsettle, tExposure=tExposure,
@@ -1029,7 +1019,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         a move is refused unless the sample is out (``sampleRemoved``)."""
         targets = {ax: self.transportPositions[ax] for ax in ("X", "Y", "Z") if ax in self._axes}
         if not sampleRemoved:
-            self.guardLegs(targets)     # raises, before the end switches of Z go off
+            self.guardLegs(targets, travel=False)       # raises, before the end switches of Z go off
         if override_endstop_z and "Z" in self._axes:
             self.__logger.warning("Overriding Z endstops to move to transport position.")
             self._setHardLimits("Z", False)
@@ -1217,8 +1207,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         try:
             with self._guardMutex:
                 # Same limits as move(); a blocked sweep is refused, never forced.
-                self.checkTravelLimits(end)
-                self.checkGuard(end)
+                self.checkMove(end)
                 self._send(end, asked, lambda unless: self._motor.sweep(
                     self.axisIds[axis], end[axis], self.speed[axis] if speed is None else speed, period_us=period_us,
                     trig_us=trig_us, laser=laser, delay_us=None if delay_us is None else round(delay_us),

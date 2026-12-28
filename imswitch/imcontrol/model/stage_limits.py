@@ -27,6 +27,7 @@ RETRACT_UM = 2000.0         # lens fronts this far below the sample before the t
 SLOT_UM = 1000.0            # the turret this close to a slot's position: that lens is in the beam
 MAX_TILT = 0.05             # a steeper plane (3°) is a wrong point, not a tilted slide
 MIN_BASELINE_UM = 1500.0    # points closer together than this say nothing about a tilt
+SAME_PLACE_UM = 1000.0      # a second focus point this close to another one replaces it
 
 Span = Tuple[float, float]                  # (lo, hi): where an axis may be; lo == hi when it stands
 Rect = Tuple[float, float, float, float]    # x0, y0, x1, y1
@@ -153,7 +154,8 @@ class Refusal(NamedTuple):
     axis: str                       # whose limit it is
     at: float                       # how far that axis would get, or where it is
     limit: float                    # where it has to stay
-    why: str                        # "travel", "sample", "holder", "turret" (it would turn), "between" (it stands there)
+    why: str                        # "travel", "sample", "holder", "turret" (it would turn), "between" (it stands
+                                    # there), "notHomed" (Z: nobody knows where it is)
     lens: Optional[Objective] = None
     present: bool = False           # it is the present Z that keeps X, Y or the turret from moving
 
@@ -163,6 +165,9 @@ class Refusal(NamedTuple):
         now = f" (Z is at {at})" if self.present else ""
         if self.why == "travel":
             return f"{self.axis} {at} is past the end of its travel at {limit}"
+        if self.why == "notHomed":
+            return ("Z was not homed since its motor board started, so the distance to the sample is not known. "
+                    "Home Z first")
         if self.why == "turret":
             return f"the objective can only be changed with Z at {limit} or further back{now}"
         if self.why == "between":
@@ -182,6 +187,13 @@ class Limits:
     retractUm: float = RETRACT_UM
     protect: bool = True                        # False: only the travel ranges count
     inBeam: Optional[int] = None                # no motor turns the turret: the lens put in place by hand, alone
+    homed: bool = True                          # False: Z counts from anywhere, nobody knows how close the lenses are
+    zEnd: Optional[float] = None                # Z goes no further back than this (its home switch), None: not known
+
+    @property
+    def protects(self) -> bool:
+        """There is a Z limit, and moves are checked against it."""
+        return self.protect and bool(self._counting())
 
     @property
     def besideUm(self) -> float:
@@ -259,44 +271,60 @@ class Limits:
                 best = (s, lens)
         if best is None:
             return None
+        z = best[0] if self.zEnd is None else max(best[0], t * self.zEnd)
         lo, hi = self.travel.get("Z", (-INF, INF))
-        return Bound(min(max(t * best[0], lo), hi), best[1], "turret")      # as far back as the axis goes
+        return Bound(min(max(t * z, lo), hi), best[1], "turret")        # as far back as the axis goes
+
+    def _between(self, where: Dict[str, Span]) -> bool:
+        """No lens stands in the beam: the turret turns, or was stopped on its way."""
+        return self.inBeam is None and "A" in where and self.slotAt(where["A"]) is None
+
+    def limitAt(self, where: Dict[str, Span]) -> Optional[Bound]:
+        """The Z that may not be passed while the axes are anywhere in ``where``: the limit over that
+        area, or the retract height while no lens stands in the beam. Without A in ``where`` the place
+        of the turret is not known, and every lens may be in the beam."""
+        x, y = where.get("X", (0.0, 0.0)), where.get("Y", (0.0, 0.0))
+        rect = (x[0], y[0], x[1], y[1])
+        return self.retractZ(rect) if self._between(where) else self.zLimit(rect, self.slotAt(where.get("A")))
 
     def unreachable(self, rect: Rect = (0.0, 0.0, 0.0, 0.0)) -> List[Objective]:
         """Lenses that cannot be brought into focus because another one would touch first."""
         return [lens for lens in self._counting() if self.above.lowest(rect) + self.towards * lens.focusZ
                 - self.towards * self.zLimit(rect, lens.slot).z > 0.5]
 
-    def refusal(self, where: Dict[str, Span], target: Dict[str, object]) -> Optional[Refusal]:
+    def refusal(self, where: Dict[str, Span], target: Dict[str, object], travel: bool = True) -> Optional[Refusal]:
         """Why a move from ``where`` to ``target`` must not start; None: it may.
 
         ``where``: {axis: (lo, hi)}; an axis that is still moving has lo < hi. ``target``: {axis: µm},
         or (lo, hi) for an axis that goes through all of it (a scan). Checked is the way, not only the
-        target. Retracting Z is always allowed.
+        target. Retracting Z is always allowed. Not ``travel``: a place outside the travel ranges is
+        meant (the loading position), only the lenses count.
         """
         ends = {ax: v if isinstance(v, tuple) else (v, v) for ax, v in target.items()}
-        for ax, span in ends.items():
+        for ax, span in ends.items() if travel else ():
             lo, hi = self.travel.get(ax, (-INF, INF))
             for v in span:
                 if not lo <= v <= hi:
                     return Refusal(ax, v, lo if v < lo else hi, "travel")
-        if not (self.protect and self.towards and "Z" in where):
+        if not (self.protects and "Z" in where):
             return None
         t = self.towards
         after = {ax: (min(lo, *ends.get(ax, (lo,))), max(hi, *ends.get(ax, (hi,)))) for ax, (lo, hi) in where.items()}
-        x, y = after.get("X", (0.0, 0.0)), after.get("Y", (0.0, 0.0))
-        rect = (x[0], y[0], x[1], y[1])
-        slot = self.slotAt(after.get("A"))          # None while the turret is, or will be, between slots
+        if "A" in ends:
+            after.setdefault("A", (-INF, INF))      # it turns from a place that is not known
         present, nearest = max(t * z for z in where["Z"]), max(t * z for z in after["Z"])
+        between = self._between(after)
         approaches = nearest > present
         sweeps = any(ax in ends and after[ax][1] - after[ax][0] > 0.5 for ax in "XY" if ax in after)
-        turns = slot is None and any(ax in ends for ax in "XYA")
+        turns = between and any(ax in ends for ax in "XYA")
         if not (approaches or sweeps or turns):
             return None
-        bound = self.retractZ(rect) if slot is None else self.zLimit(rect, slot)
+        if not self.homed and (approaches or turns or self.above.rim(None)):
+            return Refusal("Z", t * nearest, 0.0, "notHomed", present=not approaches)
+        bound = self.limitAt(after)
         if bound is None or nearest <= t * bound.z + 0.5:       # nearest: the Z closest to the sample on the way
             return None
-        why = bound.why if bound.why != "turret" or self.slotAt(where.get("A")) is not None else "between"
+        why = bound.why if not between else "turret" if "A" in ends else "between"
         return Refusal("Z", t * nearest, bound.z, why, bound.lens, present=not approaches)
 
     def map(self, area: Rect, nx: int, ny: int, slot: Optional[int]) -> dict:
@@ -312,7 +340,7 @@ def plane_through(points: Sequence[Tuple[float, float, float]], sure: bool = Tru
     One wrong point must not lift the limit: three or more well-spread points give a plane, which is
     lowered until no point lies on the lens' side of it and nowhere above the highest of them. Fewer
     points, or a plane too steep to be a slide, give the offset of the point nearest to the lens;
-    unless they are ``sure`` (the operator said so, not an autofocus), that can only lower the limit.
+    unless one of them is ``sure`` (the operator said so, not an autofocus), that can only lower the limit.
     """
     pts = np.array(points, dtype=float).reshape(-1, 3)
     if not len(pts):
@@ -334,6 +362,40 @@ def plane_through(points: Sequence[Tuple[float, float, float]], sure: bool = Tru
         return offset
     c += min(0.0, float((pts[:, 2] - xy @ (a, b) - c).min())) - a * centre[0] - b * centre[1]
     return Plane(float(a), float(b), float(c), highest, "plane")
+
+
+class FocusPoint(NamedTuple):
+    """A place where the sample was in focus with the lens in ``slot`` (device µm)."""
+    x: float
+    y: float
+    z: float
+    slot: int
+    sure: bool = True       # the operator said so; False: an autofocus found it
+
+
+class SampleInPlace:
+    """The sample on the stage: where it was in focus, and the glass it is seen through. Only known while
+    ImSwitch runs: after a restart nobody can say whether it is still the same one."""
+
+    def __init__(self):
+        self.points: List[FocusPoint] = []
+        self.glassUm: Optional[float] = None    # None: not known, the setup's counts
+
+    def add(self, point: FocusPoint):
+        """A later point replaces the ones at the same place."""
+        self.points = [p for p in self.points if max(abs(p.x - point.x), abs(p.y - point.y)) > SAME_PLACE_UM] + [point]
+
+    def forget(self) -> bool:
+        """Another sample is in, or may be. Returns whether anything was known about this one."""
+        known = bool(self.points) or self.glassUm is not None
+        self.points, self.glassUm = [], None
+        return known
+
+    def plane(self, lenses: Sequence[Objective], towards: int) -> Plane:
+        """Its height against the reference sample that the foci of ``lenses`` were stored on."""
+        focus = {lens.slot: lens.focusZ for lens in lenses if lens.focusZ is not None}
+        points = [p for p in self.points if p.slot in focus]
+        return plane_through([(p.x, p.y, towards * (p.z - focus[p.slot])) for p in points], any(p.sure for p in points))
 
 
 # What the lens picker offers: typical values, not checked against data sheets. The nose is the

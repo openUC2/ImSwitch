@@ -64,7 +64,7 @@ def test_state():
     s = c.getObjectiveGuard()
     assert s["supported"] and s["enabled"] and s["active"] and s["problem"] is None
     assert s["slot"] == 1 and s["zTowardSample"] == "positive" and s["parkedDistance"] == 29000
-    assert s["limit"] == {"z": F20 + 500, "distance": 500, "slot": 1, "name": "20x", "why": "focus"}
+    assert s["limit"] == {"z": F20 + 500, "distance": 500, "slot": 1, "name": "20x", "why": "sample"}
     assert s["clearZ"] == F20 - 1000
     four, twenty = s["lenses"]
     assert (four["allowed"], twenty["allowed"], twenty["gap"]) == (8650, 500, 1000)
@@ -81,21 +81,26 @@ def test_the_offset_does_not_change_what_is_shown():
         stage.move(F20 + 600, "Z", is_absolute=True)
 
 
-def test_it_cannot_be_switched_on_while_something_is_missing():
-    c, stage, _ = make(wd=(17.3, None), enabled=False)
-    s = c.getObjectiveGuard()
-    assert s["problem"]["code"] == "lenses" and s["lenses"][1]["missing"] == ["workingDistance"]
-    assert s["lenses"][1]["suggestion"]["workingDistanceMm"] == 1.0
-    with pytest.raises(HTTPException) as e:
-        c.setObjectiveGuardEnabled(True)
-    assert e.value.status_code == 409 and not stage.objectiveGuard.active
-    c.setObjectiveParameters(1, workingDistance=1.0, noseDiameter=24)
-    assert c.setObjectiveGuardEnabled(True)["active"]
-    assert c._configManager.info.protect and c._lenses[1].workingDistanceMm == 1.0
+def test_it_is_switched_off_to_store_a_focus():
+    c, stage, _ = make()
     with pytest.raises(StageLimitError):
         stage.move(600, "Z")
-    assert not c.setObjectiveGuardEnabled(False)["active"]
+    s = c.setObjectiveGuardEnabled(False)
+    assert not s["active"] and not c._configManager.info.protect and c.states[-1] == s
+    assert s["limit"]["z"] == F20 + 500 and s["limit"]["distance"] == 500      # still shown
     stage.move(600, "Z")
+    c.saveCurrentZPosition()
+    s = c.setObjectiveGuardEnabled(True)
+    assert s["active"] and c._configManager.info.protect and s["limit"]["z"] == F20 + 600 + 500
+
+
+def test_a_lens_without_a_working_distance_gets_a_fixed_range():
+    c, stage, _ = make(wd=(17.3, None))
+    s = c.getObjectiveGuard()
+    assert s["active"] and s["problem"] is None and s["lenses"][1]["missing"] == ["workingDistance"]
+    assert s["limit"]["z"] == F20 + 300 and s["lenses"][1]["suggestion"]["workingDistanceMm"] == 1.0
+    s = c.setObjectiveParameters(1, workingDistance=1.0, noseDiameter=24)
+    assert c._lenses[1].workingDistanceMm == 1.0 and c.getObjectiveGuard()["limit"]["z"] == F20 + 500
 
 
 def test_the_z_direction_has_to_be_known(monkeypatch):
@@ -106,12 +111,17 @@ def test_the_z_direction_has_to_be_known(monkeypatch):
     assert s["problem"] is None and s["zTowardSample"] == "positive" and s["turretClearanceUm"] == 1500
 
 
-def test_an_incomplete_setup_with_the_protection_on_says_so():
-    c, stage, _ = make(wd=(17.3, None))
+def test_a_lens_that_nothing_is_known_about_is_named():
+    c, stage, _ = make()
+    c._lenses[1].focusZ = None
     s = c.getObjectiveGuard()
-    assert s["enabled"] and not s["active"] and "workingDistance" in s["suspended"]
-    c.setObjectiveParameters(1, workingDistance=1.0)
-    assert c.getObjectiveGuard()["active"]
+    assert s["problem"]["code"] == "focus" and "for 20x: nothing keeps it away" in s["problem"]["message"]
+    assert s["active"] and s["limit"]["name"] == "4x" and s["lenses"][1]["limit"] is None
+    c._lenses[0].focusZ = None
+    s = c.getObjectiveGuard()
+    assert not s["active"] and s["limit"] is None and c.getObjectiveGuardMap() == {"x": [], "y": [], "z": []}
+    c._lenses[1].name = ""          # an empty slot is not a lens
+    assert len(c.getObjectiveGuard()["lenses"]) == 1
 
 
 def test_values_that_cannot_be_meant():
@@ -227,6 +237,18 @@ def test_a_refused_step_ends_the_change_and_not_the_controller(enabled):
     assert c._currentObjective == 1 and "Objective not changed" in c._lastMoveError and not c._isMovingObjective
 
 
+def test_without_protection_a_stop_ends_the_change_too():
+    """On a stage that cannot move both at once: first Z, then the turret."""
+    c, stage, board = make(slot=1, enabled=False)
+    type(stage).combinedAxes, both = property(lambda self: ["XY"]), type(stage).combinedAxes
+    try:
+        change_with(c, stage, stage.stopAll, 3, "over")       # Z has arrived
+    finally:
+        type(stage).combinedAxes = both
+    assert board.moves() == [{"X": 500}, {"Y": 300}, {"Z": F4}]
+    assert c._currentObjective == 1 and "it was stopped" in c._lastMoveError
+
+
 def test_without_protection_z_and_the_turret_move_together():
     c, stage, board = make(enabled=False)
     c.moveToObjectiveThread(0)
@@ -252,6 +274,26 @@ def test_a_turret_that_was_not_homed_does_not_move():
     board.axes[0].switches = [board.at("A"), 1000000]
     assert c._homeToFirstSlot() == 0 and c._isHomed
     assert not c._turretUnknown() and board.moves() == [{"A": 29000}]
+
+
+def by_hand(z=F20):
+    """A stand on which nothing turns the turret: another lens is put in by hand."""
+    c, stage, board = make(z=z)
+    c._hasMotor, c._positioner, c._currentObjective = False, None, 0
+    c._initObjectiveGuard()
+    return c, stage, board
+
+
+def test_a_lens_changed_by_hand_is_the_only_one_that_counts():
+    c, stage, board = by_hand(z=F4)
+    s = c.getObjectiveGuard()
+    assert not s["hasTurret"] and s["slot"] == 0 and s["limit"]["name"] == "4x" and s["parkedDistance"] == 0
+    c.moveToObjectiveThread(1)
+    assert board.moves() == [{"Z": F20}] and c._currentObjective == 1 and c._lastMoveError is None
+    assert c.getObjectiveGuard()["limit"]["name"] == "20x"
+    c.moveToObjectiveThread(0)          # back before the other one is put in
+    assert board.moves()[1:] == [{"Z": F20 - 1000}, {"Z": F4}]
+    assert c.saveCurrentZPosition()["zPosition"] == F4
 
 
 def test_homing_the_turret_retracts_first_and_homes_an_unknown_z():
@@ -285,7 +327,8 @@ def test_retract():
 def test_the_sample_surface():
     c, stage, board = make(slot=0, z=F4 + 250)
     s = c.addObjectiveGuardPoint(api.SurfacePointRequest(glassUm=0))
-    assert s["surface"]["kind"] == "offset" and s["surface"]["rise"] == 250
+    assert s["surface"]["kind"] == "offset" and s["surface"]["here"] == 250
+    assert s["surface"]["points"] == [{"x": 0, "y": 0, "z": F4 + 250, "slot": 0}]
     assert s["limit"]["z"] == F20 + 250 + 500                       # the 20x beside the 4x
     assert s["lenses"][1]["focusHere"] == F20 + 250
     board.put(X=20000)
@@ -305,7 +348,7 @@ def test_storing_a_focus_on_a_measured_sample_moves_the_other_one_along():
     c.setPositions(z0=F4 + 250)
     assert [lens.focusZ for lens in c._lenses] == [F4 + 250, F20 + 250]
     s = c.getObjectiveGuard()
-    assert s["surface"]["rise"] == 0 and s["limit"]["z"] == before
+    assert s["surface"]["here"] == 0 and s["limit"]["z"] == before
     c.addObjectiveGuardPoint(api.SurfacePointRequest(glassUm=0))
     c.setPositions(z1=7000)             # typed in: it says nothing about this sample
     assert [lens.focusZ for lens in c._lenses] == [F4 + 250, 7000]
@@ -318,9 +361,9 @@ def test_the_holder_is_taught_from_the_stage():
     c, stage, board = make(z=5000)
     s = c.setObjectiveGuardSettings(api.ObjectiveGuardSettings(
         holder=dict(enabled=True, windowMm=[100, 60])))
-    assert s["problem"]["code"] == "holder" and not s["active"]
+    assert s["problem"]["code"] == "holder" and s["active"]
     s = c.teachHolderEdge("centre")
-    assert s["holder"]["openings"] == [[-50000, -30000, 50000, 30000]] and s["active"]
+    assert s["holder"]["openings"] == [[-50000, -30000, 50000, 30000]] and s["problem"] is None
     board.put(Y=26000)
     s = c.teachHolderEdge("yMax")
     assert s["holder"]["openings"] == [[-50000, -30000, 50000, 26000]] and s["holder"]["windowMm"] == [100, 56]
@@ -341,6 +384,18 @@ def test_a_stage_without_support_is_told_apart():
     assert not s["supported"] and s["problem"]["code"] == "stage"
     with pytest.raises(HTTPException):
         c.setObjectiveGuardEnabled(True)
+
+
+def test_the_sample_is_forgotten_with_its_glass():
+    c, stage, _ = make(slot=0, z=F4)
+    c._configManager.info.glassUm = 1000        # the setup's, for every sample
+    assert c.getObjectiveGuard()["surface"]["glassUm"] == 1000
+    assert c.addObjectiveGuardPoint(api.SurfacePointRequest(glassUm=170))["surface"]["glassUm"] == 170
+    told = len(c.states)
+    c.forgetSample()
+    assert c.states[told:] and c.getObjectiveGuard()["surface"]["glassUm"] == 1000 and not stage.sample.points
+    c.forgetSample()                            # nothing was known: nothing to tell
+    assert len(c.states) == told + 1
 
 
 def test_the_limit_of_the_lens_replaces_the_one_ceiling_for_all():

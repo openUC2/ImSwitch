@@ -371,14 +371,13 @@ class AutofocusController(ImConWidgetController):
 
     def _zBounds(self) -> tuple:
         """(lowest, highest) Z a focus run may go to here (user frame, µm): the travel limits,
-        and with the lens protection on the limit of the lens at this place."""
+        and the Z limit of the lenses at this place."""
         lo, hi = self._minZ, self._maxZ
         stage = getattr(self, "stages", None)
-        if getattr(stage, "guardReplacesCeiling", lambda: False)():
-            bound = stage.guardLimit()
-            if bound is not None:
-                z = bound.z - float(stage.getStageOffsetAxis("Z"))
-                lo, hi = (lo, min(hi, z)) if stage.zTowardSign > 0 else (max(lo, z), hi)
+        bound = getattr(stage, "zLimit", lambda: None)()
+        if bound is not None:
+            z = bound.z - float(stage.getStageOffsetAxis("Z"))
+            lo, hi = (lo, min(hi, z)) if stage.zTowardSign > 0 else (max(lo, z), hi)
         return lo, hi
 
     def _setAutofocusState(self, state: AutofocusState):

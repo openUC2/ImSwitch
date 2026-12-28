@@ -271,38 +271,24 @@ class PositionerManager(ABC):
                          "axis": axis})
         return StageLimitError(message, reason)
 
-    def checkTravelLimits(self, deviceTargets):
-        """Raise StageLimitError (and tell the UI) when a device-frame target
-        {axis: µm} lies outside an enabled axis' [min, max]."""
-        ceiling = None if self.guardReplacesCeiling() else self.focusCeilingZ
-        target_z = deviceTargets.get("Z")
-        if ceiling is not None and target_z is not None and \
-                (float(target_z) - float(ceiling)) * self.zTowardSign > 0:
+    # The limits (GuardedStage.py): only some managers ask them before every move.
+    asksLimits = False
+
+    def checkMove(self, targets, travel=True):
+        """Raise StageLimitError when the way to ``targets`` {axis: device µm} is not allowed. This
+        stage knows no limits: every way is fine."""
+
+    def zLimit(self, targets=None):
+        """The Z that may not be passed towards the sample here (stage_limits.Bound), None: no limit."""
+
+    def checkFocusCeiling(self, targets):
+        """Raise StageLimitError when ``targets`` lead past the one Z limit of the setup, which counts
+        while the lenses set none."""
+        z, ceiling = targets.get("Z", ()), self.focusCeilingZ
+        if ceiling is not None and any((v - ceiling) * self.zTowardSign > 0 for v in (z if isinstance(z, tuple) else (z,))):
             raise self._limitBlocked(
-                f"{self.name} Z: move refused, target {target_z:.0f} µm (device frame) is past "
-                f"the focus ceiling {ceiling:.0f} µm, a software limit (Motor Settings, Z)",
-                reason="focusCeiling", axis="Z")
-        for ax, target in deviceTargets.items():
-            if not getattr(self, 'limitEnabled', {}).get(ax):
-                continue
-            lo, hi = self.minPos[ax], self.maxPos[ax]
-            if not lo <= target <= hi:
-                raise self._limitBlocked(
-                    f"{self.name} {ax}: move refused, target {target:.0f} µm (device frame) is "
-                    f"outside the travel range [{lo:.0f}, {hi:.0f}] µm", axis=ax)
-
-    # Lens protection (GuardedStage.py): only the managers that check every move support it.
-    supportsObjectiveGuard = False
-    objectiveGuard = None
-
-    def guardReplacesCeiling(self) -> bool:
-        """With the lens protection working, its limit per lens counts instead of the one focus
-        ceiling for all of them."""
-        return False
-
-    def checkGuard(self, targets):
-        """Raise StageLimitError when the way to ``targets`` (device frame) brings a lens too
-        close to the sample. Without protection every way is fine."""
+                f"{self.name} Z: move refused, it leads past the focus ceiling {ceiling:.0f} µm, a software limit "
+                "(Motor Settings, Z)", reason="focusCeiling", axis="Z")
 
     def getDevicePositionAxis(self, axis="X"):
         """Raw device position (no offset applied) for the given axis.

@@ -358,7 +358,7 @@ def printer(tmp_path, monkeypatch, dmd_stub):
                            displayIndex=0, width=1920, height=1080, settleTimeMs=0,
                            calibrationDetector=None)
     stage = SimpleNamespace(axes=["X", "Y", "Z"], pos={"X": 0.0, "Y": 0.0, "Z": 100.0},
-                            getTravelLimitsUser=lambda: {}, checkTravelLimits=lambda t: None)
+                            getTravelLimitsUser=lambda: {}, checkMove=lambda t: None)
     stage.getPosition = lambda: dict(stage.pos)
     c = object.__new__(DMDPrintController)  # no ImSwitch master needed
     c.moves = []
@@ -529,7 +529,7 @@ def test_dmd_print_in_tiles_moves_the_stage_and_prints_only_the_active_area(prin
     def limit(targets):
         if targets.get("X", 0) > 1050:
             raise ValueError("X leaves the travel range")
-    stage.checkTravelLimits = limit
+    stage.checkMove = limit
     moves.clear()
     with pytest.raises(HTTPException, match="travel range"):
         c.startPrint(req)

@@ -380,7 +380,7 @@ def test_a_stage_scan():
     stage.start_stage_scanning(xstart=0, ystart=0, **scan)      # the places of move(), 0 is one of them
     wait_for(lambda: len(ends) == 2)
     assert (stage.position["X"], stage.position["Y"]) == (0, 50)
-    with pytest.raises(StageLimitError, match="outside the travel range"):
+    with pytest.raises(StageLimitError, match="X 4600 µm is past the end of its travel at 4500 µm"):
         stage.start_stage_scanning(xstart=4400, ystart=0, **scan)       # its last column
     stage.unregister_stagescan_callback(ends.append)
 

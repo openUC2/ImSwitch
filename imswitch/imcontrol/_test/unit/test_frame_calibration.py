@@ -727,7 +727,7 @@ def test_the_working_distance_bounds_the_focus_sweeps():
     ctrl._ctx["zIn"] = 1
     assert ctrl._focus(1, {}, 1.0) == 7010.0
     assert seen == {"ceiling": 7500.0, "hint": 7000.0, "wd": 1000.0} and stage.focusCeilingZ is None
-    stage.guardReplacesCeiling = lambda: True               # the lens protection does it better
+    stage.asksLimits, stage.limits = True, SimpleNamespace(protects=True)       # they do it better
     ctrl._focus(1, {}, 1.0)
     assert seen["ceiling"] is None
 

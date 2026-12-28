@@ -73,7 +73,6 @@ class VirtualStageManager(GuardedStageMixin, PositionerManager):
         offsets = self.stageOffsetPositions
         targets = {ax: (v if is_absolute else self._position.get(ax, 0) + v) + offsets.get(ax, 0)
                    for ax, v in zip(axes, values)}
-        self.checkTravelLimits(targets)
         legs = self.guardLegs(targets)
         if len(legs) > 1:       # one after the other: the lens is never up while XY crosses
             for leg in legs:
@@ -386,7 +385,7 @@ class VirtualStageManager(GuardedStageMixin, PositionerManager):
             first = start + self.stageOffsetPositions.get(ax, 0)
             last = first + step * (max(int(n), 1) - 1)
             area[ax] = (min(first, last), max(first, last))
-        self.checkGuard(area)
+        self.checkMove(area)
 
         # For virtual stage, we simulate the scanning by updating positions
         # The actual movement will be handled by the experiment controller

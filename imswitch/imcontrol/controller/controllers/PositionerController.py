@@ -750,7 +750,7 @@ class PositionerController(ImConWidgetController):
         if not hasattr(manager, 'moveToTransportPosition'):
             return {"success": False, "error": "Transport position not supported"}
         self.__logger.debug(f"Moving to transport position for positioner {positionerName}")
-        if getattr(manager, "objectiveGuard", None) is None:
+        if not manager.asksLimits:
             manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking)
             return {"success": True}
         try:

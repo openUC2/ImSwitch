@@ -17,10 +17,10 @@ def test_absolute_move_is_checked_in_the_device_frame():
     stage, board = make_stage(offsets={"X": 3000}, **LIMITS)        # user 0 = device 3000
     stage.move(6000, "X", is_absolute=True)          # device 9000: inside
     assert stage.position["X"] == 6000
-    with pytest.raises(StageLimitError, match="9000|10000"):
+    with pytest.raises(StageLimitError, match="X 8000 µm is past the end of its travel at 7000 µm"):
         stage.move(8000, "X", is_absolute=True)      # device 11000: user-frame check would pass
     assert board.moves() == [{"X": 9000}]            # nothing sent
-    assert "outside the travel range" in stage.ui.refused[-1]["message"]
+    assert (stage.ui.refused[-1]["reason"], stage.ui.refused[-1]["axis"]) == ("travelLimit", "X")
     with pytest.raises(StageLimitError):
         stage.move(-3500, "X", is_absolute=True)     # device -500
     stage.move(-3000, "X", is_absolute=True)         # device 0: on the limit is allowed
@@ -63,7 +63,7 @@ def test_jog_becomes_an_absolute_move_to_the_limit_and_stops():
     wait_for(lambda: stage.position["X"] == -2000)
     n = len(board.moves())
     stage.moveForeverByAxis(speed=-5000, axis="X")
-    assert len(board.moves()) == n and "jog refused" in stage.ui.refused[-1]["message"]
+    assert len(board.moves()) == n and "Jog refused" in stage.ui.refused[-1]["message"]
 
 
 def test_a_move_that_follows_a_jog_to_the_limit_counts_from_where_it_is():

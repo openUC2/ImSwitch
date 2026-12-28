@@ -1598,7 +1598,7 @@ class FrameCalibrationController(ImConWidgetController):
         distance is known gets half of it past the expected focus."""
         hint, wd = self._zHint(slot), self._workingDistanceUm(slot)
         stage = self._stageManager()
-        guarded = getattr(stage, "guardReplacesCeiling", lambda: False)()
+        guarded = getattr(stage, "asksLimits", False) and stage.limits.protects
         if guarded or hint is None or not wd or not hasattr(stage, "focusCeilingZ"):
             return self._focusSweep(slot, s, f, hint, wd)
         before = stage.focusCeilingZ, stage.zTowardSign

@@ -1,15 +1,13 @@
-"""ObjectiveController endpoints for the lens protection (docs/OBJECTIVE_GUARD.md).
+"""ObjectiveController endpoints for the lens protection (docs/LIMITS_AND_OBJECTIVE_MODEL.md).
 
-The controller keeps one ``ObjectiveGuard`` (model/objective_guard.py) in step with the
-objective settings and hands it to the stage, which asks it before every move
-(positioners/GuardedStage.py). Coordinates in and out of the endpoints are user frame, like
-everywhere in the interface; the guard itself counts in the device frame.
-
-The sample in place (its surface and the glass in front of it) is only kept while ImSwitch
-runs: after a restart nobody knows whether it is still the same one.
+The stage asks its ``limits`` before every move (positioners/GuardedStage.py). Here it gets what
+they are made of, the lenses, the sample in place and its holder, and the lens is retracted for an
+objective change. Coordinates in and out of the endpoints are user frame, like everywhere in the
+interface; the limits count in the device frame.
 """
 import base64
 import os
+from dataclasses import replace
 from typing import List, Optional
 
 from fastapi import HTTPException
@@ -18,14 +16,19 @@ from pydantic import BaseModel, Field
 from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import APIExport, dirtools
 from imswitch.imcontrol.model import configfiletools
-from imswitch.imcontrol.model.managers.positioners.GuardedStage import GUARD_REASON
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
-from imswitch.imcontrol.model.objective_guard import (LENS_LIBRARY, HolderMap, Lens, ObjectiveGuard,
-                                                      depth_of_field_um, suggest_lens)
-from imswitch.imcontrol.model.stage_limits import NOSE_MM
+from imswitch.imcontrol.model.stage_limits import (LENS_LIBRARY, NOSE_MM, Above, FocusPoint, HolderMap, Window,
+                                                   depth_of_field_um, suggest_lens)
 
-SAME_PLACE_UM = 1000.0          # a second surface point this close replaces the first
 MAX_SURFACE_UM = 4000.0         # further from the stored focus it is not the same setup
+HOLDER_DEFAULTS = {
+    "enabled": False,
+    # openings [x0, y0, x1, y1]: stage positions (device frame) at which the optical axis
+    # passes the edges of a through-window
+    "openings": [],
+    "rimDepthUm": 2800.0,       # how far the holder reaches below the sample's lower face
+    "windowMm": [148.0, 65.0],
+}
 
 
 class HolderSettings(BaseModel):
@@ -63,31 +66,23 @@ class ObjectiveGuardApiMixin:
 
     sigObjectiveGuardChanged = Signal(dict)     # getObjectiveGuard()
 
-    _guard: Optional[ObjectiveGuard] = None
-    _guardStage = None
-    _arrivingSlot: Optional[int] = None         # the turret stands there, Z is still on its way
+    _guardStage = None                          # the stage whose Z focuses, None: it does not check its moves
     _switchAsked = None                         # when the objective change under way was asked for (guardAsk)
 
     # ------------------------------------------------------------------ set up
 
     def _initObjectiveGuard(self):
-        """Create the guard from the setup and give it to the stage."""
-        self._guardStage = self._findGuardStage()
-        info = self._configManager.info
-        self._guard = ObjectiveGuard({"enabled": info.protect, "turretClearanceUm": info.retractUm,
-                                      "holder": info.holder or {}})
-        self._guard.slotSource = self._guardedSlot
-        self._loadHolderMap()
-        self._refreshGuard()
-        if self._guardStage is not None:
-            self._guardStage.attachObjectiveGuard(self._guard, self._turretSlots())
-        if self._guard.enabled:
-            problem = self._guardProblem()
-            if problem:
-                self._guard.suspended = problem["message"]
-                self._logger.warning(f"Lens protection is on but cannot work: {problem['message']}")
-            else:
-                self._logger.info("Lens protection is on")
+        """Hand the stage its lenses: from now on it asks before every move whether one comes too close."""
+        stage = self._guardStage = self._findGuardStage()
+        if stage is not None:
+            stage.holder = self._holderAbove()
+            stage.inBeam = None if self._hasMotor else 0
+            stage.objectives = self._configManager.info
+        problem = self._guardProblem()
+        if not self._configManager.info.protect:
+            self._logger.warning("Lens protection is off: nothing keeps the objectives away from the sample")
+        elif problem:
+            self._logger.warning(f"Lens protection: {problem['message']}")
 
     def _findGuardStage(self):
         """The stage whose Z focuses: the turret's, else the first with a Z axis."""
@@ -96,59 +91,31 @@ class ObjectiveGuardApiMixin:
         names.sort(key=lambda n: n != "ESP32Stage")
         stage = self._positioner if self._positioner is not None and "Z" in self._positioner.axes else (
             stages[names[0]] if names else None)
-        return stage if getattr(stage, "supportsObjectiveGuard", False) else None
-
-    def _turretSlots(self):
-        return [lens.turretA for lens in self._lenses] if self._hasMotor else None
-
-    def _guardedSlot(self) -> Optional[int]:
-        if self._arrivingSlot is not None:
-            return self._arrivingSlot
-        return None if self._slotAssumed else self._currentObjective
-
-    def _refreshGuard(self):
-        """Take over the present objective settings."""
-        if self._guard is None:
-            return
-        self._guard.lenses = [
-            Lens(slot=lens.slot, name=lens.name, focus=lens.focusZ,
-                 workingDistance=lens.workingDistanceMm and lens.workingDistanceMm * 1000,
-                 noseDiameter=(lens.noseDiameterMm or NOSE_MM) * 1000)
-            for lens in self._lenses if lens.configured]
-        if self._guardStage is not None:
-            self._guardStage.turretPositions = self._turretSlots()
+        return stage if getattr(stage, "asksLimits", False) else None
 
     def _guardOn(self) -> bool:
-        return self._guard is not None and self._guard.active and self._guardStage is not None
+        return self._guardStage is not None and self._guardStage.limits.protects
 
     def _guardProblem(self) -> Optional[dict]:
-        """Why the protection cannot work, as {code, message}, or None."""
-        stage, guard = self._guardStage, self._guard
+        """What keeps the protection from working, or from knowing the holder, as {code, message}, or None."""
+        stage = self._guardStage
         if stage is None:
             return {"code": "stage", "message": "The stage driver of this setup does not check moves for "
                                                 "the lens protection."}
         if not stage.zTowardSampleKnown:
             return {"code": "direction", "message": "Which Z direction leads towards the sample is not set."}
-        missing = guard.missing()
-        if missing:
-            return {"code": "lenses", "message": "Not set: " + "; ".join(
-                f"{m['name'] or m['slot'] + 1}: {', '.join(m['what'])}" for m in missing)}
-        if not any(lens.limited for lens in guard.lenses):
-            return {"code": "noLens", "message": "No objective is protected."}
-        holder = guard.config["holder"]
-        if holder["enabled"] and not holder["openings"] and guard.map is None:
+        without = [lens.name for lens in self._lenses if lens.configured and lens.focusZ is None]
+        if without:
+            return {"code": "focus", "message": f"No focus is stored for {' and '.join(without)}: nothing keeps "
+                                                f"{'it' if len(without) == 1 else 'them'} away from the sample."}
+        holder = self._holder()
+        if holder["enabled"] and not holder["openings"] and not holder.get("model"):
             return {"code": "holder", "message": "The window of the sample holder is not set."}
         return None
 
     def _guardChanged(self, save=True):
-        """After a change of the settings: check them, store them, tell everyone."""
-        if self._guard is None:
-            return
-        problem = self._guardProblem() if self._guard.enabled else None
-        self._guard.suspended = problem["message"] if problem else ""
+        """After a change of the settings: store them, tell everyone."""
         if save:
-            info, config = self._configManager.info, self._guard.toConfig()
-            info.protect, info.retractUm, info.holder = (config[k] for k in ("enabled", "turretClearanceUm", "holder"))
             self._configManager.save()
         try:
             self.sigObjectiveGuardChanged.emit(self.getObjectiveGuard())
@@ -160,43 +127,27 @@ class ObjectiveGuardApiMixin:
     def forgetSample(self):
         """The sample is out (transport position) or another one is in (FRAME calibration): what
         was measured on it no longer holds."""
-        if self._guard is not None and self._guard.surface["kind"] != "none":
-            self._clearSurface()
+        if self._guardStage is not None and self._guardStage.sample.forget():
             self._guardChanged(save=False)
 
-    def _clearSurface(self):
-        if self._guard is None:
-            return
-        config = self._guard.toConfig()
-        if config["surface"] or config["glassUm"] is not None:
-            self._guard.configure({**config, "surface": [], "glassUm": None})
-
-    def _focusStored(self, slot: int, z: float):
-        """A stored focus was changed to ``z``. Measured on the sample in place, whose surface
-        is known, the other lens' focus moves along: both are then stored for this sample.
-        A value typed in says nothing about the sample: its surface is forgotten."""
-        if self._guard is None:
-            return
-        surface = self._guard.surface
-        if surface["kind"] != "none":
-            shift = 0.0
-            stage = self._guardStage
-            position = stage.getPosition() if stage is not None else {}
-            if slot == self._guardedSlot() and abs(float(position.get("Z", z + 1e6)) - z) <= 2.0:
-                x, y = (float(position.get(ax, 0)) + stage.getStageOffsetAxis(ax) for ax in ("X", "Y"))
-                shift = self._guard.sign * self._guard.rise(x, y)
-            if shift:
-                config = self._guard.toConfig()
-                points = [{**p, "dz": p["dz"] - shift} for p in config["surface"]]
-                self._guard.configure({**config, "surface": points})
-                other = self._lenses[1 - slot]
-                if other.configured and other.focusZ:
-                    self._configManager.update(other.slot, focusZ=other.focusZ + shift)
-                    self._logger.info(f"Stored focus of slot {other.slot} moved along by {shift:+.0f} µm: the sample "
-                                      "in place lies there against the one it was measured on")
-            else:
-                self._clearSurface()
-        self._refreshGuard()
+    def _storeFocus(self, slot: int, z: float):
+        """Keeps ``z`` (user µm) as the focus of ``slot``. Measured on the sample in place, whose height
+        is known, the other lens' focus moves along: both are then stored for this sample. A value
+        typed in says nothing about the sample: what was measured on it is forgotten."""
+        stage, shift, here = self._guardStage, 0.0, False
+        if stage is not None and stage.sample.points:
+            here = slot == stage.guardSlot() and abs(float(stage.getPosition()["Z"]) - z) <= 2.0
+            if here:
+                limits, (x, y) = stage.limits, (stage.getDevicePositionAxis(ax) for ax in ("X", "Y"))
+                shift = limits.towards * limits.above.lowest((x, y, x, y))
+        self._configManager.update(slot, focusZ=z)
+        other = self._lenses[1 - slot]
+        if shift and other.configured and other.focusZ is not None:
+            self._configManager.update(other.slot, focusZ=other.focusZ + shift)
+            self._logger.info(f"Stored focus of slot {other.slot} moved along by {shift:+.0f} µm: the sample "
+                              "in place lies there against the one it was measured on")
+        if stage is not None and not here:
+            stage.sample.forget()
         self._guardChanged(save=False)
 
     # ------------------------------------------------------------ objective switch
@@ -205,8 +156,8 @@ class ObjectiveGuardApiMixin:
         """With the protection on: the lens back to where the turret may turn. Returns the Z it
         came from (user µm), None: protection off. StageLimitError when it cannot go there."""
         stage = self._guardStage
-        self._switchAsked = stage.guardAsk() if self._guardOn() else None
-        if self._switchAsked is None:
+        self._switchAsked = None if stage is None else stage.guardAsk()
+        if not self._guardOn():
             return None
         z = float(stage.getPosition()["Z"])
         if stage.guardRetract():
@@ -214,10 +165,10 @@ class ObjectiveGuardApiMixin:
         return z
 
     def _switchGoesOn(self):
-        """With the protection on a Stop ends the whole objective change, not only the step it is
-        at: StageLimitError when there was one."""
+        """A Stop ends the whole objective change, not only the step it is at: StageLimitError when
+        there was one."""
         if self._switchAsked is not None and self._guardStage.guardCalledOff(self._switchAsked, ("Z", "A")):
-            raise StageLimitError("it was stopped", GUARD_REASON)
+            raise StageLimitError("it was stopped", "stopped")
 
     def _moveTurretGuarded(self, slot: int, z: float, zDelta: float) -> bool:
         """The turret to ``slot`` with the lens retracted, then Z back up to where it was plus
@@ -226,18 +177,14 @@ class ObjectiveGuardApiMixin:
         stage, moved, self._lastFocusError = self._guardStage, False, None
         try:
             self._switchGoesOn()
+            if not self._hasMotor:      # it was put in place by hand
+                stage.inBeam = slot
             moved = self._moveMotorToSlot(slot) or not self._hasMotor
-            self._arrivingSlot = slot if moved else None
-            if moved and stage.guardSlot() != slot:
-                moved = False
-                raise RuntimeError("the turret was stopped on its way")
             self._switchGoesOn()
             stage.move(value=z + (zDelta if moved else 0), axis="Z", is_absolute=True, is_blocking=True)
         except Exception as e:
             self._lastFocusError = f"The lens stays retracted: {e}"
             self._logger.warning(self._lastFocusError)
-        finally:
-            self._arrivingSlot = None
         return moved
 
     def _checkProtectionValues(self, workingDistance, noseDiameter):
@@ -255,12 +202,14 @@ class ObjectiveGuardApiMixin:
             return
         stage = self._guardStage
         asked = stage.guardAsk()
-        if getattr(stage, "isAxisHomed", lambda axis: None)("Z") is False and stage._homeSide("Z") * stage.zTowardSign < 0:
+        stage.getPosition()         # asks the board
+        limits = stage.limits
+        if not limits.homed and limits.zEnd is not None:
             self._logger.info("Homing Z before the turret: the height of the lens is not known")
             stage.home_z(isBlocking=True)
         stage.guardRetract()
         if stage.guardCalledOff(asked, ("Z", "A")):
-            raise StageLimitError("it was stopped", GUARD_REASON)
+            raise StageLimitError("it was stopped", "stopped")
 
     # ---------------------------------------------------------------- endpoints
 
@@ -269,7 +218,7 @@ class ObjectiveGuardApiMixin:
         return tuple(float(stage.getStageOffsetAxis(ax)) if stage is not None else 0.0 for ax in ("X", "Y", "Z"))
 
     def _needGuard(self):
-        if self._guard is None or self._guardStage is None:
+        if self._guardStage is None:
             raise HTTPException(409, "This setup has no stage the lens protection can work with.")
 
     @APIExport(runOnUIThread=False)
@@ -282,82 +231,64 @@ class ObjectiveGuardApiMixin:
     def getObjectiveGuard(self) -> dict:
         """State of the lens protection: whether it is on and works, what is missing, per lens
         its focus, working distance and allowed range, the Z limit at the present position
-        (user frame µm) and how far it is away, the sample surface and the holder."""
-        guard, stage = self._guard, self._guardStage
-        if guard is None:
-            return {"supported": False, "enabled": False, "active": False}
+        (user frame µm), which lens sets it and how far it is away, the sample and the holder."""
+        stage, info, holder = self._guardStage, self._configManager.info, self._holder()
+        state = {"supported": stage is not None, "enabled": info.protect, "active": False, "problem": self._guardProblem(),
+                 "hasTurret": bool(self._hasMotor), "turretClearanceUm": info.retractUm, "zTowardSample": None,
+                 "zHomed": None, "slot": None, "position": {}, "limit": None, "clearZ": None, "lenses": []}
+        if stage is None:
+            return state
+        limits, where = stage.limits, stage.guardWhere()
         ox, oy, oz = self._guardOffsets()
-        if stage is not None:
-            stage.guardState()
-        config = guard.toConfig()
-        problem = self._guardProblem()
-        position = dict(stage.position) if stage is not None else {}
-        x, y = float(position.get("X", 0)) + ox, float(position.get("Y", 0)) + oy
-        rise = guard.rise(x, y)
-        names = {lens.slot: lens.name for lens in guard.lenses}
-
-        lenses = []
-        for lens in guard.lenses:
-            ready = lens.limited and not lens.missing()
-            stored = self._lenses[lens.slot]
-            alone = guard._lensLimit(lens, (x, y, x, y)) if ready else None
-            lenses.append({
-                "slot": lens.slot, "name": lens.name, "magnification": stored.magnification, "NA": stored.NA,
-                "workingDistance": stored.workingDistanceMm, "noseDiameter": stored.noseDiameterMm or NOSE_MM,
-                "focus": lens.focus or None,
-                "focusHere": guard.sign * (guard.focusS(lens) + rise) - oz if lens.focus else None,
-                "gap": guard.gap(lens, rise) if lens.workingDistance else None,
-                "allowed": guard.allowed(lens, rise) if ready else None,
+        x, y = (float(stage.position.get(ax, 0)) + o for ax, o in (("X", ox), ("Y", oy)))
+        z, t, here, sample = float(stage.position.get("Z", 0)), limits.towards, (x, y, x, y), limits.above.sample
+        rise = sample.at(x, y)
+        for lens in limits.lenses:
+            alone = replace(limits, lenses=[lens]).zLimit(here, lens.slot)
+            focusHere = lens.focusZ + t * rise if alone else None
+            state["lenses"].append({
+                "slot": lens.slot, "name": lens.name, "magnification": lens.magnification, "NA": lens.NA,
+                "workingDistance": lens.workingDistanceMm, "noseDiameter": lens.noseDiameterMm or NOSE_MM,
+                "focus": None if lens.focusZ is None else lens.focusZ - oz,
+                "focusHere": None if focusHere is None else focusHere - oz,
+                "gap": limits.gapUm(lens, rise) if lens.workingDistanceMm else None,
+                "allowed": t * (alone.z - focusHere) if alone else None,
                 "limit": alone.z - oz if alone else None,
-                "depthOfField": depth_of_field_um(stored.NA),
-                "missing": lens.missing(),
-                "suggestion": suggest_lens(stored.magnification, stored.NA) if not lens.workingDistance else None,
+                "depthOfField": depth_of_field_um(lens.NA),
+                "missing": [name for name, value in (("focus", lens.focusZ), ("workingDistance", lens.workingDistanceMm))
+                            if value is None],
+                "suggestion": None if lens.workingDistanceMm else suggest_lens(lens.magnification, lens.NA),
             })
-
-        limit = clear = None
-        z = float(position.get("Z", 0))
-        if stage is not None and problem is None:
-            limit, clear = stage.guardLimit(), stage.guardClearZ()
-        ceiling = getattr(stage, "focusCeilingZ", None)
+        bound = limits.limitAt(where)       # shown while the protection is off too
+        if bound is not None:
+            state["limit"] = {"z": bound.z - oz, "distance": t * (bound.z - oz - z), "slot": bound.lens.slot,
+                              "name": bound.lens.name, "why": bound.why}
+            state["clearZ"] = limits.retractZ(here).z - oz
+        ceiling, known = getattr(stage, "focusCeilingZ", None), {"X", "Y"} <= set(limits.travel)
         return {
-            "supported": stage is not None,
-            "enabled": guard.enabled, "active": guard.active, "suspended": guard.suspended,
-            "problem": problem,
-            "zTowardSample": None if stage is None or not stage.zTowardSampleKnown
-            else "positive" if stage.zTowardSign > 0 else "negative",
-            "zHomed": None if stage is None else not stage._zLost(),
-            "slot": stage.guardSlot() if stage is not None else None,
-            "lenses": lenses,
+            **state, "active": limits.protects, "zHomed": limits.homed, "slot": stage.guardSlot(),
+            "zTowardSample": {1: "positive", -1: "negative"}.get(t),
             "position": {"x": x - ox, "y": y - oy, "z": z},
-            "limit": None if limit is None else {
-                "z": limit.z - oz, "distance": stage.zTowardSign * (limit.z - oz - z), "slot": limit.slot,
-                "name": names.get(limit.slot, ""), "why": limit.why},
-            "clearZ": None if clear is None else clear.z - oz,
-            "flat": guard.flat,
+            # the limit is the same everywhere in XY: no tilt and no holder
+            "flat": sample.kind != "plane" and not limits.above.rim(None),
             # the one Z limit for all lenses (Motor Settings): counts while the protection is off
             "focusCeiling": None if ceiling is None else ceiling - oz,
-            "surface": {**guard.surface, "here": guard.sign * rise, "glassUm": config["glassUm"],
-                        "points": [{"x": p["x"] - ox, "y": p["y"] - oy, "dz": p["dz"], "slot": p.get("slot")}
-                                   for p in config["surface"]]},
-            "holder": {**config["holder"], "hasModel": guard.map is not None,
-                       "openings": [[o[0] - ox, o[1] - oy, o[2] - ox, o[3] - oy] for o in config["holder"]["openings"]]},
-            "travel": None if guard.travel is None else [guard.travel[0] - ox, guard.travel[1] - oy,
-                                                         guard.travel[2] - ox, guard.travel[3] - oy],
-            "hasTurret": bool(self._hasMotor),
-            "parkedDistance": stage.parkedDistance if stage is not None else 0.0,
-            "turretClearanceUm": config["turretClearanceUm"],
+            "surface": {"kind": sample.kind, "warning": sample.warning, "tiltX": sample.a * 1000, "tiltY": sample.b * 1000,
+                        "here": t * rise, "glassUm": limits.glassUm,
+                        "points": [{"x": p.x - ox, "y": p.y - oy, "z": p.z - oz, "slot": p.slot} for p in stage.sample.points]},
+            "holder": {**holder, "hasModel": isinstance(stage.holder, HolderMap),
+                       "openings": [[o[0] - ox, o[1] - oy, o[2] - ox, o[3] - oy] for o in holder["openings"]]},
+            "travel": [limits.travel["X"][0] - ox, limits.travel["Y"][0] - oy,
+                       limits.travel["X"][1] - ox, limits.travel["Y"][1] - oy] if known else None,
+            "parkedDistance": limits.besideUm,
         }
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def setObjectiveGuardEnabled(self, enabled: bool) -> dict:
-        """Switch the lens protection on or off (kept in the setup). Refused (409) while
-        something it needs is not set: a lens' working distance or focus, the Z direction."""
+        """Switch the lens protection on or off (kept in the setup). Off, only the travel ranges
+        count: for storing a focus after another lens was put in."""
         self._needGuard()
-        if enabled:
-            problem = self._guardProblem()
-            if problem:
-                raise HTTPException(409, {"reason": problem["code"], "message": problem["message"]})
-        self._guard.configure({**self._guard.toConfig(), "enabled": bool(enabled)})
+        self._configManager.info.protect = bool(enabled)
         self._logger.info(f"Lens protection {'on' if enabled else 'off'}")
         self._guardChanged()
         return self.getObjectiveGuard()
@@ -367,20 +298,39 @@ class ObjectiveGuardApiMixin:
         """Change the protection's settings for the stand: the clearance for the turret, the Z
         direction, the sample holder."""
         self._needGuard()
-        config = self._guard.toConfig()
         if request.turretClearanceUm is not None:
-            config["turretClearanceUm"] = request.turretClearanceUm
+            self._configManager.info.retractUm = request.turretClearanceUm
         if request.holder is not None:
             changes = request.holder.model_dump(exclude_none=True)
             if "openings" in changes:
                 ox, oy, _ = self._guardOffsets()
                 changes["openings"] = [self._opening(o, ox, oy) for o in changes["openings"]]
-            config["holder"].update(changes)
+            self._setHolder(**changes)
         if request.zTowardSample is not None:
             self._storeZDirection(request.zTowardSample)
-        self._guard.configure(config)
         self._guardChanged()
         return self.getObjectiveGuard()
+
+    # the sample holder: a window in the setup, or the height map of a 3D model in the user's files
+
+    def _holder(self) -> dict:
+        return {**HOLDER_DEFAULTS, **(self._configManager.info.holder or {})}
+
+    def _setHolder(self, **changes):
+        self._configManager.info.holder = {k: v for k, v in {**self._holder(), **changes}.items() if v is not None}
+        self._guardStage.holder = self._holderAbove()
+
+    def _holderAbove(self) -> Above:
+        """The holder for the limits. While its window is not set it keeps no lens away."""
+        holder = self._holder()
+        if holder["enabled"] and holder.get("model"):
+            try:
+                return HolderMap.load(self._holderMapPath())
+            except Exception as e:
+                self._logger.warning(f"The holder's height map could not be read, the window counts: {e}")
+        if holder["enabled"] and holder["openings"]:
+            return Window([tuple(o) for o in holder["openings"]], float(holder["rimDepthUm"]))
+        return Above()
 
     @staticmethod
     def _opening(o, ox, oy):
@@ -404,26 +354,23 @@ class ObjectiveGuardApiMixin:
         surface from now on. One or two points give its height, three or more its tilt. Use the
         low magnification: it is in focus far away from the glass."""
         self._needGuard()
-        stage, slot = self._guardStage, self._guardStage.guardSlot()
+        stage = self._guardStage
+        stage.getPosition()         # asks the board
+        limits, slot = stage.limits, stage.guardSlot()
         if slot is None:
             raise HTTPException(409, "Which objective is in the beam is not known: switch to one first.")
-        if stage._zLost():
+        if not limits.homed:
             raise HTTPException(409, "Z was not homed since the motor board started: home it first.")
-        lens = self._lenses[slot]
-        if not lens.focusZ:
-            raise HTTPException(409, f"No focus is stored for {lens.name}.")
-        position = stage.getPosition()
-        dz = float(position["Z"]) - float(lens.focusZ)
-        if abs(dz) > MAX_SURFACE_UM:
-            raise HTTPException(409, f"This is {abs(dz) / 1000:.1f} mm from the stored focus of "
-                                     f"{lens.name}: store its focus again instead.")
-        ox, oy, _ = self._guardOffsets()
-        x, y = float(position["X"]) + ox, float(position["Y"]) + oy
-        config = self._guard.toConfig()
-        points = [p for p in config["surface"] if max(abs(p["x"] - x), abs(p["y"] - y)) > SAME_PLACE_UM]
-        points.append({"x": x, "y": y, "dz": dz, "slot": slot})
-        self._guard.configure({**config, "surface": points, "glassUm": request.glassUm})
-        self._logger.info(f"Sample surface: point {len(points)} at X {x:.0f}, Y {y:.0f} lies {dz:+.0f} µm from the "
+        focus = next((lens.focusZ for lens in limits.lenses if lens.slot == slot), None)
+        if focus is None:
+            raise HTTPException(409, f"No focus is stored for {self._lenses[slot].name}.")
+        x, y, z = (stage.getDevicePositionAxis(ax) for ax in ("X", "Y", "Z"))
+        if abs(z - focus) > MAX_SURFACE_UM:
+            raise HTTPException(409, f"This is {abs(z - focus) / 1000:.1f} mm from the stored focus of "
+                                     f"{self._lenses[slot].name}: store its focus again instead.")
+        stage.sample.add(FocusPoint(x, y, z, slot))
+        stage.sample.glassUm = request.glassUm
+        self._logger.info(f"The sample is in focus at X {x:.0f}, Y {y:.0f}, Z {z:.0f} µm: {z - focus:+.0f} µm from the "
                           f"stored focus (slot {slot}, glass {request.glassUm} µm)")
         self._guardChanged(save=False)
         return self.getObjectiveGuard()
@@ -432,8 +379,7 @@ class ObjectiveGuardApiMixin:
     def clearObjectiveGuardSurface(self) -> dict:
         """Another sample is in place: forget the measured surface, the stored foci count."""
         self._needGuard()
-        self._clearSurface()
-        self._guardChanged(save=False)
+        self.forgetSample()
         return self.getObjectiveGuard()
 
     @APIExport(runOnUIThread=False, requestType="POST")
@@ -441,11 +387,8 @@ class ObjectiveGuardApiMixin:
         """The optical axis is at an edge of the holder's window now: ``edge`` xMin, xMax, yMin
         or yMax sets that side, "centre" puts a window of the set size around this place."""
         self._needGuard()
-        position = self._guardStage.getPosition()
-        ox, oy, _ = self._guardOffsets()
-        x, y = float(position["X"]) + ox, float(position["Y"]) + oy
-        config = self._guard.toConfig()
-        holder = config["holder"]
+        x, y = (self._guardStage.getDevicePositionAxis(ax) for ax in ("X", "Y"))
+        holder = self._holder()
         width, depth = (float(v) * 1000 for v in holder["windowMm"])
         window = list(holder["openings"][0]) if holder["openings"] else [
             x - width / 2, y - depth / 2, x + width / 2, y + depth / 2]
@@ -458,9 +401,8 @@ class ObjectiveGuardApiMixin:
             raise HTTPException(422, "edge is xMin, xMax, yMin, yMax or centre")
         if window[2] - window[0] < 5000 or window[3] - window[1] < 5000:
             raise HTTPException(409, "That would leave a window of less than 5 mm: is it the right side?")
-        holder.update(openings=[window, *holder["openings"][1:]],
-                      windowMm=[round((window[2] - window[0]) / 1000, 2), round((window[3] - window[1]) / 1000, 2)])
-        self._guard.configure(config)
+        self._setHolder(openings=[window, *holder["openings"][1:]],
+                        windowMm=[round((window[2] - window[0]) / 1000, 2), round((window[3] - window[1]) / 1000, 2)])
         self._guardChanged()
         return self.getObjectiveGuard()
 
@@ -469,21 +411,22 @@ class ObjectiveGuardApiMixin:
         """The allowed volume from above: the highest Z (user µm) over the travel range, for the
         lens in ``slot`` (default: the one in the beam), as {x, y, z[iy][ix], clearZ}."""
         self._needGuard()
-        if self._guardProblem():
-            return {"x": [], "y": [], "z": []}
-        stage, guard = self._guardStage, self._guardStage.guardState()
+        stage, limits = self._guardStage, self._guardStage.limits
         ox, oy, oz = self._guardOffsets()
-        area = guard.travel
-        if area is None:
-            opening = next(iter(guard.config["holder"]["openings"]), None)
-            x0, y0, x1, y1 = opening or stage.guardRect()
-            area = (x0 - 15000, y0 - 15000, x1 + 15000, y1 + 15000)
-        slot = stage.guardSlot() if slot is None else slot
-        found = guard.limitMap(area, min(nx, 120), min(ny, 120), slot, stage.parkedDistance)
-        clear = guard.clearZ(area, stage.parkedDistance)
-        return {"x": [v - ox for v in found["x"]], "y": [v - oy for v in found["y"]],
+        try:
+            (x0, x1), (y0, y1) = limits.travel["X"], limits.travel["Y"]
+        except KeyError:
+            where = stage.guardWhere()
+            x0, y0, x1, y1 = next(iter(self._holder()["openings"]), (where["X"][0], where["Y"][0], where["X"][1], where["Y"][1]))
+            x0, y0, x1, y1 = x0 - 15000, y0 - 15000, x1 + 15000, y1 + 15000
+        area, slot = (x0, y0, x1, y1), stage.guardSlot() if slot is None else slot
+        clear = limits.retractZ(area)
+        if clear is None:       # no lens that is known
+            return {"x": [], "y": [], "z": []}
+        found = limits.map(area, min(nx, 120), min(ny, 120), slot)
+        return {"x": [round(v - ox, 1) for v in found["x"]], "y": [round(v - oy, 1) for v in found["y"]],
                 "z": [[None if v is None else round(v - oz, 1) for v in row] for row in found["z"]],
-                "slot": slot, "clearZ": None if clear is None else clear.z - oz}
+                "slot": slot, "clearZ": clear.z - oz}
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def setHolderModel(self, request: HolderModelRequest) -> dict:
@@ -491,21 +434,16 @@ class ObjectiveGuardApiMixin:
         window. Drive the optical axis to the middle of the holder first: that is where the
         model is put."""
         self._needGuard()
-        position = self._guardStage.getPosition()
-        ox, oy, _ = self._guardOffsets()
+        centre = [self._guardStage.getDevicePositionAxis(ax) for ax in ("X", "Y")]
         try:
             data = base64.b64decode(request.stlBase64.split(",")[-1], validate=True)
-            holderMap = HolderMap.fromStl(data, (float(position["X"]) + ox, float(position["Y"]) + oy),
-                                          request.rimDepthUm, request.stepMm, request.mirrorX, request.mirrorY,
-                                          request.flipZ)
+            holderMap = HolderMap.fromStl(data, centre, request.rimDepthUm, request.stepMm, request.mirrorX,
+                                          request.mirrorY, request.flipZ)
         except ValueError as e:
             raise HTTPException(422, f"The model could not be used: {e}")
         os.makedirs(os.path.dirname(self._holderMapPath()), exist_ok=True)
         holderMap.save(self._holderMapPath())
-        self._guard.map = holderMap
-        config = self._guard.toConfig()
-        config["holder"].update(rimDepthUm=request.rimDepthUm, model=True)
-        self._guard.configure(config)
+        self._setHolder(rimDepthUm=request.rimDepthUm, model=True)
         self._guardChanged()
         return self.getObjectiveGuard()
 
@@ -513,10 +451,7 @@ class ObjectiveGuardApiMixin:
     def clearHolderModel(self) -> dict:
         """Back to the rectangular window."""
         self._needGuard()
-        self._guard.map = None
-        config = self._guard.toConfig()
-        config["holder"].pop("model", None)
-        self._guard.configure(config)
+        self._setHolder(model=None)
         if os.path.exists(self._holderMapPath()):
             os.remove(self._holderMapPath())
         self._guardChanged()
@@ -524,14 +459,6 @@ class ObjectiveGuardApiMixin:
 
     def _holderMapPath(self) -> str:
         return os.path.join(dirtools.UserFileDirs.Root, "objective_guard", "holder.npz")
-
-    def _loadHolderMap(self):
-        if not self._guard.config["holder"].get("model"):
-            return
-        try:
-            self._guard.map = HolderMap.load(self._holderMapPath())
-        except Exception as e:
-            self._logger.warning(f"The holder's height map could not be read, the window counts: {e}")
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def retractObjective(self) -> dict:

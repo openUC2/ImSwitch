@@ -14,8 +14,8 @@ import numpy as np
 import pytest
 from dataclasses_json import dataclass_json
 
-from imswitch.imcontrol.model.stage_limits import (Above, HolderMap, Limits, Objective, Plane, SampleInHolder,
-                                                   Window, depth_of_field_um, plane_through, suggest_lens)
+from imswitch.imcontrol.model.stage_limits import (FocusPoint, HolderMap, Limits, Objective, Plane, SampleInHolder,
+                                                   SampleInPlace, Window, depth_of_field_um, plane_through, suggest_lens)
 
 SPOT = (60000, 40000, 60000, 40000)
 HERE = {"X": (60000, 60000), "Y": (40000, 40000), "Z": (5000, 5000), "A": (0, 0)}
@@ -147,6 +147,42 @@ def test_the_turret_turns_only_with_the_lens_back():
 def test_the_retract_height_is_as_far_back_as_z_goes():
     assert frame(travel={"Z": (5000, 12000)}).retractZ(SPOT).z == 5000
     assert frame(travel={"Z": (0, 12000)}, retractUm=9000).retractZ(SPOT).z == 0
+    # behind its home switch it cannot go either, whichever way it homes
+    assert frame(travel={}, zEnd=0.0, retractUm=9000).retractZ(SPOT).z == 0
+    assert frame(travel={}, zEnd=12000.0, retractUm=9000, towards=-1).retractZ(SPOT).z == 12000
+
+
+def test_while_z_was_not_homed_it_only_goes_back():
+    stand = frame(homed=False)
+    why = "Z was not homed since its motor board started, so the distance to the sample is not known. Home Z first"
+    assert text(stand.refusal(HERE, {"Z": 5001})) == why == text(stand.refusal(HERE, {"A": 38000}))
+    assert stand.refusal(HERE, {"Z": 100}) is None and stand.refusal(HERE, {"X": 100}) is None
+    stand.above = Window([(20000, 10000, 100000, 70000)], 2800.0)
+    assert text(stand.refusal(HERE, {"X": 60100})) == why           # it may be in the holder's window
+
+
+def test_a_turret_at_a_place_that_is_not_known():
+    """It was not homed: each lens may be in the beam, and beside it on either side."""
+    stand = frame(above=Plane(a=0.01, c=-600, highest=400))         # 10 µm per mm along X
+    here = {ax: HERE[ax] for ax in "XYZ"}
+    assert stand.limitAt(HERE).z == stand.limitAt(here).z == 5600 - 380 + 500
+    assert stand.limitAt(dict(HERE, A=(38000, 38000))).z == 6100    # the 20x is in the beam
+    assert "only be changed with Z at" in text(stand.refusal(here, {"A": 38000}))
+    assert stand.refusal(dict(here, Z=(1000, 1000)), {"A": 38000}) is None
+
+
+def test_the_limit_where_the_axes_are():
+    stand = frame()
+    assert stand.protects and stand.limitAt(HERE).z == 6100
+    turning = dict(HERE, A=(0, 38000))
+    assert (stand.limitAt(turning).z, stand.limitAt(turning).why) == (4600, "turret")
+    assert not frame(protect=False).protects and not frame(towards=0).protects and not frame(lenses=[]).protects
+
+
+def test_the_loading_position_may_lie_outside_the_travel():
+    stand = frame()
+    assert stand.refusal(HERE, {"X": -500}).why == "travel" and stand.refusal(HERE, {"X": -500}, travel=False) is None
+    assert stand.refusal(HERE, {"X": -500, "Z": 20000}, travel=False).why == "sample"
 
 
 def test_an_axis_that_is_still_on_its_way_counts_with_every_place_it_may_be_at():
@@ -219,6 +255,31 @@ def test_a_few_autofocus_results_can_only_lower_the_limit():
     assert plane_through([(0, 0, -300)], sure=False).c == -300
     tilted = [(0, 0, 100), (40000, 0, 200), (0, 20000, 100)]        # three of them agree on a plane
     assert plane_through(tilted, sure=False).at(40000, 0) == pytest.approx(200)
+
+
+def test_the_sample_in_place_is_known_from_where_it_was_in_focus():
+    lenses, sample = frame().lenses, SampleInPlace()
+    assert sample.plane(lenses, 1).kind == "none" and not sample.forget()
+    sample.add(FocusPoint(0, 0, 5000 + 100, 0))
+    sample.add(FocusPoint(40000, 0, 5600 + 500, 1))             # each against the focus of its lens
+    sample.add(FocusPoint(0, 20000, 5000 + 100, 0))
+    plane = sample.plane(lenses, 1)
+    assert plane.kind == "plane" and plane.at(20000, 0) == pytest.approx(300)
+    assert sample.plane(lenses, -1).at(20000, 0) == pytest.approx(-300)     # there it is the other way
+    sample.add(FocusPoint(40500, 500, 5600 + 100, 1))           # measured again, at the same place
+    assert len(sample.points) == 3 and sample.plane(lenses, 1).at(20000, 0) == pytest.approx(100)
+    lenses[1].focusZ = None                                     # its point says nothing any more
+    assert sample.plane(lenses, 1).kind == "offset"
+    sample.glassUm = 1000
+    assert sample.forget() and not sample.points and sample.glassUm is None
+
+
+def test_autofocus_results_in_one_corner_do_not_lift_the_limit():
+    sample = SampleInPlace()
+    sample.add(FocusPoint(0, 0, 5300, 0, sure=False))
+    assert sample.plane(frame().lenses, 1).at(0, 0) == 0
+    sample.add(FocusPoint(0, 0, 5300, 0))                       # the operator says so
+    assert sample.plane(frame().lenses, 1).at(0, 0) == 300
 
 
 # --------------------------------------------------------------------------------- the lens record

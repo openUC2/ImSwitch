@@ -1,238 +1,46 @@
-"""Lens protection: the geometry (model/objective_guard.py) and what the stage makes of it
-(positioners/GuardedStage.py), on uc2rest's simulated board (no hardware).
+"""The stage and its limits (positioners/GuardedStage.py), on uc2rest's simulated board (no hardware).
+The rules themselves are tested in test_stage_limits.py.
 
 The stand in these tests is a FRAME: +Z leads towards the sample, slot 0 a 4x/0.10 with 17.3 mm
 of working distance in focus at Z 4156, slot 1 a 20x/0.75 with 1 mm in focus at Z 7166.
 """
-import io
-import struct
 import threading
 import time
 
-import numpy as np
 import pytest
 from uc2rest import NoAnswer
 
 from imswitch.imcontrol._test.unit.simulated_stage import AT_ONCE, Board, make_stage, wait_for
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
-from imswitch.imcontrol.model.objective_guard import (HolderMap, Lens, ObjectiveGuard, depth_of_field_um,
-                                                      fit_surface, suggest_lens)
+from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
+from imswitch.imcontrol.model.stage_limits import Above, FocusPoint, Objective, Window
 
 F4, F20 = 4156.0, 7166.0
-WINDOW = {"enabled": True, "openings": [[-74000, -32500, 74000, 32500]], "rimDepthUm": 2800.0}
+TURRET = (29000, 0)
+WINDOW = Window([(-74000, -32500, 74000, 32500)], 2800.0)
 
 
-def lenses(**twenty):
-    return [Lens(0, "4x", focus=F4, workingDistance=17300, noseDiameter=16000),
-            Lens(1, "20x", **{"focus": F20, "workingDistance": 1000, "noseDiameter": 22000, **twenty})]
+def lenses():
+    return [Objective(0, "4x", 4, 0.10, turretA=TURRET[0], focusZ=F4, workingDistanceMm=17.3, noseDiameterMm=16),
+            Objective(1, "20x", 20, 0.75, turretA=TURRET[1], focusZ=F20, workingDistanceMm=1.0, noseDiameterMm=22)]
 
 
-def make_guard(slot=1, config=None, lens=None, **kwargs):
-    guard = ObjectiveGuard({"enabled": True, **(config or {})}, lens or lenses(), **kwargs)
-    guard.slotSource = lambda: slot
-    return guard
-
-
-# --------------------------------------------------------------------------------- geometry
-
-def test_a_lens_may_use_half_its_working_distance():
-    guard = make_guard()
-    assert guard.limitAt(0, 0).z == F20 + 500
-    assert make_guard(lens=lenses(mode="custom", margin=200)).limitAt(0, 0).z == F20 + 200
-    # a range set by hand never reaches the glass
-    assert make_guard(lens=lenses(mode="custom", margin=5000)).limitAt(0, 0).z == F20 + 900
-    assert make_guard(lens=lenses(mode="off"), config={"parkedLens": False}).limitAt(0, 0) is None
-
-
-def test_the_other_way_round_and_with_an_offset():
-    guard = make_guard(sign=-1, zOffset=100)
-    assert guard.limitAt(0, 0).z == F20 + 100 - 500
-    assert guard.passes(F20 + 100, guard.limitAt(0, 0))
-    assert not guard.passes(F20 - 500, guard.limitAt(0, 0))
-
-
-def test_the_20x_beside_the_beam_limits_the_4x():
-    guard = make_guard(slot=0)
-    alone = guard.limitAt(0, 0)
-    assert alone.slot == 0 and alone.z == F4 + 8650
-    both = guard.limitAt(0, 0, parkedDistance=29000)
-    assert both.slot == 1 and both.z == F20 + 500
-    guard.configure({"enabled": True, "parkedLens": False})
-    assert guard.limitAt(0, 0, parkedDistance=29000).slot == 0
-    # a tight range set for work with the 4x does not hold the 20x back
-    guard = make_guard(slot=1, lens=[Lens(0, "4x", F4, 17300, 16000, "custom", 300), lenses()[1]])
-    assert guard.limitAt(0, 0, parkedDistance=29000).z == F20 + 500
-
-
-def test_the_lens_beside_the_beam_counts_where_it_stands():
-    """On a tilted slide the parked 20x, 29 mm to the side, may have less room than in the beam."""
-    tilt = [{"x": x, "y": y, "dz": 0.03 * x} for x in (-40000, 40000) for y in (0, 20000)]
-    guard = make_guard(slot=0, config={"surface": tilt, "glassUm": 0})
-    assert guard.limitAt(0, 0, parkedDistance=29000).z == pytest.approx(F20 - 870 + 500)
-    assert make_guard(slot=1, config={"surface": tilt, "glassUm": 0}).limitAt(0, 0, parkedDistance=29000).z == F20 + 500
-
-
-def test_an_unknown_lens_counts_as_the_strictest():
-    assert make_guard(slot=None).limitAt(0, 0).z == F20 + 500
-
-
-def test_the_limit_follows_the_sample():
-    # the slide lies 300 µm lower than when the foci were stored
-    guard = make_guard(config={"surface": [{"x": 0, "y": 0, "dz": -300}]})
-    assert guard.limitAt(0, 0).z == F20 - 300 + 500
-    # 200 µm higher, glass not known: it could be the glass that lifts the focus
-    guard = make_guard(config={"surface": [{"x": 0, "y": 0, "dz": 200}]})
-    assert guard.limitAt(0, 0).z == F20 + 200 + 400
-    # the sample faces the lens: the whole working distance is there
-    guard = make_guard(config={"surface": [{"x": 0, "y": 0, "dz": 200}], "glassUm": 0})
-    assert guard.limitAt(0, 0).z == F20 + 200 + 500
-
-
-@pytest.mark.parametrize("glass", [None, 1000])
-def test_a_sample_behind_its_slide_leaves_less_room(glass):
-    """Tissue on the far side of a 1 mm slide focuses 658 µm further on: the lens is then 340 to
-    450 µm from the glass, not 1000."""
-    rise = 1000 / 1.52
-    guard = make_guard(config={"surface": [{"x": 0, "y": 0, "dz": rise}], "glassUm": glass})
-    touches = F20 + 1000 + 112      # near face of the slide: 170 µm of the glass are in the WD
-    assert F20 + rise < guard.limitAt(0, 0).z < touches - 150
-
-
-def test_three_points_give_the_tilt():
-    tilt = [{"x": x, "y": y, "dz": 0.002 * x - 0.001 * y + 50} for x in (0, 40000) for y in (0, 20000)]
-    a, b, c, kind, warning, highest = fit_surface(tilt)
-    assert (round(a, 6), round(b, 6), round(c, 3), kind, warning, highest) == (0.002, -0.001, 50, "plane", "", 130)
-    guard = make_guard(config={"surface": tilt, "glassUm": 0})
-    low, high = guard.limitAt(0, 0).z, guard.limitAt(40000, 0).z
-    assert high - low == pytest.approx(80)
-    assert guard.limit((0, 0, 40000, 0)).z == pytest.approx(low)      # the lowest on the way
-
-
-def test_a_plane_never_lies_beyond_a_measured_point():
-    points = [{"x": x, "y": y, "dz": 0} for x in (0, 40000) for y in (0, 20000)] + [{"x": 20000, "y": 10000, "dz": -90}]
-    guard = make_guard(config={"surface": points})
-    assert guard.rise(20000, 10000) == pytest.approx(-90)
-
-
-def test_the_limit_never_rises_past_the_highest_point_measured():
-    # a slide as it lay in the FRAME (2026-12-23): 34 µm per mm. Three points 5 mm apart say
-    # little about the other end of the slide: there it stays as high as the highest of them
-    points = [{"x": x, "y": y, "dz": 0.034 * x} for x, y in ((0, 0), (5000, 0), (0, 5000))]
-    guard = make_guard(config={"surface": points, "glassUm": 0})
-    assert guard.surface["kind"] == "plane"
-    assert guard.limitAt(5000, 0).z - guard.limitAt(0, 0).z == pytest.approx(170)
-    assert guard.limitAt(40000, 0).z == pytest.approx(F20 + 170 + 500)
-    assert guard.limitAt(-10000, 0).z == pytest.approx(F20 - 340 + 500)
-    assert guard.limit((0, 0, 40000, 0)).z == pytest.approx(F20 + 500)
-
-
-def test_points_that_say_nothing_about_a_tilt_give_the_nearest():
-    close = [{"x": x, "y": 0, "dz": dz} for x, dz in ((0, 10), (200, -5), (400, 30))]
-    assert fit_surface(close)[2:] == (-5, "offset", "pointsTooClose", -5)
-    steep = [{"x": x, "y": y, "dz": 0.06 * x} for x in (0, 20000) for y in (0, 20000)]
-    assert fit_surface(steep)[2:] == (0, "offset", "tooSteep", 0)
-
-
-def test_under_the_rim_of_the_holder_the_lens_stays_below_it():
-    guard = make_guard(config={"holder": WINDOW})
-    assert guard.limitAt(0, 0).why == "focus"
-    assert guard.limitAt(0, 21000).why == "focus"          # 11 mm nose, 11.5 mm to the edge
-    rim = guard.limitAt(0, 23000)
-    assert rim.why == "holder" and rim.z == F20 + 1000 - 2800 - 300
-    assert guard.limit((0, 0, 0, 23000)).z == rim.z
-    # the 20x beside the 4x reaches the rim when the 4x is 35 mm off the middle
-    guard = make_guard(slot=0, config={"holder": WINDOW})
-    assert guard.limitAt(30000, 0, parkedDistance=29000).why == "focus"
-    assert guard.limitAt(36000, 0, parkedDistance=29000).why == "holder"
-
-
-def test_the_clear_height_counts_the_lens_beside_the_beam():
-    tilt = [{"x": x, "y": y, "dz": 0.03 * x} for x in (-40000, 40000) for y in (0, 20000)]
-    guard = make_guard(config={"surface": tilt, "glassUm": 0})
-    assert guard.clearZ((0, 0, 0, 0), 29000).z == pytest.approx(F20 - 870 + 1000 - 2000)
-
-
-def test_clear_height():
-    assert make_guard().clearZ().z == F20 + 1000 - 2000
-    assert make_guard(config={"holder": WINDOW}).clearZ().z == F20 + 1000 - 3100
-    assert make_guard(config={"turretClearanceUm": 0}).clearZ().z == F20 + 500
-
-
-def test_what_is_missing():
-    guard = make_guard(lens=[Lens(0, "4x", focus=0), Lens(1, "20x", mode="off"),
-                             Lens(2, "x", focus=5, workingDistance=1, mode="custom")])
-    assert [m["what"] for m in guard.missing()] == [["focus", "workingDistance"], ["margin"]]
-
-
-def test_library():
-    assert suggest_lens(20, 0.75)["workingDistanceMm"] == 1.0
-    assert suggest_lens(4, 0.1)["workingDistanceMm"] == 17.3
-    assert suggest_lens(20, 0.1) is None and suggest_lens(None, 0.1) is None
-    assert depth_of_field_um(0.1) == pytest.approx(55)
-
-
-# --------------------------------------------------------------------------- holder from a model
-
-def box(x0, y0, z0, x1, y1, z1):
-    v = np.array([[x, y, z] for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)], float)
-    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
-    return [v[[a, b, c]] for q in faces for a, b, c in ((q[0], q[1], q[2]), (q[0], q[2], q[3]))]
-
-
-def stl(triangles):
-    out = io.BytesIO()
-    out.write(b"\0" * 80 + struct.pack("<I", len(triangles)))
-    for t in triangles:
-        out.write(struct.pack("<12fH", 0, 0, 0, *np.ravel(t), 0))
-    return out.getvalue()
-
-
-def test_holder_map_from_an_stl():
-    # a frame 100 x 60 mm, 10 mm wide, its underside at z 0; one corner block 1 mm deeper
-    frame = box(0, 0, 0, 100, 10, 5) + box(0, 50, 0, 100, 60, 5) + box(0, 0, 0, 10, 60, 5) \
-        + box(90, 0, 0, 100, 60, 5) + box(0, 0, -1, 10, 10, 0)
-    found = HolderMap.fromStl(stl(frame), (50000, 30000), rimDepthUm=3800)
-    assert (found.x0, found.y0, found.step, found.depth.shape) == (0, 0, 1000, (60, 100))
-    assert found.deepest((20000, 20000, 80000, 40000)) == 0
-    assert found.deepest((20000, 9500, 80000, 40000)) == 2800
-    assert found.deepest((5000, 5000, 5000, 5000)) == 3800
-    assert found.deepest((95000, 5000, 95000, 5000)) == 2800
-    assert found.deepest((-1, 5000, 5000, 5000)) == 3800          # outside: the deepest counts
-    mirrored = HolderMap.fromStl(stl(frame), (50000, 30000), rimDepthUm=3800, mirrorX=True)
-    assert mirrored.deepest((95000, 5000, 95000, 5000)) == 3800
-    guard = make_guard(config={"holder": {**WINDOW, "openings": []}})
-    guard.map = found
-    assert guard.limitAt(50000, 30000).why == "focus"             # 40 mm window, 22 mm nose: ±9 mm
-    assert guard.limitAt(50000, 38000).why == "focus"
-    assert guard.limitAt(50000, 41000).why == "holder"
-    assert guard.limitAt(50000, 41000).z == F20 + 1000 - 2800 - 300
-
-
-def test_holder_map_is_kept(tmp_path):
-    HolderMap(1, 2, 500, [[0, 5], [7, 0]]).save(tmp_path / "h.npz")
-    again = HolderMap.load(tmp_path / "h.npz")
-    assert (again.x0, again.y0, again.step, again.max) == (1, 2, 500, 7)
-    with pytest.raises(ValueError, match="STL"):
-        HolderMap.fromStl(b"no model", (0, 0), 1)
-    with pytest.raises(ValueError, match="in mm"):
-        HolderMap.fromStl(stl(box(0, 0, 0, .1, .1, .1)), (0, 0), 1)
-
-
-# ------------------------------------------------------------------------------------ the stage
-
-def protected(slot=1, config=None, lens=None, z=0, turret=(29000, 0), **props):
-    """(stage, board): a stage that was homed, its lens at ``z``, with the protection on."""
+def protected(slot=1, z=0, turret=True, holder=None, protect=True, offsets=None, **props):
+    """(stage, board): a stage that was homed, its lens at ``z``, with the protection on. Without a
+    ``turret`` the lens was put in by hand."""
     board = Board(homed=True)
     board.axes[3].position = z
-    board.axes[0].position = turret[slot] if turret and slot is not None else 0
-    stage, _ = make_stage(board=board, **{"zTowardSample": "positive", "homeDirectionZ": -1, "homeZenabled": True, **props})
-    stage.attachObjectiveGuard(make_guard(slot, config, lens), turret)
+    board.axes[0].position = TURRET[slot] if turret else 0
+    stage, _ = make_stage(board=board, offsets=offsets,
+                          **{"zTowardSample": "positive", "homeDirectionZ": -1, "homeZenabled": True, **props})
+    stage.objectives, stage.inBeam = ObjectiveInfo(slots=lenses(), protect=protect), None if turret else slot
+    stage.holder = holder or Above()
     return stage, board
 
 
 def in_the_holder(z=F20, **props):
     """A 20x in the window of a holder, without a turret."""
-    return protected(z=z, config={"holder": WINDOW}, turret=None, **props)
+    return protected(z=z, holder=WINDOW, turret=False, **props)
 
 
 def between_check_and_start(stage, act):
@@ -265,20 +73,34 @@ def test_moves_past_the_limit_are_refused_and_nothing_is_sent():
     stage.move(-3000, "Z")                          # back is always allowed
 
 
-def test_switched_off_or_suspended_nothing_is_refused():
-    stage, board = protected(config={"enabled": False})
+@pytest.mark.parametrize("why", ["switched off", "no focus stored", "direction not known", "no lenses"])
+def test_without_a_limit_nothing_is_refused(why):
+    stage, board = protected(protect=why != "switched off", **{"zTowardSample": None} if why == "direction not known" else {})
+    if why == "no focus stored":
+        for lens in stage.objectives.slots:
+            lens.focusZ = None
+    elif why == "no lenses":
+        stage.objectives = None
     stage.move(15000, "Z", is_absolute=True)
-    stage, board = protected()
-    stage.objectiveGuard.suspended = "calibration"
-    stage.move(15000, "Z", is_absolute=True)
+    stage.move(29000, "A", is_absolute=True)
     stage.moveForeverByAxis(speed=1000, axis="Z")
-    assert board.jogs() == [{"Z": 1000}]
+    assert board.jogs() == [{"Z": 1000}] and stage.zLimit() is None and stage.guardRetract() is False
+
+
+def test_the_travel_ranges_count_with_and_without_the_protection():
+    for protect in (True, False):
+        stage, board = protected(protect=protect, minX=0, maxX=1000, limitXenabled=True)
+        refused_as("travelLimit", lambda: stage.move(1001, "X", is_absolute=True))
+        refused_as("travelLimit", lambda: stage.move((-1, 0), "XY", is_absolute=True))
+        assert "X -1 µm is past the end of its travel at 0 µm" in stage.ui.refused[-1]["message"] and not board.moves()
+        stage.moveForeverByAxis(speed=-100, axis="X")
+        assert "X is at the end of its travel" in stage.ui.refused[-1]["message"] and not board.moves()
 
 
 def test_a_move_under_way_when_it_is_switched_on_counts():
-    stage, board = protected(z=F20, config={"enabled": False, "holder": WINDOW}, turret=None)
+    stage, board = in_the_holder(protect=False)
     stage.move(40000, "Y", is_absolute=True, is_blocking=False, speed=10000)
-    stage.objectiveGuard.configure({"enabled": True, "holder": WINDOW})
+    stage.objectives.protect = True
     with pytest.raises(StageLimitError, match="under the sample holder"):
         stage.move(1, "Z")
     stage.stopAll()
@@ -526,18 +348,17 @@ def test_the_board_scans_within_the_limits_too():
     assert stage.startStrobeSweep(axis="Y", target=10000, speed=AT_ONCE)
 
 
-def test_the_turret_turns_only_below_the_clear_height():
+def test_the_turret_turns_only_with_the_lens_back():
     stage, board = protected(z=F20, homeAenabled=True, homeDirectionA=-1)
     stage.move(300, "A")                            # centring the lens is fine
-    with pytest.raises(StageLimitError, match="only be changed with the lens retracted"):
+    with pytest.raises(StageLimitError, match="only be changed with Z at 6166 µm or further back"):
         stage.move(29000, "A", is_absolute=True)
     with pytest.raises(StageLimitError, match="has to be retracted"):
         stage.home_a(isBlocking=True)
     assert stage.guardRetract() is True
     assert stage.position["Z"] == F20 - 1000
     stage.move(29000, "A", is_absolute=True)
-    assert stage.guardSlot() is None                # the controller says 20x: strictest
-    assert stage.guardRetract() is False
+    assert stage.guardSlot() == 0 and stage.guardRetract() is False
 
 
 def test_a_retract_that_is_stopped_is_an_error():
@@ -545,7 +366,7 @@ def test_a_retract_that_is_stopped_is_an_error():
     threading.Timer(0.02, stage.stopAll).start()
     with pytest.raises(StageLimitError, match="stopped on its way back"):
         stage.guardRetract()
-    with pytest.raises(StageLimitError, match="retracted"):
+    with pytest.raises(StageLimitError, match="further back"):
         stage.move(29000, "A", is_absolute=True)
     assert stage.guardRetract() is True
 
@@ -555,26 +376,41 @@ def test_a_turret_stopped_between_two_lenses_keeps_them_low():
     stage.move(29000, "A", is_absolute=True, is_blocking=False, speed=10000)
     time.sleep(0.3)
     stage.stopAll()
-    assert stage.guardLimit().z == F20 - 1000
+    assert stage.zLimit().z == F20 - 1000 and stage.guardSlot() is None
     with pytest.raises(StageLimitError, match="choose one first"):
         stage.move(F20, "Z", is_absolute=True)
     stage.move(29000, "A", is_absolute=True)        # to a lens: free again
     stage.move(F4, "Z", is_absolute=True)
 
 
-def test_single_axis_homing_needs_the_lens_retracted():
-    stage, board = protected(z=F20, homeXenabled=True, homeDirectionX=-1, homeSpeedZ=20000)
-    with pytest.raises(StageLimitError, match="Homing X refused"):
+def test_homing_x_brings_the_lens_back_first():
+    stage, board = protected(z=F20, homeXenabled=True, homeDirectionX=-1)
+    assert stage.home_x(isBlocking=True) == "reached"
+    assert board.moves() == [{"Z": F20 - 1000}]
+    stage.move(F20, "Z", is_absolute=True, speed=20000, is_blocking=False)
+    stage.home_x(isBlocking=True)                   # Z was on its way up
+    assert board.at("Z") == F20 - 1000 and len(board.sent("home")) == 2
+
+
+def test_an_axis_is_not_homed_when_the_lens_did_not_get_back():
+    stage, board = protected(z=F20, homeXenabled=True, homeDirectionX=-1, speedZ=20000)
+    threading.Timer(0.02, stage.stopAll).start()
+    with pytest.raises(StageLimitError, match="stopped on its way back"):
         stage.home_x()
+    assert not board.sent("home")
+
+
+def test_the_turret_is_not_homed_under_the_sample():
+    stage, board = protected(z=F20, homeAenabled=True, homeDirectionA=-1, homeSpeedZ=20000)
+    with pytest.raises(StageLimitError, match="Homing A refused"):
+        stage.home_a()
     threading.Timer(0.03, stage.stopAll).start()
     assert stage.home_z(isBlocking=True) == "stopped"
-    with pytest.raises(StageLimitError, match="Homing X refused"):
-        stage.home_x()
     stage.home_z()                                  # it may still be up there
-    with pytest.raises(StageLimitError, match="Homing X refused"):
-        stage.home_x()
+    with pytest.raises(StageLimitError, match="Homing A refused"):
+        stage.home_a()
     stage.home_z(isBlocking=True)
-    assert stage.home_x(isBlocking=True) == "reached"
+    assert stage.home_a(isBlocking=True) == "reached"
 
 
 def test_z_does_not_leave_its_end_switch_farther_than_is_safe():
@@ -594,7 +430,7 @@ def test_after_a_restart_of_the_motor_board_the_height_is_not_known():
     """The counter starts at 0 again, wherever the lens is."""
     stage, board = protected(z=5000)
     board.restart()
-    wait_for(lambda: stage._zLost())
+    wait_for(lambda: stage._lost("Z"))
     with pytest.raises(StageLimitError, match="Home Z first"):
         stage.move(100, "Z")
     stage.move(-100, "Z")
@@ -603,12 +439,78 @@ def test_after_a_restart_of_the_motor_board_the_height_is_not_known():
         stage.move(29000, "A")
     with pytest.raises(StageLimitError, match="Home Z first"):
         stage.guardRetract()
-    stage.objectiveGuard.configure({"enabled": True, "holder": WINDOW})
+    stage.holder = WINDOW
     with pytest.raises(StageLimitError, match="Home Z first"):
         stage.move(100, "X")
     stage.home_z(isBlocking=True)
     stage.move(100, "X")
     stage.move(29000, "A")
+
+
+def test_after_a_restart_of_their_motor_boards_x_and_y_may_be_anywhere():
+    stage, board = protected(z=1000, homeXenabled=True, homeDirectionX=-1)
+    for x, z in ((0, F20 - 400), (30000, F20 - 100), (0, F20 - 400)):       # a tilt, 10 µm per mm
+        stage.sample.add(FocusPoint(x, 20000.0 * len(stage.sample.points), z, 1))
+    assert stage.zLimit().z == pytest.approx(F20 - 400 + 500)
+    board.axes[1].homed = False
+    with pytest.raises(StageLimitError, match="counts for the whole stage until X is homed"):
+        stage.move(F20 - 400, "Z", is_absolute=True)
+    stage.home_x(isBlocking=True)
+    stage.move(F20 - 400, "Z", is_absolute=True)
+
+
+def test_everything_is_homed_after_a_power_cycle_with_a_tilted_sample_in_place():
+    homing = {f"home{ax}enabled": True for ax in "XYZ"} | {f"homeDirection{ax}": -1 for ax in "XYZ"}
+    stage, board = protected(z=F20 - 400, minX=0, maxX=126000, limitXenabled=True, minY=0, maxY=88000, limitYenabled=True, **homing)
+    for x, y in ((0, 0), (30000, 0), (0, 20000)):       # 30 µm per mm along X
+        stage.sample.add(FocusPoint(x, y, F20 - 0.03 * x, 1))
+    for axis in board.axes.values():
+        axis.homed = False
+    stage.frameHomingProcedure(is_blocking=True)
+    assert stage.ui.homing[-1] == "done" and "".join("AXYZ"[s[0]["stepperid"]] for s in board.sent("home")) == "ZXY"
+    # off its end switch, but not by the usual 3 mm: at the far end of X the sample lies 4.65 mm lower
+    # over the lens beside the beam
+    assert board.moves()[0] == {"Z": F20 - 4650 - 1000}
+
+
+def test_while_nobody_knows_which_lens_is_in_the_beam_each_of_them_may_be():
+    """The turret counts from 0 again after a restart, which is the slot of the 20x on a FRAME."""
+    stage, board = protected(z=1000, homeAenabled=True, homeDirectionA=-1)
+    for x, y in ((0, 0), (30000, 0), (0, 20000)):
+        stage.sample.add(FocusPoint(x, y, F20 + 0.01 * x - 400, 1))
+    assert stage.guardSlot() == 1 and stage.zLimit().z == pytest.approx(F20 - 400 + 500)
+    board.axes[0].homed = False
+    stage.getPosition()
+    assert stage.guardSlot() is None and stage.zLimit().z == pytest.approx(F20 - 400 - 290 + 500)     # 29 mm beside
+    stage.move(F4, "Z", is_absolute=True)
+    stage.home_a(isBlocking=True)
+    assert stage.guardSlot() == 1
+
+
+def test_a_z_without_an_end_switch_is_trusted():
+    stage, board = protected(z=5000, homeZenabled=False)
+    board.axes[3].homed = False
+    stage.move(F20, "Z", is_absolute=True)
+    refused_as("objectiveGuard", lambda: stage.move(F20 + 501, "Z", is_absolute=True))
+
+
+@pytest.mark.parametrize("homes", [True, False])
+def test_the_lens_goes_back_no_farther_than_to_the_end_switch(homes):
+    stage, board = protected(z=500, homeZenabled=homes)
+    board.axes[3].switches[0] = 0 if homes else -20000
+    for lens in stage.objectives.slots:
+        lens.focusZ -= F20 - 500            # 20x: in focus at 500, retracted at -500
+    assert stage.retractZ().z == (0 if homes else -500)
+    assert stage.guardRetract() and board.at("Z") == (0 if homes else -500)
+    stage.move(29000, "A", is_absolute=True)
+
+
+def test_the_limits_count_from_the_end_switches_whatever_the_user_counts_from():
+    stage, board = protected(z=5000, offsets={"Z": 100, "A": 50})
+    assert stage.zLimit().z == F20 + 100 + 500       # the foci are user positions
+    stage.move(F20 + 500, "Z", is_absolute=True)
+    with pytest.raises(StageLimitError, match="the limit here is Z 7666 µm"):
+        stage.move(1, "Z")
 
 
 def test_transport_position_past_the_limit_needs_the_sample_out():

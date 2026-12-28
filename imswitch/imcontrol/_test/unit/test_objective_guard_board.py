@@ -11,11 +11,12 @@ import pytest
 from uc2rest.simulated import _Motion
 
 from imswitch.imcontrol._test.unit.simulated_stage import Board, make_stage
-from imswitch.imcontrol._test.unit.test_objective_guard import WINDOW, make_guard
+from imswitch.imcontrol._test.unit.test_guarded_stage import F20, TURRET, WINDOW, lenses
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
+from imswitch.imcontrol.model.stage_limits import FocusPoint
 
 SECONDS = 6
-TURRET = (29000, 0)
 TILT = (0.01, -0.004)       # of the slide, µm per µm
 SHORT = 0.1                 # far more often than on a FRAME
 SPEED = {"X": 300000, "Y": 300000, "Z": 80000, "A": 200000}
@@ -43,7 +44,7 @@ class RoughBoard(Board):
 class Judge(threading.Thread):
     def __init__(self, stage, board, turret):
         super().__init__(daemon=True)
-        self.stage, self.board, self.turret, self.lenses = stage, board, turret, stage.objectiveGuard.lenses
+        self.stage, self.board, self.turret, self.lenses = stage, board, turret, stage.objectives.slots
         self.astray, self.tooClose, self.looks, self.over = [], [], 0, False
 
     def places(self):
@@ -68,11 +69,11 @@ class Judge(threading.Thread):
         for lens in self.lenses if self.turret else self.lenses[1:]:
             beside = a - TURRET[lens.slot] if self.turret else 0.0
             for at in (x + beside, x - beside):         # which way the slider goes is not known
-                r = lens.noseDiameter / 2
+                r, wd = lens.noseDiameterMm * 500, lens.workingDistanceMm * 1000
                 underRim = abs(at) + r > 74000 or abs(y) + r > 32500
-                room = lens.focus + TILT[0] * at + TILT[1] * y + lens.workingDistance - z
-                room -= WINDOW["rimDepthUm"] if underRim else 0
-                if room < (300 if underRim else lens.workingDistance / 2) - 5 and len(self.tooClose) < 3:
+                room = lens.focusZ + TILT[0] * at + TILT[1] * y + wd - z
+                room -= WINDOW.depthUm if underRim else 0
+                if room < (300 if underRim else wd / 2) - 5 and len(self.tooClose) < 3:
                     self.tooClose.append((lens.name, "rim" if underRim else "sample", round(room), (a, x, y, z), self.latest()))
 
     def latest(self):
@@ -82,10 +83,11 @@ class Judge(threading.Thread):
 @pytest.mark.parametrize("turret, near", [(True, False), (False, False), (False, True)])
 def test_no_lens_ever_comes_too_close(turret, near):
     """``near``: all of it close to the sample, with Z around its limit."""
-    surface = [{"x": x, "y": y, "dz": TILT[0] * x + TILT[1] * y} for x, y in ((0, 0), (30000, 0), (0, 20000), (-30000, -10000))]
     board = RoughBoard(homed=True)
     stage, _ = make_stage(board=board, zTowardSample="positive", homeDirectionZ=-1)
-    stage.attachObjectiveGuard(make_guard(1, {"holder": WINDOW, "surface": surface}), TURRET if turret else None)
+    stage.objectives, stage.holder, stage.inBeam = ObjectiveInfo(slots=lenses()), WINDOW, None if turret else 1
+    for x, y in ((0, 0), (30000, 0), (0, 20000), (-30000, -10000)):
+        stage.sample.add(FocusPoint(x, y, F20 + TILT[0] * x + TILT[1] * y, 1))
     judge = Judge(stage, board, turret)
     judge.start()
     until, errors, part = time.monotonic() + SECONDS, [], AT_THE_SAMPLE if near else 1

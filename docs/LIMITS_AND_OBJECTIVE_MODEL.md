@@ -1,33 +1,32 @@
 # Stage limits and objectives: the model (decided 2026-12-28)
 
-What ImSwitch should know about the limits of the stage and about its objectives, and where. It is
-**decided but not built**. `docs/HANDOVER_PI_MOTION_STACK.md` says in which order it is built and
-tested on the FRAME; read that first when you are there to work.
+What ImSwitch knows about the limits of the stage and about its objectives, and where. **Built** on the
+branch `feat/protocol-3` as decided; what was checked on the FRAME is in
+`docs/HANDOVER_PI_MOTION_STACK.md`. How to use it: `docs/OBJECTIVE_GUARD.md`.
 
 The rules are the code of `imswitch/imcontrol/model/stage_limits.py`, and the examples below its unit
 test, `imswitch/imcontrol/_test/unit/test_stage_limits.py`. Neither needs hardware.
 
-Written on the Mac from the code, without hardware: ImSwitch `feat/slide-scanner` at `261a584f`,
-UC2-REST `origin/master` at `9e8b270`, uc2-esp32 `origin/main` at `4db90be7`. Line numbers are of
-these commits.
+Sections 2 and 3 describe what was there before, as the reason for the model. The code they name is
+gone. Line numbers are of ImSwitch `261a584f`, UC2-REST `9e8b270` and uc2-esp32 `4db90be7`.
 
 ## 1. In short
 
 - **One Z limit**, set by the lens that would touch first, wherever it stands. Every lens may pass its
   focus by half its working distance.
 - **One description of what is above the lenses** (the sample's height and tilt, its glass, its
-  holder). Today's sources feed it, and later a volume measured by a sensor can.
+  holder). Later a volume measured by a sensor can feed it too.
 - **One record per objective**, which holds everything about that lens.
 - **One place that is asked** before a move and by everything that needs a Z range.
-- Section 2 says why commit `ba9c6ea4` is as large as it is, section 3 where the values live today.
+- Section 2 says why commit `ba9c6ea4` was as large as it was, section 3 where the values lived before.
 
-## 2. What commit `ba9c6ea4` works around
+## 2. What commit `ba9c6ea4` worked around
 
 "Motor board" means the CAN board that drives one axis; "master" the board on USB that passes commands
 on to them. The fixes are the new serial protocol of the hand-over document; this table is the reason
 for it.
 
-| # | What ImSwitch does today | Because | ImSwitch drops, once the cause is gone |
+| # | What ImSwitch did | Because | ImSwitch dropped, once the cause was gone |
 |---|---|---|---|
 | 1 | Counts a move as arrived only when the board has reported the axis there, and tells UC2-REST to forget its own value before each look | UC2-REST writes the commanded target into `currentPosition` before the command is sent, and keeps it after a failed send or a Stop (`motor.py:971-977`). After a doubtful report it reads the board again and, if no answer comes, stores the commanded target as if the board had reported it (`motor.py:1064`) | `_guardArrived`, `_guardForget`, `_guardCounts`, `_isAt`, the before/after comparison in `_moveDevice` |
 | 2 | Reads the board up to four times and needs two readings that agree; distrusts a reading in which two axes have the same step count | Firmware bug: every motor board also took in the position messages of the other motor boards and overwrote its own position with them. 1 to 2 % of the answers carried the turret's position (`docs/FIRMWARE_HANDOVER_CAN_POSITIONS.md`). **Fixed in `bc6d881e` (2026-12-19), on the motor boards, not on the master** | `_guardStandsAt`, `_guardDoubt`, `_guardAlike` |
@@ -44,7 +43,7 @@ What stays in `GuardedStage.py` and is not a workaround:
 - one lock around "check and send", so that two commands at once are checked one after the other;
 - the order "lens back first, then sideways" for a move that is only safe that way.
 
-## 3. Where the values live today
+## 3. Where the values lived before
 
 ### 3.1 Four bounds on Z towards the sample
 
@@ -101,8 +100,7 @@ calibration (before it changes the lens).
 ## 4. The model
 
 Everything stored is in the **device frame** (µm from the home switches), like the travel limits. The
-user frame is for showing positions. The model takes the Z offset to be 0: it is 0 in all 50 setup
-files on the Mac that have one. If the FRAME's setup has another value, stop and ask.
+user frame is for showing positions. The model takes the Z offset to be 0, as it is in every setup file.
 
 ### 4.1 Three rules
 
@@ -116,8 +114,12 @@ files on the Mac that have one. If the FRAME's setup has another value, stop and
 
 Checked is the way of a move, not only its target.
 
-A lens whose working distance is not known may pass its focus by 300 µm, the number of today's focus
-ceiling. So there is always a limit as soon as a focus is stored.
+A lens whose working distance is not known may pass its focus by 300 µm, the number of the old focus
+ceiling. So there is always a limit as soon as a focus is stored and the Z direction to the sample is
+known.
+
+An axis that was not homed since its motor board started may be anywhere in its travel. While that is Z,
+it must not approach the sample, and the turret must not turn.
 
 ### 4.2 What is above the lenses: one interface
 
@@ -131,23 +133,30 @@ The rules need two things about the surroundings, and nothing else:
 The *reference sample* is the one the foci were stored on. Whatever can answer the two questions can
 feed the limits:
 
-| Source | Answers | Today |
+| Source | Answers | In the code |
 |---|---|---|
-| The stored foci alone | flat, open | protection without sample points |
-| **One set of focus points** of the sample in place, with the plane through them | `lowest` | three separate fits (3.2); see below |
-| The holder as one rectangle, or as a 3D model | `rim` | `objective.guard.holder`, `HolderMap` |
+| The stored foci alone | flat, open | `Above` |
+| **One set of focus points** of the sample in place, with the plane through them | `lowest` | `SampleInPlace`, `Plane`; see below |
+| The holder as one rectangle, or as a 3D model | `rim` | `Window`, `HolderMap` |
 | A volume measured by a dedicated sensor | both | not there yet; nothing else changes when it comes |
 
-**One set of focus points.** "The sample is in focus here", every autofocus that succeeds, and the
-focus map a scan measures all add to the same points of the sample in place (`FocusMap`). The scan
-focuses with the whole map (its spline). The limit uses only the plane through the points, because one
-wrong focus result must not lift it: a tilt of at most 3°, lowered until no measured point lies on
-the lens' side, and never above the highest point measured. The lift levelling reads the same plane.
-The three other fits of 3.2 go.
+**One set of focus points.** "The sample is in focus here", every autofocus that succeeds, the focus
+map a scan measures and the tilt step of the calibration all add to the same points of the sample in
+place. The scan focuses with its whole map (`FocusMap`, a spline). The limit uses only the plane through
+the points, because one wrong focus result must not lift it:
+
+- a tilt of at most 3°, lowered until no measured point lies on the lens' side, and never above the
+  highest point measured;
+- one or two autofocus results only lower the limit; what the operator says also raises it;
+- an autofocus result more than 200 µm off the others means that another sample is in: the earlier
+  autofocus results are dropped, the operator's points stay.
+
+There is one least-squares plane, `stage_limits.fit_plane`; the focus map, the lift levelling and the
+calibration use it too.
 
 **The glass.** With its thickness not known, the whole height difference to the reference counts as
 glass that may be in the way, so only half of it is given to the lens. With the thickness entered, the
-gap is worked out from it. This is today's rule, kept.
+gap is worked out from it.
 
 **"The sample window"**, which the proposal asked about, is the simplest form of the holder: the
 rectangle of X and Y in which the lens front is under the opening and not under the frame. It stays,
@@ -192,27 +201,29 @@ Objective page has to show it.
 
 `cameras` holds the affine from pixels to stage µm that the calibration measures. The pixel size and
 the flip come out of it, so they are not stored a second time. Cameras that do not look through an
-objective (the overview camera) stay in `PixelCalibration`.
+objective (the overview camera) stay in `PixelCalibration`. While a camera was not calibrated with a lens
+`cameras` may hold a plain pixel size (µm) that somebody typed in; rotation and flip are then not known.
 
-The setup file is converted once, when it is loaded: the 14 lists and the entries of
-`PixelCalibration` become records, and the old keys are not written again. Keep a copy of the setup
-file before the first start with the new code.
+The setup file is converted once, when it is loaded (`model/setup_conversion.py`): the 14 lists and the
+entries of `PixelCalibration` become records, and the old keys are not written again. A copy of the file
+as it was stays beside it (`….json.before-objective-records`).
 
 ### 4.5 One `Limits` object
 
-One per stand, held by the stage manager. Fields: the travel ranges, the Z direction to the sample, the
-objective records, what is above the lenses (4.2), the glass, `retractUm`.
+One per stand; the stage manager builds it from what it knows at every question (`GuardedStage.limits`).
+Fields: the travel ranges, the Z direction to the sample, the objective records, what is above the lenses
+(4.2), the glass, `retractUm`.
 
 | Question | Used by |
 |---|---|
 | `zLimit(rect, slot)`: the limit over an area, and the lens that sets it | every move; autofocus, find sample, focus lock and the focus slider for their Z range; the SiLA property FocusCeiling |
-| `retractZ(rect)`: where the lens is back | lens change, homing X and Y, transport, the calibration's lens change |
+| `retractZ(rect)`: where the lens is back | lens change, homing X and Y, SiLA's SafeFocusPosition |
 | `refusal(where, target)`: why a move must not start | `PositionerManager`, once, for all interfaces |
 | `unreachable()`: lenses another lens keeps from their focus | Objective page |
 
 ### 4.6 What replaces what
 
-| Today | Becomes |
+| Before | Now |
 |---|---|
 | `min<axis>`, `max<axis>`, `limit<axis>enabled` | stay, read into `Limits.travel` |
 | `zTowardSample` (stage) | stays, the one place for it |
@@ -224,11 +235,13 @@ objective records, what is above the lenses (4.2), the glass, `retractUm`.
 | `objective.guard.surface` and its plane fit | the one set of focus points (4.2) |
 | `objective.guard.firmwareLimits`, `BoardLimits.py` | gone until the gamepad work |
 | `objective_guard.py` (`ObjectiveGuard`, `Lens`, `fit_surface`) | `model/stage_limits.py`; `HolderMap` and the STL reader move there unchanged |
-| `safeDistanceZHoming`, `sila2.safeZ`, `zRetreatUm` | candidates for `retractZ`; each has a meaning of its own, look at them one by one |
+| `safeDistanceZHoming` (relative to where Z stood when ImSwitch started) | gone: homing X or Y takes the lens back to `retractZ`. Homing all leaves Z at its end switch where that is the end away from the sample |
+| `sila2.safeZ`, `safePositionZHoming` (-5000 on a FRAME, behind the end switch) | gone: `retractZ`, else the end of the Z travel |
+| `zRetreatUm` of the calibration | gone: the turret turns with Z at its end switch |
 
 ## 5. What changes for the user
 
-| Today | Then |
+| Before | Now |
 |---|---|
 | The lens protection is off until someone switches it on; until then the focus ceiling holds | There is one limit as soon as a focus is stored. `protect: false` switches it off for storing a focus after a lens change, and the web app says so for as long as it is off |
 | "Half way to the glass", "Own range" or "No limit" per lens | Half the working distance, for every lens |
@@ -239,14 +252,13 @@ objective records, what is above the lenses (4.2), the glass, `retractUm`.
 
 How the new limit compares, worked out from the formulas and not measured:
 
-- For a lens without a working distance it is never closer to the sample than today's focus ceiling.
-- For lenses with one it is the lens protection's limit of today. That lies beyond today's focus
-  ceiling: 6100 instead of 5900 in the example of 4.3. Whoever ran with the protection off gets
-  200 µm more there.
+- For a lens without a working distance it is never closer to the sample than the old focus ceiling.
+- For lenses with one it is the old lens protection's limit. That lies beyond the focus ceiling: 6100
+  instead of 5900 in the example of 4.3. Whoever ran with the protection off gets 200 µm more there.
 
 ## 6. One calibration
 
-The FRAME calibration stays the one routine that finds the values. It writes them into the records and
+The FRAME calibration is the one routine that finds the values. It writes them into the records and
 the `Limits` object only, with one save at the end.
 
 | Step | Finds | Writes |
@@ -259,7 +271,8 @@ the `Limits` object only, with one save at the end.
 | `save` | nothing more: the ceiling is no longer a value of its own | the setup |
 
 For its first focus search, before any focus is known, the calibration asks a `Limits` object built
-from its own guess (focus guess, working distance) and no longer sets the stage's ceiling aside.
+from its own guess (focus guess, working distance). A Z direction that the first focus proves wrong is
+corrected at once.
 
 By hand, on the Objective page only: the lens (name, working distance and nose from the lens list),
 the glass, "The sample is in focus here", the holder.

@@ -104,14 +104,15 @@ class StageIO:
         return (max(lo, limit), hi)
 
     def safe_z(self) -> float:
-        """Retract position: sila2.safeZ, else safePositionZHoming, else the away-side end."""
-        if self.policy.safe_z is not None:
-            return float(self.policy.safe_z)
+        """Retract position: where ImSwitch takes the objectives back to, else the away-side end."""
+        back = self.manager.retractZ()
+        if back is not None:
+            return float(back.z)
         b = self.bounds("Z")
         if b is None and self.policy.virtual_stage:
             return self.position()["Z"]   # a simulated stage: retracting is a no-op
         if b is None:
-            raise NotAvailable("No safe Z: set sila2.safeZ or the Z travel limits.")
+            raise NotAvailable("No safe Z: store the focus of the objectives or set the Z travel limits.")
         return b[0] if self.policy.toward_sign > 0 else b[1]
 
     def is_homed(self) -> bool:

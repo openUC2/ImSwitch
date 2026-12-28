@@ -578,7 +578,7 @@
   <Property>
     <Identifier>SafeFocusPosition</Identifier>
     <DisplayName>Safe Focus Position</DisplayName>
-    <Description>Z position away from the sample for retracts, objective changes and hand-overs (sila2.safeZ, else safePositionZHoming), device frame.</Description>
+    <Description>Z position away from the sample for retracts, objective changes and hand-overs, device frame: where ImSwitch takes the objectives back to before the turret turns, else the end of the Z travel away from the sample. It changes with the height of the sample.</Description>
     <Observable>No</Observable>
     <DataType>
       <Constrained>

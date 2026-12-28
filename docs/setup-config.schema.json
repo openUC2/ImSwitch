@@ -2036,17 +2036,6 @@
           "description": "Largest autofocus range, \u00b5m.",
           "default": 200.0
         },
-        "safeZ": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Retract position, \u00b5m, device frame; None: the stage's safePositionZHoming."
-        },
         "maxObjectiveFocusDifference": {
           "type": "number",
           "description": "Largest difference of the stored foci for an objective change with focus correction, \u00b5m (an estimate; measure on the stand).",

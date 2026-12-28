@@ -267,6 +267,10 @@ class PositionerManager(ABC):
     def zLimit(self, targets=None):
         """The Z that may not be passed towards the sample here (stage_limits.Bound), None: no limit."""
 
+    def retractZ(self):
+        """The Z at which a lens is back: there and behind it the turret may turn and X and Y may go
+        anywhere (stage_limits.Bound). None: no limit."""
+
     def getDevicePositionAxis(self, axis="X"):
         """Raw device position (no offset applied) for the given axis.
 

@@ -19,8 +19,8 @@ from .PositionerManager import PositionerManager, StageLimitError, mustArrive
 
 MAX_ACCEL = 1000000
 FOLLOW_S = 0.2      # how often the board is asked where an axis is that moves
-# Minimum distance (µm) Z is lifted out of the bottom before XY are homed, so the
-# stage cannot knock the objective into the sample during the homing sweep.
+# How far (µm) Z goes away from its end switch before X and Y are homed, unless the switch is
+# known to be the end away from the sample.
 MIN_SAFE_Z_LIFT_HOMING = 3000
 # Default TMC stepper-driver parameters. Applied on launch and used as the value
 # the frontend reads back: the master cannot read the driver of a motor board.
@@ -112,11 +112,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         # persisted back via PositionerController.setTransportPosition.
         self.transportPositions = {ax: mp.get(f'transportPosition{ax}', {"X": 65000, "Y": 40000}.get(ax, 0)) for ax in self._axes}
 
-        # move z before homing? Sign encodes the safe (away-from-sample) direction.
-        # The frame-homing procedure always lifts Z by at least MIN_SAFE_Z_LIFT_HOMING
-        # before homing XY so the stage cannot drive the objective into the sample.
-        self._safeDistanceZHoming = mp.get('safeDistanceZHoming', 0)
-
         # frame-homing runtime state (observable by the frontend)
         self._frameHomingThread = None
         self._frameHomingState = {
@@ -187,21 +182,18 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         self._moving = threading.Event()
         threading.Thread(target=self._follow, name=f"{name} positions", daemon=True).start()
 
-        # save z-position prior to homing
-        self._zPositionPriorHoming = self._position.get("Z", 0)
-
-        # optional: home on startup
-        onStart = [ax for ax in self._axes if self.homeParams[ax]["onStart"]]
+        # optional: home on startup, Z first: X and Y run to their switches with the lens back
+        onStart = sorted((ax for ax in self._axes if self.homeParams[ax]["onStart"]), key=lambda ax: ax != "Z")
         if self.homingLock and (onStart or mp.get('frameHomeOnStart', 0)):
             self.__logger.warning(f"Not homed at start: {self.homingLock}")
             onStart = []
-        for ax in onStart:
-            self._homeAxis(ax)
-            time.sleep(0.5)
-
-        # do frame homing if enabled
-        if mp.get('frameHomeOnStart', 0) and not self.homingLock:
-            self.frameHomingProcedure(False)
+        try:
+            for ax in onStart:
+                mustArrive(f"Homing {ax}", self._homeAxis(ax, isBlocking=ax == "Z"))
+            if mp.get('frameHomeOnStart', 0) and not self.homingLock:
+                self.frameHomingProcedure(False)
+        except StageLimitError as e:
+            self.__logger.error(f"Homing at start: {e}")
 
     # ------------------------------------------------------------------ #
     # Settings of the motors
@@ -670,12 +662,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         if asked is None:
             asked = self.guardAsk()
         side, speed = self._homeSide(axis), hp["speed"]
-        # move z prior to homing X/Y?
-        if axis in ("X", "Y") and self.limits.protects:
+        if axis in ("X", "Y"):
             self.guardRetract()
-        elif axis in ("X", "Y") and self._safeDistanceZHoming != 0 and "Z" in self.homeParams:
-            z = self._zPositionPriorHoming + self._safeDistanceZHoming + self.stageOffsetPositions["Z"]
-            self._go({"Z": z}, self.homeParams["Z"]["speed"], asked, limited=True)
         if hp["steps"]:
             # no end switch: move by homeSteps into the mechanical stop, release, call that 0
             mustArrive(f"Homing {axis}", self._sweep(axis, hp["steps"], speed, asked))
@@ -698,8 +686,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                     polarity=hp["endstoppolarity"], offset=release, hard=bool(hard), wait=False,
                     on_end=self._homingEnded, unless=unless))
             ended = self._ended(motion) if isBlocking else None
-        if axis == "Z":
-            self._zPositionPriorHoming = 0
         return ended
 
     def _homeRelease(self, axis):
@@ -921,7 +907,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         Collision-safe global homing:
           1. Store current Z
           2. Home Z (establish the bottom reference)
-          3. Lift Z by a safe distance (>= MIN_SAFE_Z_LIFT_HOMING) out of the bottom
+          3. Z away from its end switch (MIN_SAFE_Z_LIFT_HOMING), unless homing is known to have
+             taken it as far from the sample as it goes
           4. Home X
           5. Home Y
           6. Go to the transport position in X and Y
@@ -937,14 +924,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             return
         self.checkHoming()
 
-        # Safe lift distance after homing Z. After Z hits its home endstop the
-        # device position is 0 and the only valid travel is *away* from the
-        # endstop. We retract by at least MIN_SAFE_Z_LIFT_HOMING so XY never sweep
-        # with the objective near the sample. A non-zero configured
-        # safeDistanceZHoming overrides the direction (the operator knows their
-        # geometry) but is still floored to the 3 mm minimum magnitude.
-        lift = self._safeDistanceZHoming or -self._homeSide("Z")
-        safeLift = np.sign(lift) * max(abs(lift), MIN_SAFE_Z_LIFT_HOMING)
+        lift = not (self.zTowardSampleKnown and self._zEnd() is not None)
         speeds = {ax: hp["speed"] for ax, hp in self.homeParams.items()}
         asked = self.guardAsk()
         self._frameHomingState = {
@@ -969,10 +949,13 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                 # where Z was, to return there afterwards; from before its homing that says nothing
                 zPrior = self.getDevicePositionAxis("Z") if self.isAxisHomed("Z") is not False else None
 
-                # Z first (so the objective retracts before XY move), then out of the bottom (Z ~ 0 now)
+                # Z first, so that the objective is back before X and Y move
                 home("Z")
-                self._emitHomingState(phase="lifting_z", axis="Z", axisStatus="done", message="Lifting Z to safe height")
-                self._go({"Z": self.guardCapZ(safeLift + self.stageOffsetPositions["Z"])}, speeds["Z"], asked, limited=True)
+                self._emitHomingState(axis="Z", axisStatus="done")
+                if lift:
+                    self._emitHomingState(phase="lifting_z", message="Lifting Z to safe height")
+                    z = self.stageOffsetPositions["Z"] - self._homeSide("Z") * MIN_SAFE_Z_LIFT_HOMING
+                    self._go({"Z": self.guardCapZ(z)}, speeds["Z"], asked, limited=True)
 
                 for axis in ("X", "Y"):
                     home(axis)

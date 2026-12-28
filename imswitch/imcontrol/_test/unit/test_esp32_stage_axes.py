@@ -255,11 +255,14 @@ def test_no_axis_is_homed_while_homing_is_locked(monkeypatch):
     assert len(board.sent("home")) == 1
 
 
-def test_homing_x_at_start_lifts_z_first():
-    board = Board()
-    board.put(Z=500)
-    make_stage(board=board, homeOnStartX=1, safeDistanceZHoming=1000, **HOMING)
-    assert board.moves() == [{"Z": 1500}] and len(board.sent("home")) == 1
+def test_at_start_z_is_homed_before_the_others():
+    """X and Y run to their switches with the lens back, and not at all when that failed."""
+    at_start = {"homeOnStartX": 1, "homeOnStartZ": 1}
+    stage, board = make_stage(**at_start, **HOMING)
+    assert [stage.isAxisHomed(axis) for axis in "ZX"] == [True, True]
+    assert [home["stepperid"] for request in board.sent("home") for home in request] == [3, 1]
+    stage, board = make_stage(homeTimeoutZ=100, homeSpeedZ=1000, **at_start, **HOMING)
+    assert [home["stepperid"] for request in board.sent("home") for home in request] == [3]
 
 
 def test_homing_says_how_it_ended():

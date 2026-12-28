@@ -490,7 +490,8 @@ The design follows from these facts:
 | `StageController.Position`, `StageOffset` | `PositionerController.getDevicePositionAxis` (device frame), `getStageOffsetAxis`; `sigUpdatedPosition` |
 | `TravelLimits` | `PositionerManager` travel limits (setup `min<ax>`, `max<ax>`, `limit<ax>enabled`); new `sigTravelLimitsChanged` |
 | `ZTowardSample`, `FocusCeiling` | Stage property `zTowardSample`; the stage's Z limit (`zLimit()`) |
-| `FocusMargin`, `SafeFocusPosition`, `MaximumRelativeZ` | `sila2.*` setup keys; `safePositionZHoming` |
+| `FocusMargin`, `MaximumRelativeZ` | `sila2.*` setup keys |
+| `SafeFocusPosition` | The stage's retract height (`retractZ()`), else the end of the Z travel |
 | `ReferenceFocus` | `experiment.platePlacements` focus per slot, else `ObjectiveController` stored focus (`z0`, `z1`) |
 | `HomingState`, `Home` | `PositionerController.homeAxis`, `startFrameHoming`, `getFrameHomingState`, `getHomingStatus` |
 | `MoveTo`, `MoveBy`, `MoveFocusTo`, `MoveFocusBy`, `RetractFocus` | `PositionerController.movePositioner(isAbsolute, isBlocking=True)`, offset added back for absolute device-frame targets |

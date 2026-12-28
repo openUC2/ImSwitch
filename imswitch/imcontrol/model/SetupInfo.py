@@ -844,9 +844,6 @@ class SiLA2Info:
     maxAutofocusRange: float = 200.0
     """ Largest autofocus range, µm. """
 
-    safeZ: Optional[float] = None
-    """ Retract position, µm, device frame; None: the stage's safePositionZHoming. """
-
     maxObjectiveFocusDifference: float = 3000.0
     """ Largest difference of the stored foci for an objective change with focus correction,
     µm (an estimate; measure on the stand). """

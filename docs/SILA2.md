@@ -60,8 +60,7 @@ In the setup JSON: add `"SiLa2"` to `availableWidgets` and a `sila2` block:
 
 Policy keys of the same block (checked at start; an invalid value stops the server and
 `getSiLA2Status` → `error` names the key): `focusMargin`, `maxRelativeZ`, `maxZOffset`,
-`maxAutofocusRange`, `safeZ` (else the stage's `safePositionZHoming`),
-`maxObjectiveFocusDifference`, `requireHoming` / `requireTravelLimits` /
+`maxAutofocusRange`, `maxObjectiveFocusDifference`, `requireHoming` / `requireTravelLimits` /
 `requirePixelSizeCalibration` (default true on a real stage), `requireCollisionProtection`,
 `requirePlateForImaging`, `fallbackTravel` (virtual stage only), `maxIntensityPercent` (per
 source), `maxLightOnSeconds`, `maxPositions`, `maxImagesPerRun`, `maxBinaryBytes`,

@@ -21,7 +21,6 @@ class SilaPolicy:
     max_relative_z: float = 100.0
     max_z_offset: float = 200.0
     max_autofocus_range: float = 200.0
-    safe_z: Optional[float] = None               # µm, device frame
     max_objective_focus_difference: float = 3000.0
     require_homing: bool = False
     require_travel_limits: bool = False
@@ -67,11 +66,9 @@ class SilaPolicy:
         return (z - bound) * self.toward_sign > 0
 
 
-def _num(info, key, default, lo=None, hi=None, kind=float, optional=False):
+def _num(info, key, default, lo=None, hi=None, kind=float):
     value = getattr(info, key, default) if info is not None else default
     if value is None:
-        if optional:
-            return None
         value = default
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ConfigError(f"sila2.{key}: expected a number, got {value!r}")
@@ -128,23 +125,16 @@ def _caps(info) -> Dict[str, float]:
 def load_policy(info, stage_properties: Optional[dict] = None,
                 virtual_stage: bool = True) -> SilaPolicy:
     """The policy of a setup's sila2 block (SiLA2Info or None) and its stage's
-    managerProperties (safePositionZHoming, zTowardSample). Raises ConfigError naming the bad
-    key."""
+    managerProperties (zTowardSample). Raises ConfigError naming the bad key."""
     direction = (stage_properties or {}).get("zTowardSample")
     known = direction in ("positive", "negative")
     real = not virtual_stage
-    safe = _num(info, "safeZ", None, optional=True)
-    if safe is None and stage_properties:
-        homing_safe = stage_properties.get("safePositionZHoming")
-        if isinstance(homing_safe, (int, float)) and not isinstance(homing_safe, bool):
-            safe = float(homing_safe)
     policy = SilaPolicy(
         z_toward_sample=direction if known else "positive",
         focus_margin=_num(info, "focusMargin", 100.0, lo=0),
         max_relative_z=_num(info, "maxRelativeZ", 100.0, lo=0.001, hi=10000),
         max_z_offset=_num(info, "maxZOffset", 200.0, lo=0, hi=10000),
         max_autofocus_range=_num(info, "maxAutofocusRange", 200.0, lo=0.001, hi=10000),
-        safe_z=safe,
         max_objective_focus_difference=_num(info, "maxObjectiveFocusDifference", 3000.0, lo=0),
         require_homing=_flag(info, "requireHoming", real),
         require_travel_limits=_flag(info, "requireTravelLimits", real),

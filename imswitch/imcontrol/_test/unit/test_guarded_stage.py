@@ -468,9 +468,14 @@ def test_everything_is_homed_after_a_power_cycle_with_a_tilted_sample_in_place()
         axis.homed = False
     stage.frameHomingProcedure(is_blocking=True)
     assert stage.ui.homing[-1] == "done" and "".join("AXYZ"[s[0]["stepperid"]] for s in board.sent("home")) == "ZXY"
-    # off its end switch, but not by the usual 3 mm: at the far end of X the sample lies 4.65 mm lower
-    # over the lens beside the beam
-    assert board.moves()[0] == {"Z": F20 - 4650 - 1000}
+    assert not any("Z" in move for move in board.moves())       # its end switch is the farthest from the sample
+
+
+def test_z_that_homes_towards_the_sample_goes_back_before_x_and_y_are_homed():
+    homing = {f"home{ax}enabled": True for ax in "XYZ"} | {f"homeDirection{ax}": -1 for ax in "XYZ"}
+    stage, board = make_stage(zTowardSample="negative", **homing)
+    stage.frameHomingProcedure(is_blocking=True)
+    assert stage.ui.homing[-1] == "done" and board.moves()[0] == {"Z": 3000}
 
 
 def test_while_nobody_knows_which_lens_is_in_the_beam_each_of_them_may_be():

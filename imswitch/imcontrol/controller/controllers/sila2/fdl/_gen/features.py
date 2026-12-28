@@ -423,7 +423,9 @@ def stage():
              "Empty list when neither is taught. Changes with an objective change or a teaching command.", True,
              Opt(Real(UM))),
         Prop("SafeFocusPosition", "Safe Focus Position", "Z position away from the sample for retracts, objective "
-             "changes and hand-overs (sila2.safeZ, else safePositionZHoming), device frame.", False, Real(UM)),
+             "changes and hand-overs, device frame: where ImSwitch takes the objectives back to before the turret "
+             "turns, else the end of the Z travel away from the sample. It changes with the height of the sample.",
+             False, Real(UM)),
         Prop("MaximumRelativeZ", "Maximum Relative Z", "Largest MoveFocusBy distance (sila2.maxRelativeZ).", False,
              Real(UM, MinimalExclusive=0)),
         Prop("HomingState", "Homing State", "Homing state since ImSwitch started. The server tracks it from the "

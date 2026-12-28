@@ -180,11 +180,13 @@ class Objective:
 
     def __init__(self, stage, cam, lenses):
         self.stage, self.cam, self.lenses, self.req = stage, cam, lenses, 0
-        self.inFocus = []
+        self.inFocus, self.turnedAt = [], []
         self._currentObjective = 0
 
     def moveToObjective(self, slot, skipZ=False):
         cur = self._currentObjective
+        if skipZ and cur is not None and cur != slot:
+            self.turnedAt.append(self.stage.getPosition()["Z"])
         if not skipZ and cur is not None and cur != slot:
             self.stage.move(self.lenses[slot].focusZ - self.lenses[cur].focusZ, "Z", is_absolute=False)
             for i, ax in enumerate("XY"):
@@ -371,6 +373,7 @@ def test_frame_calibration_with_pinhole_slides():
     assert res["verifyUm"] < 3.0 and cam.parameters["exposure"].value == 40.0
     assert {x["name"]: x["status"] for x in st["steps"]}["axes"] == "skipped"
     assert {"Pinhole light found, objective 0", "Pinhole light found, objective 1"} <= {f["title"] for f in ctrl._figures}
+    assert ctrl._master.getController("Objective").turnedAt == [0.0]        # with Z at its end switch
     assert ctrl.getFrameCalibrationReportPdf().body[:5] == b"%PDF-"
     # never shorter than minExposureMs (2 ms); the 0.3 ms pinhole search ran at a lower gain
     # instead, and the user's exposure and gain come back at the end

@@ -71,7 +71,6 @@ DEFAULT_SETTINGS = {
     "pinholeSearchExposureMs": 0.3,  # slides, first objective at max gain: the hole ~65 % of full scale, its halo and ghost below light_spot
     "gridStepFov": 0.25,         # affine grid: +/- this fraction of the short FOV side
     "approachUm": 100,           # unidirectional approach distance, must exceed the backlash
-    "zRetreatUm": 500,           # move away from the sample (towards the Z end stop) before switching objectives
     "zTowardsSample": 0,         # Z direction of the focus: 0 = away from the Z end stop (-homeDirectionZ), else +1/-1
     "askZDirection": "auto",     # ask the operator which way Z moves: auto = without an overview camera, always, never
     "zProbeUm": 500,             # that question: Z moves this far off its end switch and back
@@ -869,10 +868,9 @@ class FrameCalibrationController(ImConWidgetController):
                 self._master.objectiveManager.update(lens.slot, focusZ=lens.focusZ, xyOffset=lens.xyOffset)
             if oc._currentObjective != k0 and not self._abort.is_set():
                 # the steps after this one work with the first objective; Z clear of the sample first
-                z = self._ctx["obj"][k0]["z"]
-                self._move(z=self._ctx.get("zTop", z - self._zIn() * s["zRetreatUm"]))
+                self._lensBack()
                 self._selectObjective(k0)
-                self._move(z=z)
+                self._move(z=self._ctx["obj"][k0]["z"])
             raise
 
     def _secondObjective(self, s):
@@ -894,7 +892,7 @@ class FrameCalibrationController(ImConWidgetController):
             land, diam = small
             dev0 = np.asarray(land) + [self._stageManager().getStageOffsetAxis(axis=a) for a in "XY"]
             z0 = self._focusFirstAt(s, r0, land)
-        self._move(z=self._at("Z") - self._zIn() * s["zRetreatUm"])
+        self._lensBack()
         self._ctx["z0Here"] = z0           # _zHint: the second objective's focus follows the first's on this spot
         try:
             # search where the stored parcentricity puts it (an objective switch moves the stage
@@ -904,7 +902,7 @@ class FrameCalibrationController(ImConWidgetController):
             r = self._calibrateObjective(k, s, centre, s["searchRadius2Um"], diameter_um=diam)
         except Exception:
             # the following steps (overview, save) work with the first objective
-            self._move(z=self._ctx.get("zTop", r0["z"] - self._zIn() * s["zRetreatUm"]))   # homed top: always clear of the sample
+            self._lensBack()
             self._selectObjective(k0)
             self._move(z=r0["z"])
             raise
@@ -1774,6 +1772,11 @@ class FrameCalibrationController(ImConWidgetController):
             return [0]
         configured = oc.getstatus().get("slotConfigured") or [True, True]
         return [k for k in (0, 1) if configured[k]]
+
+    def _lensBack(self):
+        """Z to the homed top, clear of the sample with any lens, before the turret turns; 2 mm back
+        where Z has no homing."""
+        self._move(z=self._ctx.get("zTop", self._at("Z") - self._zIn() * 2000))
 
     def _selectObjective(self, slot, skipZ=True):
         oc = self._master.getController("Objective")

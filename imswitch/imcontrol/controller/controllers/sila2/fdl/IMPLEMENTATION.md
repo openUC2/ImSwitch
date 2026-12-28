@@ -29,7 +29,6 @@ Add a `sila2` block to the setup schema (`model/SetupInfo.py`). Add a loader `io
 | `maxRelativeZ` | 100 | µm | `MoveFocusBy` bound |
 | `maxZOffset` | 200 | µm | `ZOffset`, `ZStack.TowardSample` bound |
 | `maxAutofocusRange` | 200 | µm | Autofocus range bound |
-| `safeZ` | `safePositionZHoming` | µm, device frame | Retract position |
 | `maxObjectiveFocusDifference` | 3,000 | µm | Objective change with focus correction |
 | `requireHoming`, `requireTravelLimits`, `requirePixelSizeCalibration` | true on a real stage, false on a virtual one | | Readiness |
 | `requireCollisionProtection`, `requirePlateForImaging` | false | | Readiness |

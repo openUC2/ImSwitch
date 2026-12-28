@@ -44,7 +44,7 @@ def _controller(stage, zs=(6820.0, 17200.0)):
     c._objectivePositions = [29000, 0]
     c._zPositions = list(zs)
     c._positioner = stage
-    c._hasMotor = True
+    c._hasMotor = c._isHomed = True
     c._lastFocusError = None
     c._configManager = types.SimpleNamespace(moveSpeed=20000)
     c._setupInfo = types.SimpleNamespace(objective=types.SimpleNamespace(xyOffsets=None))

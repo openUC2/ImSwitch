@@ -102,9 +102,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
 
             if calibrateOnStart and not self._homingLock():
                 self._logger.info("Calibrating objective on startup...")
-                self.calibrateObjective(isBlocking=True)
-                # After calibration, move to the first objective position (slot 0)
-                self._currentObjective = 0 if self._moveMotorToSlot(0) or not self._guardOn() else None
+                self._currentObjective = self._homeToFirstSlot()
             else:
                 self._currentObjective = self._slotAtStart()
                 self._logger.info(f"Skipping calibration, objective at slot {self._currentObjective}")
@@ -146,18 +144,22 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         if homed is False:
             self._logger.warning("The turret was not homed since the board started: homing it "
                                  "before trusting its slot")
+        return self._homeToFirstSlot()
+
+    def _homeToFirstSlot(self) -> Optional[int]:
+        """Homes the turret and moves it to slot 0. Returns the slot, None when it is not there."""
         self.calibrateObjective(isBlocking=True)
-        return 0 if self._moveMotorToSlot(0) or not self._guardOn() else None
+        return 0 if self._isHomed and self._moveMotorToSlot(0) or not self._guardOn() else None
 
     def _homingLock(self) -> str:
         """Why the turret must not be homed now ("" = it may)."""
         return getattr(self._positioner, "homingLock", "")
 
     def _turretUnknown(self) -> bool:
-        """The slot was only assumed at start and the turret has not been homed since: its
-        position means nothing, so it must not move. Once it is homed the slot is unknown
+        """The slot was only assumed at start, or homing failed, and the turret has not been homed
+        since: its position means nothing, so it must not move. Once it is homed the slot is unknown
         until the next move, which then really moves."""
-        if self._slotAssumed and self._positioner.isAxisHomed("A") is not False:
+        if self._slotAssumed and getattr(self._positioner, "isAxisHomed", lambda axis: None)("A") is not False:
             self._slotAssumed, self._currentObjective = False, None
         return self._slotAssumed
 
@@ -301,17 +303,24 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
 
         try:
             # Use ESP32StageManager to move axis A to absolute position
-            self._positioner.move(
+            return self._turretArrived(self._positioner.move(
                 value=target_position,
                 axis="A",
                 is_absolute=True,
                 is_blocking=True,
                 speed=self._configManager.moveSpeed
-            )
-            return True
+            ))
         except Exception as e:
             self._logger.error(f"Failed to move objective motor: {e}", exc_info=True)
             return False
+
+    def _turretArrived(self, end) -> bool:
+        """end: how the turret's move ended, None from a stage that does not say."""
+        if end in (None, "reached"):
+            return True
+        self._logger.error(f"The turret did not arrive: {end}")
+        self._currentObjective = None       # it is between the slots: the next change moves it
+        return False
 
     @APIExport(runOnUIThread=True)
     def calibrateObjective(self, homeDirection: int = None, homePolarity: int = None,
@@ -344,15 +353,17 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             # the positioner's homeDirectionA / homeEndstoppolarityA (the objective
             # block's homeDirection is not used; see _checkTurretHomingConfig).
             if (homeDirection is not None or homePolarity is not None) and hasattr(self._positioner, "doHome"):
-                self._positioner.doHome("A", isBlocking=isBlocking, homeDirection=homeDirection,
-                                        homeEndstoppolarity=homePolarity)
+                end = self._positioner.doHome("A", isBlocking=isBlocking, homeDirection=homeDirection,
+                                              homeEndstoppolarity=homePolarity)
             else:
-                self._positioner.home_a(isBlocking=isBlocking)
-            self._isHomed = True
-            self._logger.info("Objective homing completed successfully")
+                end = self._positioner.home_a(isBlocking=isBlocking)
         except Exception as e:
-            self._logger.error(f"Objective homing failed: {e}", exc_info=True)
-            self._isHomed = False
+            end = str(e)
+        self._isHomed = end in (None, "reached")        # None: not waited for, or the setup has no homing
+        if end is not None:
+            self._slotAssumed = not self._isHomed
+        if not self._isHomed:
+            self._logger.error(f"Objective homing failed: {end}")
         self._currentObjective = None
 
     def _turretStage(self):
@@ -563,10 +574,9 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 z = float(stage.getPosition()["Z"]) + z_delta
                 speeds = (getattr(stage, "speed", {}).get("Z"), self._configManager.moveSpeed)
                 self._logger.info(f"Turret to slot {slot} with Z {z_delta:+.1f} µm in one move")
-                stage.move(value=(z, self._objectivePositions[slot]), axis="ZA",
-                           is_absolute=True, is_blocking=True,
-                           speed=speeds if all(speeds) else None)
-                return True
+                return self._turretArrived(stage.move(
+                    value=(z, self._objectivePositions[slot]), axis="ZA", is_absolute=True,
+                    is_blocking=True, speed=speeds if all(speeds) else None))
             except Exception as e:
                 self._lastFocusError = f"Z focus adjustment of {z_delta:.1f} µm failed: {e}"
                 self._logger.error(self._lastFocusError)

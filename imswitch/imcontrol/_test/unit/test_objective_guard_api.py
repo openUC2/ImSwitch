@@ -174,7 +174,8 @@ def test_stop_during_a_change_of_the_objective_stops_all_of_it():
     stopped_at(board, "A", 12000)           # while the turret turns: the lens stays back
     c.moveToObjectiveThread(0)
     assert board.moves() == [{"Z": F20 - 1000}, {"A": 29000}]
-    assert c._currentObjective == 1 and c._lastMoveError and "stays retracted" in c._lastFocusError
+    assert c._lastMoveError and "stays retracted" in c._lastFocusError
+    assert c._currentObjective is None      # neither: the way back to the 20x is a move, too
 
 
 STEPS = [{"Z": F20 - 1000}, {"X": 500}, {"Y": 300}, {"A": 29000}, {"Z": F4}]
@@ -236,6 +237,27 @@ def test_without_protection_z_and_the_turret_move_together():
     c, stage, board = make(enabled=False)
     c.moveToObjectiveThread(0)
     assert board.moves() == [{"Z": F4, "A": 29000}]
+
+
+def test_a_turret_that_was_stopped_on_its_way_is_at_no_slot():
+    c, stage, board = make(slot=1, enabled=False)
+    start = board._start
+    stopped_at(board, "A", 12000)
+    c.moveToObjectiveThread(0)
+    assert board.moves() == [{"Z": F4, "A": 29000}]         # and not the turret once more
+    assert c._currentObjective is None and c._lastMoveError
+    board._start = start
+    c.moveToObjectiveThread(1)
+    assert board.moves()[-1] == {"A": 0} and c._currentObjective == 1
+
+
+def test_a_turret_that_was_not_homed_does_not_move():
+    c, stage, board = make(slot=0, z=F4, enabled=False, homeSpeedA=1000, homeTimeoutA=100)
+    assert c._homeToFirstSlot() == 0 and not c._isHomed     # no end switch: slot 0 is only assumed
+    assert c._turretUnknown() and not board.moves()
+    board.axes[0].switches = [board.at("A"), 1000000]
+    assert c._homeToFirstSlot() == 0 and c._isHomed
+    assert not c._turretUnknown() and board.moves() == [{"A": 29000}]
 
 
 def test_homing_the_turret_retracts_first_and_homes_an_unknown_z():

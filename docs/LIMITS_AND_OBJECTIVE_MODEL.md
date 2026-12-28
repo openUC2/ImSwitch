@@ -4,11 +4,8 @@ What ImSwitch should know about the limits of the stage and about its objectives
 **decided but not built**. `docs/HANDOVER_PI_MOTION_STACK.md` says in which order it is built and
 tested on the FRAME; read that first when you are there to work.
 
-The rules run as code, without hardware:
-
-```bash
-python docs/limits_model_reference.py
-```
+The rules are the code of `imswitch/imcontrol/model/stage_limits.py`, and the examples below its unit
+test, `imswitch/imcontrol/_test/unit/test_stage_limits.py`. Neither needs hardware.
 
 Written on the Mac from the code, without hardware: ImSwitch `feat/slide-scanner` at `261a584f`,
 UC2-REST `origin/master` at `9e8b270`, uc2-esp32 `origin/main` at `4db90be7`. Line numbers are of
@@ -159,7 +156,8 @@ next to the 3D model, as one of the two ways to answer `rim`.
 ### 4.3 Examples
 
 A 4x (20 mm working distance, focus at 5000) and a 20x (1 mm, focus at 5600), 38 mm apart on the
-turret, +Z towards the sample. These are the checks in `docs/limits_model_reference.py`.
+turret, +Z towards the sample. These are checks in
+`test_stage_limits.py`.
 
 | Situation | Limit | Set by |
 |---|---|---|

@@ -66,7 +66,8 @@ On the Mac, uncommitted in ImSwitch on `feat/slide-scanner` (the user commits an
 
 - fixes of unit tests (frontend and two backend tests);
 - the live view: detail windows up to the sensor size, a stream settings button on the image;
-- `docs/LIMITS_AND_OBJECTIVE_MODEL.md`, `docs/limits_model_reference.py`, this document.
+- `docs/LIMITS_AND_OBJECTIVE_MODEL.md`, `docs/limits_model_reference.py` (since then
+  `imswitch/imcontrol/model/stage_limits.py`), this document.
 
 UC2-REST and uc2-esp32 were only read. The checkouts on the Mac are old; take both fresh from GitHub
 (`git clone --recursive` for the firmware: `main/cJSON` is a submodule).

@@ -71,8 +71,8 @@ class _Stage:
     def getPosition(self):
         return {"X": 0.0, "Y": 0.0, "Z": self.z}
 
-    def start_stage_scanning(self, nx, ny, xstart, ystart, zstart, nz, **_):
-        assert (xstart, ystart, zstart) == (0, 0, 0)        # "from here": any other is absolute
+    def start_stage_scanning(self, nx, ny, nz, xstart=None, ystart=None, zstart=None, **_):
+        assert xstart is ystart is zstart is None           # from here
         self.moves.append(("scan", nz))
         self.scans.append((nx, ny))
         self.stopped.clear()
@@ -86,13 +86,10 @@ class _Stage:
                 self.camera.trigger()
         if self.tells_the_end:
             for callback in list(self.callbacks):
-                callback({"stagescan": True, "success": 1})
+                callback({"end": "stopped" if self.stopped.is_set() else "reached", "frames": fields, "message": ""})
 
     def stop_stage_scanning(self):
         self.stopped.set()
-
-    def reset_stagescan_complete(self):
-        pass
 
     def register_stagescan_callback(self, callback):
         self.callbacks.append(callback)
@@ -243,6 +240,25 @@ def test_every_time_point_begins_at_the_start(scan):
     _ended(run)
     assert run.stage.moves == 3 * [("xy", 0, 0), ("scan", 1)]
     assert len(run.saved) == 18
+
+
+@pytest.mark.parametrize("ends, scans", [("reached", 3), ("stopped", 1)])
+def test_a_series_of_fast_scans_does_one_after_the_other(tmp_path, monkeypatch, ends, scans):
+    monkeypatch.setattr(performance.dirtools.UserFileDirs, "getValidatedDataPath", lambda: str(tmp_path))
+    c, starts, running = FastStageScanMixin(), [], []
+
+    def start(xstart, ystart, **_):
+        assert not running      # the board would refuse it
+        running.append(True)
+        starts.append((xstart, ystart))
+        return types.SimpleNamespace(wait=lambda: (time.sleep(0.05), running.clear(), ends)[-1])
+    c.mStage = types.SimpleNamespace(start_stage_scanning=start)
+    c.save_dir, c._logger, c._stop_writer_evt = str(tmp_path), _Log(), threading.Event()
+    c._stop = c._switch_off_all_illumination = lambda: None
+    c.move_stage_xy = c.setOmeZarrUrl = c._writer_loop_ome = lambda *a, **k: None
+    c.getOmeZarrUrl = lambda: ""
+    c.startFastStageScanAcquisition(xstart=100, ystart=200, nTimes=3, tPeriod=0)
+    assert starts == scans * [(100, 200)]
 
 
 @pytest.mark.parametrize("capable, measured", [(True, 0), (False, 1)])

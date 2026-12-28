@@ -9,7 +9,11 @@ class StageLimitError(ValueError):
     """A move target lies in the no-go area outside an axis' travel limits (reason
     "travelLimit") or past the focus ceiling (reason "focusCeiling"), a lens would come too
     close to the sample (reason "objectiveGuard"), or an axis would be homed while homing is
-    locked (reason "homingLocked")."""
+    locked (reason "homingLocked").
+
+    Or the board of an ESP32 stage did not start it, with its own word as the reason: "busy" (a
+    scan runs), "limit" (the axis stands on that end switch), "unreachable" (a motor board does
+    not answer), "estop", "bad_request"; "stopped" when a Stop came first."""
 
     def __init__(self, message: str = "", reason: str = "travelLimit"):
         super().__init__(message)

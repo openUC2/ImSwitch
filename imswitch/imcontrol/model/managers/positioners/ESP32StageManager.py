@@ -1,19 +1,29 @@
-from imswitch.imcommon.model import initLogger
-from .GuardedStage import ARRIVED_UM, GUARD_REASON, JOG_REACH_UM, GuardedStageMixin
-from .PositionerManager import PositionerManager, StageLimitError
-import time
+"""A stage on a UC2 board (uc2rest.Motor, uc2-esp32 DOCS/SERIAL_PROTOCOL.md).
+
+Two frames, both in µm: the device frame counts from the end switches, and has the travel
+limits; the user frame is that minus the stage offset, and is what the outside sees
+(``move``, ``getPosition``, ``position``).
+
+Every motion goes the same way: checked and sent under ``_guardMutex`` (GuardedStage.py), as
+absolute device positions (``_moveDevice``, ``_send``), and it is over when the board says so.
+"""
 import threading
+import time
+
 import numpy as np
+from uc2rest import NoAnswer, Refused, UC2Error
+
+from imswitch.imcommon.model import initLogger
+from .GuardedStage import _Way, ARRIVED_UM, GUARD_REASON, JOG_REACH_UM, GuardedStageMixin
+from .PositionerManager import PositionerManager, StageLimitError
 
 MAX_ACCEL = 1000000
-PHYS_FACTOR = 1
-gTIMEOUT = 100
+FOLLOW_S = 0.2      # how often the board is asked where an axis is that moves
 # Minimum distance (µm) Z is lifted out of the bottom before XY are homed, so the
 # stage cannot knock the objective into the sample during the homing sweep.
 MIN_SAFE_Z_LIFT_HOMING = 3000
 # Default TMC stepper-driver parameters. Applied on launch and used as the value
-# the frontend reads back (the firmware has no TMC read-back command we can use —
-# /tmc_get currently crashes the HAT, so we never query the device).
+# the frontend reads back: the master cannot read the driver of a motor board.
 #
 # These defaults favour MAX TORQUE / SPEED over silent running:
 #  - rms_current high (torque scales with current; raise toward the motor's rated
@@ -35,6 +45,8 @@ TMC_DEFAULTS = {
 # usually CAN satellites). A setup adds or remaps names with managerProperties "axisIds",
 # e.g. {"B": 4, "T": 5}; the legacy "axisOrder" lists the ids of A, X, Y, Z.
 DEFAULT_AXIS_IDS = {"A": 0, "X": 1, "Y": 2, "Z": 3, "B": 4, "C": 5, "D": 6, "E": 7, "F": 8, "G": 9}
+SCAN_IDS = {"X": 1, "Y": 2, "Z": 3}     # the motors a stage scan of the board drives
+
 
 class ESP32StageManager(GuardedStageMixin, PositionerManager):
     def __init__(self, positionerInfo, name, **lowLevelManagers):
@@ -45,11 +57,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         self._name = name
         # Grab motor object
         self._motor = self._rs232manager._esp32.motor
-        self._homeModule = self._rs232manager._esp32.home
-        # Strobed sweep (see startStrobeSweep): axis of the running sweep and
-        # the frame-converting wrappers handed to uc2rest, keyed by callback.
-        self._strobeAxis = "X"
-        self._strobeCallbacks = {}
+        self._jogs = {}     # {axis: guardAsk() of its jog}, until it was stopped or another motion came
+        self._homingCallbacks, self._scanCallbacks, self._strobeCallbacks = [], [], []
         mp = positionerInfo.managerProperties
 
         # Axis name -> firmware stepperid. Several stages can share one board (e.g. the
@@ -62,11 +71,14 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
 
         # Dual Axis if we have A and Z to drive the motor
         self.isDualAxis = mp.get("isDualaxis", False)
+        # CoreXY geometry: X and Y each move both belts
+        self.isCoreXY = mp.get('isCoreXY', False)
         # Axes this stage configures: the setup's axes, plus A (the second Z motor) on a dual-axis stage
         self._axes = list(positionerInfo.axes) + (["A"] if self.isDualAxis and "A" not in positionerInfo.axes else [])
         unknown = [ax for ax in self._axes if ax not in self.axisIds]
         if unknown:
             raise ValueError(f"{name}: no stepperid for axes {unknown}; add them to managerProperties.axisIds")
+        self._position = {ax: 0.0 for ax in self._axes}
 
         def perAxis(key, default):
             # per-axis setup values are named <key><axis>, e.g. stepsizeX, homeSpeedB
@@ -74,8 +86,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
 
         # global offset (i.e. difference between stage zero and device zero)
         self.stageOffsetPositions = {ax: positionerInfo.stageOffsets.get(f'stageOffsetPosition{ax}', 0) for ax in self._axes}
-        # orders the serial thread's position reports and offset changes (_setOffset)
-        self._frameLock = threading.Lock()
+        # orders the board's position reports and offset changes (_setOffset)
+        self._frameLock = threading.RLock()
 
         # Calibrated stepsizes in µm/step
         self.stepSizes = perAxis('stepsize', 1)
@@ -85,12 +97,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         # Travel limits (no-go area) in µm, DEVICE frame, checked by move() and the jog
         # when limit<axis>enabled is set; measured by the FRAME calibration (probeTravelEnd)
         self._initTravelLimits(mp, self._axes)
-        self._limitJogs = set()   # axes jogging as an absolute move to their limit
         # Hardware hard limits - enable physical endstop protection per axis (default True)
         self.hardLimitsEnabled = perAxis('hardLimitsEnabled', True)
-
-        # Calibrated backlash in steps
-        self.backlash = perAxis('backlash', 0)
 
         # maximum / default speed and acceleration per axis
         self.maxSpeed = perAxis('maxSpeed', 10000)
@@ -109,8 +117,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         # before homing XY so the stage cannot drive the objective into the sample.
         self._safeDistanceZHoming = mp.get('safeDistanceZHoming', 0)
 
-        # frame-homing runtime state (cancellable + observable by the frontend)
-        self._frameHomingCancel = threading.Event()
+        # frame-homing runtime state (observable by the frontend)
         self._frameHomingThread = None
         self._frameHomingState = {
             "active": False,
@@ -124,7 +131,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         # if one loses steps; this procedure drives Z into the mechanical stop to
         # mechanically re-sync them. The 'out' direction always follows the Z home
         # direction; only the default travel distance comes from config.
-        self._zSyncCancel = threading.Event()
         self._zSyncThread = None
         self._zSyncDefaultSteps = mp.get('zSyncSteps', 10000)
         self._zSyncState = {
@@ -150,95 +156,39 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                                        steps=mp.get(f'homeSteps{ax}', 0),
                                        hard=mp.get(f'homeHard{ax}', False))
 
-        # CoreXY geometry: X/Y targets are converted in _moveDevice
-        self.isCoreXY = mp.get('isCoreXY', False)
-        # uc2rest's own A/X/Y/Z names (used by its name-based helpers, e.g. stage scans)
-        if 'axisOrder' in mp:
-            self._motor.setMotorAxisOrder(order=self.axisOrder)
+        # TMC settings per axis: the setup's values override the defaults. This cache is what the
+        # frontend reads back; the axes that the setup has values for get them now.
+        self._tmcSettings = {ax: {key: mp.get(f'{key}{ax}', default) for key, default in TMC_DEFAULTS.items()}
+                             for ax in self._axes}
+        # The gamepad's direction and speed per axis, likewise
+        self._joystickSettings = {ax: bool(v) for ax, v in perAxis('joystickInverted', False).items()}
+        self._speedMultiplier = perAxis('speedMultiplier', 1)
 
-        # Enable motors
+        for ax in self._axes:
+            self.setupMotor(ax)
         self.is_enabled = mp.get('isEnable', True)
         self.enableauto = mp.get('enableauto', True)
-        self.enalbeMotors(enable=self.is_enabled, enableauto=self.enableauto)
-
-        # Setup motors (step size, direction, backlash per stepperid in uc2rest)
+        self._applyAtStart("the motors on", self.enalbeMotors, self.is_enabled, self.enableauto)
         for ax in self._axes:
-            self.setupMotor(self.minPos[ax], self.maxPos[ax], self.stepSizes[ax], self.backlash[ax], ax)
+            if mp.get(f'msteps{ax}') is not None:
+                self._applyAtStart(f"the driver of {ax}", self.setupMotorDriver, ax, **self._tmcSettings[ax])
+            if mp.get(f'joystickInverted{ax}') is not None:
+                self._applyAtStart(f"the gamepad direction of {ax}", self._motor.set_joystick_direction,
+                                   self.axisIds[ax], self._joystickSettings[ax])
+            if mp.get(f'speedMultiplier{ax}') is not None:
+                self._applyAtStart(f"the gamepad speed of {ax}", self._motor.set_speed_multiplier,
+                                   self.axisIds[ax], self._speedMultiplier[ax])
+            self._applyAtStart(f"the end switches of {ax}", self._setHardLimits, ax, self.hardLimitsEnabled[ax])
 
         # get bootup position and write to GUI
-        self._position = self.getPosition()
+        self.getPosition()
+        # every stage on this board gets the positions of all its motors
+        self._motor.register_callback(self._name, self._onPosition)
+        self._moving = threading.Event()
+        threading.Thread(target=self._follow, name=f"{name} positions", daemon=True).start()
 
-        # Setup Motor drivers (TMC - if available)
-        # Cache the TMC settings per axis (config values override the defaults).
-        # This cache is the source of truth the frontend reads back, because the
-        # firmware has no reliable TMC read-back command. The values are pushed to
-        # the device below for any axis that is TMC-configured.
-        self._tmcSettings = {}
-        for _ax in self._axes:
-            self._tmcSettings[_ax] = {
-                key: mp.get(f'{key}{_ax}', default)
-                for key, default in (
-                    ('msteps', TMC_DEFAULTS['msteps']),
-                    ('rms_current', TMC_DEFAULTS['rms_current']),
-                    ('sgthrs', TMC_DEFAULTS['sgthrs']),
-                    ('semin', TMC_DEFAULTS['semin']),
-                    ('semax', TMC_DEFAULTS['semax']),
-                    ('blank_time', TMC_DEFAULTS['blank_time']),
-                    ('toff', TMC_DEFAULTS['toff']),
-                )
-            }
-
-        # Apply the cached TMC settings (config merged over TMC_DEFAULTS) to each
-        # axis on launch. TMC_DEFAULTS is the single source of defaults — there
-        # are no per-call hardcoded fallbacks to drift out of sync.
-        try:
-            for _ax in self._axes:
-                if mp.get(f"msteps{_ax}") is None:
-                    continue
-                self.setupMotorDriver(axis=_ax, timeout=1, **self._tmcSettings[_ax])
-        except Exception as e:
-            self.__logger.warning(f"Could not apply TMC settings: {e}")
-
-        # Load joystick-direction inversion per axis from config. The key
-        # ``joystickInverted<AXIS>`` maps directly to managerProperties so the
-        # same JSON field that holds TMC / homing parameters also holds these.
-        self._joystickSettings: dict = {
-            _ax: bool(mp.get(f'joystickInverted{_ax}', False)) for _ax in self._axes}
-        # Apply only axes that have an explicit entry in the config (same
-        # guard used for TMC) so a factory-default config does not spam the
-        # device with unnecessary writes.
-        try:
-            for _ax in self._axes:
-                if mp.get(f'joystickInverted{_ax}') is None:
-                    continue
-                self._motor.set_joystick_direction(
-                    axis=self.axisIds[_ax], inverted=self._joystickSettings[_ax], timeout=1
-                )
-        except Exception as e:
-            self.__logger.warning(f"Could not apply joystick direction settings: {e}")
-
-        # Load joystick-jog speed multiplier per axis from config, same
-        # pattern as the joystick-direction cache above.
-        self._speedMultiplier: dict = perAxis('speedMultiplier', 1)
-        try:
-            for _ax in self._axes:
-                if mp.get(f'speedMultiplier{_ax}') is None:
-                    continue
-                self._motor.set_speed_multiplier(
-                    axis=self.axisIds[_ax], multiplier=self._speedMultiplier[_ax], timeout=1
-                )
-        except Exception as e:
-            self.__logger.warning(f"Could not apply speed multiplier settings: {e}")
-
-        # Optional nudge of -1 / +1 µm per axis (net zero: not limit-checked, a stage parked
-        # on its limit must still start), for old firmware that reported positions only
-        # after a move. Off by default: the positions above come from /motor_get (FRAME,
-        # CAN firmware, 2026-12-13: all axes read right before any move).
-        if mp.get('nudgeOnStart', False):
-            for iAxis in positionerInfo.axes:
-                for v in (-1, 1):
-                    self._moveDevice({iAxis: v}, 1000, is_absolute=False, is_blocking=True, isEnable=True,
-                                     timeout=0.2, is_reduced=True)
+        # save z-position prior to homing
+        self._zPositionPriorHoming = self._position.get("Z", 0)
 
         # optional: home on startup
         onStart = [ax for ax in self._axes if self.homeParams[ax]["onStart"]]
@@ -249,30 +199,20 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             self._homeAxis(ax)
             time.sleep(0.5)
 
-        # Apply hard-limit settings to hardware for all axes
-        try:
-            for _axis in self._axes:
-                # same physical signal as the home endstop: send its polarity, else the
-                # firmware's persisted polarity is reset to 0 until the first homing
-                self._motor.set_hard_limits(axis=self.axisIds[_axis], enabled=self.hardLimitsEnabled[_axis],
-                                            polarity=int(self.homeParams[_axis]["endstoppolarity"]))
-        except Exception as _e:
-            self.__logger.warning(f"Could not apply hard limits on startup: {_e}")
-
-        # save z-position prior to homing
-        self._zPositionPriorHoming = self._position.get("Z", 0)
-
-        # try to register the callback
-        try:
-            # every stage on this board gets the position array (indexed by stepperid)
-            self._motor.register_callback(self._name, callbackfct=self.setPositionFromDevice)
-            self._motor.register_stagescan_callback(self._guardScanOver)
-        except Exception as e:
-            self.__logger.error(f"Could not register callback: {e}")
-
         # do frame homing if enabled
         if mp.get('frameHomeOnStart', 0) and not self.homingLock:
             self.frameHomingProcedure(False)
+
+    # ------------------------------------------------------------------ #
+    # Settings of the motors
+    # ------------------------------------------------------------------ #
+
+    def _applyAtStart(self, what, send, *args, **kwargs):
+        """One setting that the board does not take must not cost the others, or the stage."""
+        try:
+            send(*args, **kwargs)
+        except UC2Error as e:
+            self.__logger.warning(f"Could not set {what}: {e}")
 
     def setHomeParametersAxis(self, axis, speed, direction, endstoppolarity, endposrelease, timeout=None):
         self.homeParams.setdefault(axis, {}).update(
@@ -282,10 +222,12 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
     def setAxisOrder(self, order=[0,1,2,3]):
         """Legacy: order lists the stepperids of A, X, Y, Z."""
         self.axisOrder = list(order)
-        self.axisIds.update(zip(("A", "X", "Y", "Z"), order))
-        self._motor.setMotorAxisOrder(order=order)
+        self.setAxisIds(dict(zip(("A", "X", "Y", "Z"), order)))
+
+    def setAxisIds(self, ids):
+        self.axisIds.update({str(k).upper(): int(v) for k, v in ids.items()})
         for ax in self._axes:
-            self.setupMotor(self.minPos[ax], self.maxPos[ax], self.stepSizes[ax], self.backlash[ax], ax)
+            self.setupMotor(ax)
 
     def enalbeMotors(self, enable=None, enableauto=None):
         """
@@ -294,35 +236,163 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         """
         self._motor.set_motor_enable(enable=enable, enableauto=enableauto)
 
-    def setupMotor(self, minPos, maxPos, stepSize, backlash, axis):
-        self._motor.setup_motor(axis=self.axisIds[axis], minPos=minPos, maxPos=maxPos, stepSize=stepSize, backlash=backlash)
+    def setEnabled(self, is_enabled):
+        self.enalbeMotors(enable=is_enabled)
+        self.is_enabled = is_enabled
 
-    def setBacklash(self, axis, backlashUm):
-        """Set an axis' backlash from a value in microns (e.g. a camera measurement).
+    def setupMotor(self, axis):
+        self._motor.setup_motor(self.axisIds[axis], self.stepSizes[axis])
 
-        Converts microns to hardware steps with the configured per-axis step size
-        and pushes it to the motor, which applies it as a reversal overshoot. The
-        cached ``backlash[axis]`` is updated so a later ``setupMotor`` keeps it.
-        Note: the value is *not* written back to the saved config here.
-        """
-        axis = str(axis).upper()
-        stepSize = self.stepSizes.get(axis, 1) or 1
-        backlashSteps = int(round(float(backlashUm) / stepSize))
-        self._motor.set_backlash(axis=self.axisIds[axis], backlash=backlashSteps)
-        self.backlash[axis] = backlashSteps
-        return {"axis": axis, "backlashUm": float(backlashUm), "backlashSteps": backlashSteps}
+    def _setHardLimits(self, axis, enabled):
+        """The end switches stop ``axis`` in every motion. The level of the pressed switch is the one
+        for homing."""
+        self._motor.set_hard_limits(self.axisIds[axis], enabled=enabled,
+                                    polarity=int(self.homeParams[axis]["endstoppolarity"]))
+        self.hardLimitsEnabled[axis] = enabled
 
-    def setupMotorDriver(self, axis="X", msteps=None, rms_current=None, stall_value=None, sgthrs=None, semin=None, semax=None, blank_time=None, toff=None, timeout=0.1):
+    def setupMotorDriver(self, axis="X", **settings):
+        """``settings``: those of TMC_DEFAULTS, None: as it is."""
         axis = axis.upper()
-        self._motor.set_tmc_parameters(axis=self.axisIds[axis], msteps=msteps, rms_current=rms_current, stall_value=stall_value, sgthrs=sgthrs, semin=semin, semax=semax, blank_time=blank_time, toff=toff, timeout=timeout)
-        # Remember what we applied so the frontend can read it back even though
-        # the firmware has no TMC read-back command.
-        cache = self._tmcSettings.setdefault(axis, dict(TMC_DEFAULTS))
-        for key, value in (('msteps', msteps), ('rms_current', rms_current),
-                           ('sgthrs', sgthrs), ('semin', semin), ('semax', semax),
-                           ('blank_time', blank_time), ('toff', toff)):
-            if value is not None:
-                cache[key] = value
+        settings = {key: value for key, value in settings.items() if value is not None}
+        self._motor.set_tmc_parameters(axis=self.axisIds[axis], **settings)
+        self._tmcSettings.setdefault(axis, dict(TMC_DEFAULTS)).update(settings)
+
+    def setSpeed(self, speed, axis=None):
+        # TODO: Map that to the JSON!
+        if speed is None:
+            return
+        if axis is None:
+            for ax in self._speed:
+                self._speed[ax] = speed
+        else:
+            self._speed[axis] = speed
+
+    # ------------------------------------------------------------------ #
+    # Where the axes are
+    # ------------------------------------------------------------------ #
+
+    def _motorsOf(self, axis):
+        """The stepperids that move with ``axis``: both belts of a CoreXY stage, both Z motors of a
+        dual-axis one."""
+        names = [axis]
+        if self.isCoreXY and axis in ("X", "Y"):
+            names = ["X", "Y"]
+        elif self.isDualAxis and axis == "Z":
+            names = ["Z", "A"]
+        return [self.axisIds[ax] for ax in names]
+
+    def _reported(self):
+        """{axis: device µm}, as the board reported last. An axis whose motor board has not reported
+        since it started is not in it."""
+        reported = self._motor.position
+        found = {ax: reported.get(self.axisIds[ax]) for ax in self._axes}
+        if self.isCoreXY:
+            belts = found.pop("X"), found.pop("Y")
+            if None not in belts:
+                found["X"], found["Y"] = self._motor.cartesian2corexy(*belts)       # its own inverse
+        return {ax: float(v) for ax, v in found.items() if v is not None}
+
+    def _sync(self):
+        """Brings the cached user positions up to date: the newest reports with the newest offset."""
+        with self._frameLock:
+            self._position.update({ax: v - self.stageOffsetPositions[ax] for ax, v in self._reported().items()})
+
+    def _onPosition(self, _):
+        """uc2rest: the board has reported a new position."""
+        self._sync()
+        self._emitPosition()
+
+    def _emitPosition(self):
+        """Send the cached user positions (µm) to the UI (sigUpdateMotorPosition)."""
+        self._commChannel.sigUpdateMotorPosition.emit({self._name: dict(self._position)})
+
+    def _follow(self):
+        """While an axis moves the board is asked where it is, for the UI: on its own it only tells
+        where one came to rest."""
+        while self._moving.wait():
+            self._moving.clear()
+            while any(map(self._isMoving, self._axes)):
+                time.sleep(FOLLOW_S)
+                try:
+                    self._motor.state()
+                except UC2Error as e:
+                    self.__logger.debug(f"No positions of the moving axes: {e}")
+
+    def _look(self, axes):
+        """Asks the board where ``axes`` are now. StageLimitError when it does not say."""
+        try:
+            state = self._motor.state()
+        except UC2Error as e:
+            raise self._refused("The board does not say where the axes are", e) from e
+        silent = [ax for ax in axes if not all(state.get(motor) and state[motor].fresh and state[motor].position is not None
+                                               for motor in self._motorsOf(ax))]
+        if silent:
+            raise self._limitBlocked(f"The motor board of {'/'.join(silent)} does not say where the axis is. Is it "
+                                     "connected?", reason="unreachable", axis=silent[0])
+
+    def _refused(self, what, error, axis=None):
+        """The board said no, or nothing: tells the UI and returns the error to raise."""
+        return self._limitBlocked(f"{what}: {error}", reason=getattr(error, "error", "unreachable"), axis=axis)
+
+    def getPosition(self):
+        """The user positions, asked from the board."""
+        try:
+            self._motor.state()
+        except UC2Error as e:
+            self.__logger.warning(f"The board does not say where the axes are, these are the last known positions: {e}")
+        self._sync()
+        return dict(self._position)
+
+    def get_abs(self, axis):
+        return self._position[axis]
+
+    def getDevicePositionAxis(self, axis="X"):
+        """Live raw device position for one axis (no offset applied).
+
+        Reads directly from the ESP32 firmware; the firmware preserves position
+        across software restarts (steps survive reboot) so this is the stable
+        reference for offset calibration. Raises when the board does not say.
+        """
+        self._look([axis])
+        return self._reported()[axis]
+
+    def isAxisHomed(self, axis: str):
+        """The board's word whether ``axis`` was homed since its motor board started: True, False,
+        or None when it does not say. After such a start A counts from 0 again, which is the 20x's
+        slot on the FRAME: without asking, the turret's slot came from that number (2026-12-22, the
+        4x in place taken for the 20x)."""
+        try:
+            state = self._motor.state().get(self.axisIds[axis])
+        except UC2Error:
+            return None
+        return None if state is None or state.position is None else state.homed
+
+    # what the lens protection needs to know (GuardedStage.py)
+
+    def _device(self, axis):
+        return self._reported().get(axis, super()._device(axis))
+
+    def _isMoving(self, axis):
+        moving = self._motor.moving
+        return any(moving.get(motor) for motor in self._motorsOf(axis))
+
+    def _zLost(self):
+        return self._motor.homed.get(self.axisIds["Z"]) is False
+
+    def _homeSide(self, axis):
+        hp = self.homeParams[axis]      # steps: µm of this axis; direction: that of the motor
+        return int(np.sign(hp["steps"] or hp["direction"] * self.stepSizes[axis]))
+
+    def _guardLook(self):
+        self._look(self._guardAxes)
+        for ax, way in list(self._ways.items()):    # a motion without an answer: did it start?
+            if way.motion is None and not (self._isMoving(ax) and
+                                           way.lo - ARRIVED_UM <= self._device(ax) <= way.hi + ARRIVED_UM):
+                del self._ways[ax]
+
+    # ------------------------------------------------------------------ #
+    # Moves
+    # ------------------------------------------------------------------ #
 
     @property
     def combinedAxes(self):
@@ -330,20 +400,19 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         together for an objective switch (turret and focus arrive together)."""
         return ["XY", "XYZ", "ZA"]
 
-    def move(self, value=0, axis="X", is_absolute=False, is_blocking=True, acceleration=None, speed=None, isEnable=None, timeout=gTIMEOUT, is_reduced=True):
+    def move(self, value=0, axis="X", is_absolute=False, is_blocking=True, acceleration=None, speed=None, timeout=None):
         '''
         Move the motor to a new position
         :param value: The new position (µm); a tuple for a combined axis ("XY", "XYZ")
         :param axis: The axis to move: one of this stage's axes ("X", "B", ...) or a combined axis
         :param is_absolute: If True, the motor will move to the absolute position given by value. If False, the motor will move by the amount given by value.
-        :param is_blocking: If True, the function will block until the motor has reached the new position. If False, the function will return immediately.
+        :param is_blocking: If True, the function will block until the motor has come to rest. If False, the function will return as soon as the board has accepted the move.
         :param acceleration: The acceleration to use for the move (one value or a tuple). If None, the default acceleration for the axis will be used.
         :param speed: The speed to use for the move (one value or a tuple). If None, the default speed for the axis will be used.
-        :param isEnable: If True, the motor will be enabled before the move. If False, the motor will be disabled before the move.
-        :param timeout: The maximum time to wait for the motor to reach the new position. If the motor has not reached the new position after this time, a TimeoutError will be raised.
+        :param timeout: The maximum time (s) to wait, None: as long as it moves. If the motor still moves after this time, a TimeoutError will be raised.
+        :return: how the move ended: "reached", or the board's word for what kept it from that ("stopped", "limit", "replaced", "error"). None when it was not waited for.
+        A move that must not start, or that the board does not start, raises StageLimitError.
         '''
-        if isEnable is None:
-            isEnable = self.is_enabled
         axes = list(axis) if axis in self.combinedAxes else [axis]
         if any(ax not in self._axes for ax in axes):
             self.__logger.error(f'Wrong axis {axis}: this stage has {self._axes} and {self.combinedAxes}')
@@ -351,212 +420,189 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
 
         def perMove(v, default):
             if v is None:
-                return [default[ax] for ax in axes]
-            return list(v) if isinstance(v, (list, tuple, np.ndarray)) else [v] * len(axes)
+                return {ax: default[ax] for ax in axes}
+            return dict(zip(axes, v if isinstance(v, (list, tuple, np.ndarray)) else [v] * len(axes)))
 
-        values = list(value) if len(axes) > 1 else [value]
+        values = dict(zip(axes, value if len(axes) > 1 else [value]))
         speeds = perMove(speed, self.speed)
-        accelerations = perMove(acceleration, self.acceleration)
-        if any(s <= 0 for s in speeds):
+        if any(s <= 0 for s in speeds.values()):
             self.__logger.error(f'Speed for {axis} has to be > 0')
             return
-        if not is_absolute and all(v == 0 for v in values):
-            return
-        asked = self.guardAsk()
-        with self._guardMutex:      # worked out, checked and taken in one go
-            ends = {} if is_absolute else self.guardEnds(dict(zip(axes, values)))
-            # Targets are fixed before the command goes out: uc2rest already counts the move into
-            # its position and a board message that arrives meanwhile pushes that into
-            # self._position, so adding v afterwards counted a relative move twice.
-            targets = {ax: v if is_absolute else self._position.get(ax, 0) + v for ax, v in zip(axes, values)}
-            # refuse targets in the no-go area (device frame: user target + offset), and ways that
-            # bring a lens too close to the sample
-            try:
-                wanted = {ax: t + self.stageOffsetPositions[ax] for ax, t in targets.items()}
-                self.checkTravelLimits(wanted)
-                way = wanted if is_absolute else ends
-                legs = self.guardTake(way, asked, relative=not is_absolute)
-            except StageLimitError as e:
-                self.__logger.warning(str(e))
-                raise
-        if len(legs) > 1:       # one after the other, the lens is never up while XY crosses
-            self._moveLegs(legs, asked, dict(zip(axes, speeds)), dict(zip(axes, accelerations)), is_blocking,
-                           isEnable=isEnable, timeout=timeout, is_reduced=is_reduced)
-            return
-        # Apply offset for absolute moves: convert from user position to device position
-        device = {ax: v + self.stageOffsetPositions[ax] if is_absolute else v for ax, v in zip(axes, values)}
-        self._moveDevice(device, dict(zip(axes, speeds)), dict(zip(axes, accelerations)), is_absolute=is_absolute,
-                         is_blocking=is_blocking, isEnable=isEnable, timeout=timeout, is_reduced=is_reduced,
-                         way=way, asked=asked)
-        if not (is_blocking and self.guardReplacesCeiling()):       # else _moveDevice made sure of it
-            self._guardCounts(targets)
-
-    def _moveLegs(self, legs, asked, speed, acceleration=None, is_blocking=True, **kwargs):
-        """The moves of guardTake, one after the other. Each one makes the next one safe, so the
-        next starts only when the one before got there: StageLimitError after a stop."""
+        if is_absolute:
+            targets = {ax: v + self.stageOffsetPositions[ax] for ax, v in values.items()}
+        else:
+            targets = {ax: v for ax, v in values.items() if v}
+            if not targets:
+                return "reached"
         try:
-            for leg, then in zip(legs, legs[1:] + [None]):
-                arrived = self._moveDevice(leg, speed, acceleration, is_absolute=True, asked=asked,
-                                           is_blocking=is_blocking or then is not None, **kwargs)
-                if then and not (arrived and self._guardStandsAt(leg) and self._guardOwns(then, asked)):
-                    raise self._limitBlocked(f"{'/'.join(then)} not moved: {'/'.join(leg)} had to go first and was "
-                                             "stopped, or another command came in between. "
-                                             "Lens protection, Objective page.", reason=GUARD_REASON, axis="Z")
-        finally:
-            self._guardGiveUp(asked)
+            motion = self._moveDevice(targets, speeds, perMove(acceleration, self.acceleration),
+                                      is_absolute=is_absolute, limited=True, timeout=timeout)
+        except StageLimitError as e:
+            self.__logger.warning(str(e))
+            raise
+        return self._ended(motion, timeout) if is_blocking else None
 
-    def _moveDevice(self, targets, speed, acceleration=None, is_absolute=False, is_blocking=True, isEnable=None, timeout=gTIMEOUT, is_reduced=False, way=None, asked=None):
-        """One move in device coordinates (no offsets, no soft limits).
+    def _moveDevice(self, targets, speed, acceleration=None, is_absolute=True, asked=None, limited=False, guarded=True, timeout=None):
+        """Starts a move {axis: device µm} and returns uc2rest's Move; ``_ended`` waits for it.
 
-        targets: {axis: value}; speed/acceleration: {axis: value} or one value for all.
-        Applies the CoreXY transform to X/Y and lets A follow Z on a dual-axis stage.
-        ``asked``: what guardAsk() gave when the move was asked for. ``way``: where it may end,
-        if guardTake() was told so; else that is worked out and checked here (StageLimitError).
-        Returns False when it was waited for but ended before its targets, else True.
+        speed, acceleration: {axis: value} or one value for all.
+        asked: guardAsk() of the procedure this move is a part of: a Stop since then calls it off.
+        limited: only within the travel limits.
+        guarded: with the lens protection. It may make two moves of it, the lens back first: then this
+            waits for the first one (``timeout``).
+        StageLimitError when it must not start, or the board does not start it.
         """
-        if isEnable is None:
-            isEnable = self.is_enabled
-        targets = dict(targets)
-        asked = asked or self.guardAsk()
-        way = self._guardBegin(way or dict(targets), asked, None if is_absolute else lambda: self.guardEnds(targets))
-        speed = dict(speed) if isinstance(speed, dict) else {ax: speed for ax in targets}
-        acceleration = dict(acceleration) if isinstance(acceleration, dict) else {ax: acceleration for ax in targets}
-        if self.isCoreXY and ("X" in targets or "Y" in targets):
-            # both belts move for X and for Y
-            targets["X"], targets["Y"] = self._motor.cartesian2corexy(targets.get("X", 0), targets.get("Y", 0))
-            speed["X"] = speed["Y"] = speed.get("X", speed.get("Y"))
-            acceleration["X"] = acceleration["Y"] = acceleration.get("X", acceleration.get("Y"))
+        if asked is None:
+            asked = self.guardAsk()
+        with self._guardMutex:
+            if not is_absolute:
+                start = self._whereFrom(targets)
+                targets = {ax: start[ax] + v for ax, v in targets.items()}
+            if limited:
+                self.checkTravelLimits(targets)
+            legs = self.guardLegs(targets) if guarded else [targets]
+            motion = self._startMove(legs[0], speed, acceleration, asked)
+        for before, leg in zip(legs, legs[1:]):
+            if self._ended(motion, timeout) != "reached" or self.guardCalledOff(asked, targets):
+                raise self._limitBlocked(f"{'/'.join(leg)} not moved: {'/'.join(before)} had to go first and was "
+                                         "stopped. Lens protection, Objective page.", reason=GUARD_REASON, axis="Z")
+            with self._guardMutex:      # something else may have moved meanwhile
+                self.checkGuard(leg)
+                motion = self._startMove(leg, speed, acceleration, asked)
+        return motion
+
+    def _whereFrom(self, axes):
+        """Where a relative move of ``axes`` starts (device µm): where they are going at the moment, or
+        stand."""
+        start = {ax: way.goal for ax, way in self._ways.items() if ax in axes and way.motion is not None
+                 and way.goal is not None and not way.over and not self.guardCalledOff(way.asked, [ax])}
+        standing = [ax for ax in axes if ax not in start]
+        if standing:
+            self._look(standing)
+            reported = self._reported()
+            start.update({ax: reported[ax] for ax in standing})
+        return start
+
+    def _startMove(self, targets, speed, acceleration, asked, goal=True):
+        """Sends a move {axis: device µm} that was checked, under the mutex. Not ``goal``: a jog, which
+        will be stopped on the way."""
+        def each(values):
+            return dict(values) if isinstance(values, dict) else dict.fromkeys(targets, values)
+        motors, speeds, accelerations = dict(targets), each(speed), each(acceleration)
+        if self.isCoreXY and ("X" in targets or "Y" in targets):    # both belts move for X and for Y
+            place = {**self._whereFrom([ax for ax in ("X", "Y") if ax not in targets]), **targets}
+            motors["X"], motors["Y"] = self._motor.cartesian2corexy(place["X"], place["Y"])
+            for values in (speeds, accelerations):
+                values["X"] = values["Y"] = values.get("X", values.get("Y"))
         if self.isDualAxis and "Z" in targets:
-            targets["A"], speed["A"], acceleration["A"] = targets["Z"], speed["Z"], acceleration.get("Z")
-        ids = {ax: self.axisIds[ax] for ax in targets}
-        before = np.array(self._motor.currentPosition, dtype=float)
-        reply = self._motor.move_axes({ids[ax]: v for ax, v in targets.items()},
-                                      speed={ids[ax]: speed[ax] for ax in targets},
-                                      acceleration={ids[ax]: acceleration.get(ax) for ax in targets},
-                                      is_absolute=is_absolute, is_blocking=is_blocking, is_enabled=isEnable,
-                                      timeout=timeout, is_reduced=is_reduced)
-        if not is_blocking:
-            if self._guardStoppedWhileSent(way):
-                self._motor.stop(axis=list(ids.values()))
-            return True
-        # uc2rest answers with a text when no confirmation came, with {'return':-1} as a text when
-        # there was nothing to move, and it knows where the board said the axes stopped, if it did
-        confirmed = not isinstance(reply, str) or reply.startswith("{'return'")
-        known = getattr(self._motor, "positionKnown", None)
-        told = known is None or not self.guardReplacesCeiling() or all(
-            known[ids[ax]] for ax in self._guarded(targets) if targets[ax] or is_absolute)
-        if confirmed and told and not any(isinstance(v, tuple) for v in way.values()) and all(
-                abs(self._motor.currentPosition[ids[ax]] - (v if is_absolute else before[ids[ax]] + v))
-                <= self._slack(ax) for ax, v in targets.items() if v or is_absolute) and self._guardArrived(way, asked):
-            return True
-        # Stop, an end switch, a stall, a lost message, or it started somewhere on its way
-        if not self.guardReplacesCeiling():
-            return False
-        if confirmed:       # it is over, wherever that was
-            self._guardOver(lambda ax, span: ax in way and span.move is asked)
-        self._guardSettle()
-        return all(ax not in self._spans and self._isAt(ax, end) for ax, end in way.items())
+            for values in (motors, speeds, accelerations):
+                values["A"] = values["Z"]
+        ids = self.axisIds
+        return self._send(targets, asked, lambda unless: self._motor.move(
+            {ids[ax]: v for ax, v in motors.items()}, speed={ids[ax]: speeds[ax] for ax in motors},
+            acceleration={ids[ax]: accelerations[ax] for ax in motors}, wait=False, unless=unless), targets if goal else {})
 
-    def _guardForget(self, axes):
-        """uc2rest counts a move as done once it is sent, and skips the next one to the same
-        target: for these axes only the board's next report or answer counts."""
-        known = getattr(self._motor, "positionKnown", None)
-        if known is None:
-            return
-        axes = set(axes)
-        if self.isCoreXY and axes & {"X", "Y"}:
-            axes |= {"X", "Y"}
-        if self.isDualAxis and "Z" in axes:
-            axes.add("A")
-        for ax in axes:
-            known[self.axisIds[ax]] = False
+    def _send(self, way, asked, start, goals={}):
+        """Starts a motion that was checked, under the mutex: ``start(unless)`` sends it.
 
-    def _isAt(self, axis, end) -> bool:
-        """``axis`` stands at ``end`` (device µm or (lo, hi)), as far as the last report goes."""
-        lo, hi = end if isinstance(end, tuple) else (end, end)
-        slack = self._slack(axis)
-        return lo - slack <= self._position[axis] + self._guardOffset(axis) <= hi + slack
+        way: {axis: device µm or (lo, hi)}, where it may go; that counts for what is checked from now
+        on, until the board says that the motion is over. goals: {axis: where it ends}, if it is known.
+        """
+        before = dict(self._ways)
+        self._ways.update({ax: _Way(*self._reach(ax, way), asked, goals.get(ax)) for ax in way})
+        try:
+            motion = start(lambda: self.guardCalledOff(asked, way))
+        except NoAnswer as e:       # it may move: the way counts until the board says that it stands
+            raise self._refused(f"Nobody knows whether {'/'.join(way)} moves", e, next(iter(way), None)) from e
+        except Refused as e:
+            self._ways = before
+            raise self._refused(f"{'/'.join(way)} not moved", e, next(iter(way), None)) from e
+        except ValueError:
+            self._ways = before
+            raise
+        if self._neverSent(motion):
+            self._ways = before
+            raise StageLimitError(f"{'/'.join(way)} not moved: stopped before the move began.", "stopped")
+        self._ways.update({ax: self._ways[ax]._replace(motion=motion) for ax in way})
+        for ax in way:
+            if ax in before and self._jogs.get(ax) is before[ax].asked:     # that jog is over
+                self._jogs.pop(ax, None)
+        self._moving.set()
+        return motion
 
-    def _slack(self, axis) -> float:
-        i, motor = self.axisIds[axis], self._motor
-        return ARRIVED_UM + abs(motor.stepSize[i]) * (2 + abs(motor.backlash[i]))
+    @staticmethod
+    def _neverSent(motion):
+        """A Stop came first."""
+        return motion.end == "stopped" and not motion.positions
 
-    def _moveDeviceGuarded(self, targets, speed, is_blocking):
-        """Absolute device move to a stored position: no travel limits, but the lens protection
-        (in two moves where that is what makes it safe)."""
-        asked = self.guardAsk()
-        self._moveLegs(self.guardTake(targets, asked), asked, speed, is_blocking=is_blocking)
+    def _ended(self, motion, timeout=None):
+        """Waits until a motion is over, and returns how it ended."""
+        try:
+            end = motion.wait(timeout)
+        except NoAnswer as e:
+            raise self._refused("Nobody knows where the axes stand", e) from e
+        finally:
+            self._sync()
+        if end != "reached":
+            self.__logger.warning(f"A move ended with {end!r}, at {dict(self._position)}")
+        return end
 
-    def measure(self, sensorID=0, NAvg=100):
-        return self._motor.read_sensor(sensorID=sensorID, NAvg=NAvg)
+    def _go(self, targets, speed, asked, **kwargs):
+        """A move that a procedure waits for, and cannot go on without."""
+        self._must(f"The move of {'/'.join(targets)}", self._ended(self._moveDevice(targets, speed, asked=asked, **kwargs)))
 
-    def setupPIDcontroller(self, PIDactive=1, Kp=100, Ki=10, Kd=1, target=500, PID_updaterate=200):
-        return self._motor.set_pidcontroller(PIDactive=PIDactive, Kp=Kp, Ki=Ki, Kd=Kd, target=target,
-                                             PID_updaterate=PID_updaterate)
+    @staticmethod
+    def _must(what, end):
+        if end != "reached":
+            raise StageLimitError(f"{what} ended with {end!r}", str(end))
+
+    # ------------------------------------------------------------------ #
+    # Jogs and Stop
+    # ------------------------------------------------------------------ #
 
     def moveForeverByAxis(self, speed=0, axis="X", is_stop=False):
         self.moveForever(speed={axis: speed}, is_stop=is_stop)
 
     def moveForever(self, speed=(0, 0, 0, 0), is_stop:bool=False):
-        """speed: {axis: speed} or the legacy tuple (A, X, Y, Z).
+        """speed: {axis: speed} or the legacy tuple (A, X, Y, Z). A speed of 0 ends a jog of that
+        axis, is_stop ends whatever moves the axes.
 
         An axis with travel limits enabled, or one that would bring a lens too close to the
         sample, jogs as an absolute move to the limit in the direction of travel, so it stops
-        there; it is stopped again with is_stop/speed 0. The board's own gamepad jogs in the
-        firmware and is not limited here. With the protection on the stops of a call go out
-        first: they must not wait for the checks of its jogs.
+        there. The board's own gamepad jogs in the firmware and is not limited here.
         """
         if not isinstance(speed, dict):
             speed = dict(zip(("A", "X", "Y", "Z"), speed))
-        asked = self.guardAskJog(speed)     # an older one that still waits for its check will not start
-        free, ways, guarded = {}, {}, self.guardReplacesCeiling()
-        for ax in sorted(speed, key=lambda ax: not is_stop and bool(speed[ax])) if guarded else speed:
-            v = speed[ax]
-            if is_stop or not v:
-                if ax in self._limitJogs:
-                    self._limitJogs.discard(ax)
-                    self._guardStopped([ax])
-                    self._motor.stop(axis=self.axisIds[ax])
-                elif not self.limitEnabled.get(ax):
-                    self._guardStopped([ax])
-                    free[ax] = v
-                continue
-            if guarded and free and not ways:       # only stops so far
-                self._sendFree(free, ways, is_stop)
-                free = {}
-            far = self._position.get(ax, 0) + self.stageOffsetPositions.get(ax, 0) + np.sign(v) * JOG_REACH_UM
+        speed = {ax: v for ax, v in speed.items() if ax in self._axes}
+        ended = [ax for ax, v in speed.items() if is_stop or not v and ax in self._jogs]
+        jogs = {} if is_stop else {ax: v for ax, v in speed.items() if v}
+        asked = self.guardAsk()
+        self._jogs.update(dict.fromkeys(jogs, asked))       # an older one that still waits will not start
+        if ended:       # first: it must not wait for the checks of the others
+            self._stopAxes(ended)
+        for ax, v in jogs.items():
             try:
-                with self._guardMutex:      # checked and taken in one go: two jogs may come at once
-                    if self.guardCalledOff(asked[ax], [ax]):
-                        continue
-                    end = self._jogEnd(ax, v, self.guardJogEnd(ax, v))
-                    way = {ax: end if np.isfinite(end) else far}
-                    self._guardClaim(way, asked[ax])
-                if np.isfinite(end):
-                    self._jogToLimit(ax, v, end, asked[ax])
-                else:
-                    free[ax], ways[ax] = v, way
+                self._jog(ax, v, asked)
             except StageLimitError as e:        # the UI was told
                 self.__logger.warning(str(e))
-        for ax, way in ways.items():
-            if self.limitEnabled.get(ax):       # open on this side; or its stop would not be sent
-                self._limitJogs.add(ax)
-            else:
-                self._limitJogs.discard(ax)
-            try:
-                self._guardBegin(way, asked[ax])
-            except StageLimitError as e:
-                self.__logger.warning(str(e))
-                del free[ax]
-        if free:
-            self._sendFree(free, ways, is_stop)
 
-    def _sendFree(self, speeds, ways, is_stop):
-        """Free jogs and stops {axis: speed} in one command; ``ways``: those of the jogs."""
-        self._motor.move_forever(speed={self.axisIds[ax]: v for ax, v in speeds.items()}, is_stop=is_stop)
-        late = [self.axisIds[ax] for ax, way in ways.items() if ax in speeds and self._guardStoppedWhileSent(way)]
-        if late:
-            self._motor.stop(axis=late)
+    def _jog(self, axis, speed, asked):
+        with self._guardMutex:
+            if self._jogs.get(axis) is not asked:
+                return      # let go meanwhile, or a newer one came
+            end = self._jogEnd(axis, speed, self.guardJogEnd(axis, speed))
+            if np.isfinite(end):
+                if (end - self._guardRange(axis)[0 if speed > 0 else 1]) * speed <= 0:
+                    raise self._limitBlocked(f"{self._name} {axis}: at the travel limit {end:.0f} µm (device frame), "
+                                             "jog refused", axis=axis)
+                self._startMove({axis: end}, abs(speed), None, asked, goal=False)
+                return
+            speeds = dict.fromkeys(self._motorsOf(axis), speed)
+            if self.isCoreXY and axis in ("X", "Y"):
+                belts = self._motor.cartesian2corexy(*((speed, 0) if axis == "X" else (0, speed)))
+                speeds = dict(zip(self._motorsOf(axis), belts))
+            self._send({axis: self._device(axis) + np.sign(speed) * JOG_REACH_UM}, asked,
+                       lambda unless: self._motor.jog(speeds, unless=unless))
 
     def _jogEnd(self, axis, speed, guardEnd=None) -> float:
         """Where a jog ends (device µm): the travel limit or ``guardEnd`` (where a lens has to
@@ -568,22 +614,36 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             end = min(end, guardEnd) if speed > 0 else max(end, guardEnd)
         return end
 
-    def _jogToLimit(self, axis, speed, end, asked):
-        """Jog as an absolute move to ``end`` (device µm)."""
-        here = self._position.get(axis, 0) + self.stageOffsetPositions[axis]
-        if self.guardReplacesCeiling():     # it may be on its way there already, by an earlier jog
-            here = self._guardRange(axis)[0 if speed > 0 else 1]
-        if (end - here) * speed <= 0:
-            self._limitBlocked(f"{self._name} {axis}: at the travel limit {end:.0f} µm (device frame), "
-                               "jog refused", axis=axis)
-            self._guardGiveUp(asked)
-            return
-        target = {axis: end}
-        if self.isCoreXY and axis in ("X", "Y"):     # absolute CoreXY moves need both coordinates
-            other = "Y" if axis == "X" else "X"
-            target[other] = self._position.get(other, 0) + self.stageOffsetPositions[other]
-        self._limitJogs.add(axis)       # first: it may be let go before it is sent
-        self._moveDevice(target, abs(speed), is_absolute=True, is_blocking=False, asked=asked)
+    def forceStop(self, axis):
+        self._stopAxes([axis] if axis in self._axes else self._axes)
+
+    def stopAll(self):
+        self._stopAxes(self._axes)
+
+    def _stopAxes(self, axes):
+        """Stops ``axes``, and what was asked for before and waits to move them will not start. Waits
+        for nothing but the board. StageLimitError when it does not confirm that they stand."""
+        jogs = {ax: self._jogs.get(ax) for ax in axes}
+        self._stops.update({ax: object() for ax in axes})
+        try:
+            self._motor.stop([motor for ax in axes for motor in self._motorsOf(ax)])
+        except UC2Error as e:
+            raise self._refused(f"The Stop of {'/'.join(axes)} was not confirmed", e, axes[0]) from e
+        for ax, jog in jogs.items():
+            if self._jogs.get(ax) is jog:
+                self._jogs.pop(ax, None)
+
+    # ------------------------------------------------------------------ #
+    # Homing
+    # ------------------------------------------------------------------ #
+
+    def _sweep(self, axis, distance, speed, asked):
+        """Drives ``axis`` by ``distance`` (µm) whatever its limits: into the end switch, or a
+        mechanical stop. Waits for it, and returns how it ended."""
+        with self._guardMutex:
+            self.checkGuardSweep(axis, np.sign(distance))
+            motion = self._moveDevice({axis: distance}, speed, is_absolute=False, asked=asked, guarded=False)
+        return self._ended(motion)
 
     def probeTravelEnd(self, axis, maxUm, speed=None, backoffUm=500.0):
         """Measure where an axis' far end switch is (FRAME calibration).
@@ -600,188 +660,81 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                                "without them the probe would ram the mechanical stop")
         if self.isCoreXY:
             raise RuntimeError("travel probing is not supported on CoreXY stages")
-        hp = self.homeParams[axis]
-        speed = speed or hp["speed"]
-        away = -hp["direction"]
-
-        def seconds(um):
-            return abs(um) / max(abs(self.stepSizes[axis]), 1e-9) / speed * 1.5 + 5
-
-        asked, start = self.guardAsk(), self.getDevicePositionAxis(axis)
-        way = self.guardEnds({axis: away * maxUm})
-        self.guardSweep(axis, way, asked, relative=True)
-        self._moveDevice({axis: away * maxUm}, speed, is_absolute=False, is_blocking=True,
-                         timeout=seconds(maxUm), way=way, asked=asked)
+        speed, away, asked = speed or self.homeParams[axis]["speed"], -self._homeSide(axis), self.guardAsk()
+        start = self.getDevicePositionAxis(axis)
+        ended = self._sweep(axis, away * maxUm, speed, asked)
+        if ended != "limit":
+            self._must(f"The search for the end switch of {axis}", ended)
         end = self.getDevicePositionAxis(axis)
-        self._moveDevice({axis: -away * backoffUm}, speed, is_absolute=False, is_blocking=True,
-                         timeout=seconds(backoffUm), asked=asked)
-        self._position.update(self.getPosition())
-        tripped = abs(end - start) < 0.98 * maxUm
-        return start, (end if tripped else None)
-
-    def setEnabled(self, is_enabled):
-        self.is_enabled = is_enabled
-
-    def setSpeed(self, speed, axis=None):
-        # TODO: Map that to the JSON!
-        if speed is None:
-            return
-        if axis is None:
-            for ax in self._speed:
-                self._speed[ax] = speed
-        else:
-            self._speed[axis] = speed
-
-    def setPosition(self, value, axis):
-        # print(f"setPosition - Axis: {axis} -> New Value: {value}")
-        self._position[axis] = value
-
-    def setPositionOnDevice(self, value, axis):
-        """Set the board's position register of ``axis`` to ``value`` (device frame, µm);
-        the cached user position becomes value - offset."""
-        self._motor.set_position(self.axisIds[axis], value)
-        self.setPosition(value - self.stageOffsetPositions.get(axis, 0), axis)
-
-    def setPositionFromDevice(self, positionArray: np.array):
-        """uc2rest position callback (serial thread, or the thread of a move that re-read a
-        wrong report). positionArray: device frame (µm) by stepperid. Caches and shows the user
-        positions (device - offset) of the axes the board has reported; uc2rest's positionKnown
-        marks the others, which are 0 plus the moves sent, not where the motor is."""
-        known = getattr(self._motor, "positionKnown", None)   # older uc2rest: every entry
-        with self._frameLock:
-            for ax in self._axes:
-                sid = self.axisIds[ax]
-                value = float(positionArray[sid])
-                if (known is None or known[sid]) and np.isfinite(value):
-                    self._guardReported(ax, value)      # also into self._position
-            self._emitPosition()
-
-    def _emitPosition(self):
-        """Send the cached user positions (µm) to the UI (sigUpdateMotorPosition)."""
-        self._commChannel.sigUpdateMotorPosition.emit(
-            {self._name: {ax: self._position[ax] for ax in self._axes if ax in self._position}})
-
-    def closeEvent(self):
-        pass
-
-    def _readDevicePositions(self):
-        """Device positions as an array indexed by stepperid, NaN where the reply did not
-        carry the axis (uc2rest >= the 'missing' argument; older ones report 0 there). Ids 0-3
-        are the board's own axes, which a bare /motor_get lists; other ids (CAN) are asked for
-        explicitly."""
-        ids = [self.axisIds[ax] for ax in self._axes]
-        axis = None if max(ids) < 4 else ids
-        try:
-            return 1. * self._motor.get_position(axis=axis, missing=np.nan)
-        except TypeError:
-            return 1. * self._motor.get_position(axis=axis)
-
-    def _twoAxesAlike(self, positions):
-        """Two axes at the same step count, not 0: hardly ever true, but what it looks like
-        when the board reports one axis' position as another's."""
-        ids = [self.axisIds[ax] for ax in self._axes]
-        size = getattr(self._motor, "stepSize", None)
-        steps = [round(float(positions[i] / size[i])) if size is not None and size[i] else positions[i]
-                 for i in ids if np.isfinite(positions[i])]
-        steps = [abs(s) for s in steps if s]
-        return len(set(steps)) < len(steps)
-
-    def getPosition(self):
-        """User positions read from the board. An axis the reply did not carry (lost reply,
-        or a position push of another motor that shared the qid - it read as 0, FRAME
-        calibration 2026-11-12) is read once more, then taken from the last known position.
-        A reply with two axes alike is asked for again: about 3 % of a FRAME's replies gave
-        the turret's position as X or Y (2026-12-17)."""
-        try:
-            for _ in range(3):
-                allPositions = self._readDevicePositions()
-                if not self._twoAxesAlike(allPositions):
-                    break
-            missing = [ax for ax in self._axes if np.isnan(allPositions[self.axisIds[ax]])]
-            if missing:
-                again = self._readDevicePositions()
-                for ax in missing:
-                    allPositions[self.axisIds[ax]] = again[self.axisIds[ax]]
-                missing = [ax for ax in missing if np.isnan(allPositions[self.axisIds[ax]])]
-                if missing:
-                    self.__logger.warning(f"no position reply for {missing} - using the last known position")
-            last = getattr(self, "_position", None) or {}       # getPosition() also fills it in __init__
-            return {ax: (last.get(ax, 0.0) if ax in missing
-                         else allPositions[self.axisIds[ax]] - self.getStageOffsetAxis(ax)) for ax in self._axes}
-        except Exception as e:
-            self.__logger.error(e)
-            return self._position
-
-
-    def forceStop(self, axis):
-        if axis in self._axes:
-            self._stopMotors([axis], self.axisIds[axis])
-        else:
-            self.stopAll()
-
-    def _stopMotors(self, axes, ids):
-        overtaken = self._guardStopped(axes)
-        self._motor.stop(axis=ids)
-        if overtaken and self.guardReplacesCeiling():
-            time.sleep(0.05)        # the command of a move that had just begun may go out only now
-            with self._guardBooks:  # but not what was sent somewhere else since
-                again = [self.axisIds[ax] for ax in axes if ax not in self._spans or self._spans[ax].move is None]
-            if again:
-                self._motor.stop(axis=again)
-
-    def get_abs(self, axis):
-        return self._position[axis]
-
-    def stopAll(self):
-        self._stopMotors(self._axes, [self.axisIds[ax] for ax in self._axes])
+        self._go({axis: -away * backoffUm}, speed, asked, is_absolute=False)
+        return start, (end if ended == "limit" else None)
 
     def doHome(self, axis, isBlocking=False, homeDirection=None, homeSpeed=None, homeEndstoppolarity=None, homeEndposRelease=None, homeTimeout=None, hardHome=None):
-        hp = self.homeParams.get(axis)
-        if hp and (hp["enabled"] or abs(hp["steps"]) > 0):
+        if axis in self.homeParams:
             return self._homeAxis(axis, isBlocking, hardHome)
 
-    def _homeAxis(self, axis, isBlocking=False, hardHome=None):
-        """Home one axis. Blocking: returns the uc2rest reply (frames list whose last
-        frame carries home.status "done"/"timeout", or an error string); else the qid.
-        StageLimitError while homing is locked."""
+    def _homeAxis(self, axis, isBlocking=False, hardHome=None, asked=None):
+        """Home one axis, as the setup says. Returns how that ended ("reached", "timeout",
+        "stopped", ...); None when it is not waited for, or the axis has no homing.
+        StageLimitError while homing is locked, and when it must not or does not start."""
         self.checkHoming()
         hp = self.homeParams[axis]
-        r, asked = "done", self.guardAsk()
-        # move z prior to homing X/Y?
-        if axis in ("X", "Y") and self._safeDistanceZHoming != 0 and "Z" in self.homeParams:
-            self.move(value=self._zPositionPriorHoming + self._safeDistanceZHoming, speed=self.homeParams["Z"]["speed"], axis="Z", is_absolute=True, is_blocking=True)
-        direction = np.sign(hp["steps"]) if hp["steps"] else hp["direction"]
-        if abs(hp["steps"]) > 0:
-            # no endstop: move by homeSteps, release, call that 0
-            # blind homing drives into the mechanical stop on purpose: not limit-checked
-            way = self.guardEnds({axis: hp["steps"]})
-            self.guardSweep(axis, way, asked, direction, relative=True)
-            self._moveDevice({axis: hp["steps"]}, hp["speed"], is_absolute=False, is_blocking=True, way=way, asked=asked)
-            self._moveDevice({axis: -np.sign(hp["steps"])*np.abs(hp["endposrelease"])}, hp["speed"],
-                             is_absolute=False, is_blocking=True, asked=asked)
-            self.setPositionOnDevice(value=0, axis=axis)     # device 0, like an endstop homing
-        elif hp["enabled"]:
-            hard = hp["hard"] if hardHome is None else hardHome
-            here = self._position.get(axis, 0) + self.stageOffsetPositions.get(axis, 0)
-            way = {axis: (min(0.0, here - JOG_REACH_UM), max(0.0, here + JOG_REACH_UM)) if axis != "Z" else 0.0}
-            self.guardSweep(axis, way, asked, direction)
-            self._guardBegin(way, asked)
-            # Python wait (ms) must outlast the firmware homing timeout, else a blocking
-            # call returns while the MCU is still homing
-            r = self._homeModule.home(axis=self.axisIds[axis], speed=hp["speed"], direction=hp["direction"],
-                                      endstoppolarity=hp["endstoppolarity"], endposrelease=hp["endposrelease"],
-                                      endstoptimeout=hp["timeout"], timeout=(hp["timeout"] or 20000) + 5000,
-                                      isBlocking=isBlocking, hardhome=bool(hard))
-            if isBlocking and self.guardReplacesCeiling():      # it may have been stopped
-                if not isinstance(r, str):          # an answer, not "no answer yet": it is over
-                    self._guardOver(lambda ax, span: span.move is asked)
-                self._guardSettle()
-        else:
+        if not hp["enabled"] and not hp["steps"]:
             self.__logger.info(f"No homing parameters set for {axis} axis or not enabled in settings.")
             return None
+        if asked is None:
+            asked = self.guardAsk()
+        side, speed = self._homeSide(axis), hp["speed"]
+        # move z prior to homing X/Y?
+        if axis in ("X", "Y") and self._safeDistanceZHoming != 0 and "Z" in self.homeParams:
+            z = self._zPositionPriorHoming + self._safeDistanceZHoming + self.stageOffsetPositions["Z"]
+            self._go({"Z": z}, self.homeParams["Z"]["speed"], asked, limited=True)
+        if hp["steps"]:
+            # no end switch: move by homeSteps into the mechanical stop, release, call that 0
+            self._must(f"Homing {axis}", self._sweep(axis, hp["steps"], speed, asked))
+            if hp["endposrelease"]:
+                self._go({axis: -side * abs(hp["endposrelease"])}, speed, asked, is_absolute=False)
+            self._motor.set_position(self.axisIds[axis], 0)
+            ended = "reached"
+        else:
+            hard = hp["hard"] if hardHome is None else hardHome
+            with self._guardMutex:
+                self.checkGuardSweep(axis, side)
+                release = self._homeRelease(axis)       # motor steps
+                here, there = self._device(axis), release * self.stepSizes[axis]
+                # it may be anywhere, but not farther from the switch than now or at the end
+                way = (min(0.0, here - JOG_REACH_UM), max(0.0, here + JOG_REACH_UM))
+                if axis == "Z":
+                    way = (here - JOG_REACH_UM, there) if side < 0 else (there, here + JOG_REACH_UM)
+                motion = self._send({axis: way}, asked, lambda unless: self._motor.home(
+                    self.axisIds[axis], speed=speed, direction=hp["direction"], timeout=(hp["timeout"] or 20000) / 1000,
+                    polarity=hp["endstoppolarity"], offset=release, hard=bool(hard), wait=False,
+                    on_end=self._homingEnded, unless=unless))
+            ended = self._ended(motion) if isBlocking else None
         if axis == "Z":
             self._zPositionPriorHoming = 0
-        return r
+        return ended
+
+    def _homeRelease(self, axis):
+        """Where ``axis`` stops after homing, in motor steps from its end switch."""
+        hp = self.homeParams[axis]
+        release = hp["endposrelease"]
+        if axis == "Z":     # not where a lens could be too close
+            release = self.guardCapZ(release * self.stepSizes[axis]) / self.stepSizes[axis]
+        if release * hp["direction"] > 0:
+            self.__logger.warning(f"{axis} stays at its end switch after homing: homeEndposRelease{axis} = "
+                                  f"{hp['endposrelease']} points into it")
+            return 0
+        return int(release)
+
+    def _homingEnded(self, motion):
+        if motion.end == "reached":
+            for callback in self._homingCallbacks:
+                callback()
+
+    def register_homing_callback(self, on_homed_fct):
+        """``on_homed_fct()`` is called whenever the board has homed an axis."""
+        self._homingCallbacks.append(on_homed_fct)
 
     # per-axis shortcuts used by other controllers
     def home_x(self, isBlocking=False, *args, **kwargs):
@@ -796,36 +749,9 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
     def home_a(self, isBlocking=False, *args, **kwargs):
         return self._homeAxis("A", isBlocking)
 
-    def startStageScanning(self, nStepsLine=100, dStepsLine=1, nTriggerLine=1, nStepsPixel=100, dStepsPixel=1, nTriggerPixel=1, delayTimeStep=10, nFrames=5, isBlocking=False):
-        def area():
-            reach = {"X": abs(nStepsLine * dStepsLine * self.stepSizes["X"]),
-                     "Y": abs(nStepsPixel * dStepsPixel * self.stepSizes["Y"])}
-            return self.guardArea({ax: (None, v, v) for ax, v in reach.items()})
-        with self.guardScanTurn() as asked:
-            self._guardBegin(area(), asked, area, 5 + nFrames * nStepsLine * nStepsPixel * delayTimeStep / 1000)
-            self._motor.startStageScanning(nStepsLine=nStepsLine, dStepsLine=dStepsLine, nTriggerLine=nTriggerLine,
-                                           nStepsPixel=nStepsPixel, dStepsPixel=dStepsPixel, nTriggerPixel=nTriggerPixel,
-                                           delayTimeStep=delayTimeStep, nFrames=nFrames, isBlocking=isBlocking)
-
-    def stopStageScanning(self):
-        self._guardStopScans()
-        self._motor.stopStageScanning()
-
-    def moveToSampleMountingPosition(self, speed=10000, is_blocking=True):
-        self._moveDeviceGuarded({ax: self.sampleLoadingPositions[ax] for ax in ("X", "Y", "Z")}, speed, is_blocking)
-
-    def getDevicePositionAxis(self, axis="X"):
-        """Live raw device position for one axis (no offset applied).
-
-        Reads directly from the ESP32 firmware; the firmware preserves position
-        across software restarts (steps survive reboot) so this is the stable
-        reference for offset calibration.
-        """
-        try:
-            return float(self._readDevicePositions()[self.axisIds[axis]])
-        except Exception as e:
-            self.__logger.error(f"getDevicePositionAxis({axis}) failed: {e}")
-            return float(self._position.get(axis, 0)) + float(self.stageOffsetPositions.get(axis, 0))
+    # ------------------------------------------------------------------ #
+    # Stage offset
+    # ------------------------------------------------------------------ #
 
     def setStageOffsetAxis(self, knownPosition=0, currentDevicePosition=None,
                             knownOffset=None, axis="X"):
@@ -855,17 +781,12 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         self._setOffset(axis, 0)
 
     def _setOffset(self, axis, offset):
-        """Store the stage offset of ``axis`` (device - user, µm) and move the cached user
-        position into the new frame. Without this the cache and the screen kept the old
-        frame until the board reported again, and relative moves, their travel-limit check
-        and the jog limit added the new offset to an old-frame position."""
+        """Store the stage offset of ``axis`` (device - user, µm) and show the position in the
+        new frame."""
         with self._frameLock:
-            with self._guardBooks:
-                old = float(self.stageOffsetPositions.get(axis, 0) or 0)
-                self.stageOffsetPositions[axis] = offset
-                if axis in self._position:
-                    self._position[axis] += old - offset
-            self._emitPosition()
+            self.stageOffsetPositions[axis] = offset
+            self._sync()
+        self._emitPosition()
 
     def getStageOffsetAxis(self, axis:str="X"):
         """ Get the current stage offset for a given axis.
@@ -877,21 +798,28 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             self.__logger.error(f"Axis {axis} not found in stageOffsetPositions.")
             return 0
 
-    def start_stage_scanning(self, xstart=0, xstep=1, nx=100,
-                             ystart=0, ystep=1, ny=100,
-                             zstart=0, zstep=0, nz=1,
+    # ------------------------------------------------------------------ #
+    # Stage scan: the board goes from place to place and triggers the camera
+    # ------------------------------------------------------------------ #
+
+    def start_stage_scanning(self, xstart=None, xstep=1, nx=100,
+                             ystart=None, ystep=1, ny=100,
+                             zstart=None, zstep=0, nz=1,
                              tsettle=0.1, tExposure=50, illumination=None, led=None,
                              speed=20000, acceleration=None, tTrig=None):
         """
-        Start a stage scanning operation with the given parameters.
+        Start a stage scanning operation with the given parameters. Returns when the board has
+        accepted it; register_stagescan_callback tells of its end. StageLimitError when it must
+        not start: one scan at a time, and all of it within the travel limits and the lens
+        protection.
 
-        :param xstart: Starting position in X direction.
+        :param xstart: Starting position in X direction (µm, like move()); None: where the axis stands.
         :param xstep: Step size in X direction.
         :param nx: Number of steps in X direction.
-        :param ystart: Starting position in Y direction.
+        :param ystart: Starting position in Y direction; None: where the axis stands.
         :param ystep: Step size in Y direction.
         :param ny: Number of steps in Y direction.
-        :param zstart: Starting position in Z direction.
+        :param zstart: Starting position in Z direction; None: where the axis stands.
         :param zstep: Step size in Z direction (0 = no Z-stacking).
         :param nz: Number of steps in Z direction (1 = single plane).
         :param tsettle: Settle time after each step (ms).
@@ -902,42 +830,72 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         :param acceleration: Motor acceleration (None = default).
         :param tTrig: Camera trigger pulse width (ms); None = firmware default.
         """
-        if illumination is None:
-            illumination = (0, 0, 0, 0)  # Default to no illumination
-        if led is None:
-            led = 0
-        lines = {}      # a start of 0 steps means "from here" to the firmware
-        for ax, start, step, n in (("X", xstart, xstep, nx), ("Y", ystart, ystep, ny), ("Z", zstart, zstep, nz)):
-            first, way = start if abs(start) >= abs(self.stepSizes.get(ax) or 1) else None, step * (max(int(n), 1) - 1)
-            if ax != "Z" or first is not None or way:
-                lines[ax] = (first, max(-way, 0), max(way, 0))
-        # how long it takes, roughly, for the case that the board's message of its end gets lost
-        lights = max(1, sum(1 for v in (*illumination, led) if v))
-        steps = sum(abs(step) * n / max(abs(self.stepSizes.get(ax) or 1), 1e-9)
-                    for ax, step, n in (("X", xstep, nx * ny), ("Y", ystep, ny), ("Z", zstep, 2 * nx * ny * nz)))
-        seconds = nx * ny * nz * (lights * (tsettle + tExposure) / 1000 + 0.1) + steps / max(speed, 1)
-        with self.guardScanTurn() as asked:
-            self._guardBegin(self.guardArea(lines), asked, lambda: self.guardArea(lines), 5 + 1.5 * seconds)
-            return self._motor.start_stage_scanning(
-                xstart=xstart, xstep=xstep, nx=nx,
-                ystart=ystart, ystep=ystep, ny=ny,
-                zstart=zstart, zstep=zstep, nz=nz,
-                tsettle=tsettle, tExposure=tExposure,
-                illumination=illumination, led=led,
-                speed=speed, acceleration=acceleration, tTrig=tTrig,
-            )
+        asked = self.guardAsk()
+        xstep, ystep, zstep = (self.scanStep(ax, step) for ax, step in (("X", xstep), ("Y", ystep), ("Z", zstep)))
+        lines = {ax: (start, step, max(int(n), 1)) for ax, start, step, n in
+                 (("X", xstart, xstep, nx), ("Y", ystart, ystep, ny), ("Z", zstart, zstep, nz)) if start is not None or n > 1}
+        wrong = [ax for ax in lines if ax not in self._axes or self._motorsOf(ax) != [SCAN_IDS[ax]]]
+        if wrong:
+            raise ValueError(f"{self._name}: the board scans with the motors {SCAN_IDS}, not with what drives {wrong} here")
+        optional = {key: value for key, value in (("acceleration", acceleration), ("tTrig", tTrig)) if value is not None}
+        with self._guardMutex:
+            first = self._whereFrom([ax for ax, (start, _, _) in lines.items() if start is None])
+            first.update({ax: start + self.stageOffsetPositions[ax] for ax, (start, _, _) in lines.items() if start is not None})
+            last = {ax: first[ax] + step * (n - 1) for ax, (_, step, n) in lines.items()}
+            self.checkTravelLimits(first)
+            self.checkTravelLimits(last)
+            area = {ax: (min(first[ax], last[ax]), max(first[ax], last[ax])) for ax in lines}
+            self.checkGuard(area)
+            return self._send(area, asked, lambda unless: self._motor.scan(
+                xstart=first.get("X"), xstep=xstep, nx=nx, ystart=first.get("Y"), ystep=ystep, ny=ny,
+                zstart=first.get("Z"), zstep=zstep, nz=nz, tsettle=tsettle, tExposure=tExposure,
+                illumination=illumination or (), led=led or 0, speed=speed, on_end=self._scanEnded, unless=unless, **optional))
+
+    def scanStep(self, axis, step):
+        """The step a scan makes when it is asked for ``step`` (µm): whole steps of the motor. Half a
+        motor step more or less adds up to 16 µm over the 100 columns of a FRAME."""
+        size = abs(self.stepSizes.get(axis, 0)) or 1
+        return round(step / size) * size
 
     def stop_stage_scanning(self):
         """
-        Stop the current stage scanning operation.
+        Stop the current stage scanning operation, and its axes.
         """
-        self._guardStopScans()
-        self._motor.stop_stage_scanning()
+        self._stops.update({ax: object() for ax in SCAN_IDS})
+        try:
+            self._motor.stop_scan()
+        except UC2Error as e:
+            raise self._refused("The Stop of the stage scan was not confirmed", e) from e
         self.__logger.info("Stage scanning stopped.")
 
-    def moveToSampleLoadingPosition(self, speed=10000, is_blocking=True):
-        self._moveDeviceGuarded({ax: self.sampleLoadingPositions[ax] for ax in ("X", "Y", "Z")}, speed, is_blocking)
+    def _scanEnded(self, motion):
+        """uc2rest: a stage scan is over, or the board is gone."""
+        if self._neverSent(motion):
+            return
+        result = {"end": motion.end or "error", "frames": motion.result.get("frames", 0),
+                  "message": motion.result.get("message") or motion.result.get("lost") or ""}
+        for callback in list(self._scanCallbacks):
+            callback(result)
 
+    def register_stagescan_callback(self, on_stagescan_complete_fct):
+        """``on_stagescan_complete_fct({"end", "frames", "message"})`` when a stage scan is over:
+        "reached", or the word for what ended it early ("stopped", "limit", "error", ...)."""
+        self._scanCallbacks.append(on_stagescan_complete_fct)
+
+    def unregister_stagescan_callback(self, on_stagescan_complete_fct=None):
+        if on_stagescan_complete_fct in self._scanCallbacks:
+            self._scanCallbacks.remove(on_stagescan_complete_fct)
+
+    # ------------------------------------------------------------------ #
+    # Stored positions, frame homing
+    # ------------------------------------------------------------------ #
+
+    def moveToSampleLoadingPosition(self, speed=10000, is_blocking=True):
+        motion = self._moveDevice({ax: self.sampleLoadingPositions[ax] for ax in ("X", "Y", "Z")}, speed)
+        if is_blocking:
+            self._ended(motion)
+
+    moveToSampleMountingPosition = moveToSampleLoadingPosition
 
     def _emitHomingState(self, phase=None, axis=None, axisStatus=None, message=None,
                          active=None, cancelled=None):
@@ -964,14 +922,13 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         return dict(self._frameHomingState)
 
     def cancelFrameHoming(self):
-        """Request cancellation of an in-progress frame-homing run."""
+        """Stops an in-progress frame-homing run, like any other Stop."""
         if not self._frameHomingState.get("active", False):
             return
         self.__logger.info("Frame homing cancellation requested.")
-        self._frameHomingCancel.set()
         try:
             self.stopAll()
-        except Exception as e:
+        except StageLimitError as e:
             self.__logger.error(f"stopAll during cancel failed: {e}")
 
     def frameHomingProcedure(self, is_blocking=False):
@@ -982,10 +939,12 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
           3. Lift Z by a safe distance (>= MIN_SAFE_Z_LIFT_HOMING) out of the bottom
           4. Home X
           5. Home Y
-          6. Restore Z to the previous height (never below the safe lift)
+          6. Go to the transport position in X and Y
+          7. Restore Z to the previous height, if that was known
 
-        The run is cancellable via cancelFrameHoming() and emits per-axis progress
-        through self._commChannel.sigHomingState. Runs in a background thread unless
+        It ends at the first step that does not go well, and with every Stop
+        (cancelFrameHoming). It emits per-axis progress through
+        self._commChannel.sigHomingState. Runs in a background thread unless
         is_blocking=True.
         '''
         if self._frameHomingState.get("active", False):
@@ -995,97 +954,56 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
 
         # Safe lift distance after homing Z. After Z hits its home endstop the
         # device position is 0 and the only valid travel is *away* from the
-        # endstop (i.e. opposite to homeDirectionZ). We retract by at least
-        # MIN_SAFE_Z_LIFT_HOMING so XY never sweep with the objective near the
-        # sample. A non-zero configured safeDistanceZHoming overrides the
-        # direction (the operator knows their geometry) but is still floored to
-        # the 3 mm minimum magnitude.
-        configuredLift = self._safeDistanceZHoming
-        if configuredLift != 0:
-            liftDirection = 1 if configuredLift > 0 else -1
-            safeLift = liftDirection * max(abs(configuredLift), MIN_SAFE_Z_LIFT_HOMING)
-        else:
-            liftDirection = -1 if self.homeParams["Z"]["direction"] > 0 else 1
-            safeLift = liftDirection * MIN_SAFE_Z_LIFT_HOMING
+        # endstop. We retract by at least MIN_SAFE_Z_LIFT_HOMING so XY never sweep
+        # with the objective near the sample. A non-zero configured
+        # safeDistanceZHoming overrides the direction (the operator knows their
+        # geometry) but is still floored to the 3 mm minimum magnitude.
+        lift = self._safeDistanceZHoming or -self._homeSide("Z")
+        safeLift = np.sign(lift) * max(abs(lift), MIN_SAFE_Z_LIFT_HOMING)
+        speeds = {ax: hp["speed"] for ax, hp in self.homeParams.items()}
+        asked = self.guardAsk()
+        self._frameHomingState = {
+            "active": True,
+            "cancelled": False,
+            "phase": "starting",
+            "axes": {"Z": "pending", "X": "pending", "Y": "pending", "A": "idle"},
+            "message": "Starting frame homing",
+        }
 
-        def homingThreadFunction(self):
-            self._frameHomingCancel.clear()
-            self._frameHomingState = {
-                "active": True,
-                "cancelled": False,
-                "phase": "starting",
-                "axes": {"Z": "pending", "X": "pending", "Y": "pending", "A": "idle"},
-                "message": "Starting frame homing",
-            }
-            self._emitHomingState()
+        def home(axis):
+            self._emitHomingState(phase=f"homing_{axis.lower()}", axis=axis, axisStatus="homing",
+                                  message=f"Homing {axis} axis")
+            ended = self._homeAxis(axis, isBlocking=True, asked=asked)
+            if ended is None and axis == "Z":
+                raise RuntimeError("Z has no homing set up, so there is no safe height for X and Y")
+            self._must(f"Homing {axis}", ended or "reached")
 
-            def aborted():
-                if self._frameHomingCancel.is_set():
-                    self._emitHomingState(phase="cancelled", active=False, cancelled=True,
-                                          message="Frame homing cancelled")
-                    self.__logger.info("Frame homing cancelled.")
-                    return True
-                return False
-
+        def homingThreadFunction():
             try:
-                # Step 1: store current Z so we can return to it afterwards
-                # local copy: home_z() resets _zPositionPriorHoming to 0
-                zPrior = self._zPositionPriorHoming = self.getPosition()["Z"]
-                if aborted():
-                    return
+                self._emitHomingState()
+                # where Z was, to return there afterwards; from before its homing that says nothing
+                zPrior = self.getDevicePositionAxis("Z") if self.isAxisHomed("Z") is not False else None
 
-                # Step 2: home Z first (so the objective retracts before XY move)
-                self._emitHomingState(phase="homing_z", axis="Z", axisStatus="homing",
-                                      message="Homing Z axis")
-                self.home_z(isBlocking=True)
-                self._emitHomingState(axis="Z", axisStatus="done")
-                if aborted():
-                    return
+                # Z first (so the objective retracts before XY move), then out of the bottom (Z ~ 0 now)
+                home("Z")
+                self._emitHomingState(phase="lifting_z", axis="Z", axisStatus="done", message="Lifting Z to safe height")
+                self._go({"Z": self.guardCapZ(safeLift + self.stageOffsetPositions["Z"])}, speeds["Z"], asked, limited=True)
 
-                # Step 3: lift Z out of the bottom by the safe distance (Z ~ 0 now)
-                self._emitHomingState(phase="lifting_z", message="Lifting Z to safe height")
-                offsetZ = self.stageOffsetPositions.get("Z", 0)
-                self.move(value=self.guardCapZ(safeLift + offsetZ) - offsetZ, speed=self.homeParams["Z"]["speed"], axis="Z",
-                          is_absolute=True, is_blocking=True)
-                if aborted():
-                    return
+                for axis in ("X", "Y"):
+                    home(axis)
+                    # part of homing: not limit-checked (same target as before: user 1000)
+                    self._moveDevice({axis: 1000 + self.stageOffsetPositions[axis]}, speeds[axis], asked=asked)
+                    self._emitHomingState(axis=axis, axisStatus="done")
 
-                # Step 4: home X
-                self._emitHomingState(phase="homing_x", axis="X", axisStatus="homing",
-                                      message="Homing X axis")
-                self.home_x(isBlocking=True)
-                # part of homing: not limit-checked (same target as before: user 1000)
-                self._moveDevice({"X": 1000 + self.stageOffsetPositions["X"]}, self.homeParams["X"]["speed"],
-                                 is_absolute=True, is_blocking=False)
-                self._emitHomingState(axis="X", axisStatus="done")
-                if aborted():
-                    return
-
-                # Step 5: home Y
-                self._emitHomingState(phase="homing_y", axis="Y", axisStatus="homing",
-                                      message="Homing Y axis")
-                self.home_y(isBlocking=True)
-                # part of homing: not limit-checked (same target as before: user 1000)
-                self._moveDevice({"Y": 1000 + self.stageOffsetPositions["Y"]}, self.homeParams["Y"]["speed"],
-                                 is_absolute=True, is_blocking=False)
-                self._emitHomingState(axis="Y", axisStatus="done")
-                if aborted():
-                    return
-
-                # Step 6: Moving to a save position (e.g. transport position) after homing XY to avoid collisions during Z restore
+                # to a safe position (e.g. transport position) to avoid collisions during Z restore
                 self._emitHomingState(phase="moving_to_safe_xy", message="Moving to safe XY position")
-                value = {ax: self.transportPositions[ax] for ax in ("X", "Y")}
-                self._moveDevice(value, self.homeParams["X"]["speed"], is_absolute=True, is_blocking=True)
+                self._go({ax: self.transportPositions[ax] for ax in ("X", "Y")}, speeds["X"], asked)
 
-                if aborted():
-                    return
-
-                # Step 7: restore Z to its previous height
                 self._emitHomingState(phase="restoring_z", message="Restoring Z position")
                 message = "Frame homing complete"
                 try:
-                    self.move(value=zPrior, speed=self.homeParams["Z"]["speed"], axis="Z",
-                              is_absolute=True, is_blocking=True)
+                    if zPrior is not None:
+                        self._go({"Z": zPrior}, speeds["Z"], asked, limited=True)
                 except StageLimitError as e:
                     if e.reason != GUARD_REASON:
                         raise
@@ -1094,40 +1012,19 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                 self._emitHomingState(phase="done", active=False, message=message)
                 self.__logger.info("Frame homing procedure completed.")
             except Exception as e:
+                if self.guardCalledOff(asked, self._axes):
+                    self._emitHomingState(phase="cancelled", active=False, cancelled=True, message="Frame homing cancelled")
+                    self.__logger.info("Frame homing cancelled.")
+                    return
                 self.__logger.error(f"Frame homing failed: {e}")
                 self._emitHomingState(phase="error", active=False,
                                       message=f"Frame homing failed: {e}")
 
         if is_blocking:
-            homingThreadFunction(self)
+            homingThreadFunction()
         else:
-            self._frameHomingThread = threading.Thread(target=homingThreadFunction, args=(self,))
+            self._frameHomingThread = threading.Thread(target=homingThreadFunction)
             self._frameHomingThread.start()
-
-    def isAxisHomed(self, axis: str):
-        """The board's word whether ``axis`` was homed since it started: True, False, or None
-        when it does not say (older firmware or UC2-REST). After a board restart A counts
-        from 0 again, which is the 20x's slot on the FRAME: without asking, the turret's
-        slot came from that number (2026-12-22, the 4x in place taken for the 20x)."""
-        try:
-            self._motor.get_position()
-            flag = getattr(self._motor, "homed", {}).get(self.axisIds[axis])
-        except Exception:
-            return None
-        return None if flag is None else bool(flag)
-
-    def register_homing_callback(self, on_homing_state_fct):
-        """Register a callback fired on firmware home-status messages.
-
-        The uc2rest Home module maintains an isHomed[] array (indexed A,X,Y,Z) and
-        calls the registered function with it whenever a "home" message arrives.
-        This is best-effort enrichment; frameHomingProcedure remains the source of
-        truth for UI progress.
-        """
-        try:
-            self._homeModule.register_callback(0, on_homing_state_fct)
-        except Exception as e:
-            self.__logger.error(f"Could not register homing callback: {e}")
 
     def moveToTransportPosition(self, speed=10000, is_blocking=True, override_endstop_z=True,
                                 sampleRemoved=False):
@@ -1136,26 +1033,21 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         It lies past the focus of the lenses on some stands: with the lens protection on such
         a move is refused unless the sample is out (``sampleRemoved``)."""
         targets = {ax: self.transportPositions[ax] for ax in ("X", "Y", "Z") if ax in self._axes}
-        asked, legs = self.guardAsk(), [targets]
-        if sampleRemoved:
-            self._guardClaim(targets, asked)        # allowed, whatever a check would say
-        else:
-            legs = self.guardTake(targets, asked)
-        try:
-            if override_endstop_z and "Z" in self._axes:
-                self.__logger.warning("Overriding Z endstops to move to transport position.")
-                self.hardLimitsEnabled["Z"] = False
-                self._motor.set_hard_limits(axis=self.axisIds["Z"], enabled=False,
-                    polarity=int(self.homeParams["Z"]["endstoppolarity"]))
-            self._moveLegs(legs, asked, speed, is_blocking=is_blocking)
-        finally:
-            self._guardGiveUp(asked)
-        others = {ax: v for ax, v in self.transportPositions.items() if ax not in ("X", "Y", "Z")}
+        if not sampleRemoved:
+            self.guardLegs(targets)     # raises, before the end switches of Z go off
+        if override_endstop_z and "Z" in self._axes:
+            self.__logger.warning("Overriding Z endstops to move to transport position.")
+            self._setHardLimits("Z", False)
+        motion = self._moveDevice(targets, speed, guarded=not sampleRemoved)
+        if is_blocking:
+            self._ended(motion)
+        others = {ax: v for ax, v in self.transportPositions.items()
+                  if ax not in ("X", "Y", "Z") and not (ax == "A" and self.isDualAxis)}      # that A is a Z motor
         if others:
             try:
-                if sampleRemoved:
-                    self._guardClaim(others, asked)
-                self._moveDevice(others, speed, is_absolute=True, is_blocking=is_blocking, asked=asked)
+                motion = self._moveDevice(others, speed, guarded=not sampleRemoved)
+                if is_blocking:
+                    self._ended(motion)
             except Exception as e:
                 self.__logger.error(f"Could not move {list(others)} to transport position: {e}")
 
@@ -1174,15 +1066,9 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         are left unchanged). Returns the updated transport position dict.
         """
         if positions is None:
-            current = self.getPosition()      # stage µm = device - offset
-            for ax in self._axes:
-                if ax in current:
-                    offset = float(self.getStageOffsetAxis(ax))
-                    self.transportPositions[ax] = float(current[ax]) + offset
-        else:
-            for ax in self._axes:
-                if positions.get(ax) is not None:
-                    self.transportPositions[ax] = float(positions[ax])
+            self._look(self._axes)
+            positions = self._reported()
+        self.transportPositions.update({ax: float(v) for ax, v in positions.items() if ax in self._axes and v is not None})
         self.__logger.info(f"Transport position set to {self.transportPositions}")
         return dict(self.transportPositions)
 
@@ -1209,27 +1095,27 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             self._zSyncState["cancelled"] = cancelled
 
     def cancelZStageSync(self):
-        """Stop an in-progress Z-sync run and halt all motors."""
+        """Stops an in-progress Z-sync run, like any other Stop."""
         if not self._zSyncState.get("active", False):
             return
         self.__logger.info("Z-stage sync cancellation requested.")
-        self._zSyncCancel.set()
         try:
             self.stopAll()
-        except Exception as e:
+        except StageLimitError as e:
             self.__logger.error(f"stopAll during Z-sync cancel failed: {e}")
 
     def zStageSyncProcedure(self, steps=None, speed=None):
         """Re-synchronise the two Z motors against the mechanical stop.
 
         Two stepper motors push the Z stage up together; if one loses steps they
-        desync. This drives Z 'out' (away from the home endstop) by a large
+        desync. This drives Z 'out' (past its end switch) by a large
         amount so both motors stall together at the mechanical end, backs off by
         half, restores the limit switch and re-homes Z.
 
         steps : magnitude (µm) of the 'out' travel (default from config, 10000).
-        The Z hard and soft limits are temporarily disabled and always restored,
-        even on cancel/error. Runs in a background thread unless is_blocking.
+        The Z end switches are temporarily switched off and always restored,
+        even on cancel/error. It ends at the first step that does not go well, and with
+        every Stop. Runs in a background thread.
         """
         if self._zSyncState.get("active", False):
             self.__logger.warning("Z-stage sync already in progress; ignoring start request.")
@@ -1240,114 +1126,54 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         steps = abs(float(steps))
         if speed is None:
             speed = self.homeParams["Z"]["speed"]
-        # The 'out' direction follows the Z home direction.
-        outSign = 1 if self.homeParams["Z"]["direction"] > 0 else -1
-        outMove = outSign * steps
+        out = self._homeSide("Z") * steps
+        asked = self.guardAsk()
+        self._zSyncState = {
+            "active": True,
+            "cancelled": False,
+            "phase": "starting",
+            "message": "Starting Z-stage synchronisation",
+            "steps": steps,
+        }
 
-        def threadFn(self):
-            self._zSyncCancel.clear()
-            # Remember where Z was so we can return there after re-homing.
-            try:
-                zPosBefore = self.getPosition().get("Z", 0)
-            except Exception:
-                zPosBefore = self._position.get("Z", 0)
-            self._zSyncState = {
-                "active": True,
-                "cancelled": False,
-                "phase": "starting",
-                "message": "Starting Z-stage synchronisation",
-                "steps": steps,
-            }
-            self._emitZSyncState()
-
-            def aborted():
-                if self._zSyncCancel.is_set():
-                    self._emitZSyncState(phase="cancelled", active=False, cancelled=True,
-                                         message="Z-stage sync cancelled")
-                    self.__logger.info("Z-stage sync cancelled.")
-                    return True
-                return False
-
+        def threadFn():
             restoreHard = self.hardLimitsEnabled["Z"]
-            restoreSoft = self.limitEnabled["Z"]
             try:
-                # 1) disable the Z limits so we can drive into the mechanical stop
+                # Remember where Z was so we can return there after re-homing.
+                before = self.getDevicePositionAxis("Z")
                 self._emitZSyncState(phase="disabling_limit", message="Disabling Z limit switch")
-                self.hardLimitsEnabled["Z"] = False
-                self.limitEnabled["Z"] = False
-                self._motor.set_hard_limits(axis=self.axisIds["Z"], enabled=False,
-                polarity=int(self.homeParams["Z"]["endstoppolarity"]))
-                if aborted():
-                    return
-
-                # 2) drive Z out by the full amount (both motors stall together)
-                self._emitZSyncState(phase="moving_out",
-                                     message=f"Moving Z out by {steps:.0f} µm")
-                self.move(value=outMove, speed=speed, axis="Z", is_absolute=False, is_blocking=True)
-                if aborted():
-                    return
-
-                # 3) move back by half
-                self._emitZSyncState(phase="moving_back",
-                                     message=f"Moving Z back by {steps / 2:.0f} µm")
-                self.move(value=-outMove / 2.0, speed=speed, axis="Z", is_absolute=False, is_blocking=True)
-                if aborted():
-                    return
-
-                # 4) restore the limits before homing
+                self._setHardLimits("Z", False)
+                # both motors stall together
+                self._emitZSyncState(phase="moving_out", message=f"Moving Z out by {steps:.0f} µm")
+                self._go({"Z": out}, speed, asked, is_absolute=False)
+                self._emitZSyncState(phase="moving_back", message=f"Moving Z back by {steps / 2:.0f} µm")
+                self._go({"Z": -out / 2}, speed, asked, is_absolute=False)
                 self._emitZSyncState(phase="enabling_limit", message="Re-enabling Z limit switch")
-                self.hardLimitsEnabled["Z"] = restoreHard
-                self.limitEnabled["Z"] = restoreSoft
-                self._motor.set_hard_limits(axis=self.axisIds["Z"], enabled=restoreHard,
-                polarity=int(self.homeParams["Z"]["endstoppolarity"]))
-                if aborted():
-                    return
-
-                # 5) home Z again to re-establish the reference
+                self._setHardLimits("Z", restoreHard)
                 self._emitZSyncState(phase="homing", message="Homing Z axis")
-                self.home_z(isBlocking=True)
-                if aborted():
-                    return
-
-                # 6) return to the Z position we started from
-                self._emitZSyncState(phase="restoring",
-                                     message=f"Returning to previous Z ({zPosBefore:.0f} um)")
-                self.move(value=zPosBefore, speed=speed, axis="Z",
-                          is_absolute=True, is_blocking=True)
-
+                self._must("Homing Z", self._homeAxis("Z", isBlocking=True, asked=asked))
+                self._emitZSyncState(phase="restoring", message=f"Returning to previous Z ({before:.0f} um)")
+                self._go({"Z": before}, speed, asked, limited=True)
                 self._emitZSyncState(phase="done", active=False,
                                      message="Z-stage synchronisation complete")
                 self.__logger.info("Z-stage sync procedure completed.")
             except Exception as e:
-                self.__logger.error(f"Z-stage sync failed: {e}")
-                self._emitZSyncState(phase="error", active=False,
-                                     message=f"Z-stage sync failed: {e}")
+                if self.guardCalledOff(asked, ["Z"]):
+                    self._emitZSyncState(phase="cancelled", active=False, cancelled=True, message="Z-stage sync cancelled")
+                    self.__logger.info("Z-stage sync cancelled.")
+                else:
+                    self.__logger.error(f"Z-stage sync failed: {e}")
+                    self._emitZSyncState(phase="error", active=False,
+                                         message=f"Z-stage sync failed: {e}")
             finally:
-                # Safety: never leave the Z limits disabled.
-                try:
-                    self.hardLimitsEnabled["Z"] = restoreHard
-                    self.limitEnabled["Z"] = restoreSoft
-                    self._motor.set_hard_limits(axis=self.axisIds["Z"], enabled=restoreHard,
-                polarity=int(self.homeParams["Z"]["endstoppolarity"]))
-                except Exception as e:
-                    self.__logger.error(f"Could not restore Z limits after sync: {e}")
+                if self.hardLimitsEnabled["Z"] != restoreHard:      # never leave them off
+                    try:
+                        self._setHardLimits("Z", restoreHard)
+                    except UC2Error as e:
+                        self.__logger.error(f"Could not restore the Z end switches after the sync: {e}")
 
-        self._zSyncThread = threading.Thread(target=threadFn, args=(self,))
+        self._zSyncThread = threading.Thread(target=threadFn)
         self._zSyncThread.start()
-
-    def register_stagescan_callback(self, on_stagescan_complete_fct):
-        self._motor.register_stagescan_callback(on_stagescan_complete_fct)
-
-
-    def unregister_stagescan_callback(self, on_stagescan_complete_fct=None):
-        # uc2rest removes one specific callback; calling it without one raised
-        # a TypeError that the caller swallowed, so callbacks piled up.
-        if on_stagescan_complete_fct is None:
-            return
-        self._motor.unregister_stagescan_callback(on_stagescan_complete_fct)
-
-    def reset_stagescan_complete(self):
-        pass
 
     # ------------------------------------------------------------------ #
     # Strobed sweep: constant-velocity line with a camera trigger, an LED
@@ -1357,17 +1183,10 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
     # ------------------------------------------------------------------ #
 
     def hasStrobeSweep(self) -> bool:
-        """True when uc2rest and the firmware both support the strobed sweep.
-
-        Old uc2rest (no ``Motor.has_strobe_sweep``) and old firmware (no
-        "strobesweep" in /modules_get) both answer False; nothing raises.
-        """
-        probe = getattr(self._motor, "has_strobe_sweep", None)
-        if probe is None:
-            return False
+        """True when the firmware can do the strobed sweep."""
         try:
-            return bool(probe())
-        except Exception as e:
+            return self._motor.has_sweep()
+        except UC2Error as e:
             self.__logger.warning(f"Strobe sweep capability query failed: {e}")
             return False
 
@@ -1384,83 +1203,62 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         ``speed`` has the same units as move(). ``max_frames > 0`` runs exactly
         that many frames, even without motion. Returns immediately; progress
         arrives through registerStrobeSweepCallback. Returns False when the
-        sweep was not sent (uc2rest too old, target outside the soft limits).
+        sweep did not start (target outside the soft limits, another scan runs, ...).
         """
-        start = getattr(self._motor, "start_strobe_sweep", None)
-        if start is None:
-            self.__logger.warning("uc2rest has no Motor.start_strobe_sweep; update UC2-REST")
-            return False
-        axis = str(axis).upper()
-        # Same travel limits as move(); a blocked sweep is refused, never forced.
+        axis, asked = str(axis).upper(), self.guardAsk()
         if axis not in self._axes:
             self.__logger.warning(f"Strobe sweep: {axis} is not an axis of {self._name}")
             return False
-        deviceTarget = float(target) + float(self.stageOffsetPositions.get(axis, 0))
+        end = {axis: float(target) + float(self.stageOffsetPositions[axis])}
+
+        def pictures(numbers, positions):
+            offset = float(self.stageOffsetPositions[axis])
+            self._strobeEvent({"type": "report", "n": numbers, "x": [v - offset for v in positions]})
+
+        def over(motion):
+            if not self._neverSent(motion):
+                self._strobeEvent({**motion.result, "type": "done", "end": motion.end or "error"})
+
         try:
-            self.checkTravelLimits({axis: deviceTarget})
-            self._guardBegin({axis: deviceTarget}, self.guardAsk())
+            with self._guardMutex:
+                # Same limits as move(); a blocked sweep is refused, never forced.
+                self.checkTravelLimits(end)
+                self.checkGuard(end)
+                self._send(end, asked, lambda unless: self._motor.sweep(
+                    self.axisIds[axis], end[axis], self.speed[axis] if speed is None else speed, period_us=period_us,
+                    trig_us=trig_us, laser=laser, delay_us=None if delay_us is None else round(delay_us),
+                    width_us=None if width_us is None else round(width_us), latch=latch, report=report,
+                    max_frames=max_frames, on_frames=pictures, on_end=over, unless=unless))
         except StageLimitError as e:
-            self.__logger.warning(f"Strobe sweep blocked: {e}")
-            return False
-        if speed is None:
-            speed = self.speed.get(axis, 0)
-        self._strobeAxis = axis
-        try:
-            start(axis=self.axisIds[axis], target=deviceTarget, speed=speed, period_us=int(period_us),
-                  trig_us=int(trig_us), laser=int(laser),
-                  delay_us=None if delay_us is None else int(round(delay_us)),
-                  width_us=None if width_us is None else int(round(width_us)),
-                  latch=bool(latch), report=int(report), max_frames=int(max_frames),
-                  is_absolute=True)
-        except Exception as e:
-            self.__logger.error(f"start_strobe_sweep failed: {e}")
+            self.__logger.warning(f"Strobe sweep did not start: {e}")
             return False
         return True
 
     def stopStrobeSweep(self):
         """Abort a running strobed sweep (motor stops, strobe off, done event follows)."""
-        stop = getattr(self._motor, "stop_strobe_sweep", None)
-        if stop is None:
-            return False
         try:
-            self._guardStopped([self._strobeAxis])
-            stop()
+            self.stop_stage_scanning()
             return True
-        except Exception as e:
-            self.__logger.error(f"stop_strobe_sweep failed: {e}")
+        except StageLimitError as e:
+            self.__logger.error(f"stopStrobeSweep failed: {e}")
             return False
 
-    def registerStrobeSweepCallback(self, cb) -> bool:
-        """Receive the sweep's report/done events; report ``x`` arrives in the user frame.
+    def _strobeEvent(self, event):
+        for callback in list(self._strobeCallbacks):
+            callback(event)
 
-        ``cb(event)`` runs on the serial thread (see uc2rest
-        Motor.register_strobesweep_callback for the event shapes).
+    def registerStrobeSweepCallback(self, cb):
+        """Receive the events of the sweeps, in uc2rest's callback thread:
+
+        {"type": "report", "n": [numbers of the pictures], "x": [where the axis was, user frame]}
+        {"type": "done", "end": "reached" | "stopped" | ..., "frames", "camera", "flashes",
+         "positions", "latch", "strobe"}
         """
-        register = getattr(self._motor, "register_strobesweep_callback", None)
-        if register is None:
-            return False
+        self._strobeCallbacks.append(cb)
 
-        def toUserFrame(event, _cb=cb):
-            if isinstance(event, dict) and event.get("type") == "report" and "x" in event:
-                offset = float(self.stageOffsetPositions.get(self._strobeAxis, 0))
-                event = dict(event, x=[float(v) - offset for v in event["x"]])
-            _cb(event)
-
-        self._strobeCallbacks[cb] = toUserFrame
-        register(toUserFrame)
-        return True
-
-    def unregisterStrobeSweepCallback(self, cb) -> bool:
-        wrapper = self._strobeCallbacks.pop(cb, None)
-        unregister = getattr(self._motor, "unregister_strobesweep_callback", None)
-        if wrapper is None or unregister is None:
-            return False
-        try:
-            unregister(wrapper)
-            return True
-        except Exception as e:
-            self.__logger.debug(f"unregister_strobesweep_callback failed: {e}")
-            return False
+    def unregisterStrobeSweepCallback(self, cb):
+        if cb in self._strobeCallbacks:
+            self._strobeCallbacks.remove(cb)
 
     # ============================================================================
     # Motor Settings API - Unified configuration interface
@@ -1503,7 +1301,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             'acceleration': self.acceleration[axis],
             'minPos': self.minPos[axis] if self.minPos[axis] != float('-inf') else None,
             'maxPos': self.maxPos[axis] if self.maxPos[axis] != float('inf') else None,
-            'backlash': self.backlash[axis],
         }
         hp = self.homeParams[axis]
         homing = {
@@ -1545,7 +1342,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             if 'motion' in settings:
                 motion = settings['motion']
                 for key, target in (('stepSize', self.stepSizes), ('maxSpeed', self.maxSpeed),
-                                    ('acceleration', self.acceleration), ('backlash', self.backlash)):
+                                    ('acceleration', self.acceleration)):
                     if key in motion:
                         target[axis] = motion[key]
                         result['updated'].append(key)
@@ -1559,13 +1356,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                     self.maxPos[axis] = motion['maxPos'] if motion['maxPos'] is not None else float('inf')
                     result['updated'].append('maxPos')
 
-                # Update motor setup on device
-                if any(k in motion for k in ['minPos', 'maxPos', 'stepSize', 'backlash']):
-                    try:
-                        self.setupMotor(self.minPos[axis], self.maxPos[axis], self.stepSizes[axis],
-                                        self.backlash[axis], axis)
-                    except Exception as e:
-                        result['errors'].append(f'Failed to update motor setup: {str(e)}')
+                if 'stepSize' in motion:
+                    self.setupMotor(axis)
 
             # Update homing settings
             if 'homing' in settings:
@@ -1594,15 +1386,12 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                     result['updated'].append('limits.focusCeiling')
 
                 if 'hardLimitsEnabled' in limits:
-                    enabled = bool(limits['hardLimitsEnabled'])
-                    self.hardLimitsEnabled[axis] = enabled
                     # Push the new setting to the hardware immediately
                     try:
-                        self._motor.set_hard_limits(axis=self.axisIds[axis], enabled=enabled,
-                            polarity=int(self.homeParams[axis]["endstoppolarity"]))
-                    except Exception as _e:
-                        result['errors'].append(f'Failed to set hard limits on device: {_e}')
-                    result['updated'].append('limits.hardLimitsEnabled')
+                        self._setHardLimits(axis, bool(limits['hardLimitsEnabled']))
+                        result['updated'].append('limits.hardLimitsEnabled')
+                    except UC2Error as e:
+                        result['errors'].append(f'Failed to set hard limits on device: {e}')
 
             result['success'] = True
             self.__logger.info(f"Updated motor settings for axis {axis}: {result['updated']}")
@@ -1619,8 +1408,8 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         Get TMC stepper driver settings for a specific axis.
 
         Read from the ImSwitch-side cache ONLY — we push TMC params to the device
-        on startup and never query it back, because /tmc_get currently crashes the
-        HAT. The cache holds the config values merged over TMC_DEFAULTS.
+        on startup, and the CAN master cannot read them back from a motor board.
+        The cache holds the config values merged over TMC_DEFAULTS.
         """
         axis = axis.upper()
         result = {'axis': axis, 'success': False}
@@ -1662,8 +1451,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                 semin=settings.get('semin'),
                 semax=settings.get('semax'),
                 blank_time=settings.get('blankTime'),
-                toff=settings.get('toff'),
-                timeout=settings.get('timeout', 1)
+                toff=settings.get('toff')
             )
             result['success'] = True
             self.__logger.info(f"Updated TMC settings for axis {axis}")
@@ -1690,7 +1478,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         axis = axis.upper()
         result = {"axis": axis, "inverted": bool(inverted), "success": False}
         try:
-            self._motor.set_joystick_direction(axis=self.axisIds[axis], inverted=bool(inverted), timeout=1)
+            self._motor.set_joystick_direction(axis=self.axisIds[axis], inverted=bool(inverted))
             self._joystickSettings[axis] = bool(inverted)
             result["success"] = True
             self.__logger.info(f"Joystick direction set: axis={axis}, inverted={inverted}")
@@ -1716,7 +1504,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         axis = axis.upper()
         result = {"axis": axis, "multiplier": multiplier, "success": False}
         try:
-            self._motor.set_speed_multiplier(axis=self.axisIds[axis], multiplier=multiplier, timeout=1)
+            self._motor.set_speed_multiplier(axis=self.axisIds[axis], multiplier=multiplier)
             self._speedMultiplier[axis] = multiplier
             result["success"] = True
             self.__logger.info(f"Speed multiplier set: axis={axis}, multiplier={multiplier}")
@@ -1737,23 +1525,19 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                 result['updated'].append('axisOrder')
 
             if 'axisIds' in settings:
-                self.axisIds.update({str(k).upper(): int(v) for k, v in settings['axisIds'].items()})
-                for ax in self._axes:
-                    self.setupMotor(self.minPos[ax], self.maxPos[ax], self.stepSizes[ax], self.backlash[ax], ax)
+                self.setAxisIds(settings['axisIds'])
                 result['updated'].append('axisIds')
 
             if 'isCoreXY' in settings:
                 self.isCoreXY = settings['isCoreXY']
                 result['updated'].append('isCoreXY')
 
-            if 'isEnabled' in settings:
-                self.is_enabled = settings['isEnabled']
-                result['updated'].append('isEnabled')
-
-            if 'enableAuto' in settings:
-                self.enableauto = settings['enableAuto']
+            for key, name in (('isEnabled', 'is_enabled'), ('enableAuto', 'enableauto')):
+                if key in settings:
+                    setattr(self, name, settings[key])
+                    result['updated'].append(key)
+            if 'isEnabled' in settings or 'enableAuto' in settings:
                 self.enalbeMotors(enable=self.is_enabled, enableauto=self.enableauto)
-                result['updated'].append('enableAuto')
 
             if 'isDualAxis' in settings:
                 self.isDualAxis = settings['isDualAxis']

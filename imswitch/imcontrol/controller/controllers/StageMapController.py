@@ -1804,10 +1804,9 @@ class StageMapController(ImConWidgetController):
             return None
         with lock:
             reportN, reportX, doneEvent = strobeSweepResult(events)
-        if doneEvent.get("aborted") or not doneEvent.get("success", 1):
-            self._logger.warning(
-                f"Strobed sweep to X={target:.0f} ended early: "
-                f"{doneEvent.get('error', 'aborted by the firmware')}")
+        if doneEvent["end"] != "reached":
+            self._logger.warning(f"Strobed sweep to X={target:.0f} ended early ({doneEvent['end']}) "
+                                 f"{doneEvent.get('message', '')}")
         if doneEvent.get("strobe") == 0:
             self._warnOnce(strobe, "nostrobe", "The firmware ran the sweep without "
                                                "flashing; frames show ambient light only")

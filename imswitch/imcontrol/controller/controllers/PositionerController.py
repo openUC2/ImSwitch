@@ -32,7 +32,7 @@ class PositionerMoveResult(BaseModel):
 
 
 def _limit_detail(error) -> dict:
-    """409 detail of a refused move: reason code (travelLimit | focusCeiling) and message."""
+    """409 detail of a refused move: reason code (see StageLimitError) and message."""
     return {"reason": getattr(error, "reason", "travelLimit"), "message": str(error)}
 
 
@@ -71,8 +71,7 @@ class PositionerController(ImConWidgetController):
         # This is the primary mechanism for keeping metadata in sync with hardware state
         self._commChannel.sigUpdateMotorPosition.connect(self._onMotorPositionUpdate)
 
-        # Register a homing-state callback for managers that support it (ESP32). The
-        # firmware "home" messages mark that homing has occurred; the per-axis
+        # Managers that support it (ESP32) say when an axis was homed; the per-axis
         # progress itself is emitted by the manager via sigHomingState.
         for pName, pManager in self._master.positionersManager:
             if hasattr(pManager, 'register_homing_callback'):
@@ -92,13 +91,8 @@ class PositionerController(ImConWidgetController):
                                               "message": detail["message"],
                                               "reason": detail["reason"]})
 
-    def _onHomingDeviceUpdate(self, isHomed):
-        """Firmware home-status callback (best-effort).
-
-        Fired by the ESP32 home module with an isHomed[] array whenever a home
-        message arrives. Used only to flag that homing has happened; authoritative
-        per-axis progress is broadcast by the manager via sigHomingState.
-        """
+    def _onHomingDeviceUpdate(self):
+        """An axis was homed."""
         self._hasHomedSinceStartup = True
         self._homingRecommendationDismissed = False
 
@@ -642,15 +636,15 @@ class PositionerController(ImConWidgetController):
             traceback.print_exc()
 
     @APIExport(runOnUIThread=True, requestType="POST")
-    def startStageScan(self, positionerName=None, xstart:float=0, xstep:float=1000, nx:int=20, ystart:float=0,
+    def startStageScan(self, positionerName=None, xstart:Optional[float]=None, xstep:float=1000, nx:int=20, ystart:Optional[float]=None,
                        ystep:float=1000, ny:int=10, tsettle:int=5, tExposure:int=50, illumination0: int=0,
                        illumination1: int=0, illumination2: int=0, illumination3: int=0, led:int=0):
         """ Starts a stage scan with the specified parameters.
         Parameters:
-            xstart (int): Starting position in X direction.
+            xstart (float): Starting position in X direction (µm); left out: from where the stage is.
             xstep (int): Step size in X direction.
             nx (int): Number of steps in X direction.
-            ystart (int): Starting position in Y direction.
+            ystart (float): Starting position in Y direction (µm); left out: from where the stage is.
             ystep (int): Step size in Y direction.
             ny (int): Number of steps in Y direction.
             settle (int): Settle time after each move in seconds.
@@ -666,10 +660,13 @@ class PositionerController(ImConWidgetController):
         self.__logger.debug(f"Starting stage scan with parameters: xstart={xstart}, xstep={xstep}, nx={nx}, "
                             f"ystart={ystart}, ystep={ystep}, ny={ny}, settle={tsettle}, illumination={illumination}, led={led}")
 
-        self._master.positionersManager[positionerName].start_stage_scanning(xstart=xstart, xstep=xstep, nx=nx,
-                                                                              ystart=ystart, ystep=ystep, ny=ny,
-                                                                              tsettle=tsettle, tExposure=tExposure, illumination=illumination,
-                                                                              led=led)
+        try:
+            self._master.positionersManager[positionerName].start_stage_scanning(
+                xstart=xstart, xstep=xstep, nx=nx, ystart=ystart, ystep=ystep, ny=ny,
+                tsettle=tsettle, tExposure=tExposure, illumination=illumination, led=led)
+        except StageLimitError as e:
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
+
     @APIExport(runOnUIThread=True)
     def stopStageScan(self, positionerName=None):
         """ Stops the current stage scan if one is running. """

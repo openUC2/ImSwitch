@@ -14,13 +14,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from imswitch.imcontrol._test.unit.simulated_stage import make_stage, wait_for
 from imswitch.imcontrol.controller.controllers.StageMapController import (
     StageMapController, StageMapParams, estimateProfileShift, pairStrobeFrames,
     pickStrobeDelay, strobeAutoDelayUs, strobeFrameKeys, strobeRowScore, strobeSweepResult,
     strobeVelocity, applyStrobeSettings, strobeSettings, strobeFullScale, strobeLitRange,
     strobeWidthForLevel, strobeFrameCheck, strobeCheckHints, STROBE_PERSISTED_FIELDS)
 from imswitch.imcontrol.model.managers.lasers.ESP32LEDLaserManager import ESP32LEDLaserManager
-from imswitch.imcontrol.model.managers.positioners.ESP32StageManager import ESP32StageManager
 from imswitch.imcontrol.model.managers.positioners.VirtualStageManager import VirtualStageManager
 
 PERIOD_US = 33333.0
@@ -135,7 +135,7 @@ def test_min_period_follows_the_camera_frame_rate_and_the_sweeps_findings():
 
 
 def test_sweep_events_are_merged_in_arrival_order():
-    events = [{"type": "report", "n": [1, 2], "x": [0.0, 5.0], "x_steps": [0, 5]},
+    events = [{"type": "report", "n": [1, 2], "x": [0.0, 5.0]},
               {"type": "report", "n": [3, 4, 5], "x": [10.0, 15.0]},   # short x: cut
               {"type": "done", "frames": 5, "camera": 5}]
     n, x, done = strobeSweepResult(events)
@@ -180,74 +180,34 @@ def test_calibration_picks_a_delay_where_every_row_is_open():
 # Manager pass-throughs
 # --------------------------------------------------------------------------- #
 
-class FakeMotor:
-    def __init__(self):
-        self.started, self.callbacks, self.stopped = [], [], 0
-
-    def has_strobe_sweep(self, timeout=1.0):
-        return True
-
-    def start_strobe_sweep(self, **kwargs):
-        self.started.append(kwargs)
-
-    def stop_strobe_sweep(self):
-        self.stopped += 1
-
-    def register_strobesweep_callback(self, cb):
-        self.callbacks.append(cb)
-
-    def unregister_strobesweep_callback(self, cb):
-        self.callbacks.remove(cb)
-
-
-def esp32_stage(motor, offsetX=0.0):
-    stage = ESP32StageManager.__new__(ESP32StageManager)
-    stage._motor = motor
-    stage._ESP32StageManager__logger = logging.getLogger("test")
-    stage._PositionerManager__name = "ESP32Stage"
-    stage.stageOffsetPositions = {"X": offsetX, "Y": 0, "Z": 0, "A": 0}
-    stage._strobeAxis, stage._strobeCallbacks = "X", {}
-    stage._speed = {"X": 1000, "Y": 1000, "Z": 1000, "A": 1000}
-    stage._axes, stage.axisIds = ["X", "Y", "Z", "A"], {"A": 0, "X": 1, "Y": 2, "Z": 3}
-    stage.limitEnabled = {ax: False for ax in stage._axes}
-    stage.minPos = {ax: -np.inf for ax in stage._axes}
-    stage.maxPos = {ax: np.inf for ax in stage._axes}
-    return stage
-
-
 def test_esp32_stage_sweeps_in_the_user_frame():
-    motor = FakeMotor()
-    stage = esp32_stage(motor, offsetX=500.0)
+    stage, board = make_stage(offsets={"X": 500})
     got = []
-    assert stage.hasStrobeSweep() is True
-    assert stage.registerStrobeSweepCallback(got.append) is True
-    assert stage.startStrobeSweep(axis="X", target=1000.0, speed=15000, period_us=33333,
-                                  laser=4, delay_us=1200, width_us=20, max_frames=0) is True
-    sent = motor.started[0]
-    assert sent["target"] == 1500.0 and sent["is_absolute"] is True   # device = user + offset
-    assert (sent["speed"], sent["laser"]) == (15000, 4)
-    assert (sent["delay_us"], sent["width_us"]) == (1200, 20)
-    motor.callbacks[0]({"type": "report", "n": [1, 2], "x": [1500.0, 1600.0], "x_steps": [0, 0]})
-    motor.callbacks[0]({"type": "done", "frames": 2})
-    assert got[0]["x"] == [1000.0, 1100.0] and got[1]["type"] == "done"
-    assert stage.unregisterStrobeSweepCallback(got.append) is True
-    assert motor.callbacks == []
+    stage.registerStrobeSweepCallback(got.append)
+    stage.move(0, "X", is_absolute=True)
+    assert stage.startStrobeSweep(axis="X", target=1500, speed=50000, period_us=10000, laser=4, delay_us=1200, width_us=20)
+    wait_for(lambda: got and got[-1]["type"] == "done")
+    sent = board.requests[-1]["strobesweep"]
+    assert (sent["axis"], sent["target"], sent["speed"]) == (1, 2000, 50000)       # device = user + offset
+    assert (sent["laser"], sent["delayUs"], sent["widthUs"]) == (4, 1200, 20)
+    assert strobeSweepResult(got) == ([1, 2, 3, 4], [0, 500, 1000, 1500], got[-1])
+    assert (got[-1]["end"], got[-1]["frames"], got[-1]["camera"]) == ("reached", 4, 4)
+    stage.unregisterStrobeSweepCallback(got.append)
+    assert stage.startStrobeSweep(target=0, speed=100)
+    assert stage.stopStrobeSweep() and got[-1]["frames"] == 4
 
 
 def test_esp32_stage_respects_the_soft_limits():
-    motor = FakeMotor()
-    stage = esp32_stage(motor)
-    stage.limitEnabled["X"], stage.minPos["X"], stage.maxPos["X"] = True, 0.0, 5000.0
+    stage, board = make_stage(limitXenabled=True, minX=0, maxX=5000)
     assert stage.startStrobeSweep(axis="X", target=6000.0, speed=1000) is False
-    assert motor.started == []
+    assert not any("strobesweep" in request for request in board.requests)
 
 
-def test_old_uc2rest_reports_no_strobe_support():
-    stage = esp32_stage(object())
-    assert stage.hasStrobeSweep() is False
-    assert stage.startStrobeSweep(target=10.0) is False
-    assert stage.registerStrobeSweepCallback(lambda e: None) is False
-    assert stage.stopStrobeSweep() is False
+def test_firmware_without_the_strobe_module():
+    stage, board = make_stage()
+    for modules, can in (({"strobesweep": 1}, True), ({}, False)):
+        board.answers["/modules_get"] = {"modules": modules}
+        assert stage.hasStrobeSweep() is can
 
 
 def esp32_laser(laser):

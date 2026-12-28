@@ -1,5 +1,5 @@
 """Lens protection in the ObjectiveController: endpoints, the safe objective change, the sample
-surface; on the ESP32 stage manager with a fake serial link (no hardware)."""
+surface; on the ESP32 stage manager with uc2rest's simulated board (no hardware)."""
 import logging
 import threading
 import types
@@ -7,8 +7,7 @@ import types
 import pytest
 from fastapi import HTTPException
 
-from imswitch.imcontrol._test.unit.test_objective_guard import gets_there_at_once
-from imswitch.imcontrol._test.unit.test_stage_travel_limits import sent_moves, stage_with_signal
+from imswitch.imcontrol._test.unit.simulated_stage import AT_ONCE, Board, make_stage
 from imswitch.imcontrol.controller.controllers import objective_guard_api as api
 from imswitch.imcontrol.controller.controllers.ObjectiveController import ObjectiveController
 from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
@@ -23,13 +22,14 @@ class Stages(dict):
         return list(self)
 
 
-def make(slot=1, z=F20, wd=(17.3, 1.0), enabled=True, info=None, **props):
-    """A FRAME with a 4x (A 29000) and a 20x (A 0); returns (controller, stage, parent)."""
-    stage, parent, refused = stage_with_signal(**{"zTowardSample": "positive", "homeDirectionZ": -1,
-                                                  "homeZenabled": True, "homeAenabled": True, **props})
-    info = info or ObjectiveInfo(
+def make(slot=1, z=F20, wd=(17.3, 1.0), enabled=True, offsets=None, **props):
+    """A FRAME with a 4x (A 29000) and a 20x (A 0); returns (controller, stage, board)."""
+    board = Board(homed=True)
+    stage, _ = make_stage(board=board, offsets=offsets, **{"zTowardSample": "positive", "homeDirectionZ": -1,
+                                                           "homeZenabled": True, "homeAenabled": True, **props})
+    info = ObjectiveInfo(
         pixelsizes=[0.6, 0.12], NAs=[0.1, 0.75], magnifications=[4, 20], objectiveNames=["4x", "20x"],
-        objectivePositions=[29000, 0], zPositions=[F4, F20], workingDistances=list(wd),
+        objectivePositions=[29000, 0], zPositions=[F4, F20], workingDistances=list(wd), moveSpeed=AT_ONCE,
         guard={"enabled": enabled})
     c = ObjectiveController.__new__(ObjectiveController)
     c._logger = logging.getLogger("test")
@@ -49,18 +49,16 @@ def make(slot=1, z=F20, wd=(17.3, 1.0), enabled=True, info=None, **props):
     c._rememberCameraSettings = c._applyCameraSettings = lambda slot: None
     c.states = []
     c.sigObjectiveGuardChanged = types.SimpleNamespace(emit=c.states.append)
-    stage._position.update(X=0, Y=0, Z=z, A=info.objectivePositions[slot])
-    # the "board": reports what was asked for last
-    stage._readDevicePositions = lambda: [stage._position[ax] + stage.stageOffsetPositions[ax] for ax in "AXYZ"]
-    gets_there_at_once(parent, lambda i: stage._readDevicePositions()[i])
     c._initObjectiveGuard()
-    c.refused = refused
-    parent.sent.clear()
-    return c, stage, parent
+    board.put(Z=z + stage.stageOffsetPositions["Z"], A=info.objectivePositions[slot])
+    stage.getPosition()
+    board.requests.clear()
+    return c, stage, board
 
 
-def moves(parent):
-    return [{"AXYZ"[s["stepperid"]]: s["position"] for s in p["motor"]["steppers"]} for p in sent_moves(parent)]
+def homed(board):
+    """The axes that were homed."""
+    return "".join("AXYZ"[s["stepperid"]] for steppers in board.sent("home") for s in steppers)
 
 
 def test_state():
@@ -76,8 +74,8 @@ def test_state():
 
 
 def test_the_offset_does_not_change_what_is_shown():
-    c, stage, _ = make(stageOffsetPositionZ=300)
-    stage.stageOffsetPositions["Z"] = 300
+    c, stage, board = make(offsets={"Z": 300})
+    assert board.at("Z") == F20 + 300
     s = c.getObjectiveGuard()
     assert s["limit"]["z"] == F20 + 500
     stage.move(F20 + 450, "Z", is_absolute=True)
@@ -101,23 +99,6 @@ def test_it_cannot_be_switched_on_while_something_is_missing():
         stage.move(600, "Z")
     assert not c.setObjectiveGuardEnabled(False)["active"]
     stage.move(600, "Z")
-
-
-def test_when_it_is_switched_on_or_works_again_the_board_says_where_the_axes_stand():
-    """Without the protection the stage may have taken Z to be where it never got to."""
-    c, stage, _ = make(enabled=False)
-    really = {"A": 0, "X": 0, "Y": 0, "Z": F20 + 400}
-    stage._readDevicePositions = lambda: [really[ax] for ax in "AXYZ"]
-    stage._position["Z"] = 1000
-    assert c.setObjectiveGuardEnabled(True)["active"] and stage.position["Z"] == F20 + 400
-
-    for slot in (0, 1):
-        c.setObjectiveParameters(slot, limitMode="off")
-    assert c.getObjectiveGuard()["enabled"] and not c.getObjectiveGuard()["active"]     # no lens to protect
-    stage.move(1000, "Z", is_absolute=True)
-    assert stage.position["Z"] == 1000
-    c.setObjectiveParameters(1, limitMode="auto")
-    assert c.getObjectiveGuard()["active"] and stage.position["Z"] == F20 + 400
 
 
 def test_the_z_direction_has_to_be_known(monkeypatch):
@@ -148,54 +129,51 @@ def test_values_that_cannot_be_meant():
 
 
 def test_changing_the_objective_goes_back_turns_and_comes_up():
-    c, stage, parent = make(slot=1, z=F20)
+    c, stage, board = make(slot=1, z=F20)
     c.moveToObjectiveThread(0)
-    assert moves(parent) == [{"Z": F20 - 1000}, {"A": 29000}, {"Z": F4}]
+    assert board.moves() == [{"Z": F20 - 1000}, {"A": 29000}, {"Z": F4}]
     assert c._currentObjective == 0 and c._lastFocusError is None
-    parent.sent.clear()
+    board.requests.clear()
     c.moveToObjectiveThread(1)          # the 4x at its focus is below the clear height already
-    assert moves(parent) == [{"A": 0}, {"Z": F20}]
+    assert board.moves() == [{"A": 0}, {"Z": F20}]
     assert c._currentObjective == 1
 
 
 def test_the_new_lens_stays_back_where_it_would_come_too_close():
-    c, stage, parent = make(slot=0, z=F4 + 600)     # with the 4x 600 µm past its focus
+    c, stage, board = make(slot=0, z=F4 + 600)      # with the 4x 600 µm past its focus
     c.moveToObjectiveThread(1)
-    assert moves(parent) == [{"A": 0}]
+    assert board.moves() == [{"A": 0}]
     assert c._currentObjective == 1 and "stays retracted" in c._lastFocusError
-    assert "too close" in c.refused[-1]["message"]
+    assert "too close" in stage.ui.refused[-1]["message"]
 
 
 def test_a_turret_that_does_not_turn_leaves_the_lens_where_it_was():
-    c, stage, parent = make(slot=1, z=F20)
+    c, stage, board = make(slot=1, z=F20)
     c._moveMotorToSlot = lambda slot: False
     c.moveToObjectiveThread(0)
-    assert moves(parent) == [{"Z": F20 - 1000}, {"Z": F20}]
+    assert board.moves() == [{"Z": F20 - 1000}, {"Z": F20}]
     assert c._currentObjective == 1 and c._lastMoveError
 
 
-def stopped_at(stage, parent, axis, value):
-    """From now on ``axis`` is stopped at ``value`` on its way (Stop button)."""
-    send, sid = parent.post_json, stage.axisIds[axis]
+def stopped_at(board, axis, value):
+    """From now on ``axis`` is stopped at ``value`` on its way."""
+    start, stopped = board._start, "AXYZ".index(axis)
 
-    def post_json(path, payload, **kwargs):
-        answer = send(path, payload, **kwargs)
-        if any(s["stepperid"] == sid and "position" in s for s in payload.get("motor", {}).get("steppers", [])):
-            parent.motor._callback_motor_status({"steppers": [{"stepperid": sid, "position": value, "isDone": 1}]})
-        return answer
-    parent.post_json = post_json
+    def _start(number, goal, speed, word, group):
+        start(number, value if number == stopped else goal, speed, "stopped" if number == stopped else word, group)
+    board._start = _start
 
 
 def test_stop_during_a_change_of_the_objective_stops_all_of_it():
-    c, stage, parent = make(slot=1, z=F20)
-    stopped_at(stage, parent, "Z", F20 - 100)       # on the way back: no turret, and Z not up again
+    c, stage, board = make(slot=1, z=F20)
+    stopped_at(board, "Z", F20 - 100)       # on the way back: no turret, and Z not up again
     c.moveToObjectiveThread(0)
-    assert moves(parent) == [{"Z": F20 - 1000}]
+    assert board.moves() == [{"Z": F20 - 1000}]
     assert c._currentObjective == 1 and "stopped on its way back" in c._lastMoveError
-    c, stage, parent = make(slot=1, z=F20)
-    stopped_at(stage, parent, "A", 12000)           # while the turret turns: the lens stays back
+    c, stage, board = make(slot=1, z=F20)
+    stopped_at(board, "A", 12000)           # while the turret turns: the lens stays back
     c.moveToObjectiveThread(0)
-    assert moves(parent) == [{"Z": F20 - 1000}, {"A": 29000}]
+    assert board.moves() == [{"Z": F20 - 1000}, {"A": 29000}]
     assert c._currentObjective == 1 and c._lastMoveError and "stays retracted" in c._lastFocusError
 
 
@@ -207,7 +185,7 @@ def change_with(c, stage, stop, done, when):
     before the next one starts ("starting"), or as soon as the last one is over ("over")."""
     c._setupInfo.objective.xyOffsets = [[500, 300], [0, 0]]
     c._isMovingObjective = True
-    name, calls = {"starting": "_guardBegin", "over": "_guardArrived"}[when], []
+    name, calls = {"starting": "_startMove", "over": "_ended"}[when], []
     call = getattr(stage, name)
 
     def meanwhile(*args, **kwargs):
@@ -224,9 +202,9 @@ def change_with(c, stage, stop, done, when):
 
 @pytest.mark.parametrize("done, when", [(n, "starting") for n in range(5)] + [(n, "over") for n in range(1, 5)])
 def test_a_stop_ends_the_whole_change_at_any_step(done, when):
-    c, stage, parent = make(slot=1, z=F20)
+    c, stage, board = make(slot=1, z=F20)
     change_with(c, stage, stage.stopAll, done, when)
-    assert moves(parent) == STEPS[:done]
+    assert board.moves() == STEPS[:done]
     assert not c._isMovingObjective         # ready for the next one
     if done == 4:                           # the turret is there, only the lens stays back
         assert c._currentObjective == 0 and "stopped" in c._lastFocusError
@@ -234,49 +212,48 @@ def test_a_stop_ends_the_whole_change_at_any_step(done, when):
         assert c._currentObjective == 1 and c._lastMoveError
         assert "stopped" in f"{c._lastMoveError} {c._lastFocusError}"
     c._setupInfo.objective.xyOffsets = None
-    parent.sent.clear()
+    board.requests.clear()
     c.moveToObjectiveThread(1 if done == 4 else 0)
-    assert c._lastMoveError is None and {"A": 0 if done == 4 else 29000} in moves(parent)
+    assert c._lastMoveError is None and {"A": 0 if done == 4 else 29000} in board.moves()
 
 
 @pytest.mark.parametrize("done", [1, 2, 3, 4])
 def test_a_stop_for_another_axis_does_not_end_the_change(done):
-    c, stage, parent = make(slot=1, z=F20)
+    c, stage, board = make(slot=1, z=F20)
     change_with(c, stage, lambda: stage.forceStop("X"), done, "over")
-    assert moves(parent) == STEPS and c._currentObjective == 0 and c._lastFocusError is None
+    assert board.moves() == STEPS and c._currentObjective == 0 and c._lastFocusError is None
 
 
 @pytest.mark.parametrize("enabled", [True, False])
 def test_a_refused_step_ends_the_change_and_not_the_controller(enabled):
-    c, stage, parent = make(slot=1, z=F20, enabled=enabled, limitXenabled=True, minX=-100, maxX=100)
+    c, stage, board = make(slot=1, z=F20, enabled=enabled, limitXenabled=True, minX=-100, maxX=100)
     change_with(c, stage, lambda: None, 0, "over")
-    assert moves(parent) == STEPS[:1 if enabled else 0]
+    assert board.moves() == STEPS[:1 if enabled else 0]
     assert c._currentObjective == 1 and "Objective not changed" in c._lastMoveError and not c._isMovingObjective
 
 
 def test_without_protection_z_and_the_turret_move_together():
-    c, stage, parent = make(enabled=False)
+    c, stage, board = make(enabled=False)
     c.moveToObjectiveThread(0)
-    assert moves(parent) == [{"Z": F4, "A": 29000}]
+    assert board.moves() == [{"Z": F4, "A": 29000}]
 
 
 def test_homing_the_turret_retracts_first_and_homes_an_unknown_z():
-    c, stage, parent = make()
+    c, stage, board = make()
     c.calibrateObjective(isBlocking=True)
-    assert moves(parent) == [{"Z": F20 - 1000}]
-    assert [p["home"]["steppers"][0]["stepperid"] for p in parent.sent if "home" in p] == [0]
-    c, stage, parent = make()
-    stage.isAxisHomed = lambda axis: False if axis == "Z" and not any("home" in p for p in parent.sent) else True
+    assert board.moves() == [{"Z": F20 - 1000}] and homed(board) == "A"
+    c, stage, board = make()
+    board.axes[3].homed = False
     c.calibrateObjective(isBlocking=True)
-    assert [p["home"]["steppers"][0]["stepperid"] for p in parent.sent if "home" in p] == [3, 0]
+    assert homed(board) == "ZA"
 
 
 def test_a_stop_while_the_lens_goes_back_keeps_the_turret_from_homing():
-    c, stage, parent = make()
+    c, stage, board = make()
     retract = stage.guardRetract
     stage.guardRetract = lambda: (retract(), stage.stopAll())
     c.calibrateObjective(isBlocking=True)
-    assert moves(parent) == [{"Z": F20 - 1000}] and not any("home" in p for p in parent.sent)
+    assert board.moves() == [{"Z": F20 - 1000}] and not homed(board)
     assert c._currentObjective == 1
 
 
@@ -290,17 +267,17 @@ def test_retract():
 
 
 def test_the_sample_surface():
-    c, stage, _ = make(slot=0, z=F4 + 250)
+    c, stage, board = make(slot=0, z=F4 + 250)
     s = c.addObjectiveGuardPoint(api.SurfacePointRequest(glassUm=0))
     assert s["surface"]["kind"] == "offset" and s["surface"]["rise"] == 250
     assert s["limit"]["z"] == F20 + 250 + 500                       # the 20x beside the 4x
     assert s["lenses"][1]["focusHere"] == F20 + 250
-    stage._position["X"] = 20000
+    board.put(X=20000)
     assert len(c.addObjectiveGuardPoint(api.SurfacePointRequest(glassUm=0))["surface"]["points"]) == 2
     s = c.addObjectiveGuardPoint(api.SurfacePointRequest())         # the same place again
     assert len(s["surface"]["points"]) == 2 and s["surface"]["glassUm"] is None
     assert c.clearObjectiveGuardSurface()["surface"]["kind"] == "none"
-    stage._position["Z"] = F4 + 5000
+    board.put(Z=F4 + 5000)
     with pytest.raises(HTTPException, match="store its focus again"):
         c.addObjectiveGuardPoint(api.SurfacePointRequest())
 
@@ -321,13 +298,13 @@ def test_storing_a_focus_on_a_measured_sample_moves_the_other_one_along():
 
 
 def test_the_holder_is_taught_from_the_stage():
-    c, stage, _ = make(z=5000)
+    c, stage, board = make(z=5000)
     s = c.setObjectiveGuardSettings(api.ObjectiveGuardSettings(
         holder=dict(enabled=True, windowMm=[100, 60]), parkedLens=False))
     assert s["problem"]["code"] == "holder" and not s["active"]
     s = c.teachHolderEdge("centre")
     assert s["holder"]["openings"] == [[-50000, -30000, 50000, 30000]] and s["active"]
-    stage._position["Y"] = 26000
+    board.put(Y=26000)
     s = c.teachHolderEdge("yMax")
     assert s["holder"]["openings"] == [[-50000, -30000, 50000, 26000]] and s["holder"]["windowMm"] == [100, 56]
     with pytest.raises(HTTPException):

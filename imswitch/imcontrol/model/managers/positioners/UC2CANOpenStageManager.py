@@ -522,14 +522,6 @@ class UC2CANOpenStageManager(PositionerManager):
             except Exception as e:
                 self.__logger.error(f"moveForever failed for axis {axis}: {e}")
 
-    def measure(self, sensorID=0, NAvg=100):
-        self.__logger.warning("measure(): analog sensor read not supported over CANopen.")
-        return None
-
-    def setupPIDcontroller(self, PIDactive=1, Kp=100, Ki=10, Kd=1, target=500, PID_updaterate=200):
-        self.__logger.warning("setupPIDcontroller(): not supported over CANopen (v1).")
-        return None
-
     def setEnabled(self, is_enabled):
         self.is_enabled = is_enabled
 
@@ -736,12 +728,6 @@ class UC2CANOpenStageManager(PositionerManager):
     # Stage scanning (hardware-triggered scanning isn't exposed over the
     # current CANopen OD; kept as logged no-ops for controller compatibility).
     # ------------------------------------------------------------------
-    def startStageScanning(self, *args, **kwargs):
-        self.__logger.warning("startStageScanning(): not supported over CANopen (v1).")
-
-    def stopStageScanning(self):
-        self.__logger.warning("stopStageScanning(): not supported over CANopen (v1).")
-
     def start_stage_scanning(self, *args, **kwargs):
         self.__logger.warning("start_stage_scanning(): not supported over CANopen (v1).")
         return None
@@ -754,9 +740,6 @@ class UC2CANOpenStageManager(PositionerManager):
 
     def unregister_stagescan_callback(self, on_stagescan_complete_fct=None):
         self._stagescan_callback = None
-
-    def reset_stagescan_complete(self):
-        pass
 
     # ------------------------------------------------------------------
     # Convenience positions

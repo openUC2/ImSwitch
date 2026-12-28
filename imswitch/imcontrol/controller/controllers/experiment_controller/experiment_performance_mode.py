@@ -563,11 +563,9 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             
             scan_completed = False
             try:
-                # Execute stage scan (non-blocking call to firmware)
+                # From where the stage is now; it does not wait for the end
                 self.controller.mStage.start_stage_scanning(
-                    xstart=0, xstep=xstep, nx=nx,  # Use 0 as we start from current position
-                    ystart=0, ystep=ystep, ny=ny,
-                    zstart=0, zstep=zstep, nz=nz,
+                    xstep=xstep, nx=nx, ystep=ystep, ny=ny, zstep=zstep, nz=nz,
                     tsettle=scan_params['tsettle'],
                     tExposure=t_exposure,
                     illumination=illumination_tuple,
@@ -617,7 +615,6 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         
         try:
             if hasattr(self.controller, 'mStage'):
-                self.controller.mStage.reset_stagescan_complete()
                 self.controller.mStage.register_stagescan_callback(self._on_stagescan_complete)
                 self._stagescan_callback_registered = True
                 self._logger.debug("Stagescan callback registered")
@@ -636,26 +633,18 @@ class ExperimentPerformanceMode(ExperimentModeBase):
 
     def _on_stagescan_complete(self, data: Dict[str, Any]) -> None:
         """
-        Callback function for stagescan completion signal from firmware.
-        
-        Expected JSON: {"stagescan": true, "frames": N, "moveTimeouts": k,
-                        "aborted": 0|1, "qid": 0, "success": 1}
-        (older firmware sends only stagescan/qid/success).
-
-        Args:
-            data: Dictionary with completion information
+        The board says that the scan is over: {"end": "reached", or the word for what ended it
+        early, "frames": number of triggers, "message"}.
         """
-        self._logger.info(f"Stagescan completion signal received: {data}")
-        fired = data.get("frames")
-        if fired is not None and self._expected_frames and int(fired) != int(self._expected_frames):
+        self._logger.info(f"The stage scan is over: {data}")
+        if data["end"] != "reached":
+            self._logger.warning(f"The stage scan ended early ({data['end']}) {data['message']}")
+        elif self._expected_frames and data["frames"] != self._expected_frames:
             # The writer pairs frame-id k with row k of the frame table; a
             # different trigger count means the two sides disagree on the order.
             self._logger.error(
-                f"Firmware fired {fired} triggers but the frame table has {self._expected_frames} rows; "
+                f"Firmware fired {data['frames']} triggers but the frame table has {self._expected_frames} rows; "
                 "frames after the first mismatch carry the wrong metadata")
-        if data.get("aborted") or data.get("moveTimeouts"):
-            self._logger.warning(
-                f"Stagescan ended with aborted={data.get('aborted')} moveTimeouts={data.get('moveTimeouts')}")
         time.sleep(0.5)  # let the last frame reach the writer before we finish
         self._stagescan_complete_event.set()
 

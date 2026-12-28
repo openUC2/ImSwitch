@@ -90,7 +90,6 @@ class ObjectiveGuardApiMixin:
                 self._logger.warning(f"Lens protection is on but cannot work: {problem['message']}")
             else:
                 self._logger.info("Lens protection is on")
-                self._guardStage.guardStart()
 
     def _findGuardStage(self):
         """The stage whose Z focuses: the turret's, else the first with a Z axis."""
@@ -157,8 +156,6 @@ class ObjectiveGuardApiMixin:
             return
         problem = self._guardProblem() if self._guard.enabled else None
         self._guard.suspended = problem["message"] if problem else ""
-        if self._guardStage is not None:
-            self._guardStage.guardStart()
         if save:
             config = {k: v for k, v in self._guard.toConfig().items() if k not in SAMPLE_KEYS}
             self._configManager.setGuardConfig(config)
@@ -277,9 +274,7 @@ class ObjectiveGuardApiMixin:
             return
         stage = self._guardStage
         asked = stage.guardAsk()
-        home = (getattr(stage, "homeParams", None) or {}).get("Z") or {}
-        if getattr(stage, "isAxisHomed", lambda axis: None)("Z") is False and home.get("enabled") \
-                and home.get("direction", 0) * stage.zTowardSign < 0:
+        if getattr(stage, "isAxisHomed", lambda axis: None)("Z") is False and stage._homeSide("Z") * stage.zTowardSign < 0:
             self._logger.info("Homing Z before the turret: the height of the lens is not known")
             stage.home_z(isBlocking=True)
         stage.guardRetract()

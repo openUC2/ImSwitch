@@ -1617,17 +1617,12 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
             if self.stages is None:
                 return {"error": "No stages configured", "success": False}
             
-            axisSettings = self.stages.getMotorSettings()['axes']
-            axes_to_apply = [axis.upper()] if axis else list(axisSettings)
+            axes_to_apply = [axis.upper()] if axis else list(self.stages.getMotorSettings()['axes'])
             results = {}
             
             for ax in axes_to_apply:
                 try:
-                    # Re-apply motor setup
-                    motion = axisSettings[ax]['motion']
-                    minPos = motion['minPos'] if motion.get('minPos') is not None else float('-inf')
-                    maxPos = motion['maxPos'] if motion.get('maxPos') is not None else float('inf')
-                    self.stages.setupMotor(minPos, maxPos, motion['stepSize'], motion.get('backlash', 0), ax)
+                    self.stages.setupMotor(ax)
                     results[ax] = {"success": True}
                 except Exception as e:
                     results[ax] = {"success": False, "error": str(e)}

@@ -117,18 +117,19 @@ class FastStageScanMixin:
             # Pad illumination list to 5 channels if needed
             illumination_padded = (illumination + [0] * 5)[:5] if illumination else [0, 0, 0, 0, 0]
 
-            # 3. execute stage scan (blocks until finished) ------------------------
+            # 3. start the stage scan; Z starts where it is --------------------------
             self.fastStageScanIsRunning = True  # Set flag to indicate scan is running
-            self.mStage.start_stage_scanning(
-                xstart=0, xstep=xstep, nx=nx, # we choose xstart/ystart = 0 since this means we start from here in the positive direction with nsteps
-                ystart=0, ystep=ystep, ny=ny,
-                zstart=0, zstep=zstep, nz=nz,  # Z-stacking parameters
+            scan = self.mStage.start_stage_scanning(
+                xstart=xstart, xstep=xstep, nx=nx, ystart=ystart, ystep=ystep, ny=ny, zstep=zstep, nz=nz,
                 tsettle=tsettle, tExposure=tExposure,
                 illumination=tuple(illumination_padded), led=led,
             )
-            # Wait for time period or until scan is stopped
-            while nLastTime + tPeriod < time.time() and self.fastStageScanIsRunning:
-                time.sleep(0.1) # TODO: This fails / breaks immediately if there is no timealpse as the start_stage_scanning runs in the background and does not give a signal if it'S done
+            if iTime < nTimes - 1:      # the board does one scan at a time
+                if hasattr(scan, "wait") and scan.wait() != "reached":
+                    break
+                while time.time() < nLastTime + tPeriod and self.fastStageScanIsRunning:
+                    time.sleep(0.1)
+                nLastTime = time.time()
         return self.getOmeZarrUrl()  # return relative path to the data directory
 
     def _stop(self):

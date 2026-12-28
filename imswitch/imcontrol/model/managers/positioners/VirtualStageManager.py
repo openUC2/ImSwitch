@@ -298,7 +298,6 @@ class VirtualStageManager(GuardedStageMixin, PositionerManager):
         distance = target - start
         direction = 1.0 if distance >= 0 else -1.0
         period = periodUs / 1e6
-        stepSize = float(getattr(self, f"stepsize{axis}", 1) or 1)
         batch = []
         n = 0
         t0 = time.monotonic()
@@ -315,24 +314,21 @@ class VirtualStageManager(GuardedStageMixin, PositionerManager):
                     self.__logger.debug(f"Strobe trigger listener failed: {e}")
             batch.append((n, x))
             if len(batch) >= report:
-                self._emitStrobe(self._strobeReport(batch, stepSize))
+                self._emitStrobe(self._strobeReport(batch))
                 batch = []
             reached = travelled >= abs(distance)
             if (maxFrames > 0 and n >= maxFrames) or (maxFrames == 0 and reached):
                 break
             time.sleep(max(0.0, t0 + n * period - time.monotonic()))
         if batch:
-            self._emitStrobe(self._strobeReport(batch, stepSize))
-        aborted = self._strobeStop.is_set()
+            self._emitStrobe(self._strobeReport(batch))
         self._emitStrobe({
-            "type": "done", "frames": n, "camera": n, "flashes": n if strobe else 0,
-            "positions": n, "latch": 1, "strobe": int(strobe), "aborted": int(aborted),
-            "success": int(not aborted), "qid": 0})
+            "type": "done", "end": "stopped" if self._strobeStop.is_set() else "reached",
+            "frames": n, "camera": n, "flashes": n if strobe else 0, "positions": n, "latch": 1, "strobe": int(strobe)})
 
     @staticmethod
-    def _strobeReport(batch, stepSize):
-        return {"type": "report", "n": [b[0] for b in batch], "x": [b[1] for b in batch],
-                "x_steps": [int(round(b[1] * stepSize)) for b in batch]}
+    def _strobeReport(batch):
+        return {"type": "report", "n": [b[0] for b in batch], "x": [b[1] for b in batch]}
 
     def _emitStrobe(self, event):
         for cb in list(self._strobeCallbacks):
@@ -347,25 +343,21 @@ class VirtualStageManager(GuardedStageMixin, PositionerManager):
             self._strobeThread.join(timeout=2.0)
         return True
 
-    def registerStrobeSweepCallback(self, cb) -> bool:
+    def registerStrobeSweepCallback(self, cb):
         self._strobeCallbacks.append(cb)
-        return True
 
-    def unregisterStrobeSweepCallback(self, cb) -> bool:
-        try:
+    def unregisterStrobeSweepCallback(self, cb):
+        if cb in self._strobeCallbacks:
             self._strobeCallbacks.remove(cb)
-            return True
-        except ValueError:
-            return False
 
-    def start_stage_scanning(self, xstart=0, xstep=1, nx=100,
-                             ystart=0, ystep=1, zstart=0, zstep=1, nz=100, ny=100, tsettle=0.1, tExposure=50, illumination=None, led=None,
+    def start_stage_scanning(self, xstart=None, xstep=1, nx=100,
+                             ystart=None, ystep=1, zstart=None, zstep=1, nz=100, ny=100, tsettle=0.1, tExposure=50, illumination=None, led=None,
                              speed=None, acceleration=None, tTrig=None, **kwargs):
         """
         Start a stage scanning operation with the given parameters.
         Virtual implementation that simulates the scanning process.
         
-        :param xstart: Starting position in X direction.
+        :param xstart: Starting position in X direction (user frame), None: from here. So are ystart and zstart.
         :param xstep: Step size in X direction.
         :param nx: Number of steps in X direction.
         :param ystart: Starting position in Y direction.
@@ -387,9 +379,11 @@ class VirtualStageManager(GuardedStageMixin, PositionerManager):
         if led is None:
             led = 0
 
-        area = {}       # as on the real stage: a start of 0 means "from here"
+        xstart, ystart, zstart = (self._position.get(ax, 0) if start is None else start
+                                  for ax, start in (("X", xstart), ("Y", ystart), ("Z", zstart)))
+        area = {}
         for ax, start, step, n in (("X", xstart, xstep, nx), ("Y", ystart, ystep, ny)):
-            first = start or self._position.get(ax, 0) + self.stageOffsetPositions.get(ax, 0)
+            first = start + self.stageOffsetPositions.get(ax, 0)
             last = first + step * (max(int(n), 1) - 1)
             area[ax] = (min(first, last), max(first, last))
         self.checkGuard(area)

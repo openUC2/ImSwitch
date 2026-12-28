@@ -319,7 +319,7 @@ X, Y and Z back afterwards; the live view keeps running. Started from the 20x, a
 What the switch between the objectives needs:
 
 - **The focus difference.** *Keep focus* moves Z by the difference of the stored
-  foci (`objective.zPositions`), so both must be measured on the same spot: focus
+  foci (`focusZ` of the objectives), so both must be measured on the same spot: focus
   the low magnification on tissue and store its Z; lower Z, switch without Keep
   focus, focus the high magnification from below and store its Z. On the FRAME
   (slide 2, 2026-11-28) that gave 7160 µm for the 4x and 15415 µm for the 20x,

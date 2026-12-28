@@ -245,10 +245,10 @@ setupInfoWithoutWidgets = ViewSetupInfo.from_json("""
   },
   "objective": {
     "pixelsizes": [0.2, 0.1],
-    "NAs": [0.5, 0.8],
-    "magnifications": [10, 20],
-    "objectiveNames": ["10x", "20x"],
-    "objectivePositions": [0, 1],
+    "slots": [
+      {"name": "10x", "magnification": 10, "NA": 0.5, "turretA": 0},
+      {"name": "20x", "magnification": 20, "NA": 0.8, "turretA": 1}
+    ],
     "homeDirection": -1,
     "homePolarity": 1,
     "homeSpeed": 20000,

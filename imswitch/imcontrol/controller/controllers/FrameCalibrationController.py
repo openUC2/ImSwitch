@@ -314,8 +314,12 @@ class FrameCalibrationController(ImConWidgetController):
         names = m.detectorsManager.getAllDeviceNames()
         self._ctx = {"s": s, "det": det, "ov": ov if ov in names and ov != det else None,
                      "obj": {}, "ovSamples": [], "saved": False, "images": {},
-                     "zConfig": [float(z) for z in (getattr(self._setupInfo.objective, "zPositions", None) or [])]}
+                     "zConfig": [lens.focusZ for lens in self._lenses()]}
         return s
+
+    def _lenses(self):
+        """The record of the lens in each turret slot; none for a setup without objectives."""
+        return getattr(self._setupInfo.objective, "slots", [])
 
     def _suspendFocusCeiling(self):
         """The focus ceiling of the last calibration belongs to the objectives measured then:
@@ -527,9 +531,8 @@ class FrameCalibrationController(ImConWidgetController):
         # sat 300 µm past the 4x focus and refused the 20x's (FRAME, 2026-12-22). A failed one
         # does not: its focus is not known.
         if not s["secondObjective"]:
-            oc = self._master.getController("Objective")
-            stored = list(getattr(oc, "_zPositions", None) or [])
-            foci += [float(z) for k, z in enumerate(stored) if k not in self._ctx["obj"] and z is not None]
+            foci += [lens.focusZ for lens in self._lenses()
+                     if lens.slot not in self._ctx["obj"] and lens.focusZ is not None]
         stage = self._stageManager()
         off = float(stage.getStageOffsetAxis(axis="Z"))
         nearest = max(foci, key=lambda z: z * sign)
@@ -902,8 +905,7 @@ class FrameCalibrationController(ImConWidgetController):
         """Second objective. When any part of it fails, nothing of it is kept: its matrix,
         focus and offsets go back to what they were before the run."""
         oc = self._master.getController("Objective")
-        before = copy.deepcopy(getattr(self._setupInfo.objective, "xyOffsets", None))
-        z_before = list(getattr(oc, "_zPositions", None) or [])    # with the first one's new focus in it
+        before = copy.deepcopy(self._lenses())      # with the first one's new focus in it
         try:
             return self._secondObjective(s)
         except Exception:
@@ -913,12 +915,8 @@ class FrameCalibrationController(ImConWidgetController):
             for key in ("xyOffsets", "parfocal", "switchBackUm"):
                 self._ctx.pop(key, None)
             self._ctx["secondObjectiveFailed"] = True
-            if before is not None:
-                self._setupInfo.objective.xyOffsets = before
-            for k, z in enumerate(z_before):
-                if k != k0:
-                    oc._zPositions[k] = z
-                    oc._configManager.setObjectiveParameters(slot=k, zPosition=z, emitSignal=True)
+            for lens in before:
+                self._master.objectiveManager.update(lens.slot, focusZ=lens.focusZ, xyOffset=lens.xyOffset)
             if oc._currentObjective != k0 and not self._abort.is_set():
                 # the steps after this one work with the first objective; Z clear of the sample first
                 z = self._ctx["obj"][k0]["z"]
@@ -951,8 +949,8 @@ class FrameCalibrationController(ImConWidgetController):
         try:
             # search where the stored parcentricity puts it (an objective switch moves the stage
             # by offs[k] - offs[k0]): the 20x tiles are small, the nominal via ~1.5 mm off (Pi)
-            offs = getattr(self._setupInfo.objective, "xyOffsets", None) or [[0, 0], [0, 0]]
-            centre = np.add(land, np.subtract(offs[k], offs[k0]))
+            lenses = self._lenses()
+            centre = np.add(land, np.subtract(lenses[k].xyOffset, lenses[k0].xyOffset))
             r = self._calibrateObjective(k, s, centre, s["searchRadius2Um"], diameter_um=diam)
         except Exception:
             # the following steps (overview, save) work with the first objective
@@ -966,7 +964,8 @@ class FrameCalibrationController(ImConWidgetController):
         dev1 = np.asarray(r["dev"])
         offs = [[0.0, 0.0], [0.0, 0.0]]
         offs[k] = (dev1 - dev0).tolist()
-        self._setupInfo.objective.xyOffsets = offs
+        for slot, xy in enumerate(offs):
+            self._master.objectiveManager.update(slot, xyOffset=xy)
         self._ctx["xyOffsets"] = offs
         # switch back with Z + XY compensation: the landmark must stay centred and in focus
         self._selectObjective(k0, skipZ=False)
@@ -1005,10 +1004,7 @@ class FrameCalibrationController(ImConWidgetController):
         dz = r["z"] - z0
         self._ctx["parfocal"] = {"dzUm": dz, "atUm": [float(v) for v in xy], "z0AtSpot": z0, "z1AtSpot": r["z"]}
         r["z"] = r0["z"] + dz
-        oc = self._master.getController("Objective")
-        if oc is not None and abs(z0 - r0["z"]) > 1e-6:
-            oc._zPositions[k] = r["z"]
-            oc._configManager.setObjectiveParameters(slot=k, zPosition=r["z"], emitSignal=True)
+        self._master.objectiveManager.update(k, focusZ=r["z"])
 
     def _step_overview(self, s):
         ref = self._ctx.get("ovRef")
@@ -1088,7 +1084,7 @@ class FrameCalibrationController(ImConWidgetController):
     # ------------------------------------------------- per-objective work
     def _calibrateObjective(self, slot, s, centre, radius, diameter_um=None):
         oc = self._master.getController("Objective")
-        mags = list(getattr(self._setupInfo.objective, "magnifications", None) or [1, 1])
+        mags = [lens.magnification for lens in self._lenses()] or [1, 1]
         k0 = self._ctx.get("slot0", slot)
         f = mags[k0] / mags[slot] if mags[slot] else 1.0
         if oc is not None:
@@ -1615,11 +1611,8 @@ class FrameCalibrationController(ImConWidgetController):
 
     def _workingDistanceUm(self, slot):
         """The working distance set for ``slot`` (µm), None when it is not known."""
-        manager = getattr(self._master.getController("Objective"), "_configManager", None)
-        try:
-            return float(manager.getProtection(slot)["workingDistance"]) * 1000
-        except (AttributeError, KeyError, IndexError, TypeError, ValueError):
-            return None
+        lenses = self._lenses()
+        return lenses[slot].workingDistanceMm * 1000 if lenses and lenses[slot].workingDistanceMm else None
 
     def _focusSweep(self, slot, s, f, hint, wd):
         """Sweep Z towards the sample until the focus metric has passed a clear peak, then
@@ -1778,21 +1771,18 @@ class FrameCalibrationController(ImConWidgetController):
             moved = slot != k0 and z0 is not None and prev0.get("z") is not None
             return float(prev["z"]) + (z0 - prev0["z"] if moved else 0.0)
         if k0 is not None and slot != k0 and z0 is not None:
-            delta = zcfg[slot] - zcfg[k0] if len(zcfg) > max(slot, k0) else 0.0
-            return z0 + delta
+            known = len(zcfg) > max(slot, k0) and None not in (zcfg[slot], zcfg[k0])
+            return z0 + (zcfg[slot] - zcfg[k0] if known else 0.0)
         return None
 
     def _saveZ(self, oc, slot, z):
         """Store the focus Z of this slot; on the first objective shift the other slot by
         the same amount so the parfocal offset (the Z follow on objective switches) stays."""
-        zcfg = self._ctx.get("zConfig") or []
+        zcfg, update = self._ctx.get("zConfig") or [], self._master.objectiveManager.update
         oc.saveCurrentZPosition(slot)
-        oc._zPositions[slot] = z                        # the verified focus Z, not a fresh read
-        oc._configManager.setObjectiveParameters(slot=slot, zPosition=z, emitSignal=True)
-        if slot == self._ctx.get("slot0") and len(zcfg) == 2:
-            k = 1 - slot
-            oc._zPositions[k] = z + zcfg[k] - zcfg[slot]
-            oc._configManager.setObjectiveParameters(slot=k, zPosition=oc._zPositions[k], emitSignal=True)
+        update(slot, focusZ=z)                          # the verified focus Z, not a fresh read
+        if slot == self._ctx.get("slot0") and len(zcfg) == 2 and None not in zcfg:
+            update(1 - slot, focusZ=z + zcfg[1 - slot] - zcfg[slot])
 
     def _exposure(self, factor):
         """Main-camera exposure relative to the auto exposure (else the user's). Shorter than

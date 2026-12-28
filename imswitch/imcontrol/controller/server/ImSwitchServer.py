@@ -27,6 +27,7 @@ import socket
 from typing import Dict, Tuple
 from imswitch import __ssl__, __httpport__, __version__
 from imswitch.imcontrol.model import configfiletools
+from imswitch.imcontrol.model.setup_conversion import convertSetup
 from imswitch.imcontrol.model.io.zip_stream import folder_entries, zip_length, zip_stream
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 from uc2rest import UC2Error
@@ -1046,7 +1047,7 @@ class ImSwitchServer(Worker):
         mOptions = Options(
             setupFileName=setupFileName
         )
-        setupInfo = ViewSetupInfo.from_dict(setupDict)
+        setupInfo = ViewSetupInfo.from_dict(convertSetup(setupDict))
         configfiletools.saveSetupInfo(mOptions, setupInfo)
         if setAsCurrentConfig:
             options, _ = configfiletools.loadOptions()

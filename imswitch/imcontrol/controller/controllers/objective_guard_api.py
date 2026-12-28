@@ -20,14 +20,12 @@ from imswitch.imcommon.model import APIExport, dirtools
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.managers.positioners.GuardedStage import GUARD_REASON
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
-from imswitch.imcontrol.model.objective_guard import (GUARD_DEFAULTS, LENS_LIBRARY, MODES, HolderMap,
-                                                      Lens, ObjectiveGuard, depth_of_field_um,
-                                                      suggest_lens)
+from imswitch.imcontrol.model.objective_guard import (LENS_LIBRARY, HolderMap, Lens, ObjectiveGuard,
+                                                      depth_of_field_um, suggest_lens)
+from imswitch.imcontrol.model.stage_limits import NOSE_MM
 
-DEFAULT_NOSE_MM = 22.0
 SAME_PLACE_UM = 1000.0          # a second surface point this close replaces the first
 MAX_SURFACE_UM = 4000.0         # further from the stored focus it is not the same setup
-SAMPLE_KEYS = ("surface", "glassUm")    # belong to the sample in place: not in the setup file
 
 
 class HolderSettings(BaseModel):
@@ -40,7 +38,6 @@ class HolderSettings(BaseModel):
 
 class ObjectiveGuardSettings(BaseModel):
     """What to change; fields left out stay as they are."""
-    parkedLens: Optional[bool] = Field(default=None, description="The lens beside the beam counts too")
     turretClearanceUm: Optional[float] = Field(default=None, ge=0, le=20000)
     zTowardSample: Optional[str] = Field(default=None, pattern="^(positive|negative)$")
     holder: Optional[HolderSettings] = None
@@ -76,8 +73,9 @@ class ObjectiveGuardApiMixin:
     def _initObjectiveGuard(self):
         """Create the guard from the setup and give it to the stage."""
         self._guardStage = self._findGuardStage()
-        self._guard = ObjectiveGuard({k: v for k, v in self._configManager.guardConfig.items()
-                                      if k not in SAMPLE_KEYS})
+        info = self._configManager.info
+        self._guard = ObjectiveGuard({"enabled": info.protect, "turretClearanceUm": info.retractUm,
+                                      "holder": info.holder or {}})
         self._guard.slotSource = self._guardedSlot
         self._loadHolderMap()
         self._refreshGuard()
@@ -101,7 +99,7 @@ class ObjectiveGuardApiMixin:
         return stage if getattr(stage, "supportsObjectiveGuard", False) else None
 
     def _turretSlots(self):
-        return list(self._objectivePositions[:2]) if self._hasMotor else None
+        return [lens.turretA for lens in self._lenses] if self._hasMotor else None
 
     def _guardedSlot(self) -> Optional[int]:
         if self._arrivingSlot is not None:
@@ -112,19 +110,11 @@ class ObjectiveGuardApiMixin:
         """Take over the present objective settings."""
         if self._guard is None:
             return
-        lenses = []
-        for slot in (0, 1):
-            if not self._isSlotConfigured[slot]:
-                continue
-            p = self._configManager.getProtection(slot)
-            wd = p["workingDistance"]
-            lenses.append(Lens(
-                slot=slot, name=self._objectiveNames[slot],
-                focus=self._zPositions[slot] if slot < len(self._zPositions) else None,
-                workingDistance=None if wd is None else float(wd) * 1000,
-                noseDiameter=float(p["noseDiameter"] or DEFAULT_NOSE_MM) * 1000,
-                mode=p["limitMode"] if p["limitMode"] in MODES else "auto", margin=p["limitMargin"]))
-        self._guard.lenses = lenses
+        self._guard.lenses = [
+            Lens(slot=lens.slot, name=lens.name, focus=lens.focusZ,
+                 workingDistance=lens.workingDistanceMm and lens.workingDistanceMm * 1000,
+                 noseDiameter=(lens.noseDiameterMm or NOSE_MM) * 1000)
+            for lens in self._lenses if lens.configured]
         if self._guardStage is not None:
             self._guardStage.turretPositions = self._turretSlots()
 
@@ -157,8 +147,9 @@ class ObjectiveGuardApiMixin:
         problem = self._guardProblem() if self._guard.enabled else None
         self._guard.suspended = problem["message"] if problem else ""
         if save:
-            config = {k: v for k, v in self._guard.toConfig().items() if k not in SAMPLE_KEYS}
-            self._configManager.setGuardConfig(config)
+            info, config = self._configManager.info, self._guard.toConfig()
+            info.protect, info.retractUm, info.holder = (config[k] for k in ("enabled", "turretClearanceUm", "holder"))
+            self._configManager.save()
         try:
             self.sigObjectiveGuardChanged.emit(self.getObjectiveGuard())
         except Exception as e:
@@ -198,12 +189,10 @@ class ObjectiveGuardApiMixin:
                 config = self._guard.toConfig()
                 points = [{**p, "dz": p["dz"] - shift} for p in config["surface"]]
                 self._guard.configure({**config, "surface": points})
-                other = 1 - slot
-                if self._isSlotConfigured[other] and self._zPositions[other]:
-                    self._zPositions[other] += shift
-                    self._configManager.setObjectiveParameters(slot=other, zPosition=self._zPositions[other],
-                                                               emitSignal=False)
-                    self._logger.info(f"Stored focus of slot {other} moved along by {shift:+.0f} µm: the sample "
+                other = self._lenses[1 - slot]
+                if other.configured and other.focusZ:
+                    self._configManager.update(other.slot, focusZ=other.focusZ + shift)
+                    self._logger.info(f"Stored focus of slot {other.slot} moved along by {shift:+.0f} µm: the sample "
                                       "in place lies there against the one it was measured on")
             else:
                 self._clearSurface()
@@ -251,20 +240,12 @@ class ObjectiveGuardApiMixin:
             self._arrivingSlot = None
         return moved
 
-    def _checkProtectionValues(self, slot, workingDistance, noseDiameter, limitMode, limitMargin):
+    def _checkProtectionValues(self, workingDistance, noseDiameter):
         """Refuse (422) what cannot be meant."""
         if workingDistance is not None and not 0 < workingDistance <= 100:
             raise HTTPException(422, "The working distance is given in mm, above 0 and up to 100.")
         if noseDiameter is not None and not 1 <= noseDiameter <= 100:
             raise HTTPException(422, "The diameter of the lens front is given in mm, 1 to 100.")
-        if limitMode is not None and limitMode not in MODES:
-            raise HTTPException(422, f"limitMode is one of {', '.join(MODES)}")
-        if limitMargin is not None and limitMargin < 0:
-            raise HTTPException(422, "The allowed range past the focus cannot be negative.")
-        wd = workingDistance or self._configManager.getProtection(slot)["workingDistance"]
-        if limitMargin is not None and wd and limitMargin >= wd * 1000:
-            raise HTTPException(422, f"{limitMargin:.0f} µm past the focus is more than the working "
-                                     f"distance ({wd} mm): the lens would touch the sample.")
 
     def _prepareTurretHoming(self):
         """The turret passes under the sample while it homes: with the protection on the lens
@@ -318,19 +299,19 @@ class ObjectiveGuardApiMixin:
         lenses = []
         for lens in guard.lenses:
             ready = lens.limited and not lens.missing()
-            stored = self._configManager.getObjectiveParameters(lens.slot)
+            stored = self._lenses[lens.slot]
             alone = guard._lensLimit(lens, (x, y, x, y)) if ready else None
             lenses.append({
-                "slot": lens.slot, "name": lens.name, "magnification": stored["magnification"], "NA": stored["NA"],
-                "workingDistance": stored["workingDistance"], "noseDiameter": stored["noseDiameter"] or DEFAULT_NOSE_MM,
-                "mode": lens.mode, "margin": lens.margin, "focus": lens.focus or None,
+                "slot": lens.slot, "name": lens.name, "magnification": stored.magnification, "NA": stored.NA,
+                "workingDistance": stored.workingDistanceMm, "noseDiameter": stored.noseDiameterMm or NOSE_MM,
+                "focus": lens.focus or None,
                 "focusHere": guard.sign * (guard.focusS(lens) + rise) - oz if lens.focus else None,
                 "gap": guard.gap(lens, rise) if lens.workingDistance else None,
                 "allowed": guard.allowed(lens, rise) if ready else None,
                 "limit": alone.z - oz if alone else None,
-                "depthOfField": depth_of_field_um(stored["NA"]),
+                "depthOfField": depth_of_field_um(stored.NA),
                 "missing": lens.missing(),
-                "suggestion": suggest_lens(stored["magnification"], stored["NA"]) if not lens.workingDistance else None,
+                "suggestion": suggest_lens(stored.magnification, stored.NA) if not lens.workingDistance else None,
             })
 
         limit = clear = None
@@ -362,7 +343,7 @@ class ObjectiveGuardApiMixin:
                        "openings": [[o[0] - ox, o[1] - oy, o[2] - ox, o[3] - oy] for o in config["holder"]["openings"]]},
             "travel": None if guard.travel is None else [guard.travel[0] - ox, guard.travel[1] - oy,
                                                          guard.travel[2] - ox, guard.travel[3] - oy],
-            "parkedLens": config["parkedLens"], "hasTurret": bool(self._hasMotor),
+            "hasTurret": bool(self._hasMotor),
             "parkedDistance": stage.parkedDistance if stage is not None else 0.0,
             "turretClearanceUm": config["turretClearanceUm"],
         }
@@ -383,14 +364,12 @@ class ObjectiveGuardApiMixin:
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def setObjectiveGuardSettings(self, request: ObjectiveGuardSettings) -> dict:
-        """Change the protection's settings for the stand: the lens beside the beam, the
-        clearance for the turret, the Z direction, the sample holder."""
+        """Change the protection's settings for the stand: the clearance for the turret, the Z
+        direction, the sample holder."""
         self._needGuard()
         config = self._guard.toConfig()
-        for key in ("parkedLens", "turretClearanceUm"):
-            value = getattr(request, key)
-            if value is not None:
-                config[key] = value
+        if request.turretClearanceUm is not None:
+            config["turretClearanceUm"] = request.turretClearanceUm
         if request.holder is not None:
             changes = request.holder.model_dump(exclude_none=True)
             if "openings" in changes:
@@ -430,14 +409,14 @@ class ObjectiveGuardApiMixin:
             raise HTTPException(409, "Which objective is in the beam is not known: switch to one first.")
         if stage._zLost():
             raise HTTPException(409, "Z was not homed since the motor board started: home it first.")
-        focus = self._zPositions[slot] if slot < len(self._zPositions) else None
-        if not focus:
-            raise HTTPException(409, f"No focus is stored for {self._objectiveNames[slot]}.")
+        lens = self._lenses[slot]
+        if not lens.focusZ:
+            raise HTTPException(409, f"No focus is stored for {lens.name}.")
         position = stage.getPosition()
-        dz = float(position["Z"]) - float(focus)
+        dz = float(position["Z"]) - float(lens.focusZ)
         if abs(dz) > MAX_SURFACE_UM:
             raise HTTPException(409, f"This is {abs(dz) / 1000:.1f} mm from the stored focus of "
-                                     f"{self._objectiveNames[slot]}: store its focus again instead.")
+                                     f"{lens.name}: store its focus again instead.")
         ox, oy, _ = self._guardOffsets()
         x, y = float(position["X"]) + ox, float(position["Y"]) + oy
         config = self._guard.toConfig()
@@ -568,4 +547,4 @@ class ObjectiveGuardApiMixin:
         return {"moved": moved, "z": float(self._guardStage.getPosition()["Z"])}
 
 
-__all__ = ["ObjectiveGuardApiMixin", "GUARD_DEFAULTS"]
+__all__ = ["ObjectiveGuardApiMixin"]

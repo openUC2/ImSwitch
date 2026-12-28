@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Optional, Union
 
 from dataclasses_json import dataclass_json, Undefined, CatchAll
 
+from .stage_limits import RETRACT_UM, Objective
+
 
 @dataclass(frozen=False)
 class DeviceInfo:
@@ -308,35 +310,22 @@ class DPCInfo:
 
 @dataclass(frozen=False)
 class ObjectiveInfo:
-    pixelsizes: List
-    NAs: List
-    magnifications: List
-    objectiveNames: List
-    objectivePositions: List
-    immersions: List = field(default_factory=list)
-    """ Immersion per slot as OME names: Air, Water, WaterDipping, Oil, Glycerol, Multi, Other.
-    Written into every image file with NA, magnification and name; empty: guessed from the NA. """
-    zPositions: List = field(default_factory=lambda: [0, 0])
-    exposures: List = field(default_factory=list)
-    """ Camera exposure (ms) per slot: kept when the turret leaves a slot and set
-    again when it comes back (a 20x needs far more than a 4x). None: left alone. """
-    gains: List = field(default_factory=list)
-    """ Camera gain per slot, kept and set again like ``exposures``. """
-    xyOffsets: List = field(default_factory=lambda: [[0, 0], [0, 0]])
-    """ Parcentricity per slot (µm, stage XY). Switching slots moves XY by the
-    difference, together with the relative Z move (i.e. unless skipZ). """
-    workingDistances: List = field(default_factory=list)
-    """ Working distance per slot (mm). None: not known, the slot cannot be protected. """
-    noseDiameters: List = field(default_factory=list)
-    """ Diameter of the lens front per slot (mm), to keep it clear of the sample holder. """
-    limitModes: List = field(default_factory=list)
-    """ How far a lens may pass its stored focus: auto (half the working distance), custom
-    (limitMargins) or off (not limited). """
-    limitMargins: List = field(default_factory=list)
-    """ Allowed range past the stored focus per slot (µm), for the mode custom. """
-    guard: Dict[str, Any] = field(default_factory=dict)
-    """ Lens protection (docs/OBJECTIVE_GUARD.md): enabled, parkedLens, turretClearanceUm,
-    glassUm, surface, holder. Empty: off. Set on the Objective page. """
+    pixelsizes: List = field(default_factory=lambda: [None, None])
+    """ Pixel size (µm) per slot, for a camera that PixelCalibration does not know yet. """
+    slots: List[Objective] = field(default_factory=list)
+    """ One record per turret slot with everything about the lens in it. The turret has two slots;
+    one without a name or magnification is empty. Files with one list per value from before are
+    converted when they are read (setup_conversion.py). """
+    protect: bool = True
+    """ The Z limit that keeps the lenses off the sample (docs/LIMITS_AND_OBJECTIVE_MODEL.md).
+    False: only the travel ranges count. """
+    retractUm: float = RETRACT_UM
+    """ How far below the sample the lens fronts are before the turret turns (µm). """
+    glassUm: Optional[float] = None
+    """ Glass between lens and sample (µm) for samples that are always mounted the same way.
+    None: not known. """
+    holder: Optional[Dict[str, Any]] = None
+    """ The sample holder above the lenses: enabled, openings, rimDepthUm, windowMm, model. """
     homeDirection: int = -1
     homePolarity: int = 1
     homeSpeed: int = 20000
@@ -344,6 +333,11 @@ class ObjectiveInfo:
     moveSpeed: int = 20000  # Speed used when switching between objective slots
     calibrateOnStart: bool = True
     active: bool = True
+
+    def __post_init__(self):
+        self.slots += [Objective() for _ in range(2 - len(self.slots))]
+        for slot, lens in enumerate(self.slots):
+            lens.slot = slot
 
 
 class ROIScanInfo:

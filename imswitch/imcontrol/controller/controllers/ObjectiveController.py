@@ -4,13 +4,19 @@ from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import initLogger
 from imswitch.imcontrol.controller.basecontrollers import LiveUpdatedController
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from imswitch.imcontrol.model.stage_limits import Objective
 from imswitch.imcontrol.model.aufgaben import storage
 
 from .objective_guard_api import ObjectiveGuardApiMixin
 
-from typing import Tuple, Optional
+from typing import List, Tuple, Optional
 import threading
 import time
+
+
+def _given(**values) -> dict:
+    """Those that are not None."""
+    return {name: value for name, value in values.items() if value is not None}
 
 
 class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
@@ -23,12 +29,12 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
     - Pixel size updates to detector
     - Motor movements via ESP32StageManager axis "A"
     
-    The ObjectiveManager is only used for reading/writing configuration parameters
-    to the setup JSON file. All runtime state is managed here.
+    What is known about the lens in each slot is in the ObjectiveManager's records, which are the
+    setup's. All runtime state is managed here.
     
     Motor Control:
     - Uses ESP32StageManager axis "A" for all movements
-    - Objective positions (x0, x1) are stored in config and moved to via absolute positioning
+    - The turret positions are in the records and moved to via absolute positioning
     - Homing uses ESP32StageManager.home_a()
     """
 
@@ -41,7 +47,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         super().__init__(*args, **kwargs)
         self._logger = initLogger(self, tryInheritParent=False)
 
-        # Reference to the config manager (only for reading/writing config parameters)
+        # The records of the lenses and their place in the setup file
         self._configManager = self._master.objectiveManager
 
         # === State variables (Single Source of Truth) ===
@@ -64,19 +70,6 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         self._lastCompletedRequestId: Optional[int] = None
         self._lastCompletedSlot: Optional[int] = None
 
-        # Cache configuration values for quick access
-        self._objectivePositions = list(self._configManager.objectivePositions)  # [x0, x1] in µm
-        self._zPositions = list(self._configManager.zPositions)  # [z0, z1] in µm - Z focus offsets
-        self._pixelsizes = list(self._configManager.pixelsizes)
-        self._NAs = list(self._configManager.NAs)
-        self._magnifications = list(self._configManager.magnifications)
-        self._objectiveNames = list(self._configManager.objectiveNames)
-        self._immersions = list(getattr(self._configManager, "immersions", []) or [])
-
-        # Compute which slots are actually configured (name truthy AND magnification > 0)
-        self._isSlotConfigured = self._computeIsSlotConfigured()
-
-        # Connect to config manager signals for external parameter updates
         self._configManager.sigObjectiveParametersChanged.connect(self._onConfigParametersChanged)
 
         # Connect to communication channel signals
@@ -97,10 +90,8 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         self._initObjectiveGuard()
 
         # Initialize objective state
-        if self._configManager.isActive and self._hasMotor:
-            calibrateOnStart = self._configManager.calibrateOnStart
-
-            if calibrateOnStart and not self._homingLock():
+        if self._configManager.info.active and self._hasMotor:
+            if self._configManager.info.calibrateOnStart and not self._homingLock():
                 self._logger.info("Calibrating objective on startup...")
                 self._currentObjective = self._homeToFirstSlot()
             else:
@@ -131,15 +122,15 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         homed = getattr(self._positioner, "isAxisHomed", lambda axis: None)("A")
         if homed is not False:
             for slot in (0, 1):
-                if abs(position - self._objectivePositions[slot]) <= slotTolerance:
+                if abs(position - self._lenses[slot].turretA) <= slotTolerance:
                     return slot
         lock = self._homingLock()
         if lock:    # nothing moves: the nearest slot, or without a homed A the usual one
             self._slotAssumed = homed is False
             slot = 0 if self._slotAssumed else min(
-                (0, 1), key=lambda s: abs(position - self._objectivePositions[s]))
+                (0, 1), key=lambda s: abs(position - self._lenses[s].turretA))
             self._logger.warning(f"Not homing the turret: {lock} Objective slot {slot} "
-                                 f"({self._objectiveNames[slot]}) is assumed to be in place")
+                                 f"({self._lenses[slot].name}) is assumed to be in place")
             return slot
         if homed is False:
             self._logger.warning("The turret was not homed since the board started: homing it "
@@ -165,21 +156,20 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
 
     # === State Property Accessors ===
 
-    def _computeIsSlotConfigured(self):
-        """Return [bool, bool] — slot i is configured iff its name is truthy AND magnification > 0."""
-        result = []
-        for i in range(2):
-            name = self._objectiveNames[i] if i < len(self._objectiveNames) else None
-            mag = self._magnifications[i] if i < len(self._magnifications) else 0
-            result.append(bool(name) and (mag if mag is not None else 0) > 0)
-        return result
+    @property
+    def _lenses(self) -> List[Objective]:
+        """The record of each turret slot."""
+        return self._configManager.slots
+
+    @property
+    def _lens(self) -> Optional[Objective]:
+        """The record of the lens in the beam, None while that is not known."""
+        return None if self._currentObjective is None else self._lenses[self._currentObjective]
 
     @APIExport(runOnUIThread=True)
     def isSlotConfigured(self, slot: int) -> bool:
         """Return True if the given slot (0 or 1) has a non-empty name and magnification > 0."""
-        if slot not in [0, 1]:
-            return False
-        return self._isSlotConfigured[slot]
+        return slot in (0, 1) and self._lenses[slot].configured
 
     def _getCurrentPixelSize(self) -> Optional[float]:
         """Get the pixel size for the current objective.
@@ -204,8 +194,8 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             pass
 
         # Legacy fallback (deprecated): static config-driven pixel sizes.
-        if 0 <= self._currentObjective < len(self._pixelsizes):
-            value = self._pixelsizes[self._currentObjective]
+        if 0 <= self._currentObjective < len(self._configManager.info.pixelsizes):
+            value = self._configManager.info.pixelsizes[self._currentObjective]
             if not getattr(self, "_warnedLegacyPixelsize", False):
                 self._logger.warning(
                     "ObjectiveInfo.pixelsizes is DEPRECATED - use the PixelCalibration "
@@ -218,32 +208,21 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
 
     def _getCurrentNA(self) -> Optional[float]:
         """Get the NA for the current objective."""
-        if self._currentObjective is not None and 0 <= self._currentObjective < len(self._NAs):
-            return self._NAs[self._currentObjective]
-        return None
+        return self._lens.NA if self._lens else None
 
     def _getCurrentMagnification(self) -> Optional[int]:
         """Get the magnification for the current objective."""
-        if self._currentObjective is not None and 0 <= self._currentObjective < len(self._magnifications):
-            return self._magnifications[self._currentObjective]
-        return None
+        return self._lens.magnification if self._lens else None
 
     def _getCurrentImmersion(self) -> Optional[str]:
-        """The current objective's immersion: the setup's ``immersions``, else guessed from the NA."""
-        slot = self._currentObjective
-        if slot is not None and 0 <= slot < len(self._immersions) and self._immersions[slot]:
-            return self._immersions[slot]
-        try:
-            return storage.immersion_for(float(self._getCurrentNA()))
-        except (TypeError, ValueError):
-            return None
+        """The current objective's immersion as its record has it, else guessed from the NA."""
+        lens = self._lens
+        return lens and (lens.immersion or storage.immersion_for(float(lens.NA)))
 
     def objectiveMetadata(self) -> Optional[dict]:
         """The current objective as image files record it (storage.current_objective): name, NA,
         magnification, immersion; None while no configured slot is in place."""
-        slot = self._currentObjective
-        if slot is None or not (0 <= slot < len(self._isSlotConfigured)) \
-                or not self._isSlotConfigured[slot]:
+        if self._lens is None or not self._lens.configured:
             return None
         return {"name": self._getCurrentObjectiveName(), "na": self._getCurrentNA(),
                 "magnification": self._getCurrentMagnification(),
@@ -252,18 +231,12 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
     def currentFocusInfo(self) -> dict:
         """Slot, name and NA of the objective in the beam and its stored focus Z
         (µm, None when not set), for searches that start from it (findSample)."""
-        slot = self._currentObjective
-        focus = None
-        if slot is not None and 0 <= slot < len(self._zPositions):
-            focus = float(self._zPositions[slot] or 0.0) or None
-        return {"slot": slot, "name": self._getCurrentObjectiveName(),
-                "na": self._getCurrentNA(), "focusZ": focus}
+        return {"slot": self._currentObjective, "name": self._getCurrentObjectiveName(),
+                "na": self._getCurrentNA(), "focusZ": self._lens.focusZ if self._lens else None}
 
     def _getCurrentObjectiveName(self) -> str:
         """Get the name of the current objective."""
-        if self._currentObjective is not None and 0 <= self._currentObjective < len(self._objectiveNames):
-            return self._objectiveNames[self._currentObjective]
-        return "default"
+        return self._lens.name if self._lens else "default"
 
     def _getCurrentFOV(self) -> Optional[Tuple[float, float]]:
         """Get the field of view (FOV_x, FOV_y) in µm for the current objective."""
@@ -294,11 +267,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             self._logger.error(f"Invalid slot {slot}, must be 0 or 1")
             return False
 
-        if slot >= len(self._objectivePositions):
-            self._logger.error(f"No position configured for slot {slot}")
-            return False
-
-        target_position = self._objectivePositions[slot]
+        target_position = self._lenses[slot].turretA
         self._logger.info(f"Moving objective motor (axis A) to position {target_position} µm for slot {slot}")
 
         try:
@@ -308,7 +277,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 axis="A",
                 is_absolute=True,
                 is_blocking=True,
-                speed=self._configManager.moveSpeed
+                speed=self._configManager.info.moveSpeed
             ))
         except Exception as e:
             self._logger.error(f"Failed to move objective motor: {e}", exc_info=True)
@@ -369,7 +338,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
     def _turretStage(self):
         """The stage whose A axis changes the objective, or None: the objective block is not
         active, there is no "ESP32Stage", or that stage has no A axis (miniFRAME)."""
-        if not self._configManager.isActive:
+        if not self._configManager.info.active:
             self._logger.info("Objective is not active in the setup: no turret motor.")
             return None
         stages = self._master.positionersManager
@@ -386,7 +355,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
     def _checkTurretHomingConfig(self):
         """Warn when the setup describes the turret's home twice, differently.
 
-        Homing A always uses the positioner's homeDirectionA; objectivePositions
+        Homing A always uses the positioner's homeDirectionA; the slots' turretA
         count from where that leaves the turret (A = 0). The objective block's
         homeDirection is not used for it. When the two directions disagree, a
         setup written for the objective block's end puts the wrong objective on
@@ -396,14 +365,14 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         try:
             hp = (getattr(self._positioner, "homeParams", None) or {}).get("A") or {}
             positioner_dir = hp.get("direction")
-            objective_dir = getattr(self._configManager, "homeDirection", None)
+            objective_dir = self._configManager.info.homeDirection
             if positioner_dir is None or objective_dir is None:
                 return
             if (positioner_dir > 0) != (objective_dir > 0):
                 self._logger.warning(
                     f"Turret homing: positioner homeDirectionA={positioner_dir:+d} but "
                     f"objective.homeDirection={objective_dir:+d}. Homing uses the positioner's; "
-                    f"objectivePositions {list(self._objectivePositions)} must count from that "
+                    f"the slots' turretA {[lens.turretA for lens in self._lenses]} must count from that "
                     f"home (A = 0). Check which objective sits on the axis after homing.")
         except Exception as e:  # diagnostics only
             self._logger.debug(f"Turret homing config check failed: {e}")
@@ -426,7 +395,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 "skipZ": bool(skipZ)
             }
 
-        if not self._isSlotConfigured[slot]:
+        if not self._lenses[slot].configured:
             return {
                 "accepted": False,
                 "reason": "slot_not_configured",
@@ -490,7 +459,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         if slot not in [0, 1]:
             last_error = f"Invalid objective slot: {slot} (must be 0 or 1)"
             self._logger.error(last_error)
-        elif not self._isSlotConfigured[slot]:
+        elif not self._lenses[slot].configured:
             last_error = (
                 f"Objective slot {slot} is not configured (empty name or magnification=0); "
                 "refusing to issue axis-A motion."
@@ -501,21 +470,20 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 self._logger.debug(f"Already at objective slot {slot}, no movement needed")
                 success = True
             else:
-                self._logger.info(f"Moving to objective slot {slot} ({self._objectiveNames[slot]}), skipZ={skipZ}")
+                leaving, lens = self._lens, self._lenses[slot]
+                self._logger.info(f"Moving to objective slot {slot} ({lens.name}), skipZ={skipZ}")
                 self._rememberCameraSettings(self._currentObjective)
 
-                # Z delta: difference of the two stored foci (before changing slot)
+                # Z delta: difference of the two stored foci
                 z_delta = 0
-                if not skipZ and self._currentObjective is not None and self._currentObjective in [0, 1]:
-                    current_z = self._zPositions[self._currentObjective] if self._currentObjective < len(self._zPositions) else 0
-                    target_z = self._zPositions[slot] if slot < len(self._zPositions) else 0
-                    z_delta = target_z - current_z
-                    self._logger.debug(f"Z delta: {z_delta} µm (from z{self._currentObjective}={current_z} to z{slot}={target_z})")
+                if not skipZ and leaving is not None and None not in (leaving.focusZ, lens.focusZ):
+                    z_delta = lens.focusZ - leaving.focusZ
+                    self._logger.debug(f"Z delta: {z_delta} µm (from {leaving.focusZ} to {lens.focusZ})")
                 startZ = None
                 try:        # lens protection: back from the sample before anything moves sideways
                     startZ = self._retractForSwitch()
-                    if not skipZ and self._currentObjective in [0, 1]:
-                        self._moveParcentric(self._currentObjective, slot)
+                    if not skipZ and leaving is not None:
+                        self._moveParcentric(leaving, lens)
                 except Exception as e:
                     last_error = f"Objective not changed: {e}"
                     self._logger.warning(last_error)
@@ -550,12 +518,11 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 else:
                     self._lastMoveError = last_error or "objective_move_failed"
 
-    def _moveParcentric(self, from_slot, to_slot):
+    def _moveParcentric(self, leaving: Objective, lens: Objective):
         """Keep the same sample point centred: move XY by the difference of the
-        two objectives' xyOffsets (setup), blocking."""
-        offs = getattr(self._setupInfo.objective, "xyOffsets", None) or [[0, 0], [0, 0]]
+        two objectives' xyOffset, blocking."""
         for i, ax in enumerate(("X", "Y")):
-            d = offs[to_slot][i] - offs[from_slot][i]
+            d = lens.xyOffset[i] - leaving.xyOffset[i]
             if d and self._positioner is not None:
                 self._switchGoesOn()
                 self._positioner.move(value=d, axis=ax, is_absolute=False, is_blocking=True)
@@ -568,14 +535,13 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         self._lastFocusError = None
         stage = self._positioner
         combined = "ZA" in (getattr(stage, "combinedAxes", None) or [])
-        if z_delta and self._hasMotor and stage is not None and combined \
-                and slot < len(self._objectivePositions):
+        if z_delta and self._hasMotor and stage is not None and combined:
             try:
                 z = float(stage.getPosition()["Z"]) + z_delta
-                speeds = (getattr(stage, "speed", {}).get("Z"), self._configManager.moveSpeed)
+                speeds = (getattr(stage, "speed", {}).get("Z"), self._configManager.info.moveSpeed)
                 self._logger.info(f"Turret to slot {slot} with Z {z_delta:+.1f} µm in one move")
                 return self._turretArrived(stage.move(
-                    value=(z, self._objectivePositions[slot]), axis="ZA", is_absolute=True,
+                    value=(z, self._lenses[slot].turretA), axis="ZA", is_absolute=True,
                     is_blocking=True, speed=speeds if all(speeds) else None))
             except Exception as e:
                 self._lastFocusError = f"Z focus adjustment of {z_delta:.1f} µm failed: {e}"
@@ -630,15 +596,13 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         if exposure is None and gain is None:
             return
         try:
-            self._configManager.setObjectiveParameters(slot=slot, exposure=exposure, gain=gain,
-                                                       emitSignal=False)
+            self._configManager.update(slot, **_given(exposureMs=exposure, gain=gain))
         except Exception as e:
             self._logger.warning(f"Could not keep the camera settings of objective {slot}: {e}")
 
     def _applyCameraSettings(self, slot):
         """Set the exposure and gain this objective was last used with, if any."""
-        stored = self._configManager.getObjectiveParameters(slot)
-        exposure, gain = stored.get("exposure"), stored.get("gain")
+        exposure, gain = self._lenses[slot].exposureMs, self._lenses[slot].gain
         if exposure is None and gain is None:
             return
         try:
@@ -684,36 +648,10 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         # Update SharedAttributes for metadata tracking
         self._updateSharedAttrs()
 
-    def _onConfigParametersChanged(self, slot: int, params: dict):
-        """
-        Handle objective parameters changed signal from config manager.
-        Updates local cache and detector if current objective changed.
-        
-        Args:
-            slot: Objective slot that was updated
-            params: Updated parameters
-        """
-        self._logger.debug(f"Objective {slot} config parameters changed: {params}")
-
-        # Update local cache
-        if "pixelsize" in params and slot < len(self._pixelsizes):
-            self._pixelsizes[slot] = params["pixelsize"]
-        if "NA" in params and slot < len(self._NAs):
-            self._NAs[slot] = params["NA"]
-        if "magnification" in params and slot < len(self._magnifications):
-            self._magnifications[slot] = params["magnification"]
-        if "objectiveName" in params and slot < len(self._objectiveNames):
-            self._objectiveNames[slot] = params["objectiveName"]
-        if "position" in params and slot < len(self._objectivePositions):
-            self._objectivePositions[slot] = params["position"]
-        if "zPosition" in params and slot < len(self._zPositions):
-            self._zPositions[slot] = params["zPosition"]
-
-        # Recompute configured state in case name/magnification changed
-        self._isSlotConfigured = self._computeIsSlotConfigured()
+    def _onConfigParametersChanged(self, slot: int):
+        """The record of ``slot`` was changed: the limits and, if it is in the beam, the camera
+        follow."""
         self._refreshGuard()
-
-        # If this is the current objective, update detector
         if slot == self._currentObjective:
             self._updatePixelSize()
 
@@ -749,8 +687,9 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             objective_name: Name of objective to switch to (e.g., "10x", "20x")
         """
         try:
-            if objective_name in self._objectiveNames:
-                slot = self._objectiveNames.index(objective_name)
+            names = [lens.name for lens in self._lenses]
+            if objective_name in names:
+                slot = names.index(objective_name)
 
                 if self._currentObjective != slot:
                     self._logger.info(f"Received request to move to objective '{objective_name}' (slot {slot})")
@@ -758,7 +697,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 else:
                     self._logger.debug(f"Already on objective '{objective_name}' (slot {slot}), no movement needed")
             else:
-                self._logger.warning(f"Objective '{objective_name}' not found. Available: {self._objectiveNames}")
+                self._logger.warning(f"Objective '{objective_name}' not found. Available: {names}")
         except Exception as e:
             self._logger.error(f"Failed to set objective by name '{objective_name}': {e}", exc_info=True)
 
@@ -790,31 +729,14 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             z1: Z focus position in µm for objective slot 1
             isBlocking: Not used, kept for API compatibility
         """
-        # Update local cache and config for axis A positions
-        if x0 is not None:
-            self._objectivePositions[0] = x0
-            self._configManager.setObjectiveParameters(slot=0, position=x0, emitSignal=False)
-
-        if x1 is not None:
-            self._objectivePositions[1] = x1
-            self._configManager.setObjectiveParameters(slot=1, position=x1, emitSignal=False)
-
-        # Update local cache and config for Z focus positions
-        if z0 is not None:
-            self._zPositions[0] = z0
-            self._configManager.setObjectiveParameters(slot=0, zPosition=z0, emitSignal=False)
-
-        if z1 is not None:
-            self._zPositions[1] = z1
-            self._configManager.setObjectiveParameters(slot=1, zPosition=z1, emitSignal=False)
+        for slot, turretA, focusZ in ((0, x0, z0), (1, x1, z1)):
+            self._configManager.update(slot, **_given(turretA=turretA, focusZ=focusZ))
 
         if z0 is not None and z1 is not None:       # both are new: the old surface means nothing
             self._clearSurface()
             self._focusStored(0, z0)
         elif z0 is not None or z1 is not None:
             self._focusStored(*((0, z0) if z0 is not None else (1, z1)))
-        elif x0 is not None or x1 is not None:
-            self._refreshGuard()
 
         self._logger.info(f"Set objective positions: x0={x0}, x1={x1}, z0={z0}, z1={z1} µm")
 
@@ -851,9 +773,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
 
             current_z = positions["Z"]
 
-            # Update local cache and config
-            self._zPositions[slot] = current_z
-            self._configManager.setObjectiveParameters(slot=slot, zPosition=current_z, emitSignal=True)
+            self._configManager.update(slot, focusZ=current_z)
             self._focusStored(slot, current_z)
 
             self._logger.info(f"Saved Z position {current_z} µm for objective slot {slot}")
@@ -862,7 +782,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
                 "success": True,
                 "slot": slot,
                 "zPosition": current_z,
-                "objectiveName": self._objectiveNames[slot]
+                "objectiveName": self._lenses[slot].name
             }
         except Exception as e:
             self._logger.error(f"Failed to save Z position: {e}", exc_info=True)
@@ -881,13 +801,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         if slot not in [0, 1]:
             raise ValueError("Objective slot must be 0 or 1")
 
-        # Update local cache
-        if slot < len(self._objectivePositions):
-            self._objectivePositions[slot] = position
-
-        # Update config manager (will save to file)
-        self._configManager.setObjectiveParameters(slot=slot, position=position)
-
+        self._configManager.update(slot, turretA=position)
         self._logger.info(f"Set objective {slot} position to {position} µm")
 
     @APIExport(runOnUIThread=True)
@@ -901,19 +815,18 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         Returns:
             Dictionary with the updated moveSpeed value
         """
-        self._configManager.setMoveSpeed(int(speed))
+        self._configManager.info.moveSpeed = int(speed)
+        self._configManager.save()
         self._logger.info(f"Updated objective moveSpeed to {speed}")
-        return {"moveSpeed": self._configManager.moveSpeed}
+        return {"moveSpeed": self._configManager.info.moveSpeed}
 
     @APIExport(runOnUIThread=True)
     def setObjectiveParameters(self, objectiveSlot: int, pixelsize: float = None,
                                objectiveName: str = None, NA: float = None,
                                magnification: int = None, position: float = None,
-                               workingDistance: float = None, noseDiameter: float = None,
-                               limitMode: str = None, limitMargin: float = None):
+                               workingDistance: float = None, noseDiameter: float = None):
         """
-        Set objective parameters for a specific objective slot.
-        This updates both the controller state and the config file.
+        Set objective parameters for a specific objective slot and store them in the setup.
         
         Args:
             objectiveSlot: Objective slot number (0 or 1)
@@ -924,43 +837,32 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             position: Motor position in µm for axis A
             workingDistance: Working distance in mm (lens protection)
             noseDiameter: Diameter of the lens front in mm (lens protection)
-            limitMode: How far the lens may pass its stored focus: auto (half the working
-                distance), custom (limitMargin) or off (not limited)
-            limitMargin: Allowed range past the stored focus in µm, for custom
             
         Returns:
             Dictionary with updated parameters
         """
         if objectiveSlot not in [0, 1]:
             raise ValueError("Objective slot must be 0 or 1")
-        self._checkProtectionValues(objectiveSlot, workingDistance, noseDiameter, limitMode, limitMargin)
+        self._checkProtectionValues(workingDistance, noseDiameter)
 
-        # Update config manager (will save to file and emit signal)
-        self._configManager.setObjectiveParameters(
-            slot=objectiveSlot,
-            pixelsize=pixelsize,
-            NA=NA,
-            magnification=magnification,
-            objectiveName=objectiveName,
-            position=position,
-            emitSignal=True,
-            workingDistance=workingDistance,
-            noseDiameter=noseDiameter,
-            limitMode=limitMode,
-            limitMargin=limitMargin
-        )
-
-        # Recompute configured state — this call may promote a single-objective setup to dual
-        self._isSlotConfigured = self._computeIsSlotConfigured()
-        self._refreshGuard()
+        if pixelsize is not None:
+            self._configManager.info.pixelsizes[objectiveSlot] = pixelsize
+            self._configManager.save()
+            self._onConfigParametersChanged(objectiveSlot)
+        self._configManager.update(objectiveSlot, **_given(
+            NA=NA, magnification=magnification, name=objectiveName, turretA=position,
+            workingDistanceMm=workingDistance, noseDiameterMm=noseDiameter))
         self._guardChanged(save=False)
 
-        # Return updated parameters
-        return self._configManager.getObjectiveParameters(objectiveSlot)
+        lens = self._lenses[objectiveSlot]
+        return {"objectiveSlot": objectiveSlot, "pixelsize": self._getPerSlotPixelSizes()[objectiveSlot],
+                "objectiveName": lens.name, "NA": lens.NA, "magnification": lens.magnification,
+                "position": lens.turretA, "zPosition": lens.focusZ, "exposure": lens.exposureMs, "gain": lens.gain,
+                "workingDistance": lens.workingDistanceMm, "noseDiameter": lens.noseDiameterMm}
 
     def _getPerSlotPixelSizes(self):
         """Get pixel sizes for all slots, preferring PixelCalibrationController."""
-        result = list(self._pixelsizes)
+        result = list(self._configManager.info.pixelsizes)
         try:
             pix_ctrl = self._master._controllersRegistry.get("PixelCalibration", None)
             if pix_ctrl is not None and hasattr(pix_ctrl, "getPixelSize"):
@@ -982,7 +884,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         Returns:
             Dictionary with complete objective status
         """
-        per_slot_pixelsizes = self._getPerSlotPixelSizes()
+        lenses, info = self._lenses, self._configManager.info
 
         # Snapshot move lifecycle state atomically to avoid mixed values while
         # the move thread updates these fields.
@@ -1009,31 +911,31 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             "FOV": self._getCurrentFOV(),
 
             "availableObjectives": [0, 1],
-            "slotConfigured": list(self._isSlotConfigured),
-            "availableObjectivesNames": list(self._objectiveNames),
-            "availableObjectivesPositions": list(self._objectivePositions),
-            "availableObjectiveZPositions": list(self._zPositions),
+            "slotConfigured": [lens.configured for lens in lenses],
+            "availableObjectivesNames": [lens.name for lens in lenses],
+            "availableObjectivesPositions": [lens.turretA for lens in lenses],
+            "availableObjectiveZPositions": [lens.focusZ for lens in lenses],
             # the Z leveling of the last switch was refused or failed (None: fine)
             "lastFocusError": self._lastFocusError,
             # camera exposure (ms) and gain each slot was last used with (None: unknown)
-            "availableObjectiveExposures": self._configManager.exposures,
-            "availableObjectiveGains": self._configManager.gains,
-            "availableObjectiveMagnifications": list(self._magnifications),
-            "availableObjectiveNAs": list(self._NAs),
-            "availableObjectivePixelSizes": per_slot_pixelsizes,
+            "availableObjectiveExposures": [lens.exposureMs for lens in lenses],
+            "availableObjectiveGains": [lens.gain for lens in lenses],
+            "availableObjectiveMagnifications": [lens.magnification for lens in lenses],
+            "availableObjectiveNAs": [lens.NA for lens in lenses],
+            "availableObjectivePixelSizes": self._getPerSlotPixelSizes(),
 
             # Legacy API aliases for x0, x1, z0, z1 (for frontend compatibility)
-            "x0": self._objectivePositions[0] if len(self._objectivePositions) > 0 else None,
-            "x1": self._objectivePositions[1] if len(self._objectivePositions) > 1 else None,
-            "z0": self._zPositions[0] if len(self._zPositions) > 0 else None,
-            "z1": self._zPositions[1] if len(self._zPositions) > 1 else None,
+            "x0": lenses[0].turretA,
+            "x1": lenses[1].turretA,
+            "z0": lenses[0].focusZ,
+            "z1": lenses[1].focusZ,
 
             # Motor configuration
-            "homeDirection": self._configManager.homeDirection,
-            "homePolarity": self._configManager.homePolarity,
-            "homeSpeed": self._configManager.homeSpeed,
-            "homeAcceleration": self._configManager.homeAcceleration,
-            "moveSpeed": self._configManager.moveSpeed,
+            "homeDirection": info.homeDirection,
+            "homePolarity": info.homePolarity,
+            "homeSpeed": info.homeSpeed,
+            "homeAcceleration": info.homeAcceleration,
+            "moveSpeed": info.moveSpeed,
 
             # Detector info
             "detectorWidth": self._detectorWidth,
@@ -1041,7 +943,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
 
             # Motor availability
             "hasMotor": self._hasMotor,
-            "isActive": self._configManager.isActive,
+            "isActive": info.active,
 
             # Move request lifecycle
             "isMovingObjective": is_moving_objective,

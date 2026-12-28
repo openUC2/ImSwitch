@@ -132,9 +132,8 @@ risk.
 **(a) Hard-fails to construct → cleanly absent from `/getAvailableControllers`.**
 Only two features actually behave this way today:
 - **Objective**: gated by the `"Objective"` **`availableWidgets`** entry, not by
-  `objective` section content — `ObjectiveManager` is defensive and falls back to a
-  hard-coded default objective set if `objective` is `null`
-  (`ObjectiveManager.py:20-45`). `ObjectiveController.__init__` does
+  `objective` section content — without one `ObjectiveManager` has two empty slots and
+  no turret motor. `ObjectiveController.__init__` does
   `self._master.objectiveManager`, which raises `AttributeError` only if
   `"Objective"` was missing from `availableWidgets` in the first place.
 - **LEDMatrix**: `LEDMatrixController.__init__` raises `ValueError` — and the controller
@@ -303,7 +302,7 @@ before trusting this column**, since "gates" here means "the key must be in
 | `slm` | `SLMInfo?` | `null` | `SLM` |  |  |
 | `sim` | `SIMInfo?` | `null` | `SIM` | Bucket (b): controller shows a Qt-only error, still counts as "available." No `appRegistry.js` entry — legacy-only, not reachable from the React frontend at all. |  |
 | `dpc` | `DPCInfo?` | `null` | `DPC` | Bucket (b): controller just logs a warning, doesn't even return early. `appRegistry.js`'s `dpcController` gate rides entirely on `LEDMatrixController`+`DPCController` presence, **not** on `dpc` content. | ⚠ see §5 for real-world field-name/type mismatches. |
-| `objective` | `ObjectiveInfo?` | `null` | `Objective` | Bucket (a) *by proxy*: `ObjectiveManager` defensively falls back to a built-in default objective set if `null` — the real gate is the `"Objective"` key being in `availableWidgets` at all, not this field. | Motorized objective/lens turret. |
+| `objective` | `ObjectiveInfo?` | `null` | `Objective` | Bucket (a) *by proxy*: `null` means no turret and no objective that is known — the real gate is the `"Objective"` key being in `availableWidgets` at all, not this field. | Motorized objective/lens turret. |
 | `nidaq` | `NidaqInfo` | `NidaqInfo()` | `NIDAQ` | n/a (never Optional) | ⚠ declared twice in `SetupInfo.py` (lines 825 and 916, identical) — harmless (second wins) but worth cleaning up. |
 | `roiscan` | `ROIScanInfo?` | `null` | `ROIScan` | Bucket (c): manager ignores content entirely. |  |
 | `lightsheet` | `LightsheetInfo?` | `null` | `Lightsheet` | Manager checks `is None` and returns gracefully (bucket b). Marker-only class today (no fields) — no `appRegistry.js` `requiredControllers` either, so its nav entry is always shown. |  |
@@ -377,12 +376,16 @@ Grouped by theme; field lists are exhaustive per the dataclass, required fields
 (no default) are marked **bold**.
 
 **Optics / calibration**
-- `ObjectiveInfo`: **`pixelsizes`, `NAs`, `magnifications`, `objectiveNames`,
-  `objectivePositions`** (all parallel lists, one entry per objective slot),
-  `zPositions`, `homeDirection`, `homePolarity`, `homeSpeed`, `homeAcceleration`,
-  `moveSpeed`, `calibrateOnStart`, `active`; for the lens protection
-  (`docs/OBJECTIVE_GUARD.md`) `workingDistances`, `noseDiameters`, `limitModes`,
-  `limitMargins` (per slot) and `guard`.
+- `ObjectiveInfo`: `slots`, one record per turret slot (`stage_limits.Objective`): `name`,
+  `magnification`, `NA`, `immersion`, `turretA` (µm on axis A), `focusZ` (µm on the reference
+  sample, `null`: never stored), `xyOffset` (µm), `workingDistanceMm`, `noseDiameterMm`,
+  `exposureMs`, `gain`; for the Z limit that keeps the lenses off the sample
+  (`docs/LIMITS_AND_OBJECTIVE_MODEL.md`) `protect`, `retractUm`, `glassUm`, `holder`; and
+  `homeDirection`, `homePolarity`, `homeSpeed`, `homeAcceleration`, `moveSpeed`,
+  `calibrateOnStart`, `active`. Files from before December 2026, with one list per value
+  (`objectiveNames`, `zPositions`, …), are converted when they are read
+  (`model/setup_conversion.py`); the first save keeps the old file as
+  `<name>.json.before-objective-records`.
 - `PixelCalibrationInfo`: `affineCalibrations` (per-detector 2×3 affine matrix +
   metrics, normally written by the calibration wizard, not hand-authored),
   `defaultAffineMatrix`.

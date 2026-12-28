@@ -13,6 +13,7 @@ from imswitch.imcontrol.controller.controllers.ObjectiveController import Object
 from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
 from imswitch.imcontrol.model.managers.ObjectiveManager import ObjectiveManager
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from imswitch.imcontrol.model.stage_limits import Objective
 
 F4, F20 = 4156.0, 7166.0
 
@@ -27,21 +28,17 @@ def make(slot=1, z=F20, wd=(17.3, 1.0), enabled=True, offsets=None, **props):
     board = Board(homed=True)
     stage, _ = make_stage(board=board, offsets=offsets, **{"zTowardSample": "positive", "homeDirectionZ": -1,
                                                            "homeZenabled": True, "homeAenabled": True, **props})
-    info = ObjectiveInfo(
-        pixelsizes=[0.6, 0.12], NAs=[0.1, 0.75], magnifications=[4, 20], objectiveNames=["4x", "20x"],
-        objectivePositions=[29000, 0], zPositions=[F4, F20], workingDistances=list(wd), moveSpeed=AT_ONCE,
-        guard={"enabled": enabled})
+    info = ObjectiveInfo(moveSpeed=AT_ONCE, protect=enabled, slots=[
+        Objective(name="4x", magnification=4, NA=0.1, turretA=29000, focusZ=F4, workingDistanceMm=wd[0]),
+        Objective(name="20x", magnification=20, NA=0.75, turretA=0, focusZ=F20, workingDistanceMm=wd[1])])
     c = ObjectiveController.__new__(ObjectiveController)
     c._logger = logging.getLogger("test")
     c._configManager = ObjectiveManager(info)
-    c._setupInfo = types.SimpleNamespace(objective=info, positioners={})
+    c._configManager.sigObjectiveParametersChanged.connect(c._onConfigParametersChanged)
+    c._setupInfo = types.SimpleNamespace(positioners={})
     c._master = types.SimpleNamespace(positionersManager=Stages(ESP32Stage=stage), _controllersRegistry={})
     c._currentObjective = slot
     c._isHomed, c._hasMotor, c._positioner = True, True, stage
-    for name in ("objectivePositions", "zPositions", "pixelsizes", "NAs", "magnifications", "objectiveNames",
-                 "immersions"):
-        setattr(c, "_" + name, list(getattr(c._configManager, name)))
-    c._isSlotConfigured = c._computeIsSlotConfigured()
     c._moveStateLock = threading.Lock()
     c._pendingMoveRequestId = c._pendingTargetSlot = c._lastMoveError = c._lastFocusError = None
     c._isMovingObjective = False
@@ -50,7 +47,7 @@ def make(slot=1, z=F20, wd=(17.3, 1.0), enabled=True, offsets=None, **props):
     c.states = []
     c.sigObjectiveGuardChanged = types.SimpleNamespace(emit=c.states.append)
     c._initObjectiveGuard()
-    board.put(Z=z + stage.stageOffsetPositions["Z"], A=info.objectivePositions[slot])
+    board.put(Z=z + stage.stageOffsetPositions["Z"], A=info.slots[slot].turretA)
     stage.getPosition()
     board.requests.clear()
     return c, stage, board
@@ -93,8 +90,7 @@ def test_it_cannot_be_switched_on_while_something_is_missing():
     assert e.value.status_code == 409 and not stage.objectiveGuard.active
     c.setObjectiveParameters(1, workingDistance=1.0, noseDiameter=24)
     assert c.setObjectiveGuardEnabled(True)["active"]
-    assert c._setupInfo.objective.guard["enabled"] and c._setupInfo.objective.workingDistances == [17.3, 1.0]
-    assert "surface" not in c._setupInfo.objective.guard
+    assert c._configManager.info.protect and c._lenses[1].workingDistanceMm == 1.0
     with pytest.raises(StageLimitError):
         stage.move(600, "Z")
     assert not c.setObjectiveGuardEnabled(False)["active"]
@@ -119,13 +115,10 @@ def test_an_incomplete_setup_with_the_protection_on_says_so():
 
 def test_values_that_cannot_be_meant():
     c, _, _ = make()
-    for bad in (dict(workingDistance=0), dict(noseDiameter=0), dict(limitMode="some"), dict(limitMargin=-1),
-                dict(limitMargin=1000)):
+    for bad in (dict(workingDistance=0), dict(noseDiameter=0)):
         with pytest.raises(HTTPException) as e:
             c.setObjectiveParameters(1, **bad)
         assert e.value.status_code == 422
-    c.setObjectiveParameters(1, limitMode="custom", limitMargin=150)
-    assert c.getObjectiveGuard()["limit"]["z"] == F20 + 150
 
 
 def test_changing_the_objective_goes_back_turns_and_comes_up():
@@ -184,7 +177,7 @@ STEPS = [{"Z": F20 - 1000}, {"X": 500}, {"Y": 300}, {"A": 29000}, {"Z": F4}]
 def change_with(c, stage, stop, done, when):
     """From the 20x to the 4x with ``stop()`` from another thread after ``done`` steps: right
     before the next one starts ("starting"), or as soon as the last one is over ("over")."""
-    c._setupInfo.objective.xyOffsets = [[500, 300], [0, 0]]
+    c._lenses[0].xyOffset = [500, 300]
     c._isMovingObjective = True
     name, calls = {"starting": "_startMove", "over": "_ended"}[when], []
     call = getattr(stage, name)
@@ -212,7 +205,7 @@ def test_a_stop_ends_the_whole_change_at_any_step(done, when):
     else:
         assert c._currentObjective == 1 and c._lastMoveError
         assert "stopped" in f"{c._lastMoveError} {c._lastFocusError}"
-    c._setupInfo.objective.xyOffsets = None
+    c._lenses[0].xyOffset = [0, 0]
     board.requests.clear()
     c.moveToObjectiveThread(1 if done == 4 else 0)
     assert c._lastMoveError is None and {"A": 0 if done == 4 else 29000} in board.moves()
@@ -309,12 +302,13 @@ def test_storing_a_focus_on_a_measured_sample_moves_the_other_one_along():
     c.addObjectiveGuardPoint(api.SurfacePointRequest(glassUm=0))
     before = c.getObjectiveGuard()["limit"]["z"]
     c.setPositions(z0=F4 + 250)
-    assert c._zPositions == [F4 + 250, F20 + 250]
+    assert [lens.focusZ for lens in c._lenses] == [F4 + 250, F20 + 250]
     s = c.getObjectiveGuard()
     assert s["surface"]["rise"] == 0 and s["limit"]["z"] == before
     c.addObjectiveGuardPoint(api.SurfacePointRequest(glassUm=0))
     c.setPositions(z1=7000)             # typed in: it says nothing about this sample
-    assert c._zPositions == [F4 + 250, 7000] and c.getObjectiveGuard()["surface"]["kind"] == "none"
+    assert [lens.focusZ for lens in c._lenses] == [F4 + 250, 7000]
+    assert c.getObjectiveGuard()["surface"]["kind"] == "none"
     c.setPositions(z0=1000, z1=2000)
     assert c.getObjectiveGuard()["lenses"][1]["limit"] == 2500
 
@@ -322,7 +316,7 @@ def test_storing_a_focus_on_a_measured_sample_moves_the_other_one_along():
 def test_the_holder_is_taught_from_the_stage():
     c, stage, board = make(z=5000)
     s = c.setObjectiveGuardSettings(api.ObjectiveGuardSettings(
-        holder=dict(enabled=True, windowMm=[100, 60]), parkedLens=False))
+        holder=dict(enabled=True, windowMm=[100, 60])))
     assert s["problem"]["code"] == "holder" and not s["active"]
     s = c.teachHolderEdge("centre")
     assert s["holder"]["openings"] == [[-50000, -30000, 50000, 30000]] and s["active"]

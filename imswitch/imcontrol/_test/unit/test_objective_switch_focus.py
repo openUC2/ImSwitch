@@ -11,6 +11,9 @@ import threading
 import types
 
 from imswitch.imcontrol.controller.controllers.ObjectiveController import ObjectiveController
+from imswitch.imcontrol.model.managers.ObjectiveManager import ObjectiveManager
+from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
+from imswitch.imcontrol.model.stage_limits import Objective
 
 
 class _Stage:
@@ -39,15 +42,12 @@ def _controller(stage, zs=(6820.0, 17200.0)):
     c = ObjectiveController.__new__(ObjectiveController)
     c._logger = logging.getLogger("test")
     c._currentObjective = 0
-    c._isSlotConfigured = [True, True]
-    c._objectiveNames = ["4x", "20x"]
-    c._objectivePositions = [29000, 0]
-    c._zPositions = list(zs)
     c._positioner = stage
     c._hasMotor = c._isHomed = True
     c._lastFocusError = None
-    c._configManager = types.SimpleNamespace(moveSpeed=20000)
-    c._setupInfo = types.SimpleNamespace(objective=types.SimpleNamespace(xyOffsets=None))
+    c._configManager = ObjectiveManager(ObjectiveInfo(slots=[
+        Objective(name="4x", magnification=4, turretA=29000, focusZ=zs[0]),
+        Objective(name="20x", magnification=20, turretA=0, focusZ=zs[1])]))
     c._rememberCameraSettings = lambda slot: None
     c._arriveAt = lambda slot: setattr(c, "_currentObjective", slot)
     c._moveStateLock = threading.Lock()
@@ -71,6 +71,13 @@ def test_without_a_combined_axis_z_then_the_turret():
     c.moveToObjectiveThread(0)                          # 20x -> 4x: Z -10380 µm
     assert [m[0] for m in stage.moves] == ["Z", "A"]
     assert stage.moves[0] == ("Z", -10380.0, False, True)
+
+
+def test_a_focus_that_was_never_stored_moves_nothing():
+    stage = _Stage()
+    c = _controller(stage, zs=(6820.0, None))
+    c.moveToObjectiveThread(1)
+    assert [m[0] for m in stage.moves] == ["A"] and c._currentObjective == 1
 
 
 def test_a_refused_focus_move_still_switches_and_is_reported():
@@ -129,7 +136,7 @@ def test_a_stage_without_an_a_axis_has_no_turret():
     def turret(axes, active=True, name="ESP32Stage"):
         c = _controller(None)
         stage = types.SimpleNamespace(axes=axes)
-        c._configManager = types.SimpleNamespace(isActive=active)
+        c._configManager.info.active = active
         c._master = types.SimpleNamespace(positionersManager=_Stages({name: stage}))
         return c._turretStage() is stage
 

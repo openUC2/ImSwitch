@@ -1,0 +1,70 @@
+"""Setup files with one list per value of an objective become one record per objective."""
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+import imswitch
+from imswitch.imcontrol.model import Options, configfiletools
+from imswitch.imcontrol.model.setup_conversion import convertSetup, isOldSetup
+from imswitch.imcontrol.view.guitools.ViewSetupInfo import ViewSetupInfo
+
+SETUPS = Path(imswitch.__file__).parent / "_data/user_defaults/imcontrol_setups"
+OLD = {
+    "pixelsizes": [1, 0.32], "NAs": [0.1, 0.75], "magnifications": [4, 20], "objectiveNames": ["4x", "20x Nikon"],
+    "objectivePositions": [29000, 0], "zPositions": [0, 9746.25], "immersions": [], "exposures": [3, 14],
+    "gains": [None, 0], "xyOffsets": [[0, 0], [12.5, -3]], "workingDistances": [16, 1], "noseDiameters": [None, 10],
+    "limitModes": ["auto", "off"], "limitMargins": [None, 100],
+    "guard": {"enabled": False, "parkedLens": False, "turretClearanceUm": 1500, "holder": {"enabled": True}},
+    "homeDirection": 1, "moveSpeed": 15000, "calibrateOnStart": False, "active": True,
+}
+
+
+def test_the_lists_become_one_record_per_lens():
+    setup = ViewSetupInfo.from_dict(convertSetup({"objective": copy.deepcopy(OLD)}), infer_missing=True)
+    four, twenty = setup.objective.slots
+    assert (four.slot, four.name, four.magnification, four.NA, four.turretA) == (0, "4x", 4, 0.1, 29000)
+    assert four.focusZ is None and four.gain is None and four.noseDiameterMm is None and four.xyOffset == [0, 0]
+    assert (twenty.slot, twenty.focusZ, twenty.workingDistanceMm, twenty.noseDiameterMm) == (1, 9746.25, 1, 10)
+    assert (twenty.xyOffset, twenty.exposureMs, twenty.gain, twenty.immersion) == ([12.5, -3], 14, 0, "")
+    o = setup.objective
+    assert o.protect and o.retractUm == 1500 and o.holder == {"enabled": True} and o.glassUm is None
+    assert (o.homeDirection, o.moveSpeed, o.calibrateOnStart, o.active) == (1, 15000, False, True)
+
+
+def test_only_the_new_form_is_written_and_it_reads_the_same_again():
+    setup = ViewSetupInfo.from_dict(convertSetup({"objective": copy.deepcopy(OLD)}), infer_missing=True)
+    written = json.loads(setup.to_json())
+    assert not isOldSetup(written) and "guard" not in written["objective"]
+    assert "slot" not in written["objective"]["slots"][0]       # it is the place in the list
+    before = copy.deepcopy(written)
+    assert convertSetup(written) == before
+    assert ViewSetupInfo.from_dict(written, infer_missing=True).objective == setup.objective
+
+
+@pytest.mark.parametrize("path", sorted(SETUPS.glob("*.json")), ids=lambda p: p.stem)
+def test_the_bundled_setups(path):
+    old = json.loads(path.read_text())
+    setup = ViewSetupInfo.from_dict(convertSetup(copy.deepcopy(old)), infer_missing=True)
+    if not old.get("objective"):
+        assert setup.objective is None
+        return
+    for slot, lens in enumerate(setup.objective.slots):
+        assert lens.name == old["objective"]["objectiveNames"][slot]
+        assert lens.turretA == old["objective"]["objectivePositions"][slot]
+        assert lens.magnification == old["objective"]["magnifications"][slot]
+        assert lens.configured == (bool(lens.name) and lens.magnification > 0)
+
+
+def test_the_last_file_an_older_imswitch_can_read_is_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(configfiletools, "_setupFilesDir", str(tmp_path))
+    path, options = tmp_path / "frame.json", Options(setupFileName="frame.json")
+    path.write_text(json.dumps({"objective": OLD}))
+    setup = configfiletools.loadSetupInfo(options, ViewSetupInfo)
+    for speed in (10000, 9000):
+        setup.objective.moveSpeed = speed
+        configfiletools.saveSetupInfo(options, setup)
+    assert json.loads((tmp_path / "frame.json.before-objective-records").read_text()) == {"objective": OLD}
+    assert configfiletools.loadSetupInfo(options, ViewSetupInfo).objective.moveSpeed == 9000
+    assert configfiletools.getSetupList() == ["frame.json"]

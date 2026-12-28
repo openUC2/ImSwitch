@@ -10,14 +10,15 @@ import types
 
 from imswitch.imcontrol.controller.controllers.ObjectiveController import ObjectiveController
 from imswitch.imcontrol.model.managers.ObjectiveManager import ObjectiveManager
+from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
+from imswitch.imcontrol.model.stage_limits import Objective
 
 
-def _info(**extra):
-    return types.SimpleNamespace(
-        pixelsizes=[0.6, 0.13], NAs=[0.1, 0.75], magnifications=[4, 20],
-        objectiveNames=["4x", "20x"], objectivePositions=[29000, 0], zPositions=[6960, 17340],
-        homeDirection=1, homePolarity=0, homeSpeed=20000, homeAcceleration=20000,
-        moveSpeed=20000, calibrateOnStart=False, active=True, **extra)
+def _manager(four={}, twenty={}):
+    """``four``, ``twenty``: the camera settings stored for the lens."""
+    return ObjectiveManager(ObjectiveInfo(slots=[
+        Objective(name="4x", magnification=4, NA=0.1, turretA=29000, focusZ=6960, **four),
+        Objective(name="20x", magnification=20, NA=0.75, focusZ=17340, **twenty)]))
 
 
 class _Param:
@@ -44,12 +45,8 @@ def _controller(manager, exposure=0.25, gain=0.0):
     c._logger = logging.getLogger("test")
     c._configManager = manager
     c._currentObjective = 0
-    c._isSlotConfigured = [True, True]
-    c._objectiveNames = ["4x", "20x"]
-    c._zPositions = [6960, 17340]
     c._positioner = None
     c._hasMotor = False
-    c._setupInfo = types.SimpleNamespace(objective=types.SimpleNamespace(xyOffsets=None))
     c._moveMotorToSlot = lambda slot: True
     c._updatePixelSize = lambda: None
     c._moveStateLock = threading.Lock()
@@ -63,19 +60,13 @@ def _controller(manager, exposure=0.25, gain=0.0):
     return c, settings
 
 
-def test_a_setup_without_stored_settings_has_none_per_slot():
-    manager = ObjectiveManager(_info())
-    assert manager.getObjectiveParameters(0)["exposure"] is None
-    assert manager.getAllConfig()["availableObjectiveGains"] == [None, None]
-
-
 def test_switching_keeps_the_leaving_lens_settings_and_restores_the_arriving_ones():
-    manager = ObjectiveManager(_info(exposures=[None, 6.0], gains=[None, 2.0]))
+    manager = _manager(twenty=dict(exposureMs=6.0, gain=2.0))
     c, settings = _controller(manager, exposure=0.25, gain=0.0)
 
     c.moveToObjectiveThread(1)                      # 4x -> 20x
 
-    assert manager.getObjectiveParameters(0)["exposure"] == 0.25   # the 4x's, kept
+    assert manager.slots[0].exposureMs == 0.25      # the 4x's, kept
     assert settings.calls == [("WidefieldCamera", "exposure", 6.0),
                               ("WidefieldCamera", "gain", 2.0)]
 
@@ -83,25 +74,25 @@ def test_switching_keeps_the_leaving_lens_settings_and_restores_the_arriving_one
     c.detector.parameters["exposure"].value = 8.0   # operator brightened the 20x
     c.moveToObjectiveThread(0)                      # 20x -> 4x
 
-    assert manager.getObjectiveParameters(1)["exposure"] == 8.0
+    assert manager.slots[1].exposureMs == 8.0
     assert settings.calls[0] == ("WidefieldCamera", "exposure", 0.25)
 
 
 def test_a_lens_without_stored_settings_leaves_the_camera_alone():
-    manager = ObjectiveManager(_info())
+    manager = _manager()
     c, settings = _controller(manager)
 
     c.moveToObjectiveThread(1)
 
     assert settings.calls == []
-    assert manager.getObjectiveParameters(0)["exposure"] == 0.25
+    assert manager.slots[0].exposureMs == 0.25
 
 
 def test_staying_on_the_same_lens_changes_nothing():
-    manager = ObjectiveManager(_info(exposures=[1.0, 6.0]))
+    manager = _manager(dict(exposureMs=1.0), dict(exposureMs=6.0))
     c, settings = _controller(manager, exposure=0.3)
 
     c.moveToObjectiveThread(0)
 
     assert settings.calls == []
-    assert manager.getObjectiveParameters(0)["exposure"] == 1.0
+    assert manager.slots[0].exposureMs == 1.0

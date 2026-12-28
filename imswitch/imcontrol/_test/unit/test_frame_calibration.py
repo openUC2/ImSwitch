@@ -14,6 +14,9 @@ import pytest
 from imswitch.imcontrol.controller.controllers import FrameCalibrationController as fc
 from imswitch.imcontrol.controller.controllers import frame_calibration_tools as fct
 from imswitch.imcontrol.controller.controllers.FrameCalibrationController import FrameCalibrationController
+from imswitch.imcontrol.model.managers.ObjectiveManager import ObjectiveManager
+from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
+from imswitch.imcontrol.model.stage_limits import Objective as Lens
 
 PS, ROT = 0.6, math.radians(30)                                  # µm/px, camera rotation
 J_TRUE = (1 / PS) * np.array([[math.cos(ROT), -math.sin(ROT)], [-math.sin(ROT), -math.cos(ROT)]])  # mirrored
@@ -163,20 +166,18 @@ class Camera:
 
 class Objective:
     """Turret stub: like ObjectiveController, a switch without skipZ moves Z by the stored
-    parfocal offset and X/Y by the stored parcentricity (setup objective.xyOffsets)."""
+    parfocal offset and X/Y by the stored parcentricity."""
 
-    def __init__(self, stage, cam, objective_info):
-        self.stage, self.cam, self.info, self.req = stage, cam, objective_info, 0
+    def __init__(self, stage, cam, lenses):
+        self.stage, self.cam, self.lenses, self.req = stage, cam, lenses, 0
         self._currentObjective = 0
-        self._zPositions = list(objective_info.zPositions)
-        self._configManager = SimpleNamespace(setObjectiveParameters=lambda **kw: None)
 
     def moveToObjective(self, slot, skipZ=False):
         cur = self._currentObjective
         if not skipZ and cur is not None and cur != slot:
-            self.stage.move(self._zPositions[slot] - self._zPositions[cur], "Z", is_absolute=False)
+            self.stage.move(self.lenses[slot].focusZ - self.lenses[cur].focusZ, "Z", is_absolute=False)
             for i, ax in enumerate("XY"):
-                self.stage.move(self.info.xyOffsets[slot][i] - self.info.xyOffsets[cur][i], ax, is_absolute=False)
+                self.stage.move(self.lenses[slot].xyOffset[i] - self.lenses[cur].xyOffset[i], ax, is_absolute=False)
         self.cam.slot = self._currentObjective = slot
         self.changed(slot)
         self.req += 1
@@ -186,7 +187,7 @@ class Objective:
         return {"slotConfigured": [True, True], "isMovingObjective": False, "lastCompletedObjectiveRequestId": self.req}
 
     def saveCurrentZPosition(self, slot):
-        self._zPositions[slot] = self.stage.getPosition()["Z"]
+        self.lenses[slot].focusZ = self.stage.getPosition()["Z"]
 
 
 class SyncStage(Stage):
@@ -262,11 +263,12 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
 
     ctrl = FrameCalibrationController.__new__(FrameCalibrationController)
     ctrl._master = master
-    objective = (SimpleNamespace(magnifications=[4, 6], zPositions=[0, -z_in * DZ[1]], pixelsizes=[PS, PS / MAG[1]],
-                                 xyOffsets=[[0, 0], [0, 0]]) if two_objectives else
-                 SimpleNamespace(magnifications=[4], zPositions=[0], pixelsizes=[PS], xyOffsets=[[0, 0], [0, 0]]))
+    objective = ObjectiveInfo(pixelsizes=[PS, PS / MAG[1]], slots=[
+        Lens(name="4x", magnification=4, focusZ=0),
+        *([Lens(name="6x", magnification=6, focusZ=-z_in * DZ[1])] if two_objectives else [])])
+    master.objectiveManager = ObjectiveManager(objective)
     if two_objectives:
-        controllers["Objective"] = Objective(stage, cam, objective)
+        controllers["Objective"] = Objective(stage, cam, objective.slots)
         controllers["Objective"].changed = objective_changed
     ctrl._setupInfo = SimpleNamespace(
         frameCalibration={"settings": {"settleS": 0.0, "secondObjective": two_objectives, "target": target,
@@ -376,7 +378,7 @@ def test_nothing_of_a_failed_second_objective_is_stored():
     res = ctrl._status["result"]
     assert "failed: Second objective" in ctrl._status["message"]
     assert list(stored) == ["0"] and list(res["objectives"]) == ["0"] and "xyOffsets" not in res
-    assert ctrl._setupInfo.objective.xyOffsets == [[0, 0], [0, 0]]
+    assert [lens.xyOffset for lens in ctrl._lenses()] == [[0, 0], [0, 0]]
 
 
 def test_a_second_objective_that_cannot_be_is_refused():
@@ -396,7 +398,8 @@ def test_parfocal_offset_from_one_spot_on_a_tilted_stage():
     ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True, tilt=(0.001, 0.005))
     res, oc = ctrl._status["result"], ctrl._master.getController("Objective")
     true_dz = -stage.zIn * (DZ[1] - DZ[0])
-    assert abs(oc._zPositions[1] - oc._zPositions[0] - true_dz) < 10, (oc._zPositions, true_dz)
+    foci = [lens.focusZ for lens in oc.lenses]
+    assert abs(foci[1] - foci[0] - true_dz) < 10, (foci, true_dz)
     assert abs(res["parfocal"]["dzUm"] - true_dz) < 10 and abs(res["parfocal"]["atUm"][1] - fct.SLIDES["via"][1]) > 15000
     assert abs(res["objectives"]["1"]["z"] - res["objectives"]["0"]["z"] - true_dz) < 10, res["objectives"]
 
@@ -704,7 +707,7 @@ def test_an_objective_the_run_skips_keeps_its_stored_focus_under_the_ceiling():
     result = ctrl._status["result"]
     oc = ctrl._master.getController("Objective")
     assert list(result["objectives"]) == ["0"]
-    nearest = min(result["objectives"]["0"]["z"], oc._zPositions[1])     # z_in = -1
+    nearest = min(result["objectives"]["0"]["z"], oc.lenses[1].focusZ)     # z_in = -1
     assert abs(result["focusGuard"]["focusCeilingZ"] - (nearest - 300)) < 0.2
 
 
@@ -715,8 +718,7 @@ def test_the_working_distance_bounds_the_focus_sweeps():
     stage.focusCeilingZ, stage.zTowardSign = None, 1
     ctrl = _bare_controller(stage, Camera(stage))
     ctrl._zHint = lambda slot: 7000.0
-    ctrl._master.getController = {"Objective": SimpleNamespace(_configManager=SimpleNamespace(
-        getProtection=lambda slot: {"workingDistance": 1.0}))}.get
+    ctrl._setupInfo = SimpleNamespace(objective=ObjectiveInfo(slots=[Lens(), Lens(name="20x", workingDistanceMm=1.0)]))
     seen = {}
 
     def sweep(slot, s, f, hint, wd):

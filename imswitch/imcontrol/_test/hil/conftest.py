@@ -19,7 +19,8 @@ ORDER = [
     "stage_homing",                                  #    homing, ending at the transport position,
     "z_limit", "lens_change",                        #    the lenses close to where the sample would be
     "lightsource", "ledmatrix",                      # 4. the lights, at the transport position
-    "frame_calibration",                             # 5. the calibration
+    "performance_mode",                              # 5. stage, light and camera together
+    "frame_calibration",                             # 6. the calibration
 ]
 # A test does not start when one of these failed before it.
 # firmware_server is in no list: a board on another firmware version fails that test,
@@ -33,6 +34,7 @@ NEEDS = {
     "stage_homing": ["motor_axis_move"],
     "z_limit": ["motor_axis_move", "stage_homing"],
     "lens_change": ["motor_axis_move", "stage_homing", "z_limit"],
+    "performance_mode": ["camera_capture", "motor_axis_move", "stage_scan", "lightsource"],
     "frame_calibration": ["board_link", "camera_capture", "motor_axis_move", "stage_homing",
                           "z_limit", "lens_change", "lightsource", "ledmatrix"],
 }

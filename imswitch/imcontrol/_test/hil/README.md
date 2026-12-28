@@ -21,13 +21,14 @@ Each test file says at the top of its docstring what it checks and what it does 
 | `lens_change` | an objective change close to the sample: the turret turns with Z back, and Z comes up again only as far as it may | **moves** (turret, Z past the focus), only with `--sample-out` |
 | `lightsource` | each laser and LED switches on and off; every camera sees each LED go on and off | **light** |
 | `ledmatrix` | every camera sees the LED matrix go on and off | **light** |
+| `performance_mode` | a scan that the board does alone, triggering the camera through the computer or by cable: a picture for every trigger, each of the field its name says | **moves** (X and Y, less than 1 mm), **light** |
 | `frame_calibration` | the FRAME calibration runs from start to end; needs the calibration target in the holder | **moves** (homes, turret), **light**, **writes the setup** (backup: `setup_before_frame_calibration.json`) |
 
 Hardware a setup does not have skips its tests.
 Hardware that is there but does not work fails.
 A camera of the setup that ImSwitch serves as a mock fails `camera_capture`: the real one did not start.
 
-They run in the order of the table: the boards, the cameras, the motors, the lights, then the calibration.
+They run in the order of the table: the boards, the cameras, the motors, the lights, a scan with all of them, then the calibration.
 The homing ends at the transport position, and the light tests run there.
 The order is the list `ORDER` in `conftest.py`.
 
@@ -40,6 +41,7 @@ The table is `NEEDS` in `conftest.py`:
 
 - `motor_state`, `motor_stop`, `stage_scan`, `motor_ends` and `stage_homing` need `motor_axis_move`.
 - `z_limit` and `lens_change` need `motor_axis_move` and `stage_homing`, and `lens_change` needs `z_limit`.
+- `performance_mode` needs `camera_capture`, `motor_axis_move`, `stage_scan` and `lightsource`.
 - `frame_calibration` needs `board_link`, `camera_capture`, `motor_axis_move`, `stage_homing`, `z_limit`, `lens_change` and the two light tests.
   It does not need `firmware_server`: a board on another firmware version fails that test, but can still be calibrated.
   Only `--sync-firmware` stops every test, when the flashing fails.
@@ -51,6 +53,7 @@ The calibration needs its target in the holder, so run them on their own.
 `motor_axis_move` compares positions, which are the firmware's step count.
 `motor_state`, `motor_stop`, `stage_scan` and `motor_ends` test the board's motion commands with X and Y of an ESP32 stage.
 `motor_ends` sends X into its end switch by the board's own commands, past the travel range that ImSwitch keeps.
+`performance_mode` can tell whether a picture shows its field only with a sample in the light; without one it checks the numbers and the names, and says so in a note.
 `stage_homing` presses the same button as the FRAME settings page and checks the same per-axis "done".
 "Done" means that the board found the end switch of the axis and stands at 0; an axis without a switch has made its homing steps.
 The turret (A) is homed by the calibration.

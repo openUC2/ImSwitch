@@ -35,7 +35,7 @@ import numpy as np
 
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import z_leveling as zl
-from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError, mustArrive
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
 from . import frame_calibration_report as fcr
@@ -172,8 +172,9 @@ class FrameCalibrationController(ImConWidgetController):
         try:
             for xy in ((lm["x"] - a, lm["y"] - a), (lm["x"], lm["y"])):
                 for ax, v in zip("XY", xy):
-                    stage.move(value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed)
-        except Exception as e:      # StageLimitError: outside the travel range
+                    mustArrive(f"The move of {ax}", stage.move(
+                        value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed))
+        except Exception as e:      # StageLimitError: outside the travel range, or it did not arrive
             return {"success": False, "error": str(e)}
         return {"success": True, **lm}
 

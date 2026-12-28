@@ -29,6 +29,8 @@ class PositionerMoveResult(BaseModel):
                                        description="Positioner position after the move (µm)")
     isAbsolute: bool = Field(description="True when target is an absolute coordinate")
     isBlocking: bool = Field(description="True when the call waited for the motion to finish")
+    end: Optional[str] = Field(None, description='How a motion that was waited for ended: "reached", "stopped", "limit" '
+                                                 '(end switch), "replaced", "error"; null when the stage does not say')
 
 
 def _limit_detail(error) -> dict:
@@ -161,8 +163,8 @@ class PositionerController(ImConWidgetController):
         return groups
 
     def _moveAxisGroup(self, manager, axis: str, value, isAbsolute: bool,
-                       isBlocking: bool, speed: Optional[float]) -> None:
-        """Send one (possibly combined) move to the manager.
+                       isBlocking: bool, speed: Optional[float]) -> Optional[str]:
+        """Send one (possibly combined) move to the manager. Returns how it ended, if it says so.
 
         A scalar ``speed`` is expanded to one entry per axis of a combined
         group, since the managers expect a tuple there.
@@ -170,7 +172,7 @@ class PositionerController(ImConWidgetController):
         kwargs = {"is_absolute": isAbsolute, "is_blocking": isBlocking}
         if speed is not None:
             kwargs["speed"] = (speed,) * len(axis) if len(axis) > 1 else speed
-        manager.move(value=value, axis=axis, **kwargs)
+        return manager.move(value=value, axis=axis, **kwargs)
 
     def _readPosition(self, manager) -> Dict[str, float]:
         """Best-effort current position as a plain {axis: µm} dict."""
@@ -436,19 +438,24 @@ class PositionerController(ImConWidgetController):
             f"Moving {positionerName} {'to' if isAbsolute else 'by'} "
             f"{targets} as {[g[0] for g in groups]}"
         )
+        moved, end = [], None
         try:
             for axis, value in groups:
-                self._moveAxisGroup(manager, axis, value, isAbsolute, isBlocking, speed)
+                moved.append(axis)
+                end = self._moveAxisGroup(manager, axis, value, isAbsolute, isBlocking, speed)
+                if end not in (None, "reached"):
+                    break
         except StageLimitError as e:
             raise HTTPException(status_code=409, detail=_limit_detail(e))
 
         return PositionerMoveResult(
             positionerName=positionerName,
-            movedAxes=[axis for axis, _ in groups],
+            movedAxes=moved,
             target={ax: float(val) for ax, val in targets.items()},
             position=self._readPosition(manager),
             isAbsolute=isAbsolute,
             isBlocking=isBlocking,
+            end=end,
         )
 
     @APIExport(runOnUIThread=True)

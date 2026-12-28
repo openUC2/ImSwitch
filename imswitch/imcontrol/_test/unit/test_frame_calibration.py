@@ -453,6 +453,9 @@ def test_landmarks_and_go_to():
     assert ctrl.moveToFrameCalibrationLandmark("Right 3")["success"]
     assert moves == [("X", 108350.0), ("Y", 59520.0), ("X", 108450.0), ("Y", 59620.0)] and all(a != "Z" for a, _ in moves)
     assert not ctrl.moveToFrameCalibrationLandmark("Nowhere")["success"]
+    stage.move, really = lambda **kw: "stopped", stage.move
+    assert "ended with 'stopped'" in ctrl.moveToFrameCalibrationLandmark("Right 3")["error"]
+    stage.move = really
     busy = SimpleNamespace(getExperimentStatus=lambda: {"status": "running"})
     ctrl._master.getController = lambda name: busy if name == "Experiment" else None
     r = ctrl.moveToFrameCalibrationLandmark("Right 3")

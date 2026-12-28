@@ -34,7 +34,8 @@ def rig():
     ctrl._PositionerController__logger = initLogger(ctrl)
     ctrl._master = SimpleNamespace(positionersManager=Stages(Stage=stage))
     router = APIRouter()
-    for owner, names in ((ctrl, ("movePositionerForever", "stopAxis", "stopAllAxes")), (Other(), ("readFan",))):
+    for owner, names in ((ctrl, ("movePositionerForever", "movePositionerXYZ", "stopAxis", "stopAllAxes")),
+                         (Other(), ("readFan",))):
         for name in names:
             includeAPIRoute(router, f"/{name}", getattr(owner, name))
     api = FastAPI(exception_handlers=app.exception_handlers)
@@ -72,6 +73,17 @@ def test_a_stop_that_was_not_confirmed_is_an_error(rig):
         assert (status, body["detail"]["reason"]) == (409, "unreachable"), body
         assert "not confirmed" in body["detail"]["message"]
     assert call("stopAxis", axis="Y")[0] == 200
+
+
+def test_a_move_that_was_waited_for_says_how_it_ended(rig):
+    call, board = rig
+    status, body = call("movePositionerXYZ", x=100, z=50, isBlocking="true")
+    assert (status, body["end"], body["movedAxes"]) == (200, "reached", ["X", "Z"])
+    board.axes[1].switches[1] = 4000
+    status, body = call("movePositionerXYZ", x=9000, z=500, isBlocking="true")
+    assert (status, body["end"], body["movedAxes"], body["position"]["X"]) == (200, "limit", ["X"], 4000)
+    assert board.at("Z") == 50          # not without X
+    assert call("movePositionerXYZ", x=100)[1]["end"] is None
 
 
 def test_a_board_that_does_not_answer_is_a_503_with_the_reason(rig):

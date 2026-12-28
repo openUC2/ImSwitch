@@ -22,6 +22,7 @@ Each test file says at the top of its docstring what it checks and what it does 
 | `lightsource` | each laser and LED switches on and off; every camera sees each LED go on and off | **light** |
 | `ledmatrix` | every camera sees the LED matrix go on and off | **light** |
 | `performance_mode` | a scan that the board does alone, triggering the camera through the computer or by cable: a picture for every trigger, each of the field its name says | **moves** (X and Y, less than 1 mm), **light** |
+| `focus_map` | a slide scanned with each lens over a focus map: every picture is taken at the height measured there, and the Z limit follows the slide | **moves** (turret, X and Y over 3 mm, Z around the focus), **light**, only with `--sample-in` |
 | `frame_calibration` | the FRAME calibration runs from start to end; needs the calibration target in the holder | **moves** (homes, turret), **light**, **writes the setup** (backup: `setup_before_frame_calibration.json`) |
 
 Hardware a setup does not have skips its tests.
@@ -42,12 +43,14 @@ The table is `NEEDS` in `conftest.py`:
 - `motor_state`, `motor_stop`, `stage_scan`, `motor_ends` and `stage_homing` need `motor_axis_move`.
 - `z_limit` and `lens_change` need `motor_axis_move` and `stage_homing`, and `lens_change` needs `z_limit`.
 - `performance_mode` needs `camera_capture`, `motor_axis_move`, `stage_scan` and `lightsource`.
+- `focus_map` needs `camera_capture`, `motor_axis_move`, `z_limit`, `lens_change` and `lightsource`.
 - `frame_calibration` needs `board_link`, `camera_capture`, `motor_axis_move`, `stage_homing`, `z_limit`, `lens_change` and the two light tests.
   It does not need `firmware_server`: a board on another firmware version fails that test, but can still be calibrated.
   Only `--sync-firmware` stops every test, when the flashing fails.
 
 `z_limit` and `lens_change` bring a lens past its focus, close to where a sample would be.
 They are skipped unless you say that nothing is in the sample holder (`--sample-out`).
+`focus_map` is the other way round: it needs a slide that is in focus at the stored foci (`--sample-in`).
 The calibration needs its target in the holder, so run them on their own.
 
 `motor_axis_move` compares positions, which are the firmware's step count.
@@ -63,7 +66,7 @@ A step the calibration skips (e.g. the second objective on a rig with one) is li
 ## Run
 
 ```bash
-python -m imswitch.imcontrol._test.hil REPORT_DIR [TEST ...] [--sync-firmware] [--sample-out]
+python -m imswitch.imcontrol._test.hil REPORT_DIR [TEST ...] [--sync-firmware] [--sample-out | --sample-in]
 ```
 
 ```bash
@@ -71,6 +74,7 @@ python -m imswitch.imcontrol._test.hil out                            # everythi
 python -m imswitch.imcontrol._test.hil out board_link camera_capture  # only these tests
 python -m imswitch.imcontrol._test.hil out --sync-firmware            # FLASHES every board first
 python -m imswitch.imcontrol._test.hil out z_limit lens_change --sample-out  # nothing in the holder
+python -m imswitch.imcontrol._test.hil out focus_map --sample-in      # a slide in the holder
 ```
 
 `TEST` is the name from the table: `board_link` runs `test_board_link.py`.

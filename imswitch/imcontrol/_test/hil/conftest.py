@@ -19,7 +19,7 @@ ORDER = [
     "stage_homing",                                  #    homing, ending at the transport position,
     "z_limit", "lens_change",                        #    the lenses close to where the sample would be
     "lightsource", "ledmatrix",                      # 4. the lights, at the transport position
-    "performance_mode",                              # 5. stage, light and camera together
+    "performance_mode", "focus_map",                 # 5. stage, light and camera together
     "frame_calibration",                             # 6. the calibration
 ]
 # A test does not start when one of these failed before it.
@@ -35,11 +35,14 @@ NEEDS = {
     "z_limit": ["motor_axis_move", "stage_homing"],
     "lens_change": ["motor_axis_move", "stage_homing", "z_limit"],
     "performance_mode": ["camera_capture", "motor_axis_move", "stage_scan", "lightsource"],
+    "focus_map": ["camera_capture", "motor_axis_move", "z_limit", "lens_change", "lightsource"],
     "frame_calibration": ["board_link", "camera_capture", "motor_axis_move", "stage_homing",
                           "z_limit", "lens_change", "lightsource", "ledmatrix"],
 }
 # These bring a lens past its focus: only when somebody said that nothing is there (--sample-out).
 SAMPLE_OUT = ["z_limit", "lens_change"]
+# These focus on a slide: only when somebody said that one is there, and in focus (--sample-in).
+SAMPLE_IN = ["focus_map"]
 
 _failed = []  # the names of the tests that failed so far in this run
 
@@ -71,12 +74,14 @@ def pytest_runtest_logreport(report):
 
 def pytest_runtest_setup(item):
     """Called before a test and its fixtures start: skip it when a test it needs failed, or when
-    a sample may be in its way."""
+    a sample may be in its way or missing."""
     failed = [name for name in NEEDS.get(name_of(item), []) if name in _failed]
     if failed:
         pytest.skip(f"not started, because {failed[0]} failed")
     if name_of(item) in SAMPLE_OUT and not os.environ.get("HIL_SAMPLE_OUT"):
         pytest.skip("it brings a lens past its focus: take the sample out and run it with --sample-out")
+    if name_of(item) in SAMPLE_IN and not os.environ.get("HIL_SAMPLE_IN"):
+        pytest.skip("it focuses on a slide: put one in that is in focus and run it with --sample-in")
 
 
 @pytest.fixture(scope="session", autouse=True)

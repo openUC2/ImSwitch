@@ -1,11 +1,12 @@
 """Run the hardware-in-the-loop (HIL) tests against a live ImSwitch and write a report.
 
-    python -m imswitch.imcontrol._test.hil REPORT_DIR [TEST ...] [--sync-firmware] [--sample-out]
+    python -m imswitch.imcontrol._test.hil REPORT_DIR [TEST ...] [--sync-firmware] [--sample-out | --sample-in]
 
     python -m imswitch.imcontrol._test.hil out                           # everything
     python -m imswitch.imcontrol._test.hil out board_link camera_capture # only these tests
     python -m imswitch.imcontrol._test.hil out --sync-firmware           # FLASHES every board first
     python -m imswitch.imcontrol._test.hil out z_limit --sample-out      # nothing in the holder
+    python -m imswitch.imcontrol._test.hil out focus_map --sample-in     # a slide in the holder
 
 TEST is the name of a test file without "test_" and ".py": board_link is test_board_link.py.
 Without TEST every test runs, which MOVES THE STAGE AND SWITCHES LIGHT.
@@ -91,8 +92,11 @@ def main():
                         help="tests, e.g. board_link camera_capture; default all")
     parser.add_argument("--sync-firmware", action="store_true",
                         help="FLASH every board to the firmware server's version first")
-    parser.add_argument("--sample-out", action="store_true",
+    sample = parser.add_mutually_exclusive_group()
+    sample.add_argument("--sample-out", action="store_true",
                         help="nothing is in the sample holder: run the tests that need this too")
+    sample.add_argument("--sample-in", action="store_true",
+                        help="a slide is in the holder, in focus at the stored foci: run the tests that need this too")
     args = parser.parse_args()
 
     report_dir = Path(args.report_dir)
@@ -100,6 +104,8 @@ def main():
     os.environ["HIL_REPORT_DIR"] = str(report_dir.resolve())
     if args.sample_out:
         os.environ["HIL_SAMPLE_OUT"] = "1"
+    if args.sample_in:
+        os.environ["HIL_SAMPLE_IN"] = "1"
     hil_report.reset()
     # A run that dies must not leave the report of an older run behind.
     for name in ("hil-report.pdf", "summary.md"):

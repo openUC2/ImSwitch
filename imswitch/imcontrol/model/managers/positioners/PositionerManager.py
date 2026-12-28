@@ -7,9 +7,8 @@ INF = float("inf")
 
 class StageLimitError(ValueError):
     """A move target lies in the no-go area outside an axis' travel limits (reason
-    "travelLimit") or past the focus ceiling (reason "focusCeiling"), a lens would come too
-    close to the sample (reason "objectiveGuard"), or an axis would be homed while homing is
-    locked (reason "homingLocked").
+    "travelLimit"), a lens would come too close to the sample (reason "objectiveGuard"), or an
+    axis would be homed while homing is locked (reason "homingLocked").
 
     Or the board of an ESP32 stage did not start it, with its own word as the reason: "busy" (a
     scan runs), "limit" (the axis stands on that end switch), "unreachable" (a motor board does
@@ -193,36 +192,23 @@ class PositionerManager(ABC):
         self.maxPos = {ax: num(f'max{ax}', INF) for ax in axes}
         self.limitEnabled = {ax: bool(managerProperties.get(f'limit{ax}enabled', False))
                              for ax in axes}
-        self._initFocusGuard(managerProperties)
-
-    # Focus guard: the Z direction toward the sample (+1 / -1) and the sample-side Z bound
-    # (device frame, µm; None = none), which no interface may pass. The FRAME calibration
-    # measures both and stores them as managerProperties zTowardSample ("positive" /
-    # "negative") and focusCeilingZ; a setup's sila2 block may override them.
-    focusCeilingZ = None
-    zTowardSign = 1
-    zTowardSampleKnown = False   # True when the setup or a calibration says so
-
-    def _initFocusGuard(self, managerProperties):
-        ceiling = managerProperties.get('focusCeilingZ')
-        self.focusCeilingZ = None if ceiling is None else float(ceiling)
         toward = managerProperties.get('zTowardSample')
         self.zTowardSampleKnown = toward in ("positive", "negative")
         self.zTowardSign = -1 if toward == "negative" else 1
 
-    def setFocusGuard(self, ceiling=None, towardSign=None):
-        """Set the focus guard at run time (FRAME calibration, SiLA policy) and tell listeners
-        (sigTravelLimitsChanged with axis "Z": the SiLA server refreshes its Z constraints).
-        ``ceiling``: device-frame µm, or None to keep it; ``towardSign``: +1 / -1."""
-        if towardSign is not None:
-            self.zTowardSign = 1 if towardSign > 0 else -1
-            self.zTowardSampleKnown = True
-        if ceiling is not None:
-            self.focusCeilingZ = float(ceiling)
+    # The Z direction toward the sample (+1 / -1): managerProperties zTowardSample ("positive" /
+    # "negative"), measured by the FRAME calibration or said by the operator.
+    zTowardSign = 1
+    zTowardSampleKnown = False   # True when the setup or a calibration says so
+
+    def setZTowardSample(self, sign):
+        """Which Z direction (+1 / -1) leads to the sample, also in the setup (the caller saves it).
+        Tells listeners (sigTravelLimitsChanged: the SiLA server)."""
+        self.zTowardSign, self.zTowardSampleKnown = 1 if sign > 0 else -1, True
+        self._positionerInfo.managerProperties["zTowardSample"] = "positive" if sign > 0 else "negative"
         signal = getattr(getattr(self, '_commChannel', None), 'sigTravelLimitsChanged', None)
         if signal is not None:
-            signal.emit({"positioner": getattr(self, 'name', ''), "axis": "Z",
-                         "focusCeiling": self.focusCeilingZ, "zTowardSign": self.zTowardSign})
+            signal.emit({"positioner": getattr(self, 'name', ''), "axis": "Z", "zTowardSign": self.zTowardSign})
 
     def setTravelLimits(self, axis, minPos=None, maxPos=None, enabled=None):
         """Set an axis' travel limits (device frame, µm; None = unchanged) and tell listeners
@@ -280,15 +266,6 @@ class PositionerManager(ABC):
 
     def zLimit(self, targets=None):
         """The Z that may not be passed towards the sample here (stage_limits.Bound), None: no limit."""
-
-    def checkFocusCeiling(self, targets):
-        """Raise StageLimitError when ``targets`` lead past the one Z limit of the setup, which counts
-        while the lenses set none."""
-        z, ceiling = targets.get("Z", ()), self.focusCeilingZ
-        if ceiling is not None and any((v - ceiling) * self.zTowardSign > 0 for v in (z if isinstance(z, tuple) else (z,))):
-            raise self._limitBlocked(
-                f"{self.name} Z: move refused, it leads past the focus ceiling {ceiling:.0f} µm, a software limit "
-                "(Motor Settings, Z)", reason="focusCeiling", axis="Z")
 
     def getDevicePositionAxis(self, axis="X"):
         """Raw device position (no offset applied) for the given axis.

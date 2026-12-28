@@ -1673,8 +1673,8 @@
                       </DataType>
                       <Constraints>
                         <MinimalInclusive>-5000</MinimalInclusive>
-                        <MaximalInclusive>4000</MaximalInclusive>
-                        <!-- startup value: setup minZ/maxZ, the sample-side bound replaced by sila2.focusCeilingZ when that is tighter -->
+                        <MaximalInclusive>12000</MaximalInclusive>
+                        <!-- startup value: setup minZ/maxZ, device frame, when limitZenabled; else sila2.fallbackTravel -->
                         <Unit>
                           <Label>µm</Label>
                           <Factor>0.000001</Factor>
@@ -3357,7 +3357,7 @@
   <DefinedExecutionError>
     <Identifier>FocusGuardNotSet</Identifier>
     <DisplayName>Focus Guard Not Set</DisplayName>
-    <Description>The setup of this real stage has no sila2.focusCeilingZ. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must set the focus ceiling.</Description>
+    <Description>This real stage has no Z limit (StageController.FocusCeiling is empty): no focus of an objective is stored, the Z direction toward the sample is not known, or the lens protection is off. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must store the focus of the objectives.</Description>
   </DefinedExecutionError>
   <DefinedExecutionError>
     <Identifier>CollisionProtectionNotArmed</Identifier>
@@ -3387,7 +3387,7 @@
   <DefinedExecutionError>
     <Identifier>StageLimitReached</Identifier>
     <DisplayName>Stage Limit Reached</DisplayName>
-    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or the focus ceiling. This can happen when the limits changed after the command started. The message gives the axis, the target and the limits in the device frame. Read TravelLimits and InstrumentController.ConstraintRevision.</Description>
+    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or past FocusCeiling. This can happen when the limits changed after the command started. The message gives the reason. Read TravelLimits, FocusCeiling and InstrumentController.ConstraintRevision of this server.</Description>
   </DefinedExecutionError>
   <DefinedExecutionError>
     <Identifier>MotionFailed</Identifier>

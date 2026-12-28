@@ -55,19 +55,19 @@ def check_xy(ctx, x: float, y: float) -> None:
 
 
 def check_z(ctx, z_to: float, z_from: Optional[float] = None) -> None:
-    """A Z target: travel range and ceiling; toward the sample also the guard, the collision
-    sensor and the reference focus plus the margin."""
+    """A Z target: travel range and Z limit; toward the sample also the collision sensor and the
+    reference focus plus the margin."""
     p, stage = ctx.policy, ctx.micro.stage
     z_from = stage.position()["Z"] if z_from is None else z_from
     bounds = stage.z_target_bounds()
     if bounds is not None and not bounds[0] - 1e-6 <= z_to <= bounds[1] + 1e-6:
         raise LimitReached(f"Z {z_to:.1f} µm is outside [{bounds[0]:.1f}, {bounds[1]:.1f}] µm "
-                           "(travel range and focus ceiling, device frame).")
+                           "(travel range and Z limit, device frame).")
     if not p.is_toward_sample(z_from, z_to):
         return
-    if not p.virtual_stage and p.focus_ceiling_z is None:
-        raise FocusGuardMissing("Set sila2.focusCeilingZ; Z motion toward the sample is "
-                                "refused without it.")
+    if not p.virtual_stage and stage.z_limit() is None:
+        raise FocusGuardMissing("There is no Z limit, so Z motion toward the sample is refused: store the "
+                                "focus of the objectives and switch the lens protection on (Objective page).")
     if p.require_collision_protection and not activity.collision_armed(ctx.master):
         raise CollisionNotArmed("Arm the collision sensor first.")
     ref = reference_focus(ctx)

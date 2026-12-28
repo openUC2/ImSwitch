@@ -2016,28 +2016,6 @@
           },
           "description": "Plate origins taught with SetPlateOrigin: labware load name -> [dx, dy] \u00b5m, so that stage = well position in the labware definition + (dx, dy)."
         },
-        "zTowardSample": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Z direction that moves the objective toward the sample: positive or negative. None: the stage's zTowardSample as the FRAME calibration measured it, else positive."
-        },
-        "focusCeilingZ": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Sample-side Z bound, \u00b5m, device frame. None: the stage's focusCeilingZ from the FRAME calibration. Required on a real stage for Z moves toward the sample; ImSwitch enforces it for every interface (PositionerManager)."
-        },
         "focusMargin": {
           "type": "number",
           "description": "\u00b5m a Z target may lie beyond the reference focus toward the sample.",

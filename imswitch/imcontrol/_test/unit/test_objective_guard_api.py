@@ -1,8 +1,10 @@
 """Lens protection in the ObjectiveController: endpoints, the safe objective change, the sample
 surface; on the ESP32 stage manager with uc2rest's simulated board (no hardware)."""
+import json
 import logging
 import threading
 import types
+from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
@@ -16,6 +18,7 @@ from imswitch.imcontrol.model.managers.positioners.PositionerManager import Stag
 from imswitch.imcontrol.model.stage_limits import Objective
 
 F4, F20 = 4156.0, 7166.0
+WEB_APP = Path(__file__).resolve().parents[4] / "frontend/src/__tests__/fixtures/objectiveGuard.json"
 
 
 class Stages(dict):
@@ -106,7 +109,6 @@ def test_a_lens_without_a_working_distance_gets_a_fixed_range():
 def test_the_z_direction_has_to_be_known(monkeypatch):
     c, stage, _ = make(enabled=False, zTowardSample=None)
     assert c.getObjectiveGuard()["problem"]["code"] == "direction"
-    c._storeZDirection = lambda d: stage.setFocusGuard(towardSign=1 if d == "positive" else -1)
     s = c.setObjectiveGuardSettings(api.ObjectiveGuardSettings(zTowardSample="positive", turretClearanceUm=1500))
     assert s["problem"] is None and s["zTowardSample"] == "positive" and s["turretClearanceUm"] == 1500
 
@@ -122,6 +124,16 @@ def test_a_lens_that_nothing_is_known_about_is_named():
     assert not s["active"] and s["limit"] is None and c.getObjectiveGuardMap() == {"x": [], "y": [], "z": []}
     c._lenses[1].name = ""          # an empty slot is not a lens
     assert len(c.getObjectiveGuard()["lenses"]) == 1
+
+
+def test_a_lens_that_another_one_keeps_out_of_focus_is_named():
+    c, stage, _ = make(z=F4, wd=(None, 1.0))        # the 4x may pass its focus by 300 µm, the 20x focuses 3 mm further
+    assert c.getObjectiveGuard()["problem"] == {
+        "code": "pair", "message": "The 20x cannot be brought into focus: the 4x (working distance not set) "
+                                   "would touch the sample first."}
+    with pytest.raises(StageLimitError, match=r"the 4x \(working distance not set\) would come too close"):
+        stage.move(F4 + 301, "Z", is_absolute=True)
+    assert c.setObjectiveParameters(0, workingDistance=17.3) and c.getObjectiveGuard()["problem"] is None
 
 
 def test_values_that_cannot_be_meant():
@@ -398,13 +410,25 @@ def test_the_sample_is_forgotten_with_its_glass():
     assert len(c.states) == told + 1
 
 
-def test_the_limit_of_the_lens_replaces_the_one_ceiling_for_all():
-    c, stage, _ = make(slot=1, z=F20, focusCeilingZ=F20 + 300)
-    stage.move(F20 + 400, "Z", is_absolute=True)
-    c.setObjectiveGuardEnabled(False)
-    with pytest.raises(StageLimitError) as e:
-        stage.move(F20 + 410, "Z", is_absolute=True)
-    assert e.value.reason == "focusCeiling"
+def web_app_states():
+    """What the web app's tests of the lens protection are fed with."""
+    fresh, holder = make(z=4000, wd=(None, None))[0], make(z=F20 + 100)[0]
+    fresh._lenses[1].focusZ = None
+    holder.addObjectiveGuardPoint(api.SurfacePointRequest(glassUm=170))
+    states = {
+        "on": make(z=F20 - 1500)[0].getObjectiveGuard(), "off": make(enabled=False)[0].getObjectiveGuard(),
+        "fresh": fresh.getObjectiveGuard(),
+        "holder": holder.setObjectiveGuardSettings(api.ObjectiveGuardSettings(
+            holder=dict(enabled=True, windowMm=[148, 65], openings=[[-74000, -32500, 74000, 32500]]))),
+        "map": holder.getObjectiveGuardMap(nx=6, ny=4)}
+    return json.loads(json.dumps(states), parse_float=lambda text: round(float(text), 3))
+
+
+@pytest.mark.skipif(not WEB_APP.exists(), reason="the web app is not beside the package")
+def test_the_web_app_is_tested_with_these_states():
+    """After a change of the state write its file anew:
+    python -m imswitch.imcontrol._test.unit.test_objective_guard_api"""
+    assert json.loads(WEB_APP.read_text("utf-8")) == web_app_states()
 
 
 def test_autofocus_stays_inside_the_limit():
@@ -415,3 +439,7 @@ def test_autofocus_stays_inside_the_limit():
     assert af._zBounds() == (0.0, F20 + 500)
     c.setObjectiveGuardEnabled(False)
     assert af._zBounds() == (0.0, 21000.0)
+
+
+if __name__ == "__main__":
+    WEB_APP.write_text(json.dumps(web_app_states(), indent=2, ensure_ascii=False) + "\n", "utf-8")

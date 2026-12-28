@@ -30,7 +30,6 @@ def test_safe_z_from_the_stage_when_not_set():
 
 
 @pytest.mark.parametrize("key,value", [
-    ("zTowardSample", "up"),
     ("focusMargin", -1.0),
     ("maxRelativeZ", "100"),
     ("maxPositions", 0),
@@ -46,8 +45,8 @@ def test_invalid_value_names_the_key(key, value):
 
 
 def test_toward_sample_direction():
-    pos = load_policy(SiLA2Info(zTowardSample="positive"))
-    neg = load_policy(SiLA2Info(zTowardSample="negative"))
+    pos = load_policy(SiLA2Info(), {"zTowardSample": "positive"})
+    neg = load_policy(SiLA2Info(), {"zTowardSample": "negative"})
     assert pos.is_toward_sample(0, 10) and not pos.is_toward_sample(10, 0)
     assert neg.is_toward_sample(10, 0) and neg.beyond(-5, 0) and pos.beyond(5, 0)
 

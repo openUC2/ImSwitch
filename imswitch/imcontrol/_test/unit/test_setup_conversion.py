@@ -50,6 +50,18 @@ def test_a_calibration_goes_to_the_lens_it_was_made_with():
     assert setup["PixelCalibration"] == {"cameras": {"ObservationCamera": [[9, 0, 0], [0, 9, 0]]}}
 
 
+def test_the_stored_z_limits_go_and_the_direction_is_kept_with_the_stage():
+    lenses = {"slots": [{"name": "4x", "magnification": 4, "focusZ": 5000}]}
+    cameras = {"cameras": {"ObservationCamera": AFFINE}}
+    setup = {"objective": lenses, "PixelCalibration": cameras, "sila2": {"enabled": True, "zTowardSample": "negative", "focusCeilingZ": 900},
+             "positioners": {"Stage": {"managerProperties": {"zTowardSample": "positive", "focusCeilingZ": 160000.0, "maxZ": 1}}}}
+    assert isOldSetup(setup)            # a copy of the file is kept
+    convertSetup(setup)
+    assert not isOldSetup(setup) and setup["sila2"] == {"enabled": True}
+    assert setup["positioners"]["Stage"]["managerProperties"] == {"zTowardSample": "negative", "maxZ": 1}
+    assert setup["objective"] == lenses and setup["PixelCalibration"] == cameras        # already in today's form
+
+
 def test_a_stand_without_objectives_keeps_its_calibration():
     setup = convertSetup({"detectors": {"Cam": {}}, "PixelCalibration": {"affineCalibrations": {
         "Cam::default": _entry(AFFINE)}}})

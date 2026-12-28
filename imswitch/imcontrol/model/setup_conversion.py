@@ -1,8 +1,8 @@
-"""Setup files from before December 2026: one list per value of an objective, and the calibrations of
-the cameras in a block of their own.
+"""Setup files from before December 2026: one list per value of an objective, the calibrations of the
+cameras in a block of their own, and a Z limit of the stage and one of the SiLA server.
 
-They become one record per objective (SetupInfo.ObjectiveInfo.slots) when they are read; only that
-form is written.
+The lists and calibrations become one record per objective (SetupInfo.ObjectiveInfo.slots) when they
+are read; the Z limit is worked out from these records. Only that form is written.
 """
 
 _LISTS = {      # the list of old -> the field of the record (stage_limits.Objective)
@@ -14,17 +14,33 @@ _LISTS = {      # the list of old -> the field of the record (stage_limits.Objec
 
 
 def isOldSetup(setup: dict) -> bool:
+    return _hasLists(setup) or any("focusCeilingZ" in block for block in _zBlocks(setup))
+
+
+def _hasLists(setup: dict) -> bool:
     return any(key in (setup.get("objective") or {}) for key in _LISTS) \
         or "affineCalibrations" in (setup.get("PixelCalibration") or {})
 
 
+def _zBlocks(setup: dict) -> list:
+    """The parts of a setup that held a Z limit: the sila2 block, then the properties of every stage."""
+    stages = (setup.get("positioners") or {}).values()
+    return [setup.get("sila2") or {}] + [stage["managerProperties"] for stage in stages if "managerProperties" in stage]
+
+
 def convertSetup(setup: dict) -> dict:
     """Brings a setup as read from its file into today's form (in place) and returns it."""
-    if isOldSetup(setup):
+    if _hasLists(setup):
         objective = setup.get("objective") or {}
         if any(key in objective for key in _LISTS):
             _convertLists(objective)
         _convertCalibrations(setup, objective)
+    sila2, *stages = _zBlocks(setup)
+    direction = sila2.pop("zTowardSample", None)
+    if direction and stages:            # it used to count instead of the stage's own
+        stages[0]["zTowardSample"] = direction
+    for block in (sila2, *stages):
+        block.pop("focusCeilingZ", None)
     return setup
 
 

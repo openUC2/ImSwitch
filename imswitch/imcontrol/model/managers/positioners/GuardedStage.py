@@ -183,11 +183,8 @@ class GuardedStageMixin:
 
     def _ask(self, targets, travel=True):
         """(limits, where the axes are now, Refusal or None): what the limits say to ``targets``."""
-        if self.limits.protects:
-            if any(ax in GUARD_AXES for ax in targets):
-                self._guardLook()
-        else:
-            self.checkFocusCeiling(targets)
+        if self.limits.protects and any(ax in GUARD_AXES for ax in targets):
+            self._guardLook()
         limits, where = self.limits, self.guardWhere()
         return limits, where, limits.refusal(where, targets, travel)
 

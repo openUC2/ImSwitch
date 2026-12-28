@@ -328,20 +328,17 @@ the FRAME calibration step `travel`) are in the **device frame**, like the loadi
 reason and a `sigStageLimit` toast; a jog stops at the limit. Homing and the moves to the transport and the
 loading position are not checked. A 409 is the answer — do not disable the limit to get past it.
 
-**Focus guard.** The stage's `zTowardSample` (`positive` / `negative`) and `focusCeilingZ` (device
-frame, µm; managerProperties) are measured by the FRAME calibration (step "Z direction towards the
-sample", then the save step: nearest focus + `focusCeilingMarginUm`) and set with
-`PositionerManager.setFocusGuard`. A Z target past the ceiling towards the sample is refused for
-every interface (409 `{reason: "focusCeiling"}`). Do not move or clear the ceiling to get past it;
-recalibrate or ask. The calibration's Z-direction question (`getFrameCalibrationStatus` →
-`question`, answered with `answerFrameCalibrationQuestion(answer)`) is for the operator who sees
-the objective: never answer it on their behalf.
-
-**Lens protection** (`docs/OBJECTIVE_GUARD.md`, off by default). When it is on, every objective has
-its own Z limit, from its focus and working distance, the sample's surface and the holder, and it
-replaces the ceiling above. A move whose way brings a lens too close returns 409
-`{reason: "objectiveGuard"}`: retract (`ObjectiveController/retractObjective`) or stop and report.
-Never switch it off, widen a range or add a surface point to get a move through.
+**Z limit (lens protection).** There is one Z limit towards the sample. Every objective on the turret
+may pass its stored focus by half its working distance and stays below the sample holder; the one that
+would touch first sets the limit, whether it is in the beam or beside it (`model/stage_limits.py`,
+`docs/LIMITS_AND_OBJECTIVE_MODEL.md`). It counts as soon as a focus is stored and the stage knows which
+Z direction leads to the sample (`zTowardSample` in its managerProperties, measured by the FRAME
+calibration or set on the Objective page). Asked before every move, for every interface; checked is the
+way, not only the target. A move that brings a lens too close returns 409 `{reason: "objectiveGuard"}`:
+retract (`ObjectiveController/retractObjective`) or stop and report. Never switch the protection off or
+add a surface point to get a move through. The calibration's Z-direction question
+(`getFrameCalibrationStatus` → `question`, answered with `answerFrameCalibrationQuestion(answer)`) is
+for the operator who sees the objective: never answer it on their behalf.
 
 **Manual moves during a run.** While an experiment, Aufgaben job, workflow, stage-map prescan, FRAME
 calibration, focus-lock calibration, OPM scan, autofocus / find sample, frame homing, Z-stage sync or a DMD
@@ -892,9 +889,8 @@ the device frame. Every command that moves, lights or acquires is observable, SI
 server-wide motion reservation (a second one gets InstrumentBusy); StopAll stops SiLA, HTTP and
 UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json; ImageWells as one NGFF
 plate, `plate.ome.zarr`). The `sila2` block also
-holds the policy (`focusCeilingZ`, `zTowardSample`, margins, limits; `io/config.py` refuses an
-invalid value by key); `focusCeilingZ` is enforced by `PositionerManager` for every interface
-(409 detail `{reason: focusCeiling}`). While a SiLA client holds the lock or a plate hand-over is
+holds the policy (margins, limits; `io/config.py` refuses an invalid value by key); SiLA's
+FocusCeiling is the stage's Z limit at the present place (§4.1). While a SiLA client holds the lock or a plate hand-over is
 open, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
 is the answer, do not release the lock to get past it unless the user says the workcell is gone.
 `getSiLA2Status` / `releaseWorkcellLock` over HTTP. `imswitch-sila-check --host H --port P`

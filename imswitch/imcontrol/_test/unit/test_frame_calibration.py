@@ -15,6 +15,8 @@ from imswitch.imcontrol.controller.controllers import FrameCalibrationController
 from imswitch.imcontrol.controller.controllers import frame_calibration_tools as fct
 from imswitch.imcontrol.controller.controllers.FrameCalibrationController import FrameCalibrationController
 from imswitch.imcontrol.model.managers.ObjectiveManager import ObjectiveManager
+from imswitch.imcontrol.model.managers.positioners.GuardedStage import GuardedStageMixin
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import PositionerManager, StageLimitError
 from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
 from imswitch.imcontrol.model.stage_limits import Objective as Lens
 
@@ -32,10 +34,17 @@ MAG, AXIS_OFF, DZ = [1.0, 1.5], [(0.0, 0.0), (300.0, -200.0)], [0.0, -300.0]
 GAIN_MAX = 16.0
 
 
-class Stage:
+class Stage(GuardedStageMixin):
     """z_in: the Z direction towards the sample. -1: Z homes to +Z (Pi rig); +1: Z homes to
     -Z (FRAME 10, 2026-11-12). After homing the Z end stop refuses moves beyond it."""
-    axes = ["X", "Y", "Z"]
+    name, axes, limitEnabled = "S", ["X", "Y", "Z"], {}
+    zTowardSign, zTowardSampleKnown = 1, False
+    setZTowardSample = PositionerManager.setZTowardSample
+    stageOffsetPositions = property(lambda self: self.offset)
+    _position = property(lambda self: self.getPosition())
+
+    def _limitBlocked(self, message, reason="travelLimit", axis=None):
+        return StageLimitError(message, reason)
 
     def __init__(self, z_in=-1, z_focus=Z_FOCUS, tilt=(0.0, 0.0)):
         self.zIn, self.zHomed, self.zFocus = z_in, False, z_focus
@@ -49,6 +58,7 @@ class Stage:
 
     def move(self, value, axis, is_absolute=True, is_blocking=True, **_):
         x = value + self.offset[axis] if is_absolute else self.cmd[axis] + value
+        self.checkMove({axis: x})
         if axis == "Z" and self.zHomed and x * self.zIn < 0:
             return "limit"                                   # into the end stop: the firmware does not move
         self.cmd[axis] = x
@@ -220,12 +230,14 @@ def _answer_when_asked(ctrl, answer):
 
 
 def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCUS, tilt=(0.0, 0.0),
-                   settings=None, stage_cls=Stage, answer=None, expect="finished", stored_flip=None):
+                   settings=None, stage_cls=Stage, answer=None, expect="finished", stored_flip=None, before=None):
     """``stored_flip``: {slot: (Y, X)}, the flips of earlier calibrations, which the pixel
-    calibration puts on the camera at every objective change, as on the rig."""
+    calibration puts on the camera at every objective change, as on the rig. ``before``: how much
+    higher the sample lay in an earlier calibration (µm): its foci and the working distances of the
+    lenses are known, and the stage's Z limit counts during the run."""
     stage = stage_cls(z_in, z_focus, tilt)
-    stage.name = "S"
     props = {}
+    stage._positionerInfo = SimpleNamespace(managerProperties=props)
     cam = Camera(stage, slides=target == "slides")
     stored = {}                                       # objective id -> setCalibrationData kwargs
     pc = SimpleNamespace(
@@ -265,15 +277,21 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
     objective = ObjectiveInfo(slots=[
         Lens(name="4x", magnification=4, focusZ=0, cameras={"Cam": PS}),
         *([Lens(name="6x", magnification=6, focusZ=-z_in * DZ[1])] if two_objectives else [])])
+    if before is not None:
+        stage.setZTowardSample(z_in)
+        for lens, mm in zip(objective.slots, (16.0, 1.0)):
+            lens.focusZ, lens.workingDistanceMm = z_focus + z_in * before - z_in * DZ[lens.slot], mm
+    stage.objectives = objective            # as the ObjectiveController hands them over
     master.objectiveManager = ObjectiveManager(objective)
     if two_objectives:
         controllers["Objective"] = Objective(stage, cam, objective.slots)
         controllers["Objective"].changed = objective_changed
+    earlier = {} if before is None else {str(lens.slot): {"z": lens.focusZ} for lens in objective.slots}
     ctrl._setupInfo = SimpleNamespace(
         frameCalibration={"settings": {"settleS": 0.0, "secondObjective": two_objectives, "target": target,
                                        "manualFocusFallback": False,       # fail, don't wait for a user
                                        "askZDirection": "never",           # nobody to ask
-                                       **(settings or {})}},
+                                       **(settings or {})}, "result": {"objectives": earlier}},
         objective=objective, positioners={"S": SimpleNamespace(managerProperties=props)})
     ctrl._logger = SimpleNamespace(info=print, warning=print, error=lambda *a, **k: print(*a))
     ctrl._abort, ctrl._continue, ctrl._thread, ctrl._ctx = threading.Event(), threading.Event(), None, {}
@@ -322,8 +340,9 @@ def test_frame_calibration_with_pinhole_slides():
     focus texture (the pinhole's light is found first), no overview landmark; slot 1's
     0.3 mm pinhole takes the via's place, the other pinholes give the placement. Both
     objectives: the second one's pixel size, parfocal and parcentric offsets, and the
-    switch back with them applied."""
-    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True)
+    switch back with them applied. The stand was calibrated before, with a sample 300 µm higher:
+    the Z limit from then counts from the start and refuses nothing that the run needs."""
+    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True, before=300)
     st, res = ctrl._status, ctrl._status["result"]
     assert res["target"] == "slides"
     for k in (0, 1):
@@ -521,6 +540,7 @@ def test_pinhole_slides_on_a_rig_that_homes_z_to_minus():
     (reads -134 µm)")."""
     ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True, z_in=1)
     res = ctrl._status["result"]
+    assert res["zDirection"]["towardSample"] == "+Z"
     assert abs(res["focus"]["0"]["z"] + Z_FOCUS) <= 20, res["focus"]
     assert abs(res["focus"]["1"]["z"] + Z_FOCUS + DZ[1]) <= 15, res["focus"]
     for k in (0, 1):
@@ -619,21 +639,17 @@ def test_pixel_size_from_stage_moves():
     assert ctrl._measurePixelSize(0, rays, fov_wrong) is None
 
 
-def test_z_direction_and_focus_ceiling_from_the_focus_sweep():
+def test_the_direction_and_the_foci_of_a_first_calibration_give_the_z_limit():
     """Z homes away from the sample; the first focus lies towards it. The save step stores the
-    direction and the ceiling (nearest focus + margin, device frame) on the stage and in the
-    setup, where every interface (and SiLA) reads them."""
-    ctrl, stage, cam, stored = _run_simulated(two_objectives=True, settings={"focusCeilingMarginUm": 300})
-    guard = ctrl._status["result"]["focusGuard"]
+    direction on the stage and in the setup: with the foci that makes the Z limit."""
+    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True)
+    assert ctrl._status["result"]["zDirection"] == {"towardSample": "-Z", "source": "focus sweep"}     # z_in = -1
+    assert ctrl.props == {"zTowardSample": "negative"}
     foci = [r["z"] for r in ctrl._status["result"]["objectives"].values()]
-    assert guard["zTowardSample"] == "negative" and guard["source"] == "focus sweep"   # z_in = -1
-    assert abs(guard["focusCeilingZ"] - (min(foci) - 300)) < 0.2
-    assert ctrl.props == {"zTowardSample": "negative", "focusCeilingZ": guard["focusCeilingZ"]}
-
-
-def test_z_direction_on_a_rig_that_homes_z_to_minus():
-    ctrl, *_ = _run_simulated("slides", two_objectives=True, z_in=1)
-    assert ctrl._status["result"]["focusGuard"]["zTowardSample"] == "positive"
+    limit = stage.zLimit()
+    assert len(foci) == 2 and abs(limit.z - (max(foci) - 300)) < 0.2        # no working distance is known
+    assert (f"Z limit {limit.z:.0f} µm here, set by the {limit.lens.name} (working distance not set)"
+            in ctrl._status["steps"][-1]["detail"])
 
 
 def test_operator_confirms_the_z_direction_without_an_overview_camera():
@@ -660,76 +676,61 @@ def test_a_wrong_answer_is_refused():
     assert ctrl.answerFrameCalibrationQuestion("towards the sample")["success"] and ctrl._continue.is_set()
 
 
-class CeilingStage(Stage):
-    """A stage with the focus ceiling of an earlier calibration: Z beyond it is refused."""
-    focusCeilingZ = None
-
-    def move(self, value, axis, is_absolute=True, is_blocking=True, **kw):
-        from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
-        target = value + self.offset[axis] if is_absolute else self.cmd[axis] + value
-        if axis == "Z" and self.focusCeilingZ is not None and (target - self.focusCeilingZ) * self.zIn > 0:
-            raise StageLimitError(f"Z: target {target:.0f} µm is past the focus ceiling {self.focusCeilingZ:.0f} µm",
-                                  "focusCeiling")
-        return super().move(value, axis, is_absolute, is_blocking, **kw)
+def test_an_objective_the_run_skips_keeps_its_stored_focus():
+    """FRAME, 2026-12-22: after a run with the second objective switched off the 4x alone set the
+    limit, and the 20x (its focus 14.5 mm further) could not reach its own focus."""
+    ctrl, stage, *_ = _run_simulated(two_objectives=True, settings={"secondObjective": False}, before=100)
+    assert list(ctrl._status["result"]["objectives"]) == ["0"]
+    first, skipped = (lens.focusZ for lens in stage.objectives.slots)
+    assert abs(first - Z_FOCUS) < 20 and abs(skipped - first - DZ[1]) < 0.1      # it moves along
+    limit = stage.zLimit()
+    assert limit.lens.name == "6x" and limit.z == skipped - 500      # half its working distance of 1 mm
 
 
-def test_an_old_focus_ceiling_does_not_stop_the_new_focus_search():
-    """FRAME 10, 2026-12-08, new objective pair: the ceiling of the last calibration (old focus
-    + 300 µm) refused the first focus sweep ("target 7542 µm is past the focus ceiling 7542 µm").
-    The run lifts it, the save step sets the new one; a run without one puts the old one back."""
+def test_the_working_distance_bounds_the_first_focus_search():
+    """While the stage has no Z limit, a lens with a known working distance is kept half of it past
+    the focus it is expected at; afterwards nothing of that is left."""
     from imswitch.imcontrol.controller.controllers.FrameCalibrationController import StepError
-    stage = CeilingStage(z_in=1)
-    stage.focusCeilingZ = 7542.0
-    ctrl = _bare_controller(stage, Camera(stage))
-    ctrl._suspendFocusCeiling()
-    assert stage.focusCeilingZ is None
-    ctrl._move(z=8121.0)                                   # past the old ceiling: allowed during the run
-    ctrl._restoreFocusCeiling()
-    assert stage.focusCeilingZ == 7542.0                   # no new guard measured: the old one is back
-    try:                                                   # a refused move ends a sweep as a StepError
-        ctrl._move(z=9000.0)
-        raise AssertionError("move past the ceiling not refused")
-    except StepError as e:
-        assert "focus ceiling" in str(e)
-    ctrl._suspendFocusCeiling()
-    ctrl._ctx["focusGuard"] = {"focusCeilingZ": 8421.0}
-    stage.focusCeilingZ = 8421.0                           # the save step's new ceiling stays
-    ctrl._restoreFocusCeiling()
-    assert stage.focusCeilingZ == 8421.0
-
-
-def test_an_objective_the_run_skips_keeps_its_stored_focus_under_the_ceiling():
-    """FRAME, 2026-12-22: a run with the second objective switched off set the ceiling 300 µm
-    past the 4x focus, and the 20x (its focus 14.5 mm further) could not reach its own."""
-    ctrl, *_ = _run_simulated(two_objectives=True, settings={"focusCeilingMarginUm": 300,
-                                                            "secondObjective": False})
-    result = ctrl._status["result"]
-    oc = ctrl._master.getController("Objective")
-    assert list(result["objectives"]) == ["0"]
-    nearest = min(result["objectives"]["0"]["z"], oc.lenses[1].focusZ)     # z_in = -1
-    assert abs(result["focusGuard"]["focusCeilingZ"] - (nearest - 300)) < 0.2
-
-
-def test_the_working_distance_bounds_the_focus_sweeps():
-    """A lens with a known working distance is kept half of it past the focus it is expected at
-    while the calibration looks for the focus; afterwards the stage's ceiling is as before."""
-    stage = CeilingStage(z_in=1)
-    stage.focusCeilingZ, stage.zTowardSign = None, 1
+    stage = Stage(z_in=1)
     ctrl = _bare_controller(stage, Camera(stage))
     ctrl._zHint = lambda slot: 7000.0
     ctrl._setupInfo = SimpleNamespace(objective=ObjectiveInfo(slots=[Lens(), Lens(name="20x", workingDistanceMm=1.0)]))
-    seen = {}
+    ctrl._ctx["zIn"] = 1
 
     def sweep(slot, s, f, hint, wd):
-        seen.update(ceiling=stage.focusCeilingZ, hint=hint, wd=wd)
-        return 7010.0
+        ctrl._move(z=7500)
+        with pytest.raises(StepError, match="Z not moved: the 20x would come too close to the sample: .* Z 7500 µm"):
+            ctrl._move(z=7510)
+        ctrl._move(z=6000)          # back it may always go
+        return hint
     ctrl._focusSweep = sweep
-    ctrl._ctx["zIn"] = 1
-    assert ctrl._focus(1, {}, 1.0) == 7010.0
-    assert seen == {"ceiling": 7500.0, "hint": 7000.0, "wd": 1000.0} and stage.focusCeilingZ is None
-    stage.asksLimits, stage.limits = True, SimpleNamespace(protects=True)       # they do it better
+    assert ctrl._focus(1, {}, 1.0) == 7000.0
+    ctrl._move(z=7510)
+    stage.zLimit = lambda: "one of the stage's own"         # it does it better
+    ctrl._focusSweep = lambda *args: ctrl._move(z=7600)
     ctrl._focus(1, {}, 1.0)
-    assert seen["ceiling"] is None
+
+
+def test_a_focus_sweep_ends_at_the_limit_only_on_its_way_to_it():
+    stage = Stage(z_in=1)
+    ctrl = _bare_controller(stage, Camera(stage))
+    stage._positionerInfo = SimpleNamespace(managerProperties={})
+    stage.objectives = ObjectiveInfo(slots=[Lens(name="4x", magnification=4, focusZ=1000.0)])
+    stage.setZTowardSample(1)
+    assert ctrl._sweepZ(1000, 100, 9)[0][-1] == 1300
+    stage.setZTowardSample(-1)          # a wrong direction: seen from there the sweep goes away from the sample
+    assert ctrl._sweepZ(1000, 100, 9)[0][-1] == 1800
+
+
+def test_a_stored_direction_that_the_focus_proves_wrong_is_corrected_at_once():
+    stage = Stage(z_in=-1)
+    stage._positionerInfo = SimpleNamespace(managerProperties={})
+    ctrl = _bare_controller(stage, Camera(stage))
+    ctrl._noteZDirection(-1500.0, 0.0, "focus sweep")       # nothing was stored: the save step does it
+    assert not stage.zTowardSampleKnown
+    stage.setZTowardSample(1)
+    ctrl._noteZDirection(-1500.0, 0.0, "focus sweep")
+    assert stage.zTowardSign == -1
 
 
 def test_a_stop_ends_the_step_and_is_not_followed_by_a_second_try():

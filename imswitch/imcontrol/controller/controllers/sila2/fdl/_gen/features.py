@@ -12,7 +12,6 @@ from fdl import (UM, NM, MS, S, PCT, DEG, MW, B, R, L, C, ST, E, Opt, Enum, Lite
 # --------------------------------------------------------------------------------------------- fixture
 FIXTURE = dict(
     x=(0, 118000), y=(0, 82000), z=(-5000, 12000),   # setup min<ax>/max<ax>, device frame
-    focus_ceiling=4000,                               # sila2.focusCeilingZ, device frame, +Z toward sample
     max_rel_z=100, max_z_offset=200, max_af_range=200,
     detectors=["WidefieldCamera"], exposure=(0.03, 2000), gain=(0, 23.9),
     sources=["LED", "LED Matrix Ring", "LED Matrix DPC"], max_intensity=100, max_on_s=600,
@@ -69,15 +68,16 @@ ERRORS = {
                            "and sila2.requireTravelLimits is true (default on a real stage). Run the FRAME travel "
                            "calibration or set the limits in the setup. An operator must fix this."),
     "StageLimitReached": ("Stage Limit Reached", "ImSwitch refused the move at execution because the target is "
-                          "outside the current travel limits or the focus ceiling. This can happen when the limits "
-                          "changed after the command started. The message gives the axis, the target and the limits "
-                          "in the device frame. Read TravelLimits and InstrumentController.ConstraintRevision."),
+                          "outside the current travel limits or past FocusCeiling. This can happen when the limits "
+                          "changed after the command started. The message gives the reason. Read TravelLimits, "
+                          "FocusCeiling and InstrumentController.ConstraintRevision of this server."),
     "FocusSafetyLimit": ("Focus Safety Limit", "The Z target is beyond the reference focus plus sila2.focusMargin "
                          "toward the sample. The reference is the taught plate focus for the objective in the beam, "
                          "else the stored focus of the objective. Teach the focus again or use a smaller Z offset."),
-    "FocusGuardNotSet": ("Focus Guard Not Set", "The setup of this real stage has no sila2.focusCeilingZ. Z motion "
-                         "toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An "
-                         "operator must set the focus ceiling."),
+    "FocusGuardNotSet": ("Focus Guard Not Set", "This real stage has no Z limit (StageController.FocusCeiling is "
+                         "empty): no focus of an objective is stored, the Z direction toward the sample is not known, "
+                         "or the lens protection is off. Z motion toward the sample is refused. Z motion away from "
+                         "the sample (RetractFocus) is allowed. An operator must store the focus of the objectives."),
     "CollisionProtectionNotArmed": ("Collision Protection Not Armed", "The setup requires an armed collision sensor "
                                     "(sila2.requireCollisionProtection) for Z motion toward the sample, and the "
                                     "sensor is not armed."),
@@ -204,8 +204,7 @@ def axis_y():
 
 
 def axis_z_target():
-    return lim(F["z"][0], min(F["z"][1], F["focus_ceiling"]),
-               "setup minZ/maxZ, the sample-side bound replaced by sila2.focusCeilingZ when that is tighter")
+    return lim(F["z"][0], F["z"][1], "setup minZ/maxZ, device frame, when limitZenabled; else sila2.fallbackTravel")
 
 
 def stage_position_def():
@@ -409,11 +408,14 @@ def stage():
              "Until then the live validators already use the new values.", True,
              L(R("TravelLimit"))),
         Prop("ZTowardSample", "Z Toward Sample", "Z direction that moves the objective toward the sample "
-             "(sila2.zTowardSample; positive on a FRAME stand). Changes only with the setup.", False,
+             "(stage property zTowardSample; positive on a FRAME stand). Changes only with the setup or a FRAME "
+             "calibration.", False,
              Enum(["Positive", "Negative", "Unknown"])),
-        Prop("FocusCeiling", "Focus Ceiling", "Z that no command passes toward the sample (sila2.focusCeilingZ, "
-             "device frame). ImSwitch enforces it in the positioner layer for every interface. Empty list when not "
-             "set; then Z motion toward the sample on a real stage raises FocusGuardNotSet.", False, Opt(Real(UM))),
+        Prop("FocusCeiling", "Focus Ceiling", "Z that no command passes toward the sample at the present place, "
+             "device frame. ImSwitch works it out from the stored focus and the working distance of the objectives "
+             "on the turret, the height and tilt of the sample and its holder, and enforces it for every interface. "
+             "It changes with the position and with the objective in the beam. Empty list when there is none; then Z "
+             "motion toward the sample on a real stage raises FocusGuardNotSet.", False, Opt(Real(UM))),
         Prop("FocusMargin", "Focus Margin", "Largest distance beyond the reference focus toward the sample "
              "(sila2.focusMargin).", False, Real(UM, MinimalInclusive=0)),
         Prop("ReferenceFocus", "Reference Focus", "The focus that the Z validators use now: the taught plate focus "
@@ -440,14 +442,14 @@ def stage():
                       lim(-(F['y'][1] - F['y'][0]), F['y'][1] - F['y'][0], "+/- travel span of Y (max - min)"))],
             responses=[pos_resp], errors=errs(*MOTION, "CollisionDetected")),
         Cmd("MoveFocusTo", "Move Focus To", f"Move Z to an absolute position, device frame. The constraint is the Z "
-            f"travel range with the sample-side end at the focus ceiling. A validator refuses a target beyond the "
-            f"reference focus plus sila2.focusMargin toward the sample, and a target toward the sample from the "
-            f"current Z when the objective has no stored focus. Moves away from the sample need only the travel "
-            f"limits. {SINGLE} {LOCKED}", True,
+            f"travel range. A validator refuses a target past FocusCeiling, a target beyond the reference focus "
+            f"plus sila2.focusMargin toward the sample, and a target toward the sample from the current Z when the "
+            f"objective has no stored focus. Moves away from the sample need only the travel limits. "
+            f"{SINGLE} {LOCKED}", True,
             params=[E("Z", "Z", "Target focus position.", axis_z_target())],
             responses=[pos_resp], errors=errs(*MOTION, *ZTOWARD)),
         Cmd("MoveFocusBy", "Move Focus By", f"Move Z by a distance. A validator checks current Z + distance "
-            f"against the travel limits, the focus ceiling and the reference focus. {SINGLE} {LOCKED}", True,
+            f"against the travel limits, FocusCeiling and the reference focus. {SINGLE} {LOCKED}", True,
             params=[E("Z", "Z", "Distance along Z. Positive moves toward the sample on a stand with "
                       "ZTowardSample positive.",
                       lim(-F["max_rel_z"], F["max_rel_z"], "+/- sila2.maxRelativeZ (default 100 µm)"))],
@@ -689,7 +691,7 @@ def autofocus():
         Cmd("FindSample", "Find Sample", f"Search a sample whose focus is unknown: a coarse Z search from the "
             f"reference focus, then a fine pass at the sharpest peaks. The reference is the taught plate focus for "
             f"the objective in the beam, else the stored objective focus, else the current Z. The window is relative "
-            f"to that reference and is clipped to the travel limits and the focus ceiling. Without a clear peak, Z "
+            f"to that reference and is clipped to the travel limits and FocusCeiling. Without a clear peak, Z "
             f"returns to the start. {SINGLE} {LOCKED}", True,
             params=[det, ch,
                     E("TowardSample", "Toward Sample", "Search distance from the reference toward the sample.",
@@ -1276,7 +1278,7 @@ def instrument():
                           "ConstraintsOutdated", "Other"])),
                   E("Message", "Message", "Text for operators.", C(B("String"), MaximalLength=1024))))),
         Prop("ConstraintRevision", "Constraint Revision", "Increments each time the server replaces a startup "
-             "constraint (travel calibration, new focus ceiling). A client that caches feature definitions keys the "
+             "constraint (travel calibration). A client that caches feature definitions keys the "
              "cache on (SessionId, ConstraintRevision) and reads the definitions again when either changes. The "
              "value starts at 0 in each session.", True, Int(MinimalInclusive=0)),
         Prop("LockRemainingTime", "Lock Remaining Time", "Time until the workcell lock of the standard "

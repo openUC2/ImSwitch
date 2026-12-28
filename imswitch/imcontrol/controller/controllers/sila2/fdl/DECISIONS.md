@@ -56,9 +56,9 @@ Validation results:
 - The 4 standard files are byte-identical to sila_base.
 - The 2019 `FeatureDefinition.xsd` of sila_base refuses the 13 custom files for one reason only: its originator pattern `[a-z][a-z\.]*` has no digits, so `com.openuc2` fails. The SiLA 1.1 XSD allows `[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)*`. No other error.
 
-Each startup constraint has the XML comment `<!-- startup value: ... -->` with its source. The example values come from the FRAME setup snapshot. Its travel limits are X 0 to 118,000 µm, Y 0 to 82,000 µm and Z -5,000 to 12,000 µm. Its focus ceiling is 4,000 µm.
+Each startup constraint has the XML comment `<!-- startup value: ... -->` with its source. The example values come from the FRAME setup snapshot. Its travel limits are X 0 to 118,000 µm, Y 0 to 82,000 µm and Z -5,000 to 12,000 µm.
 
-> Estimate: the fixture travel limits and the focus ceiling are illustrative. Basis: the bundled FRAME setup has no travel limits yet. A running server writes the values of its own setup.
+> Estimate: the fixture travel limits are illustrative. Basis: the bundled FRAME setup has no travel limits yet. A running server writes the values of its own setup.
 
 ## How the board decided
 
@@ -114,9 +114,9 @@ Tallies use round-2 positions. A heading with "(evidence)" is a decision where e
 
 | | |
 |---|---|
-| Outcome | Static `sila2.focusCeilingZ` folded into every absolute Z constraint (sample side) and enforced in `PositionerManager` for all interfaces; `FocusGuardNotSet` on a real stage without it. Reference-focus validator: plate focus of the labware on the stage for the objective in the beam, else the objective focus, plus `sila2.focusMargin`. `MoveFocusTo` and `MoveFocusBy` (±100 µm) are separate from `MoveTo` and `MoveBy` (XY only). Imaging Z only through `FocusSettings.ZReference` + `ZOffset` (±200 µm). `FindSample` is relative to the reference. The former `FocusSafety` structure is split into the properties `ZTowardSample`, `FocusCeiling`, `FocusMargin`, `ReferenceFocus` (observable), `SafeFocusPosition`, `MaximumRelativeZ`. New: `FocusSettings.AutofocusChannel` (list 0..1). Deferred to v1.1: focus map, tracking and per-well autofocus strategies. |
+| Outcome | One Z limit toward the sample, worked out from the objectives (`model/stage_limits.py`) and enforced by the stage for all interfaces; `FocusCeiling` gives it for the present place, and the validators check it; `FocusGuardNotSet` on a real stage without it. (Until December 2026 it was a static value, `sila2.focusCeilingZ`, folded into every absolute Z constraint.) Reference-focus validator: plate focus of the labware on the stage for the objective in the beam, else the objective focus, plus `sila2.focusMargin`. `MoveFocusTo` and `MoveFocusBy` (±100 µm) are separate from `MoveTo` and `MoveBy` (XY only). Imaging Z only through `FocusSettings.ZReference` + `ZOffset` (±200 µm). `FindSample` is relative to the reference. The former `FocusSafety` structure is split into the properties `ZTowardSample`, `FocusCeiling`, `FocusMargin`, `ReferenceFocus` (observable), `SafeFocusPosition`, `MaximumRelativeZ`. New: `FocusSettings.AutofocusChannel` (list 0..1). Deferred to v1.1: focus map, tracking and per-well autofocus strategies. |
 | Tally | Merged Z model: 6 of 6. Property split: 5 explicit (gitlab, docs, cdk, automation, meeting), microscopy silent. AutofocusChannel: microscopy, not contested. Focus-map strategies in v1: 1 (microscopy) to 2 (gitlab, meeting: v1.1). |
-| Rationale | `op-property-per-value`. A per-objective ceiling as a constraint would change the definition on every turret move. An autofocus channel keeps the sweep from bleaching fluorescence; `AutofocusController.Autofocus` already takes a channel. A focus map adds a run-time Z surface that the ceiling must clamp; it needs the conformance tests first. |
+| Rationale | `op-property-per-value`. The limit as a constraint would change the definition on every turret move. An autofocus channel keeps the sweep from bleaching fluorescence; `AutofocusController.Autofocus` already takes a channel. A focus map adds a run-time Z surface that the ceiling must clamp; it needs the conformance tests first. |
 | Dissent | microscopy: focus map and tracking autofocus in v1 (tilt above 50 µm on a FRAME, `getZLiftLeveling`). Open question below. |
 
 ### DP5 Position data type and the A axis (evidence)
@@ -287,9 +287,9 @@ Deferred items:
 |---|---|---|---|---|---|
 | `StageController.MoveTo.X`, `ImagingPosition.X`, `TeachPlatePlacement.Points.X` | MinimalInclusive, MaximalInclusive | µm | Startup, refreshed | Setup `minX`, `maxX` when `limitXenabled`, device frame (`PositionerManager.setTravelLimits`); else `sila2.fallbackTravel` | In place on `sigTravelLimitsChanged`, under the motion reservation; `ConstraintRevision` + 1 |
 | Same for `.Y` | MinimalInclusive, MaximalInclusive | µm | Startup, refreshed | `minY`, `maxY`, `limitYenabled` | Same |
-| `StageController.MoveFocusTo.Z`, `ImagingPosition.Z` | MinimalInclusive, MaximalInclusive | µm | Startup, refreshed | `minZ`, `maxZ`; the sample-side bound replaced by `sila2.focusCeilingZ` when that is tighter | Same; a new ceiling needs a setup reload |
+| `StageController.MoveFocusTo.Z`, `ImagingPosition.Z` | MinimalInclusive, MaximalInclusive | µm | Startup, refreshed | `minZ`, `maxZ`, `limitZenabled`; the validator checks `FocusCeiling` too | Same |
 | `StageController.MoveBy.X`, `.Y` | ±(max − min) | µm | Startup, refreshed | Travel limits | Same; the validator checks position + distance |
-| `StageController.MoveFocusBy.Z` | ±`sila2.maxRelativeZ` (100) | µm | Startup | Setup | Setup reload; the validator checks Z + distance against limits, ceiling and reference focus |
+| `StageController.MoveFocusBy.Z` | ±`sila2.maxRelativeZ` (100) | µm | Startup | Setup | Setup reload; the validator checks Z + distance against the travel limits, `FocusCeiling` and reference focus |
 | `FocusSettings.ZOffset`, `ZStack.TowardSample` | ±`sila2.maxZOffset` (200); 0 to 200 | µm | Startup | Setup | Setup reload |
 | `AutofocusController.Autofocus.Range`, `FocusSettings.Range` | 0 (exclusive) to `sila2.maxAutofocusRange` (200) | µm | Startup | Setup | Setup reload; validator: Step ≤ Range, ≤ 400 planes, sweep inside limits and reference + margin |
 | `Detector` (Camera, Autofocus, Imaging) | Set | none | Startup | `detectorsManager` names with `forAcquisition` | ImSwitch restart (the setup fixes the cameras); validator refuses a placeholder camera (`CameraNotReady`) |
@@ -339,8 +339,8 @@ Deferred items:
 
 ### Checks in validators only (values that change at run time)
 
-- `MoveBy`, `MoveFocusBy`: position read under the motion reservation + distance, against the live limits, the ceiling and reference focus + margin.
-- Every Z target toward the sample: reference focus + `sila2.focusMargin`; `FocusGuardNotSet` without a ceiling on a real stage; `CollisionProtectionNotArmed` with `sila2.requireCollisionProtection`.
+- `MoveBy`, `MoveFocusBy`: position read under the motion reservation + distance, against the live limits, `FocusCeiling` and reference focus + margin.
+- Every Z target toward the sample: reference focus + `sila2.focusMargin`; `FocusGuardNotSet` without a Z limit on a real stage; `CollisionProtectionNotArmed` with `sila2.requireCollisionProtection`.
 - Exposure, gain and binning against the selected camera; intensity against the cap of the selected source.
 - Well names and plate points against the labware; converted plate targets against the travel limits.
 - `ImagesExpected` (positions × fields × channels × planes) ≤ `sila2.maxImagesPerRun`; positions of `ImageWells` ≤ `sila2.maxPositions`.
@@ -489,7 +489,8 @@ The design follows from these facts:
 |---|---|
 | `StageController.Position`, `StageOffset` | `PositionerController.getDevicePositionAxis` (device frame), `getStageOffsetAxis`; `sigUpdatedPosition` |
 | `TravelLimits` | `PositionerManager` travel limits (setup `min<ax>`, `max<ax>`, `limit<ax>enabled`); new `sigTravelLimitsChanged` |
-| `ZTowardSample`, `FocusCeiling`, `FocusMargin`, `SafeFocusPosition`, `MaximumRelativeZ` | `sila2.*` setup keys; `safePositionZHoming` |
+| `ZTowardSample`, `FocusCeiling` | Stage property `zTowardSample`; the stage's Z limit (`zLimit()`) |
+| `FocusMargin`, `SafeFocusPosition`, `MaximumRelativeZ` | `sila2.*` setup keys; `safePositionZHoming` |
 | `ReferenceFocus` | `experiment.platePlacements` focus per slot, else `ObjectiveController` stored focus (`z0`, `z1`) |
 | `HomingState`, `Home` | `PositionerController.homeAxis`, `startFrameHoming`, `getFrameHomingState`, `getHomingStatus` |
 | `MoveTo`, `MoveBy`, `MoveFocusTo`, `MoveFocusBy`, `RetractFocus` | `PositionerController.movePositioner(isAbsolute, isBlocking=True)`, offset added back for absolute device-frame targets |
@@ -541,7 +542,7 @@ The features call ImSwitch controllers with `asyncio.to_thread`. Frame conversio
 ## ImSwitch changes needed
 
 - `sigTravelLimitsChanged` from `PositionerManager.setTravelLimits` and the FRAME `travel` step.
-- The focus ceiling in `PositionerManager`, next to the travel limits, with a reason code in the HTTP 409 detail.
+- One Z limit toward the sample, asked next to the travel limits before every move, with a reason code in the HTTP 409 detail.
 - `busy.py` keys `Handover` and `WorkcellLock`; HTTP 423 for motion and light while a client holds the lock.
 - A frame listener registry in `ExperimentController` that gives every frame (all channels and planes) with pixels, and a flush before notify.
 - The run index below `<data>/SiLA/` with `RunSequence` and the `ClientRequestId` index.
@@ -565,7 +566,7 @@ The features call ImSwitch controllers with `asyncio.to_thread`. Frame conversio
 
 > Open question: what is the unit of the A axis on the FRAME (`stepsizeA`, `objectivePositions` 29,000 and 0)? Suggested answer: measure; until then `TurretPosition` carries the ImSwitch value with the µm label and the description says "to verify". Owner: openUC2 hardware.
 
-> Open question: defaults of `sila2.focusMargin`, `sila2.maxRelativeZ` and `sila2.focusCeilingZ` per stand. Suggested answer: 100 µm, 100 µm, and the measured focus of the highest objective plus 300 µm, then measure on a FRAME. Owner: openUC2.
+> Open question: defaults of `sila2.focusMargin` and `sila2.maxRelativeZ` per stand. Suggested answer: 100 µm and 100 µm, then measure on a FRAME. Owner: openUC2.
 
 > To verify (release gate): the gRPC decoder of the server uses replaced constraints, also inside structure elements. Source to check: an in-process CDK test server. It calls `MoveFocusTo` and `ImagePositions` with a value between the old and new bound, before and after the replacement. If it fails, use the guarded restart.
 
@@ -575,7 +576,7 @@ The features call ImSwitch controllers with `asyncio.to_thread`. Frame conversio
 
 > To verify: the p95 time of `FetchImage` and of a 10-image `FetchImages` page on a Raspberry Pi 5. Compare it with the gRPC deadline of the UniteLabs client and the cloud relay. Above about 1 s for one image, add a prepare step.
 
-> Open question: focus map and tracking autofocus for v1.1 (tilt above 50 µm over a plate on a FRAME). Suggested answer: add `ZReference` `focus map` measured at run start inside the motion reservation, clamped by the ceiling validator. Owner: openUC2 with the board.
+> Open question: focus map and tracking autofocus for v1.1 (tilt above 50 µm over a plate on a FRAME). Suggested answer: add `ZReference` `focus map` measured at run start inside the motion reservation, clamped by the Z limit. Owner: openUC2 with the board.
 
 > Open question: lock holder identity. Suggested answer: needs the SiLA authentication features; until then only `LockRemainingTime`. Owner: UniteLabs.
 
@@ -590,11 +591,11 @@ Drafted 2026-12-03 from the code and the bundled FRAME setups; confirmed or chan
 | ID | Answer | Status |
 |---|---|---|
 | D6, the turret axis | A is the objective turret. It is reported by `ObjectiveController.TurretPosition` and stays out of `StagePosition`, as proposed. It counts in the same convention as Z (`stepsizeA` = `stepsizeZ` = 0.3125 on the bundled FRAME setups); whether that is a real distance is still to be measured. | Confirmed |
-| D7, the Z direction | Measured by the FRAME calibration, not assumed. The bundled documents disagreed (`findSample` and AGENTS.md: +Z towards the slide; `FRAME_AUTOCALIBRATION_PLAN.md`: negative Z towards the sample), and FRAME stands home Z in either direction. The calibration step "Z direction towards the sample" moves Z off its end switch, the only way it can go. Without an overview camera (setting `askZDirection`: auto) or always, the operator answers whether the objective moved towards the sample or away from it; away stops the run, because Z then homes towards the sample. The first objective's focus sweep measures the direction in any case. The result is stored as stage property `zTowardSample` (`positive` / `negative`); `sila2.zTowardSample` only overrides it. A real stage whose direction was never measured reports the readiness issue `focus guard not set`. | Implemented (simulation), to verify on a FRAME |
+| D7, the Z direction | Measured by the FRAME calibration, not assumed. The bundled documents disagreed (`findSample` and AGENTS.md: +Z towards the slide; `FRAME_AUTOCALIBRATION_PLAN.md`: negative Z towards the sample), and FRAME stands home Z in either direction. The calibration step "Z direction towards the sample" moves Z off its end switch, the only way it can go. Without an overview camera (setting `askZDirection`: auto) or always, the operator answers whether the objective moved towards the sample or away from it; away stops the run, because Z then homes towards the sample. The first objective's focus sweep measures the direction in any case. The result is stored as stage property `zTowardSample` (`positive` / `negative`). A real stage whose direction was never measured reports the readiness issue `focus guard not set`. | Implemented (simulation), to verify on a FRAME |
 | D8, the originator | `com.openuc2`. | Confirmed |
 | Frame of `experiment.platePlacements` | The user frame: the plate map stores stage positions as ImSwitch shows them (device − offset). The server converts them with the live offset, so SiLA sees device coordinates. An operator re-zero therefore shifts a taught plate in device coordinates; storing placements in the device frame is a later ImSwitch change. | Accepted |
-| Focus ceiling and margins | Part of the FRAME calibration: the ceiling is the focus nearest the sample of all calibrated objectives plus `focusCeilingMarginUm` (300 µm), device frame, stored as stage property `focusCeilingZ` and set on the stage at once, so the UI, HTTP, jobs and SiLA all stop there (`sila2.focusCeilingZ` overrides it). `focusMargin` (100 µm) and `maxRelativeZ` (100 µm) keep their defaults. Labware whose sample lies further towards the objective than the calibration target (a plate with a raised well bottom) may need a larger margin. | Implemented (simulation), to verify on a FRAME |
-| Travel limits after a calibration | The FRAME calibration's travel step sets the limits on the stage; the stage reports the change (`sigTravelLimitsChanged`), the validators use the new values at once and the served bounds and `ConstraintRevision` follow once no SiLA command moves. The focus guard takes the same path. | Implemented, tested |
+| Z limit and margins | The FRAME calibration measures the foci; every objective may pass its own by half its working distance, and the one that would touch first sets the limit (`docs/LIMITS_AND_OBJECTIVE_MODEL.md`). The UI, HTTP, jobs and SiLA all stop there. `focusMargin` (100 µm) and `maxRelativeZ` (100 µm) keep their defaults. | Implemented (simulation), to verify on a FRAME |
+| Travel limits after a calibration | The FRAME calibration's travel step sets the limits on the stage; the stage reports the change (`sigTravelLimitsChanged`), the validators use the new values at once and the served bounds and `ConstraintRevision` follow once no SiLA command moves. | Implemented, tested |
 | Runs started from the UI or HTTP | Not indexed. The lock separates the two: while a workcell holds the microscope the UI cannot start acquisitions, and a microscope used over SiLA is not driven from the UI at the same time. `ListRuns` lists the runs of SiLA clients, including their jobs. | Decided |
 | The "No Name" rule of D3 | An empty, duplicate or "No Name" slot name gives the keys "1" to "N"; `FRAME-openuc2-square-plate-38245.json` therefore uses "1" and "2". | Implemented |
 

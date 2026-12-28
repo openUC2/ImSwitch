@@ -59,6 +59,11 @@ class Objective:
         """There is a lens in this slot."""
         return bool(self.name) and (self.magnification or 0) > 0
 
+    @property
+    def called(self) -> str:
+        """Its name in a message about its limit, with what would move that limit further."""
+        return self.name if self.workingDistanceMm else f"{self.name} (working distance not set)"
+
     def pixelSizeUm(self, detector: str) -> Optional[float]:
         a = self.cameras.get(detector)
         if not isinstance(a, list):
@@ -173,7 +178,7 @@ class Refusal(NamedTuple):
         if self.why == "between":
             return f"no objective stands in the beam, so Z has to stay at {limit} or further back{now}: choose one first"
         what = "reach under the sample holder" if self.why == "holder" else "come too close to the sample"
-        return f"the {self.lens.name} would {what}: the limit {'there' if self.present else 'here'} is Z {limit}{now}"
+        return f"the {self.lens.called} would {what}: the limit {'there' if self.present else 'here'} is Z {limit}{now}"
 
 
 @dataclass

@@ -87,16 +87,21 @@ class StageIO:
             return tuple(self.policy.fallback_travel[axis])
         return None
 
+    def z_limit(self) -> Optional[float]:
+        """The Z that no move may pass towards the sample here and now: ImSwitch works it out from
+        the foci and working distances of the objectives. None: there is none."""
+        bound = self.manager.zLimit()
+        return None if bound is None else bound.z
+
     def z_target_bounds(self) -> Optional[Tuple[float, float]]:
-        """Z bounds with the sample-side end at the focus ceiling when that is tighter."""
-        b = self.bounds("Z")
-        ceiling = self.policy.focus_ceiling_z
-        if ceiling is None:
+        """Z bounds with the sample-side end at the Z limit when that is tighter."""
+        b, limit = self.bounds("Z"), self.z_limit()
+        if limit is None:
             return b
         lo, hi = b if b is not None else (-frames.WIDE, frames.WIDE)
         if self.policy.toward_sign > 0:
-            return (lo, min(hi, ceiling))
-        return (max(lo, ceiling), hi)
+            return (lo, min(hi, limit))
+        return (max(lo, limit), hi)
 
     def safe_z(self) -> float:
         """Retract position: sila2.safeZ, else safePositionZHoming, else the away-side end."""

@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field
 
 from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import APIExport, dirtools
-from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 from imswitch.imcontrol.model.stage_limits import (LENS_LIBRARY, NOSE_MM, Above, FocusPoint, HolderMap, Window,
                                                    depth_of_field_um, suggest_lens)
@@ -111,6 +110,11 @@ class ObjectiveGuardApiMixin:
         holder = self._holder()
         if holder["enabled"] and not holder["openings"] and not holder.get("model"):
             return {"code": "holder", "message": "The window of the sample holder is not set."}
+        limits = stage.limits
+        for lens in limits.unreachable():
+            first = limits.zLimit((0.0, 0.0, 0.0, 0.0), lens.slot).lens
+            return {"code": "pair", "message": f"The {lens.name} cannot be brought into focus: the {first.called} "
+                                               "would touch the sample first."}
         return None
 
     def _guardChanged(self, save=True):
@@ -264,15 +268,13 @@ class ObjectiveGuardApiMixin:
             state["limit"] = {"z": bound.z - oz, "distance": t * (bound.z - oz - z), "slot": bound.lens.slot,
                               "name": bound.lens.name, "why": bound.why}
             state["clearZ"] = limits.retractZ(here).z - oz
-        ceiling, known = getattr(stage, "focusCeilingZ", None), {"X", "Y"} <= set(limits.travel)
+        known = {"X", "Y"} <= set(limits.travel)
         return {
             **state, "active": limits.protects, "zHomed": limits.homed, "slot": stage.guardSlot(),
             "zTowardSample": {1: "positive", -1: "negative"}.get(t),
             "position": {"x": x - ox, "y": y - oy, "z": z},
             # the limit is the same everywhere in XY: no tilt and no holder
             "flat": sample.kind != "plane" and not limits.above.rim(None),
-            # the one Z limit for all lenses (Motor Settings): counts while the protection is off
-            "focusCeiling": None if ceiling is None else ceiling - oz,
             "surface": {"kind": sample.kind, "warning": sample.warning, "tiltX": sample.a * 1000, "tiltY": sample.b * 1000,
                         "here": t * rise, "glassUm": limits.glassUm,
                         "points": [{"x": p.x - ox, "y": p.y - oy, "z": p.z - oz, "slot": p.slot} for p in stage.sample.points]},
@@ -307,7 +309,7 @@ class ObjectiveGuardApiMixin:
                 changes["openings"] = [self._opening(o, ox, oy) for o in changes["openings"]]
             self._setHolder(**changes)
         if request.zTowardSample is not None:
-            self._storeZDirection(request.zTowardSample)
+            self._guardStage.setZTowardSample(1 if request.zTowardSample == "positive" else -1)
         self._guardChanged()
         return self.getObjectiveGuard()
 
@@ -338,15 +340,6 @@ class ObjectiveGuardApiMixin:
             raise HTTPException(422, "an opening is [x0, y0, x1, y1]")
         x0, x1, y0, y1 = min(o[0], o[2]) + ox, max(o[0], o[2]) + ox, min(o[1], o[3]) + oy, max(o[1], o[3]) + oy
         return [x0, y0, x1, y1]
-
-    def _storeZDirection(self, direction: str):
-        stage = self._guardStage
-        stage.setFocusGuard(towardSign=1 if direction == "positive" else -1)
-        info = self._setupInfo.positioners.get(stage.name)
-        if info is not None:
-            info.managerProperties["zTowardSample"] = direction
-            options, _ = configfiletools.loadOptions()
-            configfiletools.saveSetupInfo(options, self._setupInfo)
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def addObjectiveGuardPoint(self, request: SurfacePointRequest) -> dict:

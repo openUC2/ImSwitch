@@ -16,8 +16,7 @@ class ConfigError(ValueError):
 
 @dataclass
 class SilaPolicy:
-    z_toward_sample: str = "positive"            # "positive" | "negative"
-    focus_ceiling_z: Optional[float] = None      # µm, device frame
+    z_toward_sample: str = "positive"            # "positive" | "negative", as the stage says
     focus_margin: float = 100.0
     max_relative_z: float = 100.0
     max_z_offset: float = 200.0
@@ -44,18 +43,13 @@ class SilaPolicy:
     publish_http_url: bool = False
     execution_lifetime: float = 180000.0
     virtual_stage: bool = True
-    direction_measured: bool = False      # zTowardSample came from the setup or a calibration
-    guard_overridden: bool = False        # sila2 sets zTowardSample / focusCeilingZ itself
+    direction_measured: bool = False      # the setup or a calibration says so, not the default
 
-    def sync_guard(self, stage) -> None:
-        """Take the stage's focus guard (FRAME calibration) unless the sila2 block overrides
-        it. Called at start and whenever the stage reports a change."""
-        if self.guard_overridden or stage is None or not hasattr(stage, "zTowardSign"):
-            return
-        self.z_toward_sample = "positive" if stage.zTowardSign > 0 else "negative"
-        self.direction_measured = bool(getattr(stage, "zTowardSampleKnown", False))
-        ceiling = getattr(stage, "focusCeilingZ", None)
-        self.focus_ceiling_z = None if ceiling is None else float(ceiling)
+    def sync_direction(self, stage) -> None:
+        """Take the Z direction from the stage: whenever that reports a change (FRAME calibration)."""
+        if stage is not None:
+            self.z_toward_sample = "positive" if stage.zTowardSign > 0 else "negative"
+            self.direction_measured = bool(stage.zTowardSampleKnown)
 
     @property
     def toward_sign(self) -> int:
@@ -134,21 +128,10 @@ def _caps(info) -> Dict[str, float]:
 def load_policy(info, stage_properties: Optional[dict] = None,
                 virtual_stage: bool = True) -> SilaPolicy:
     """The policy of a setup's sila2 block (SiLA2Info or None) and its stage's
-    managerProperties (safePositionZHoming; zTowardSample and focusCeilingZ as the FRAME
-    calibration measured them, which sila2 may override). Raises ConfigError naming the bad
+    managerProperties (safePositionZHoming, zTowardSample). Raises ConfigError naming the bad
     key."""
-    props = stage_properties or {}
-    own = getattr(info, "zTowardSample", None) if info is not None else None
-    if own is not None and own not in ("positive", "negative"):
-        raise ConfigError(f"sila2.zTowardSample: expected 'positive' or 'negative', "
-                          f"got {own!r}")
-    stage_dir = props.get("zTowardSample")
-    direction = own or (stage_dir if stage_dir in ("positive", "negative") else "positive")
-    own_ceiling = _num(info, "focusCeilingZ", None, optional=True)
-    stage_ceiling = props.get("focusCeilingZ")
-    ceiling = own_ceiling if own_ceiling is not None else (
-        float(stage_ceiling) if isinstance(stage_ceiling, (int, float))
-        and not isinstance(stage_ceiling, bool) else None)
+    direction = (stage_properties or {}).get("zTowardSample")
+    known = direction in ("positive", "negative")
     real = not virtual_stage
     safe = _num(info, "safeZ", None, optional=True)
     if safe is None and stage_properties:
@@ -156,8 +139,7 @@ def load_policy(info, stage_properties: Optional[dict] = None,
         if isinstance(homing_safe, (int, float)) and not isinstance(homing_safe, bool):
             safe = float(homing_safe)
     policy = SilaPolicy(
-        z_toward_sample=direction,
-        focus_ceiling_z=ceiling,
+        z_toward_sample=direction if known else "positive",
         focus_margin=_num(info, "focusMargin", 100.0, lo=0),
         max_relative_z=_num(info, "maxRelativeZ", 100.0, lo=0.001, hi=10000),
         max_z_offset=_num(info, "maxZOffset", 200.0, lo=0, hi=10000),
@@ -186,8 +168,7 @@ def load_policy(info, stage_properties: Optional[dict] = None,
         publish_http_url=_flag(info, "publishHttpUrl", False),
         execution_lifetime=_num(info, "executionLifetime", 180000.0, lo=3600, hi=10 * 86400),
         virtual_stage=virtual_stage,
-        direction_measured=own is not None or stage_dir in ("positive", "negative"),
-        guard_overridden=own is not None or own_ceiling is not None,
+        direction_measured=known,
     )
     if policy.max_pending_binary_bytes < policy.max_binary_bytes:
         raise ConfigError("sila2.maxPendingBinaryBytes: must be at least sila2.maxBinaryBytes")

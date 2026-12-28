@@ -111,18 +111,16 @@ Changes after the Pi runs of 2026-11-03:
   wizard; `getFrameCalibrationReportPdf` (summary + figures) and `getFrameCalibrationReportZip`
   (report folder with the raw 16-bit frames) for download.
 
-Z direction and focus guard (2026-12-05): the direction towards the sample is measured, not
+Z direction and Z limit (2026-12-05, 2026-12-28): the direction towards the sample is measured, not
 taken from this list: step "Z direction towards the sample" (after homing) moves Z `zProbeUm` off
 its end switch and, without an overview camera (`askZDirection` auto) or always, asks the operator
 whether the objective went towards the sample or away from it (away: Z homes towards the sample,
-the run stops); the first objective's focus sweep measures it in any case. The save step stores
-stage properties `zTowardSample` and `focusCeilingZ` = nearest focus of all objectives +
-`focusCeilingMarginUm` (300 µm, device frame) and sets them on the stage, so every interface stops
-there (docs/SILA2.md, "Focus guard").
-
-Lens protection (2026-12-26, docs/OBJECTIVE_GUARD.md): while it is on, it replaces that one ceiling.
-The run keeps each lens to its own limit, which follows the foci as they are measured. It starts as
-with a new sample: surface points measured before are forgotten, the new foci are the reference.
+the run stops); the first objective's focus sweep measures it in any case. The save step stores it
+as stage property `zTowardSample`. With the foci it gives the one Z limit that every interface stops at
+(docs/LIMITS_AND_OBJECTIVE_MODEL.md). The run itself is kept to that limit, which follows the foci as
+they are measured, and a focus sweep ends there. While the stage has none yet, a lens whose working
+distance is known may pass the focus it is expected at by half of that distance. A run starts as with a
+new sample: surface points measured before are forgotten, the new foci are the reference.
 
 Decisions (2026-10-29): holder repeats within ±1 mm; Z home = farthest from the sample,
 negative Z = towards the sample (on the rig of that day; FRAME 10 homes the other way, see above); manual-focus pause when autofocus fails; parcentricity
@@ -211,7 +209,7 @@ Measured on the Pi rig (2026-11-04, slides in slots 1 and 4, reports `20261104_1
 - **A failed second objective leaves nothing behind** (2026-12-17): the same run lost the pinhole
   at the 20x, reported the step as failed and still stored its matrix (0.131 x 0.138 µm/px,
   mirrored) as valid. Now its matrix, focus and X/Y offset go back to what they were, the turret
-  returns to the first objective, and the old focus ceiling stays. A second matrix that is
+  returns to the first objective. A second matrix that is
   mirrored or turned against the first one's, or whose pixels are not square (> 3 %), fails the
   step. A FRAME calibrated before this needs its second objective calibrated again.
 - **Same-spot parfocal offset:** on the slides, the second objective works on slot 1's 0.2 mm

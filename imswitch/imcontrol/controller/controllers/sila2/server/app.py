@@ -61,9 +61,6 @@ def startup_values(ctx) -> StartupValues:
     for axis in "XYZ":
         b = micro.stage.bounds(axis) if micro.stage.has_stage() else None
         travel[axis] = tuple(b) if b is not None else (-WIDE, WIDE)
-    z = micro.stage.z_target_bounds() if micro.stage.has_stage() else None
-    if z is not None:
-        travel["Z"] = tuple(z)
     ranges = micro.camera.ranges()
     micro.camera.max_edge = int(ranges["max_edge"])
     labware, manager = _labware(ctx.master)

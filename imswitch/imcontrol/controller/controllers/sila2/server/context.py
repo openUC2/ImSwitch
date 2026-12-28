@@ -116,19 +116,12 @@ class ServerContext:
         return out
 
     def _guard_issues(self) -> list:
-        p = self.policy
-        if p.virtual_stage:
+        if self.policy.virtual_stage or self.micro.stage.z_limit() is not None:
             return []
-        out = []
-        if not p.direction_measured:
-            out.append({"Code": "focus guard not set",
-                        "Message": "The Z direction toward the sample was not measured: run the "
-                                   "FRAME calibration (or set sila2.zTowardSample)."})
-        if p.focus_ceiling_z is None:
-            out.append({"Code": "focus guard not set",
-                        "Message": "No focus ceiling: run the FRAME calibration (or set "
-                                   "sila2.focusCeilingZ)."})
-        return out
+        missing = "focus of the objectives" if self.policy.direction_measured else "Z direction toward the sample"
+        return [{"Code": "focus guard not set",
+                 "Message": f"No Z limit: store the {missing} (FRAME calibration or Objective page) and keep "
+                            "the lens protection on."}]
 
     def state(self) -> str:
         if self.restarting:

@@ -169,7 +169,7 @@
   <Command>
     <Identifier>MoveFocusTo</Identifier>
     <DisplayName>Move Focus To</DisplayName>
-    <Description>Move Z to an absolute position, device frame. The constraint is the Z travel range with the sample-side end at the focus ceiling. A validator refuses a target beyond the reference focus plus sila2.focusMargin toward the sample, and a target toward the sample from the current Z when the objective has no stored focus. Moves away from the sample need only the travel limits. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Description>Move Z to an absolute position, device frame. The constraint is the Z travel range. A validator refuses a target past FocusCeiling, a target beyond the reference focus plus sila2.focusMargin toward the sample, and a target toward the sample from the current Z when the objective has no stored focus. Moves away from the sample need only the travel limits. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
     <Observable>Yes</Observable>
     <Parameter>
       <Identifier>Z</Identifier>
@@ -182,8 +182,8 @@
           </DataType>
           <Constraints>
             <MinimalInclusive>-5000</MinimalInclusive>
-            <MaximalInclusive>4000</MaximalInclusive>
-            <!-- startup value: setup minZ/maxZ, the sample-side bound replaced by sila2.focusCeilingZ when that is tighter -->
+            <MaximalInclusive>12000</MaximalInclusive>
+            <!-- startup value: setup minZ/maxZ, device frame, when limitZenabled; else sila2.fallbackTravel -->
             <Unit>
               <Label>µm</Label>
               <Factor>0.000001</Factor>
@@ -222,7 +222,7 @@
   <Command>
     <Identifier>MoveFocusBy</Identifier>
     <DisplayName>Move Focus By</DisplayName>
-    <Description>Move Z by a distance. A validator checks current Z + distance against the travel limits, the focus ceiling and the reference focus. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Description>Move Z by a distance. A validator checks current Z + distance against the travel limits, FocusCeiling and the reference focus. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
     <Observable>Yes</Observable>
     <Parameter>
       <Identifier>Z</Identifier>
@@ -463,7 +463,7 @@
   <Property>
     <Identifier>ZTowardSample</Identifier>
     <DisplayName>Z Toward Sample</DisplayName>
-    <Description>Z direction that moves the objective toward the sample (sila2.zTowardSample; positive on a FRAME stand). Changes only with the setup.</Description>
+    <Description>Z direction that moves the objective toward the sample (stage property zTowardSample; positive on a FRAME stand). Changes only with the setup or a FRAME calibration.</Description>
     <Observable>No</Observable>
     <DataType>
       <Constrained>
@@ -483,7 +483,7 @@
   <Property>
     <Identifier>FocusCeiling</Identifier>
     <DisplayName>Focus Ceiling</DisplayName>
-    <Description>Z that no command passes toward the sample (sila2.focusCeilingZ, device frame). ImSwitch enforces it in the positioner layer for every interface. Empty list when not set; then Z motion toward the sample on a real stage raises FocusGuardNotSet.</Description>
+    <Description>Z that no command passes toward the sample at the present place, device frame. ImSwitch works it out from the stored focus and the working distance of the objectives on the turret, the height and tilt of the sample and its holder, and enforces it for every interface. It changes with the position and with the objective in the beam. Empty list when there is none; then Z motion toward the sample on a real stage raises FocusGuardNotSet.</Description>
     <Observable>No</Observable>
     <DataType>
       <Constrained>
@@ -821,7 +821,7 @@
   <DefinedExecutionError>
     <Identifier>StageLimitReached</Identifier>
     <DisplayName>Stage Limit Reached</DisplayName>
-    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or the focus ceiling. This can happen when the limits changed after the command started. The message gives the axis, the target and the limits in the device frame. Read TravelLimits and InstrumentController.ConstraintRevision.</Description>
+    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or past FocusCeiling. This can happen when the limits changed after the command started. The message gives the reason. Read TravelLimits, FocusCeiling and InstrumentController.ConstraintRevision of this server.</Description>
   </DefinedExecutionError>
   <DefinedExecutionError>
     <Identifier>MotionFailed</Identifier>
@@ -846,7 +846,7 @@
   <DefinedExecutionError>
     <Identifier>FocusGuardNotSet</Identifier>
     <DisplayName>Focus Guard Not Set</DisplayName>
-    <Description>The setup of this real stage has no sila2.focusCeilingZ. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must set the focus ceiling.</Description>
+    <Description>This real stage has no Z limit (StageController.FocusCeiling is empty): no focus of an objective is stored, the Z direction toward the sample is not known, or the lens protection is off. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must store the focus of the objectives.</Description>
   </DefinedExecutionError>
   <DefinedExecutionError>
     <Identifier>CollisionProtectionNotArmed</Identifier>

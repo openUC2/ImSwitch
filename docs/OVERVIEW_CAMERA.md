@@ -456,7 +456,7 @@ W4; then set-up B (6.5); then W5, W6, M5, M6.
   - stopping or restarting ImSwitch;
   - writing the setup JSON.
 - **Physical changes are the user's:** slides, marks, white sections, tape, the enclosure.
-- **Never work around a refusal:** a 409, a travel limit, the focus ceiling or the
+- **Never work around a refusal:** a 409, a travel limit, the Z limit or the
   collision alarm is the answer.
 - **One Z for overview frames:** the calibration's Z_ov. Note every Z you use.
 - **At the end of each block:** lights as they were, stage at rest.

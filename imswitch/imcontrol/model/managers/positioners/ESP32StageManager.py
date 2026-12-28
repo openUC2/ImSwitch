@@ -1297,16 +1297,12 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             'homeOnStart': hp['onStart'],
             'homeSteps': hp['steps'],
         }
-        limits = {'enabled': self.limitEnabled[axis], 'hardLimitsEnabled': self.hardLimitsEnabled[axis]}
-        if axis == 'Z':  # device frame (µm), None = none; zTowardSign: the way it is approached
-            limits.update(focusCeiling=self.focusCeilingZ, zTowardSign=self.zTowardSign)
-
         return {
             'axis': axis,
             'stepperId': self.axisIds[axis],
             'motion': motion,
             'homing': homing,
-            'limits': limits,
+            'limits': {'enabled': self.limitEnabled[axis], 'hardLimitsEnabled': self.hardLimitsEnabled[axis]},
         }
 
     def setMotorSettingsForAxis(self, axis: str, settings: dict) -> dict:
@@ -1363,12 +1359,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                 if 'enabled' in limits:
                     self.limitEnabled[axis] = limits['enabled']
                     result['updated'].append('limits.enabled')
-                if axis == 'Z' and 'focusCeiling' in limits:
-                    ceiling = limits['focusCeiling']
-                    self.focusCeilingZ = None if ceiling is None else float(ceiling)
-                    self.setFocusGuard()  # tells the listeners
-                    result['updated'].append('limits.focusCeiling')
-
                 if 'hardLimitsEnabled' in limits:
                     # Push the new setting to the hardware immediately
                     try:

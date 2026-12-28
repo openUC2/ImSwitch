@@ -331,13 +331,11 @@ not needed; if the motor settings have them, they apply as well, the upper one i
 A part so high that the last lift ends past home gives a warning, not a refusal: ImSwitch
 cannot tell whether Z was homed.
 
-"Move refused ... past the focus ceiling" on the way down to the film is another software limit:
-the FRAME calibration stores the focus nearest the objective plus 300 µm as `focusCeilingZ`,
-measured with a slide, and a printing plate may have to go further. Raise it under *Motor
-Settings*, Z, *Limit Settings* ("Change limit" in the message leads there). It counts at once and
-stays in the setup until the next FRAME calibration; jogging and the gamepad ignore it. Check the
-gap to the objective first, and do not switch objectives then: the switch also moves Z by the
-difference of their focus positions.
+"Move refused: the 20x would come too close to the sample" on the way down to the film is the lens
+protection. It knows the foci measured on a slide, and a printing plate may have to go further. Check
+the gap to the objective, then switch the protection off on the *Objective* page for the print and on
+again after it. Do not switch objectives meanwhile: the switch also moves Z by the difference of their
+focus positions.
 
 | Field | Default | Meaning |
 |---|---|---|

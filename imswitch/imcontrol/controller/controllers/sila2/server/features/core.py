@@ -45,10 +45,8 @@ class DeviceInformationProviderImpl(FeatureImpl):
             info = c.getFirmwareInfo() if c is not None else None
         except Exception:
             info = None
-        if isinstance(info, dict):
-            version = info.get("version") or info.get("firmwareVersion") or info.get("fw")
-            return [str(version)[:256]] if version else []
-        return [str(info)[:256]] if info else []
+        version = (info or {}).get("fwVersion")
+        return [str(version)[:256]] if version else []
 
 
 class InstrumentControllerImpl(FeatureImpl):

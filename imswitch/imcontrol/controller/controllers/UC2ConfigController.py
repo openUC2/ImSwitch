@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import threading
@@ -73,7 +74,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         try:
             self.stages = self._master.positionersManager[self._master.positionersManager.getAllDeviceNames()[0]]
         except Exception as e:
-            self.__logger.error("No Stages found in the config file? ", e )
+            self.__logger.error(f"No stage: {e}")
             self.stages = None
 
         #
@@ -152,15 +153,9 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
             # (detectorName, image, init, scale, isCurrentDetector)
             self._commChannel.sigUpdateImage.emit('Image', mImage, True, 1, False)
 
-        def printCallback(value):
-            self.__logger.debug(f"Callback called with value: {value}")
         try:
-            self.__logger.debug("Registering callback for snapshot")
-            # register default callback
-            for i in range(1, self._master.UC2ConfigManager.ESP32.message.nCallbacks):
-                self._master.UC2ConfigManager.ESP32.message.register_callback(i, printCallback)
-            self._master.UC2ConfigManager.ESP32.message.register_callback(1, snapImage) # FIXME: Too hacky?
-
+            # the triangle button of the gamepad
+            self._master.UC2ConfigManager.ESP32.message.register_callback(1, snapImage)
         except Exception as e:
             self.__logger.error(f"Could not register callback: {e}")
 
@@ -170,19 +165,18 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """
         Register callback for camera trigger events from firmware.
         
-        When the firmware sends {"cam":1}, this callback emits a signal
-        that can be used by the ExperimentController for software-triggered
-        acquisition in performance mode.
+        For every picture of a scan that runs on the board, this callback emits
+        a signal that can be used by the ExperimentController for
+        software-triggered acquisition in performance mode.
         """
         def camera_trigger_callback(trigger_info):
             """
             Handle camera trigger events from ESP32.
             
             :param trigger_info: Dictionary containing:
-                - trigger: Trigger signal (1 = trigger)
-                - frame_id: Frame number
+                - frame: Number of the picture in this scan, from 0
+                - frame_id: Number of the picture since the start, from 1
                 - timestamp: Unix timestamp
-                - illumination: Optional illumination channel index
             """
             try:
                 self.__logger.debug(f"Camera trigger received: frame {trigger_info.get('frame_id')}")
@@ -206,9 +200,8 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """
         Register a callback for emergency-stop (E-stop) events.
 
-        The CANopen master firmware pushes an unsolicited block when the
-        hardware E-stop is pressed/released:
-            {"emergency":{"active":1,"reason":"estop","msg":"..."}}
+        The CANopen master sends {"event": "estop", "active": 1} when the
+        hardware E-stop is pressed, 0 when it is released.
         We forward it to the frontend via sigBusStatusUpdate so the UI can
         warn the user and reflect that the CAN-bus is no longer available.
         """
@@ -219,8 +212,6 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
                     "emergencyActive": emergency_active,
                     # The high-current bus is unavailable while the E-stop is asserted.
                     "available": not emergency_active,
-                    "reason": em.get("reason"),
-                    "msg": em.get("msg"),
                     "timestamp": datetime.datetime.now().isoformat(),
                 }
                 self.sigBusStatusUpdate.emit(status)
@@ -241,10 +232,9 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """
         Register a callback for collision-detector events from the GPIO slave.
 
-        The CANopen master pushes an unsolicited frame on every collision
-        trip/clear edge:
-            {"gpio":{"event":1,"node":60,"trip":1,"estop":0,
-                     "filtered":2365,"raw":2937,...}}
+        The CANopen master sends an event on every collision trip/clear edge:
+            {"event":"gpio","node":60,"trip":1,"estop":0,
+             "filtered":2365,"raw":2937,...}
         On trip we latch the crash state (cleared only by resetCollisionAlarm)
         and — if armed via armCollisionProtection — immediately stop ALL
         motors. The event is always forwarded to the frontend via
@@ -334,7 +324,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
     # PTZ keyboard bridge (CAN node 61) → microscope-function mapping
     #
     # The keyboard bridge forwards discrete keys to the master, which pushes
-    #   {"ptz":{"event":1,"name":"preset_call","arg":1,...}}
+    #   {"event":"ptz","name":"preset_call","arg":1,...}
     # over serial. We turn each key into an "event key" string and look it up
     # in a user-configurable mapping to run a named action (snap, objective,
     # laser, led, …). This mirrors the snap callback (registerCaptureCallback)
@@ -732,7 +722,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
             estop = self._master.UC2ConfigManager.getEstop()
             # The firmware's own reading also knows a button pressed before ImSwitch
             # connected; the cached flag only follows the events seen since.
-            live = estop.get("estopActive") if isinstance(estop, dict) else None
+            live = estop.get("active") if isinstance(estop, dict) else None
             emergency_active = (bool(live) if live is not None
                                 else self._master.UC2ConfigManager.isEmergencyActive())
             return {
@@ -750,11 +740,9 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """
         Identity of the USB-connected ESP32 master firmware.
 
-        :return: {name, version, fwVersion, date, author, pindef, isMaster,
-                  connected, serialport}. ``fwVersion`` is the release the
-                  firmware was built from (same string as version.json on the
-                  firmware server; empty on firmware/uc2rest predating it),
-                  ``version`` the fixed API generation ("V2.0").
+        :return: {fwVersion, fwImage, pindef, isMaster, canId, mac, connected,
+                  serialport}. ``fwVersion`` is the release the firmware was
+                  built from (same string as version.json on the firmware server).
         """
         try:
             return self._master.UC2ConfigManager.getFirmwareInfo()
@@ -805,27 +793,16 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """
         Read the joystick inversion per axis.
 
-        Reads from the in-memory stage-manager cache (no device round-trip).
+        Reads from the in-memory stage-manager cache: the board does not tell.
         This endpoint is intended for frontend initialisation: call it once on
-        page load to reflect the persisted config state without querying the
-        device. Falls back to a live device query if the cache is unavailable.
+        page load to reflect the persisted config state.
 
         :return: {"status": "ok", "axes": {"A": bool, "X": bool, "Y": bool, "Z": bool}}
         """
         try:
-            # Prefer the in-memory cache (populated from config on startup).
+            axes = {}
             if self.stages is not None and hasattr(self.stages, "getJoystickDirectionSettings"):
                 axes = self.stages.getJoystickDirectionSettings()
-                return {"status": "ok", "axes": axes}
-            # Fallback: live device query.
-            idx_to_name = {0: "A", 1: "X", 2: "Y", 3: "Z"}
-            raw = self._master.UC2ConfigManager.getJoystickDirection(axis=None)
-            axes = {}
-            if isinstance(raw, list):
-                for entry in raw:
-                    name = idx_to_name.get(entry.get("axis"))
-                    if name:
-                        axes[name] = bool(entry.get("inverted", False))
             return {"status": "ok", "axes": axes}
         except Exception as e:
             self.__logger.error(f"getJoystickDirection failed: {e}")
@@ -897,24 +874,14 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         """
         Read the joystick-jog speed multiplier per axis.
 
-        Reads from the in-memory stage-manager cache (no device round-trip).
-        Falls back to a live device query if the cache is unavailable.
+        Reads from the in-memory stage-manager cache: the board does not tell.
 
         :return: {"status": "ok", "axes": {"A": num, "X": num, "Y": num, "Z": num}}
         """
         try:
+            axes = {}
             if self.stages is not None and hasattr(self.stages, "getSpeedMultiplierSettings"):
                 axes = self.stages.getSpeedMultiplierSettings()
-                return {"status": "ok", "axes": axes}
-            # Fallback: live device query.
-            idx_to_name = {0: "A", 1: "X", 2: "Y", 3: "Z"}
-            raw = self._master.UC2ConfigManager.getSpeedMultiplier(axis=None)
-            axes = {}
-            if isinstance(raw, list):
-                for entry in raw:
-                    name = idx_to_name.get(entry.get("axis"))
-                    if name:
-                        axes[name] = entry.get("multiplier", 1)
             return {"status": "ok", "axes": axes}
         except Exception as e:
             self.__logger.error(f"getSpeedMultiplier failed: {e}")
@@ -1000,50 +967,15 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
             self.__logger.error(f"getBoardTemperature failed: {e}")
             return {}
 
-
-
-
-
-
-    def set_motor_positions(self, a, x, y, z):
-        # Add your logic to set motor positions here.
-        self.__logger.debug(f"Setting motor positions: A={a}, X={x}, Y={y}, Z={z}")
-        # push the positions to the motor controller
-        if a is not None: self.stages.setPositionOnDevice(value=float(a), axis="A")
-        if x is not None:  self.stages.setPositionOnDevice(value=float(x), axis="X")
-        if y is not None: self.stages.setPositionOnDevice(value=float(y), axis="Y")
-        if z is not None: self.stages.setPositionOnDevice(value=float(z), axis="Z")
-
-        # retrieve the positions from the motor controller
-        positions = self.stages.getPosition()
-        # update the GUI
-        self._commChannel.sigUpdateMotorPosition.emit()
-
-    def interruptSerialCommunication(self):
-        self._master.UC2ConfigManager.interruptSerialCommunication()
-
-    def set_auto_enable(self):
-        # Add your logic to auto-enable the motors here.
-        # get motor controller
-        self.stages.enalbeMotors(enableauto=True)
-
-    def unset_auto_enable(self):
-        # Add your logic to unset auto-enable for the motors here.
-        self.stages.enalbeMotors(enable=True, enableauto=False)
-
     def reconnectThread(self, baudrate=None, port=None):
         try:
             self._master.UC2ConfigManager.initSerial(port=port, baudrate=baudrate)
-        except TypeError:
-            # Older managers may not accept the port kwarg
-            self._master.UC2ConfigManager.initSerial(baudrate=baudrate)
+        except Exception as e:
+            self.__logger.error(f"Could not connect to the board: {e}")
         self.__logger.debug("We are connected: "+str(self._master.UC2ConfigManager.isConnected()))
         self.sigUC2SerialIsConnected.emit(self._master.UC2ConfigManager.isConnected())
         if self._master.UC2ConfigManager.isConnected():
             self._pushDeviceNameSoon()  # a replaced/re-flashed ESP has lost the stored name
-
-    def closeConnection(self):
-        self._master.UC2ConfigManager.closeSerial()
 
     @APIExport(runOnUIThread=True)
     def moveToSampleMountingPosition(self):
@@ -1241,7 +1173,12 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
 
     @APIExport(runOnUIThread=True)
     def writeSerial(self, payload):
-        return self._master.UC2ConfigManager.ESP32.serial.writeSerial(payload)
+        """Sends one command to the board, as JSON with its "task", and returns the reply of the board."""
+        try:
+            command = json.loads(payload) if isinstance(payload, str) else payload
+            return self._master.UC2ConfigManager.ESP32.serial.request(command)
+        except Exception as e:
+            return {"error": str(e)}
 
     @APIExport(runOnUIThread=True)
     def uc2_board_is_connected(self, strict: bool = False):
@@ -1333,6 +1270,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
           port: serial port device path (e.g. "/dev/ttyACM0"). Empty/"auto" keeps current.
           baudrate: serial baudrate (default 115200). Pass 0/None to keep current.
           persist: when True, write the change back to the setup JSON.
+        :return: {status, message, connected, port, baudrate, persisted}
         """
         # Normalize optional inputs coming from query params
         port_arg = port.strip() if isinstance(port, str) else port
@@ -1346,112 +1284,55 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
                 baudrate=baud_arg,
                 persist=bool(persist),
             )
-            return {"status": "success", **result, "persisted": bool(persist)}
+            problem = self._master.UC2ConfigManager.problem() or {}
+            return {"status": "success" if result["connected"] else "error", **result,
+                    "persisted": bool(persist), "message": problem.get("message", "")}
         except Exception as e:
             self.__logger.error(f"Failed to set serial config: {e}", exc_info=True)
             return {"status": "error", "message": str(e)}
         
     # Digital Input/Output API Methods
-
-
-    # Digital Input/Output API Methods
     @APIExport(runOnUIThread=False)
-    def getDigitalIn(self, digitalinid: int = 1, timeout: float = 1, is_blocking: bool = True):
+    def getDigitalIn(self, digitalinid: int = 1):
         """
         Get the current value of a digital input.
         
         :param digitalinid: ID of the digital input (1, 2, or 3)
-        :param timeout: Timeout for the request in seconds
-        :param is_blocking: Whether to wait for a response
         :return: Response from the device containing digitalin status
         """
         try:
-            return self._master.UC2ConfigManager._digitalIn.get_digitalin(
-                digitalinid=digitalinid,
-                timeout=timeout,
-                is_blocking=is_blocking
-            )
+            return self._master.UC2ConfigManager.ESP32.digitalin.get_digitalin(digitalinid)
         except Exception as e:
             self.__logger.error(f"Error getting digital input: {e}")
             return {"error": str(e)}
 
     @APIExport(runOnUIThread=False)
-    def actDigitalIn(self, timeout: float = 1, is_blocking: bool = False):
-        """
-        Trigger the digitalin act function.
-        
-        :param timeout: Timeout for the request in seconds
-        :param is_blocking: Whether to wait for a response
-        :return: Response from the device
-        """
-        try:
-            return self._master.UC2ConfigManager._digitalIn.act_digitalin(
-                timeout=timeout,
-                is_blocking=is_blocking
-            )
-        except Exception as e:
-            self.__logger.error(f"Error acting digital input: {e}")
-            return {"error": str(e)}
-
-    @APIExport(runOnUIThread=False)
-    def getDigitalOut(self, digitaloutid: int = 1, timeout: float = 1, is_blocking: bool = True):
+    def getDigitalOut(self, digitaloutid: int = 1):
         """
         Get the current value and pin of a digital output.
         
         :param digitaloutid: ID of the digital output (1, 2, or 3)
-        :param timeout: Timeout for the request in seconds
-        :param is_blocking: Whether to wait for a response
         :return: Response from the device containing digitalout status (id, val, pin)
         """
         try:
-            return self._master.UC2ConfigManager._digitalOut.get_digitalout(
-                digitaloutid=digitaloutid,
-                timeout=timeout,
-                is_blocking=is_blocking
-            )
+            return self._master.UC2ConfigManager.ESP32.digitalout.get_digitalout(digitaloutid)
         except Exception as e:
             self.__logger.error(f"Error getting digital output: {e}")
             return {"error": str(e)}
 
     @APIExport(runOnUIThread=False)
-    def setDigitalOut(self, digitaloutid: int = 1, digitaloutval: int = 0, timeout: float = 1,
-                      is_blocking: bool = False):
+    def setDigitalOut(self, digitaloutid: int = 1, digitaloutval: int = 0):
         """
         Set the value of a digital output. Use digitaloutval=-1 to trigger a pulse (HIGH->LOW).
         
         :param digitaloutid: ID of the digital output (1, 2, or 3)
         :param digitaloutval: Value to set (0=LOW, 1=HIGH, -1=pulse/trigger)
-        :param timeout: Timeout for the request in seconds
-        :param is_blocking: Whether to wait for a response
         :return: Response from the device
         """
         try:
-            return self._master.UC2ConfigManager._digitalOut.set_digitalout(
-                digitaloutid=digitaloutid,
-                digitaloutval=digitaloutval,
-                timeout=timeout,
-                is_blocking=is_blocking
-            )
+            return self._master.UC2ConfigManager.ESP32.digitalout.set_digitalout(digitaloutid, digitaloutval)
         except Exception as e:
             self.__logger.error(f"Error setting digital output: {e}")
-            return {"error": str(e)}
-
-    @APIExport(runOnUIThread=False)
-    def setupDigitalOutPin(self, digitaloutid: int = 1, pin: int = 4):
-        """
-        Setup the pin for a digital output.
-        
-        :param digitaloutid: ID of the digital output (1, 2, or 3)
-        :param pin: GPIO pin number to use
-        :return: Response from the device
-        """
-        try:
-            return self._master.UC2ConfigManager._digitalOut.setup_digitaloutpin(
-                id=digitaloutid,
-                pin=pin
-            )
-        except Exception as e:
-            self.__logger.error(f"Error setting up digital output pin: {e}")
             return {"error": str(e)}
 
     @APIExport(runOnUIThread=False)
@@ -1462,7 +1343,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         :return: Response from the device
         """
         try:
-            return self._master.UC2ConfigManager._digitalOut.reset_triggertable()
+            return self._master.UC2ConfigManager.ESP32.digitalout.reset_triggertable()
         except Exception as e:
             self.__logger.error(f"Error resetting trigger table: {e}")
             return {"error": str(e)}
@@ -1486,7 +1367,7 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
         :return: Response from the device
         """
         try:
-            return self._master.UC2ConfigManager._digitalOut.set_trigger(
+            return self._master.UC2ConfigManager.ESP32.digitalout.set_trigger(
                 trigger1=trigger1, delayOn1=delayOn1, delayOff1=delayOff1,
                 trigger2=trigger2, delayOn2=delayOn2, delayOff2=delayOff2,
                 trigger3=trigger3, delayOn3=delayOn3, delayOff3=delayOff3
@@ -1496,17 +1377,15 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
             return {"error": str(e)}
 
     @APIExport(runOnUIThread=False)
-    def sendTrigger(self, triggerId: int = 0):
+    def sendTrigger(self, triggerId: int = 1):
         """
         Send a trigger pulse on the specified digital output.
         
-        :param triggerId: ID of the trigger to send (0, 1, 2, or 3)
+        :param triggerId: ID of the digital output (1, 2, or 3)
         :return: Response from the device
         """
         try:
-            return self._master.UC2ConfigManager._digitalOut.sendTrigger(
-                triggerId=triggerId
-            )
+            return self._master.UC2ConfigManager.ESP32.digitalout.sendTrigger(triggerId)
         except Exception as e:
             self.__logger.error(f"Error sending trigger: {e}")
             return {"error": str(e)}

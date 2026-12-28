@@ -21,6 +21,8 @@ from enum import Enum
 
 from ..stage_limits import fit_plane
 
+SAME_AREA_UM = 10.0     # an area this much past the measured one is still covered by its map
+
 # Attempt imports for surface fitting
 try:
     from scipy.interpolate import RBFInterpolator, RectBivariateSpline
@@ -208,6 +210,21 @@ class FocusMap:
         self._is_fitted = False
         self._constant_z: Optional[float] = None
         self._plane_coeffs: Optional[Tuple[float, float, float]] = None  # (a, b, c): z = a*x + b*y + c
+        self._made_for = None           # (lens, bounds), see made_for
+
+    def made_for(self, lens: Optional[int], bounds: Optional[Dict[str, float]] = None) -> None:
+        """The heights are those of this lens, over this area (None: wherever the operator uses them)."""
+        self._made_for = (lens, bounds)
+
+    def holds_for(self, lens: Optional[int], bounds: Optional[Dict[str, float]] = None) -> bool:
+        """Whether it can be used with this lens for this area. A map loaded from a file is the
+        operator's choice."""
+        if self._made_for is None:
+            return True
+        made_with, over = self._made_for
+        return made_with == lens and (over is None or bounds is None or (
+            all(bounds[key] >= over[key] - SAME_AREA_UM for key in ("minX", "minY"))
+            and all(bounds[key] <= over[key] + SAME_AREA_UM for key in ("maxX", "maxY"))))
 
     # ------------------------------------------------------------------
     # Grid generation
@@ -892,10 +909,11 @@ class FocusMapManager:
         else:
             self._maps.clear()
 
-    def has_fitted_map(self, group_id: str) -> bool:
-        """Check if a group has a fitted focus map."""
+    def has_fitted_map(self, group_id: str, lens: Optional[int], bounds: Optional[Dict[str, float]] = None) -> bool:
+        """Whether a group has a fitted focus map that holds for this lens and area. Group ids are
+        running numbers ("area_0"), which another experiment uses again."""
         fm = self._maps.get(group_id)
-        return fm is not None and fm.is_fitted
+        return fm is not None and fm.is_fitted and fm.holds_for(lens, bounds)
 
     def interpolate(self, x: float, y: float, group_id: str) -> Optional[float]:
         """

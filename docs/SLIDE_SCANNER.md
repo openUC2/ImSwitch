@@ -72,7 +72,7 @@ flowchart LR
 
 The run is the WellPlate's: one scan area per section, named after its slide
 ("K-0412 HE A", "K-0412 HE B"), area ids new per run (the focus map reuses a fit
-whose id it knows), the section's own focus points, the first slide's clear glass
+whose id it knows, when it was made with the same objective and covers the area), the section's own focus points, the first slide's clear glass
 for the shading reference, OME-Zarr plus stitched OME-TIFF and the pyramid. The plan
 is a pure function, `model/slide_scan.py` (tests `test_slide_scan.py`). A changed
 objective or overlap finds the sections again (the tiles depend on the field).

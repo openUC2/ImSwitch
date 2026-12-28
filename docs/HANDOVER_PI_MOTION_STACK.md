@@ -396,6 +396,34 @@ In this order. Each ends with its checks of section 8 passing on the FRAME.
 
 After each package: `AGENTS.md` section 4 and the documents it names say what is true now.
 
+### State 2026-12-28
+
+On the branches `feat/protocol-3` of all three repositories, not pushed. Everything that needs no
+hardware is done. **None of it has run on the FRAME yet**, and no board was flashed.
+
+| # | Done | Open |
+|---|---|---|
+| 0 | the table of section 4 | check 1, with the old code |
+| 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md` | check 2, and a wrong image that must be refused |
+| 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32 | checks 3 to 8 |
+| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board | the rig tests against the baseline |
+| 4 | limits, lens records, focus points, SiLA | checks 9 to 11 |
+| 5 | performance mode | check 12 |
+| 6 | a drawing of the pages, for the user to look at | their answer, then building it |
+
+To try it on the Pi, ImSwitch's environment needs the new UC2-REST:
+`uv pip install --python .venv --no-deps -e /home/pi/UC2-REST`. With the old one ImSwitch does not start (an
+`ImportError` from `uc2rest`); with the old firmware it starts without a stage and offers the update.
+The branch `feat/slide-scanner` is the state before, for old boards with the old UC2-REST.
+
+**Order of the release**, once the checks have passed:
+
+1. Firmware: merge, and release the images of every board.
+2. UC2-REST: push the tag `v0.3.0.0`, then merge to `master`. The workflow counts up from the highest tag,
+   so 0.3.0.1 goes to PyPI. Without that tag it would be 0.2.0.56, which every older ImSwitch takes.
+3. ImSwitch: `uv lock --upgrade-package uc2-rest`, commit `uv.lock`, merge. Until then `uv sync --locked`
+   and the CI fail: 0.3.0 is not on PyPI. An older ImSwitch that stays in use needs `uc2-rest<0.3`.
+
 ### Package 5: is the performance mode working?
 
 **State 2026-12-28, branch `feat/protocol-3`: rewritten, check 12 is left.** How it works now and what

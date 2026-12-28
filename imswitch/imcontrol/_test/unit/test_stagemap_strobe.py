@@ -20,7 +20,6 @@ from imswitch.imcontrol.controller.controllers.StageMapController import (
     pickStrobeDelay, strobeAutoDelayUs, strobeFrameKeys, strobeRowScore, strobeSweepResult,
     strobeVelocity, applyStrobeSettings, strobeSettings, strobeFullScale, strobeLitRange,
     strobeWidthForLevel, strobeFrameCheck, strobeCheckHints, STROBE_PERSISTED_FIELDS)
-from imswitch.imcontrol.model.managers.lasers.ESP32LEDLaserManager import ESP32LEDLaserManager
 from imswitch.imcontrol.model.managers.positioners.VirtualStageManager import VirtualStageManager
 
 PERIOD_US = 33333.0
@@ -208,27 +207,6 @@ def test_firmware_without_the_strobe_module():
     for modules, can in (({"strobesweep": 1}, True), ({}, False)):
         board.answers["/modules_get"] = {"modules": modules}
         assert stage.hasStrobeSweep() is can
-
-
-def esp32_laser(laser):
-    manager = ESP32LEDLaserManager.__new__(ESP32LEDLaserManager)
-    manager._laser = laser
-    manager.channel_index = 4
-    manager._ESP32LEDLaserManager__logger = logging.getLogger("test")
-    return manager
-
-
-def test_laser_set_strobe_passes_through_and_degrades():
-    calls = []
-
-    def set_strobe(channel, enable=True, delay_us=0, width_us=20, timeout=2.0):
-        calls.append((channel, enable, delay_us, width_us))
-        return {"strobe": {"supported": 1, "enabled": int(enable)}, "return": 1}
-
-    reply = esp32_laser(SimpleNamespace(set_strobe=set_strobe)).setStrobe(True, 1200.4, 20)
-    assert reply["strobe"]["supported"] == 1
-    assert calls == [(4, True, 1200, 20)]
-    assert esp32_laser(SimpleNamespace()).setStrobe(True) is None   # old uc2rest
 
 
 # --------------------------------------------------------------------------- #

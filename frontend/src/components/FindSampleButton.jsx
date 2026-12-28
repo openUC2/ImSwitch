@@ -21,6 +21,7 @@ import {
   apiAutofocusControllerStopAutofocus,
 } from "../backendapi/apiAutofocusControllerFindSample";
 import apiPositionerControllerMovePositioner from "../backendapi/apiPositionerControllerMovePositioner";
+import { useT } from "../i18n";
 
 const ACTIVE = ["sweep", "refine"];
 const fmt = (v) => (Number.isFinite(v) ? (Math.abs(v) < 0.05 ? 0 : v).toFixed(1) : "–");
@@ -54,6 +55,7 @@ export function sparkline(curve, zMin, zMax, width, height) {
  * ({illumination, intensity}) is switched on for the sweep only.
  */
 const FindSampleButton = ({ light = null, disabled = false, size = "small", variant = "outlined" }) => {
+  const t = useT();
   const theme = useTheme();
   const [open, setOpen] = useState(false);
   const [plan, setPlan] = useState(null);
@@ -72,7 +74,7 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
         setPlan(p);
         setForm({ zMin: p.zMin.toFixed(1), zMax: p.zMax.toFixed(1), step: String(p.step) });
       })
-      .catch(() => setError("Could not read the objective and Z window"));
+      .catch(() => setError(t("Could not read the objective and Z window")));
     apiAutofocusControllerGetAutofocusStatus()
       .then((s) => s?.findSample?.running && setRun(s.findSample))
       .catch(() => {});
@@ -110,10 +112,10 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
         if (res?.status === "started") {
           setRun({ running: true, phase: "sweep", plan: res.plan, curve: [], peaks: [] });
         } else {
-          setError(res?.message || "Find sample did not start");
+          setError(res?.message || t("Find sample did not start"));
         }
       })
-      .catch(() => setError("Find sample did not start"))
+      .catch(() => setError(t("Find sample did not start")))
       .finally(() => setStarting(false));
   };
 
@@ -121,7 +123,7 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
 
   const goTo = (z) =>
     apiPositionerControllerMovePositioner({ axis: "Z", dist: z, isAbsolute: true, isBlocking: false }).catch(
-      () => setError(`Could not move Z to ${fmt(z)} µm`),
+      () => setError(t("Could not move Z to {z} µm", { z: fmt(z) })),
     );
 
   const runPlan = run?.plan || plan;
@@ -138,23 +140,22 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
         startIcon={<CenterFocusStrongIcon />}
         onClick={handleOpen}
         disabled={disabled}
-        title="Coarse Z sweep that finds the focus of a slide whose focus is unknown"
+        title={t("Coarse Z sweep that finds the focus of a slide whose focus is unknown")}
       >
-        Find sample
+        {t("Find sample")}
       </Button>
       <Dialog open={open} onClose={() => !active && setOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>Find sample</DialogTitle>
+        <DialogTitle>{t("Find sample")}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" sx={{ mb: 1.5 }}>
-            Z sweeps upwards through the window in coarse steps and stops at the sharpest plane.
-            +Z moves the objective towards the slide; Z never goes above <strong>To Z</strong>.
+            {t("Z sweeps upwards through the window in coarse steps and stops at the sharpest plane. +Z moves the objective towards the slide; Z never goes above \"To Z\".")}
           </Typography>
           {plan && (
             <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-              {plan.objective || "Objective"}
+              {plan.objective || t("Objective")}
               {plan.na ? ` (NA ${plan.na})` : ""}
-              {plan.focusZ ? `, stored focus ${fmt(plan.focusZ)} µm` : ", no stored focus"}, Z now{" "}
-              {fmt(plan.currentZ)} µm
+              {plan.focusZ ? t(", stored focus {focusZ} µm", { focusZ: fmt(plan.focusZ) }) : t(", no stored focus")}
+              {t(", Z now {z} µm", { z: fmt(plan.currentZ) })}
             </Typography>
           )}
           <Box sx={{ display: "flex", gap: 1.5, mb: 1 }}>
@@ -165,7 +166,7 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
             ].map(([key, label]) => (
               <TextField
                 key={key}
-                label={label}
+                label={t(label)}
                 size="small"
                 type="number"
                 value={form[key]}
@@ -176,20 +177,19 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
             ))}
           </Box>
           <Typography variant="caption" color={valid ? "text.secondary" : "error"} component="div">
-            {valid ? `${n} steps, then a fine pass at the sharpest planes` : "Too few steps: widen the window"}
-            {light?.illumination ? ` · ${light.illumination} on during the sweep` : ""}
+            {valid ? t("{n} steps, then a fine pass at the sharpest planes", { n }) : t("Too few steps: widen the window")}
+            {light?.illumination ? ` · ${t("{light} on during the sweep", { light: light.illumination })}` : ""}
           </Typography>
           {aboveDefault && (
             <Alert severity="warning" sx={{ mt: 1 }}>
-              To Z is {fmt(zMax - plan.zMax)} µm above the default window. Make sure the objective
-              cannot touch the slide there.
+              {t("To Z is {zMax} µm above the default window. Make sure the objective cannot touch the slide there.", { zMax: fmt(zMax - plan.zMax) })}
             </Alert>
           )}
 
           {run && line && (
             <Box sx={{ mt: 2 }}>
               <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} preserveAspectRatio="none" role="img"
-                aria-label="Sharpness over Z">
+                aria-label={t("Sharpness over Z")}>
                 <rect x="0" y="0" width={W} height={H} fill="none" stroke={theme.palette.divider} />
                 {(run.peaks || []).map((p) => (
                   <line key={p.z} x1={line.x(p.z)} x2={line.x(p.z)} y1="0" y2={H}
@@ -213,8 +213,8 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
                   />
                   <Typography variant="caption" color="text.secondary">
                     {run.phase === "sweep"
-                      ? `Z ${fmt(run.z)} µm · step ${sweepDone} of ${runPlan.nSteps}`
-                      : `Fine pass at Z ${fmt(run.z)} µm`}
+                      ? t("Z {z} µm · step {sweepDone} of {nSteps}", { z: fmt(run.z), sweepDone, nSteps: runPlan.nSteps })
+                      : t("Fine pass at Z {z} µm", { z: fmt(run.z) })}
                   </Typography>
                 </>
               )}
@@ -228,7 +228,7 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
           )}
           {run?.phase === "done" && (run.peaks || []).length > 1 && (
             <Box sx={{ mt: 1, display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center" }}>
-              <Typography variant="caption" color="text.secondary">Go to another plane:</Typography>
+              <Typography variant="caption" color="text.secondary">{t("Go to another plane:")}</Typography>
               {run.peaks
                 .filter((p) => Math.abs(p.z - run.bestZ) > 1e-6)
                 .map((p) => (
@@ -237,7 +237,7 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
                   </Button>
                 ))}
               <Button size="small" variant="text" onClick={() => goTo(run.bestZ)}>
-                Back to {fmt(run.bestZ)}
+                {t("Back to {bestZ}", { bestZ: fmt(run.bestZ) })}
               </Button>
             </Box>
           )}
@@ -249,15 +249,15 @@ const FindSampleButton = ({ light = null, disabled = false, size = "small", vari
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setOpen(false)} disabled={active}>
-            Close
+            {t("Close")}
           </Button>
           {active ? (
             <Button color="error" variant="contained" onClick={handleStop}>
-              Stop
+              {t("Stop")}
             </Button>
           ) : (
             <Button variant="contained" onClick={handleStart} disabled={!valid || starting || !plan}>
-              {run ? "Sweep again" : "Find sample"}
+              {run ? t("Sweep again") : t("Find sample")}
             </Button>
           )}
         </DialogActions>

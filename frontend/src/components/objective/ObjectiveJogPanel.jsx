@@ -3,10 +3,14 @@
 // two rows of six fixed "←← (100)" buttons. One step per tap, no hold-to-run:
 // Z drives the objective towards the sample.
 import React, { useState } from "react";
+import { useSelector } from "react-redux";
 import { Box, Button, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import RemoveRoundedIcon from "@mui/icons-material/RemoveRounded";
 import AddRoundedIcon from "@mui/icons-material/AddRounded";
 import { fmt } from "./objectiveSlots";
+import LensClearance from "./LensClearance.jsx";
+import * as objectiveSlice from "../../state/slices/ObjectiveSlice.js";
+import { useT } from "../../i18n";
 
 const A_STEPS = [10, 100, 1000];
 const Z_STEPS = [1, 10, 100, 1000];
@@ -61,35 +65,38 @@ function JogRow({ label, hint, value, steps, step, onStep, onJog, minusLabel, pl
 }
 
 export default function ObjectiveJogPanel({ position, hasMotor, onJog }) {
+  const t = useT();
   const [aStep, setAStep] = useState(100);
   const [zStep, setZStep] = useState(10);
+  const { guard } = useSelector(objectiveSlice.getObjectiveState);
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 1.5 }}>
       {hasMotor && (
         <JogRow
-          label="Turret (A)"
-          hint="slides the revolver"
+          label={t("Turret (A)")}
+          hint={t("slides the revolver")}
           value={position.a}
           steps={A_STEPS}
           step={aStep}
           onStep={setAStep}
           onJog={(d) => onJog("A", d)}
-          minusLabel={`Move turret by -${aStep} µm`}
-          plusLabel={`Move turret by +${aStep} µm`}
+          minusLabel={t("Move turret by {um} µm", { um: `-${aStep}` })}
+          plusLabel={t("Move turret by {um} µm", { um: `+${aStep}` })}
         />
       )}
       <JogRow
-        label="Focus (Z)"
-        hint="+ moves towards the sample"
+        label={t("Focus (Z)")}
+        hint={guard?.zTowardSample === "negative" ? t("− moves towards the sample") : t("+ moves towards the sample")}
         value={position.z}
         steps={Z_STEPS}
         step={zStep}
         onStep={setZStep}
         onJog={(d) => onJog("Z", d)}
-        minusLabel={`Move focus by -${zStep} µm`}
-        plusLabel={`Move focus by +${zStep} µm`}
+        minusLabel={t("Move focus by {um} µm", { um: `-${zStep}` })}
+        plusLabel={t("Move focus by {um} µm", { um: `+${zStep}` })}
       />
+      <LensClearance guard={guard} z={position.z} compact />
     </Box>
   );
 }

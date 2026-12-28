@@ -38,11 +38,11 @@ import * as parameterRangeSlice from "../../state/slices/ParameterRangeSlice";
 import * as connectionSettingsSlice from "../../state/slices/ConnectionSettingsSlice";
 import * as laserSlice from "../../state/slices/LaserSlice";
 import * as detectorParametersSlice from "../../state/slices/DetectorParametersSlice";
-import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
 import fetchLaserControllerCurrentValues from "../../middleware/fetchLaserControllerCurrentValues";
 import { normalizeGainValue } from "../../constants/cameraGainValues";
 import apiLEDMatrixControllerSetRing from "../../backendapi/apiLEDMatrixControllerSetRing";
 import apiLEDMatrixControllerSetHalves from "../../backendapi/apiLEDMatrixControllerSetHalves";
+import { useT } from "../../i18n";
 
 const AUTO_ONCE_RESET_DELAY_MS = 1500;
 const AUTO_ONCE_UI_HOLD_MS = AUTO_ONCE_RESET_DELAY_MS + 300;
@@ -83,6 +83,7 @@ const ChannelBlock = ({
   onKindParamChange = () => {},
   ringMaxRadius = 4,
 }) => {
+  const t = useT();
   const theme = useTheme();
   const isSynthetic = kind === "ring" || kind === "dpc";
 
@@ -90,7 +91,7 @@ const ChannelBlock = ({
   const kindChipColor =
     kind === "ring" ? "secondary" : kind === "dpc" ? "warning" : "primary";
   const kindBadgeLabel =
-    kind === "ring" ? "Ring" : kind === "dpc" ? "DPC" : null;
+    kind === "ring" ? t("Ring") : kind === "dpc" ? "DPC" : null;
 
   // Local string state for exposure so the user can type partial values
   // (e.g. "100." or clear the field) without it snapping to 0. null (an
@@ -109,8 +110,8 @@ const ChannelBlock = ({
     if (!isNaN(v) && v > 0) onExposureChange(v);
     else setExposureRaw(asText(exposure));
   };
-  const exposureLabel = exposure == null ? "camera exposure" : `${exposure} ms`;
-  const gainLabel = gain == null ? "camera gain" : `Gain ${gain}`;
+  const exposureLabel = exposure == null ? t("camera exposure") : `${exposure} ms`;
+  const gainLabel = gain == null ? t("camera gain") : `${t("Gain")} ${gain}`;
 
   return (
     <Box
@@ -172,32 +173,28 @@ const ChannelBlock = ({
           >
             {kind === "ring" && (
               <>
-                r={kindParams.radius ?? 8} · RGB({kindParams.intensityR ?? 0},{" "}
-                {kindParams.intensityG ?? 0}, {kindParams.intensityB ?? 0}) ·{" "}
-                {exposureLabel} · {gainLabel}
+                {t("r={radius} · RGB({intensityR}, {intensityG}, {intensityB}) · {exposureLabel} · {gainLabel}", { radius: kindParams.radius ?? 8, intensityR: kindParams.intensityR ?? 0, intensityG: kindParams.intensityG ?? 0, intensityB: kindParams.intensityB ?? 0, exposureLabel, gainLabel })}
               </>
             )}
             {kind === "dpc" && (
               <>
-                4× halves · RGB({kindParams.intensityR ?? 0},{" "}
-                {kindParams.intensityG ?? 255}, {kindParams.intensityB ?? 0}) ·{" "}
-                {exposureLabel} · {gainLabel}
+                {t("4× halves · RGB({intensityR}, {intensityG}, {intensityB}) · {exposureLabel} · {gainLabel}", { intensityR: kindParams.intensityR ?? 0, intensityG: kindParams.intensityG ?? 255, intensityB: kindParams.intensityB ?? 0, exposureLabel, gainLabel })}
               </>
             )}
             {kind === "default" && (
               <>
-                {intensity} mW · {exposureLabel} · {gainLabel}
+                {t("{intensity} mW · {exposureLabel} · {gainLabel}", { intensity, exposureLabel, gainLabel })}
               </>
             )}
             {" · "}
-            {isIncludedInExperiment ? "✔ Exp" : "✘ Exp"}
-            {!isSynthetic && <> · {isEnabled ? "ON" : "OFF"}</>}
+            {isIncludedInExperiment ? t("in the scan") : t("not in the scan")}
+            {!isSynthetic && <> · {isEnabled ? t("ON") : t("OFF")}</>}
           </Typography>
         )}
 
         {/* Include in experiment toggle – determines if this channel is used during acquisition */}
         <Tooltip
-          title="Include this channel in the experiment acquisition (does NOT toggle the laser)"
+          title={t("Use this light in the scan. It does not turn it on now.")}
           arrow
         >
           <Box
@@ -222,9 +219,10 @@ const ChannelBlock = ({
                 mr: 0.5,
               }}
             >
-              EXP
+              {t("In scan")}
             </Typography>
             <Switch
+              inputProps={{ "aria-label": `${t("In scan")}: ${channelName}` }}
               checked={isIncludedInExperiment}
               onChange={(e) => {
                 e.stopPropagation();
@@ -255,10 +253,10 @@ const ChannelBlock = ({
             <Box sx={{ mb: 2 }}>
               <Box sx={{ display: "flex", alignItems: "center", mb: 0.5 }}>
                 <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Intensity
+                  {t("Intensity")}
                 </Typography>
                 <Tooltip
-                  title="Illumination power in mW. Higher values give brighter images but may cause photobleaching."
+                  title={t("Illumination power in mW. Higher values give brighter images but may cause photobleaching.")}
                   arrow
                 >
                   <InfoOutlinedIcon
@@ -283,10 +281,10 @@ const ChannelBlock = ({
                   variant="body2"
                   sx={{ minWidth: "60px", textAlign: "right", fontWeight: 500 }}
                 >
-                  {intensity} mW
+                  {t("{intensity} mW", { intensity })}
                 </Typography>
                 <Tooltip
-                  title="Toggle laser ON/OFF (physically enables the illumination source)"
+                  title={t("Toggle laser ON/OFF (physically enables the illumination source)")}
                   arrow
                 >
                   <Box
@@ -313,14 +311,14 @@ const ChannelBlock = ({
                         textAlign: "right",
                       }}
                     >
-                      {isEnabled ? "ON" : "OFF"}
+                      {isEnabled ? t("ON") : t("OFF")}
                     </Typography>
                     <Switch
                       checked={isEnabled}
                       onChange={(e) => onEnabledChange(e.target.checked)}
                       size="small"
                       inputProps={{
-                        "aria-label": `${channelName} illumination enabled`,
+                        "aria-label": t("{channelName} illumination enabled", { channelName }),
                       }}
                     />
                   </Box>
@@ -337,10 +335,10 @@ const ChannelBlock = ({
             <Box sx={{ mb: 2 }}>
               <Box sx={{ display: "flex", alignItems: "center", mb: 0.5 }}>
                 <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Ring Radius (0–{ringMaxRadius})
+                  {t("Ring Radius (0–{ringMaxRadius})", { ringMaxRadius })}
                 </Typography>
                 <Tooltip
-                  title={`LED-matrix ring radius in LED units (0–${ringMaxRadius}, derived from the physical matrix size). Larger radius = more oblique illumination; r=0 = single centre LED.`}
+                  title={t("LED-matrix ring radius in LED units (0–{ringMaxRadius}, derived from the physical matrix size). Larger radius = more oblique illumination; r=0 = single centre LED.", { ringMaxRadius })}
                   arrow
                 >
                   <InfoOutlinedIcon
@@ -387,13 +385,13 @@ const ChannelBlock = ({
             <Box sx={{ mb: 2 }}>
               <Box sx={{ display: "flex", alignItems: "center", mb: 0.5 }}>
                 <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  RGB Intensity (0–255)
+                  {t("RGB Intensity (0–255)")}
                 </Typography>
                 <Tooltip
                   title={
                     kind === "dpc"
-                      ? "Per-channel RGB intensity. Keep the active channel at 255 — lower values beat with the camera's rolling shutter and the LED PWM, producing visible bands across each DPC frame."
-                      : "Per-channel RGB intensity for the LED matrix ring (0–255 each)."
+                      ? t("Per-channel RGB intensity. Keep the active channel at 255 — lower values beat with the camera's rolling shutter and the LED PWM, producing visible bands across each DPC frame.")
+                      : t("Per-channel RGB intensity for the LED matrix ring (0–255 each).")
                   }
                   arrow
                 >
@@ -468,8 +466,7 @@ const ChannelBlock = ({
                     mt: 0.5,
                   }}
                 >
-                  DPC captures 4 frames per XY position (top / bottom / left /
-                  right halves) saved as channels
+                  {t("DPC captures 4 frames per XY position (top / bottom / left / right halves), saved as the channels")}
                   <code style={{ marginLeft: 4 }}>DPC_top</code>,
                   <code style={{ marginLeft: 4 }}>DPC_bottom</code>,
                   <code style={{ marginLeft: 4 }}>DPC_left</code>,
@@ -485,10 +482,10 @@ const ChannelBlock = ({
             <Box sx={{ flex: 1 }}>
               <Box sx={{ display: "flex", alignItems: "center", mb: 0.5 }}>
                 <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Exposure
+                  {t("Exposure")}
                 </Typography>
                 <Tooltip
-                  title="Camera exposure time per frame. Longer exposure captures more light but slows down acquisition."
+                  title={t("Camera exposure time per frame. Longer exposure captures more light but slows down acquisition.")}
                   arrow
                 >
                   <InfoOutlinedIcon
@@ -506,7 +503,7 @@ const ChannelBlock = ({
                   type="number"
                   size="small"
                   value={exposureRaw}
-                  placeholder="camera"
+                  placeholder={t("camera")}
                   onChange={(e) => {
                     setExposureRaw(e.target.value);
                     const v = parseFloat(e.target.value);
@@ -532,10 +529,10 @@ const ChannelBlock = ({
             <Box sx={{ flex: 1 }}>
               <Box sx={{ display: "flex", alignItems: "center", mb: 0.5 }}>
                 <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Gain
+                  {t("Gain")}
                 </Typography>
                 <Tooltip
-                  title="Camera sensor gain (amplification). Higher gain brightens the image but increases noise."
+                  title={t("Camera sensor gain (amplification). Higher gain brightens the image but increases noise.")}
                   arrow
                 >
                   <InfoOutlinedIcon
@@ -553,7 +550,7 @@ const ChannelBlock = ({
                   type="number"
                   size="small"
                   value={gain ?? ""}
-                  placeholder="camera"
+                  placeholder={t("camera")}
                   onChange={(e) => {
                     const v = e.target.value;
                     // An empty field keeps the camera's gain; commit numbers.
@@ -590,6 +587,7 @@ const ChannelBlock = ({
  * - Advanced camera parameters (hidden by default)
  */
 const ChannelsDimension = () => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
 
@@ -751,35 +749,6 @@ const ChannelsDimension = () => {
       dispatch(experimentSlice.setIllumination(illuSources));
     }
   }, [illuSources]);
-
-  // Update summary when channels change – count only enabled channels
-  useEffect(() => {
-    const enabledCount = (channelEnabledForExperiment || []).filter(
-      Boolean,
-    ).length;
-    const totalCount = illuSources.length;
-    const summary =
-      totalCount === 0
-        ? "No channels available"
-        : enabledCount === 0
-          ? `0/${totalCount} channels`
-          : enabledCount === 1
-            ? `1/${totalCount} channel`
-            : `${enabledCount}/${totalCount} channels`;
-
-    dispatch(
-      experimentUISlice.setDimensionSummary({
-        dimension: DIMENSIONS.CHANNELS,
-        summary,
-      }),
-    );
-    dispatch(
-      experimentUISlice.setDimensionConfigured({
-        dimension: DIMENSIONS.CHANNELS,
-        configured: enabledCount > 0,
-      }),
-    );
-  }, [illuSources, channelEnabledForExperiment, dispatch]);
 
   // Debounced laser intensity update (copied from IlluminationController)
   const debouncedSetLaserValue = useCallback(
@@ -1140,17 +1109,16 @@ const ChannelsDimension = () => {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
+          flexWrap: "wrap",
+          gap: 1,
           mb: 2,
         }}
       >
         <Typography variant="body2" color="textSecondary">
-          {selectedChannelsCount}/{illuSources.length} channels selected
+          {t("{n}/{total} channels selected", { n: selectedChannelsCount, total: illuSources.length })}
           <Tooltip
             title={
-              "Each channel has two toggles:\n" +
-              "⏻ Power – physically turns the laser on/off for live preview.\n" +
-              "EXP – includes this channel in the automated acquisition.\n" +
-              "You can preview with a laser ON but exclude it from the experiment."
+              t("Each light has two switches: “In scan” uses it when the scan runs. The one beside the intensity turns it on now, for the live image.")
             }
             arrow
           >
@@ -1166,12 +1134,12 @@ const ChannelsDimension = () => {
           </Tooltip>
         </Typography>
 
-        <Box sx={{ display: "flex", gap: 1 }}>
+        <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
           <Tooltip
             title={
               detectorParams.mode !== "manual"
-                ? "Only available in manual detector mode"
-                : "Run a single auto-exposure pass and return to manual mode"
+                ? t("Only available in manual detector mode")
+                : t("Run a single auto-exposure pass and return to manual mode")
             }
           >
             <span>
@@ -1181,11 +1149,11 @@ const ChannelsDimension = () => {
                 onClick={handleAutoExposureOnce}
                 disabled={detectorParams.mode !== "manual" || autoOncePending}
               >
-                {autoOncePending ? "Auto once..." : "Auto once"}
+                {autoOncePending ? t("Exposing…") : t("Auto exposure")}
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Read current exposure & gain from detector and current LED intensities from live view, then apply to all channels">
+          <Tooltip title={t("Read current exposure & gain from detector and current LED intensities from live view, then apply to all channels")}>
             <span>
               <Button
                 size="small"
@@ -1195,23 +1163,17 @@ const ChannelsDimension = () => {
                 onClick={handleStoreCurrentSettings}
                 disabled={illuSources.length === 0}
               >
-                Read and Apply current EXP/GAIN/LED settings
+                {t("Use the live view's settings")}
               </Button>
             </span>
           </Tooltip>
-          <Tooltip title="Copy settings from first channel to all others">
-            <span>
-              <Button
-                size="small"
-                variant="outlined"
-                startIcon={<ContentCopyIcon />}
-                onClick={handleCopyToAll}
-                disabled={illuSources.length <= 1}
-              >
-                Copy settings to all channels
+          {illuSources.length > 1 && (
+            <Tooltip title={t("Copy settings from first channel to all others")}>
+              <Button size="small" variant="outlined" startIcon={<ContentCopyIcon />} onClick={handleCopyToAll}>
+                {t("Copy to all channels")}
               </Button>
-            </span>
-          </Tooltip>
+            </Tooltip>
+          )}
         </Box>
       </Box>
 
@@ -1225,10 +1187,10 @@ const ChannelsDimension = () => {
           }}
         >
           <Typography variant="body2">
-            No illumination sources available.
+            {t("No illumination sources available.")}
           </Typography>
           <Typography variant="caption">
-            Connect to a microscope to see available channels.
+            {t("Connect to a microscope to see available channels.")}
           </Typography>
         </Box>
       ) : (
@@ -1289,21 +1251,18 @@ const ChannelsDimension = () => {
           <SettingsIcon
             sx={{ mr: 1, fontSize: 18, color: theme.palette.text.secondary }}
           />
-          <Typography variant="body2">Advanced Settings</Typography>
+          <Typography variant="body2">{t("Advanced Settings")}</Typography>
         </AccordionSummary>
         <AccordionDetails>
           {/* Keep Illumination On mode */}
           <Box sx={{ mb: 2 }}>
             <Box sx={{ display: "flex", alignItems: "center", mb: 0.5 }}>
               <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                Illumination Mode
+                {t("Illumination Mode")}
               </Typography>
               <Tooltip
                 title={
-                  "Controls when illumination is toggled during acquisition:\n" +
-                  "• Auto – keeps illumination on for the entire scan when only one channel is active; toggles per-frame when multiple channels are used.\n" +
-                  "• Always On – illumination stays on from start to finish (faster, but may cause bleaching with multiple channels).\n" +
-                  "• Per-Frame – illumination is turned on/off around every single frame (safest for multi-channel, slowest)."
+                  t("Controls when illumination is toggled during acquisition:\n• Auto – keeps illumination on for the entire scan when only one channel is active; toggles per-frame when multiple channels are used.\n• Always On – illumination stays on from start to finish (faster, but may cause bleaching with multiple channels).\n• Per-Frame – illumination is turned on/off around every single frame (safest for multi-channel, slowest).")
                 }
                 arrow
               >
@@ -1327,10 +1286,10 @@ const ChannelsDimension = () => {
                 }
               >
                 <MenuItem value="auto">
-                  Auto (single channel → on, multi → per-frame)
+                  {t("Auto (single channel → on, multi → per-frame)")}
                 </MenuItem>
-                <MenuItem value="on">Always On</MenuItem>
-                <MenuItem value="off">Per-Frame Toggle</MenuItem>
+                <MenuItem value="on">{t("Always On")}</MenuItem>
+                <MenuItem value="off">{t("Per-Frame Toggle")}</MenuItem>
               </Select>
             </FormControl>
           </Box>
@@ -1347,13 +1306,11 @@ const ChannelsDimension = () => {
             <Box sx={{ pr: 1 }}>
               <Box sx={{ display: "flex", alignItems: "center", mb: 0.25 }}>
                 <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Illumination off between timepoints
+                  {t("Illumination off between timepoints")}
                 </Typography>
                 <Tooltip
                   title={
-                    "For timelapses: turn the illumination OFF during the wait between rounds, even when the mode above keeps it on within a round. " +
-                    "Prevents the sample from being continuously exposed (photobleaching / phototoxicity) during the time-lapse period. " +
-                    "It is automatically switched back on at the start of the next round."
+                    t("For timelapses: turn the illumination OFF during the wait between rounds, even when the mode above keeps it on within a round. Prevents the sample from being continuously exposed (photobleaching / phototoxicity) during the time-lapse period. It is automatically switched back on at the start of the next round.")
                   }
                   arrow
                 >
@@ -1368,7 +1325,7 @@ const ChannelsDimension = () => {
                 </Tooltip>
               </Box>
               <Typography variant="caption" color="textSecondary">
-                Avoids continuous exposure during the time-lapse period.
+                {t("Avoids continuous exposure during the time-lapse period.")}
               </Typography>
             </Box>
             <Switch
@@ -1382,7 +1339,7 @@ const ChannelsDimension = () => {
                 )
               }
               inputProps={{
-                "aria-label": "Turn illumination off between timepoints",
+                "aria-label": t("Turn illumination off between timepoints"),
               }}
             />
           </Box>
@@ -1399,13 +1356,11 @@ const ChannelsDimension = () => {
             <Box sx={{ pr: 1 }}>
               <Box sx={{ display: "flex", alignItems: "center", mb: 0.25 }}>
                 <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Cut CAN-bus power during exposure
+                  {t("Cut CAN-bus power during exposure")}
                 </Typography>
                 <Tooltip
                   title={
-                    "Turns the high-current CAN-bus power OFF around every exposure, producing complete darkness (even indicator LEDs go dark). " +
-                    "The camera stays powered. Adds a ~2 s settle before and after each frame. " +
-                    "Use for luminescence / very low-light long exposures. Motors keep their position across the power cycle."
+                    t("Turns the high-current CAN-bus power OFF around every exposure, producing complete darkness (even indicator LEDs go dark). The camera stays powered. Adds a ~2 s settle before and after each frame. Use for luminescence / very low-light long exposures. Motors keep their position across the power cycle.")
                   }
                   arrow
                 >
@@ -1420,7 +1375,7 @@ const ChannelsDimension = () => {
                 </Tooltip>
               </Box>
               <Typography variant="caption" color="textSecondary">
-                Complete darkness for luminescence / low-light exposures.
+                {t("Complete darkness for luminescence / low-light exposures.")}
               </Typography>
             </Box>
             <Switch
@@ -1431,13 +1386,12 @@ const ChannelsDimension = () => {
                   experimentSlice.setBusPowerDarkness(e.target.checked),
                 )
               }
-              inputProps={{ "aria-label": "Cut CAN-bus power during exposure" }}
+              inputProps={{ "aria-label": t("Cut CAN-bus power during exposure") }}
             />
           </Box>
 
           <Typography variant="caption" color="textSecondary">
-            Advanced camera and illumination parameters will be shown here.
-            These settings are typically configured once and rarely changed.
+            {t("Advanced camera and illumination parameters will be shown here. These settings are typically configured once and rarely changed.")}
           </Typography>
         </AccordionDetails>
       </Accordion>

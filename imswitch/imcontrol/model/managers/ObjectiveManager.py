@@ -16,6 +16,10 @@ class ObjectiveManager(SignalInterface):
     instead of the legacy objective_get/objective_act hardware interface.
     """
 
+    # what the lens protection needs to know about a lens -> its list in the setup
+    _PROTECTION_FIELDS = {"workingDistance": "workingDistances", "noseDiameter": "noseDiameters",
+                          "limitMode": "limitModes", "limitMargin": "limitMargins"}
+
     # Signal emitted when objective parameters are updated in config
     sigObjectiveParametersChanged = Signal(int, dict)  # slot, parameters
 
@@ -58,6 +62,10 @@ class ObjectiveManager(SignalInterface):
         # Camera exposure (ms) and gain each slot was last used with; None = unknown
         self._exposures = self._perSlot(getattr(self.__ObjectiveInfo, 'exposures', None))
         self._gains = self._perSlot(getattr(self.__ObjectiveInfo, 'gains', None))
+        # Lens protection (model/objective_guard.py): per slot, and the block for the stand
+        self._protection = {name: self._perSlot(getattr(self.__ObjectiveInfo, field, None))
+                            for name, field in self._PROTECTION_FIELDS.items()}
+        self._guard = dict(getattr(self.__ObjectiveInfo, 'guard', None) or {})
         self._homeDirection = self.__ObjectiveInfo.homeDirection
         self._homePolarity = self.__ObjectiveInfo.homePolarity
         self._homeSpeed = self.__ObjectiveInfo.homeSpeed
@@ -120,6 +128,21 @@ class ObjectiveManager(SignalInterface):
         """Camera gain per slot as last used with it; None where unknown."""
         return list(self._gains)
 
+    def getProtection(self, slot: int) -> dict:
+        """{workingDistance (mm), noseDiameter (mm), limitMode, limitMargin (µm)} of a slot;
+        None where the setup has none."""
+        return {name: values[slot] for name, values in self._protection.items()}
+
+    @property
+    def guardConfig(self) -> dict:
+        """The setup's lens protection block (objective.guard)."""
+        return dict(self._guard)
+
+    def setGuardConfig(self, config: dict):
+        """Store the lens protection block in the setup file."""
+        self._guard = dict(config)
+        self._saveObjectiveConfigToFile()
+
     @property
     def homeDirection(self):
         """Get home direction from config"""
@@ -161,7 +184,9 @@ class ObjectiveManager(SignalInterface):
                                NA: float = None, magnification: float = None,
                                objectiveName: str = None, position: float = None,
                                zPosition: float = None, exposure: float = None,
-                               gain: float = None, emitSignal: bool = True):
+                               gain: float = None, emitSignal: bool = True,
+                               workingDistance: float = None, noseDiameter: float = None,
+                               limitMode: str = None, limitMargin: float = None):
         """
         Update objective parameters for a specific slot and save to config file.
         
@@ -176,6 +201,10 @@ class ObjectiveManager(SignalInterface):
             exposure: Camera exposure (ms) to use with this objective
             gain: Camera gain to use with this objective
             emitSignal: Whether to emit the parameters changed signal
+            workingDistance: Working distance (mm)
+            noseDiameter: Diameter of the lens front (mm)
+            limitMode: auto, custom or off (see SetupInfo.ObjectiveInfo.limitModes)
+            limitMargin: Allowed range past the stored focus (µm), for custom
             
         Raises:
             ValueError: If slot is not 0 or 1
@@ -214,6 +243,13 @@ class ObjectiveManager(SignalInterface):
             self._zPositions[slot] = zPosition
             changes["zPosition"] = zPosition
             self.__logger.info(f"Updated Z position for objective {slot}: {zPosition} µm")
+
+        for name, value in (("workingDistance", workingDistance), ("noseDiameter", noseDiameter),
+                            ("limitMode", limitMode), ("limitMargin", limitMargin)):
+            if value is not None:
+                self._protection[name][slot] = value
+                changes[name] = value
+                self.__logger.info(f"Updated {name} for objective {slot}: {value}")
 
         changes.update(self._setCameraSettings(slot, exposure, gain))
 
@@ -262,6 +298,7 @@ class ObjectiveManager(SignalInterface):
             "zPosition": self._zPositions[slot] if slot < len(self._zPositions) else None,
             "exposure": self._exposures[slot],
             "gain": self._gains[slot],
+            **self.getProtection(slot),
         }
 
     def getAllConfig(self) -> dict:
@@ -317,6 +354,10 @@ class ObjectiveManager(SignalInterface):
             self.__ObjectiveInfo.objectivePositions = list(self._objectivePositions)
             self.__ObjectiveInfo.zPositions = list(self._zPositions)
             self.__ObjectiveInfo.exposures = list(self._exposures)
+            for name, field in self._PROTECTION_FIELDS.items():
+                if any(v is not None for v in self._protection[name]):
+                    setattr(self.__ObjectiveInfo, field, list(self._protection[name]))
+            self.__ObjectiveInfo.guard = dict(self._guard)
             self.__ObjectiveInfo.gains = list(self._gains)
             self.__ObjectiveInfo.homeDirection = self._homeDirection
             self.__ObjectiveInfo.homePolarity = self._homePolarity

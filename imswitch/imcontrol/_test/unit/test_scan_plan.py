@@ -65,6 +65,14 @@ def test_single_position_scan_never_stitches():
     assert grid["write_stitched_tiff"] and not grid["write_single_tiff"]
 
 
+def test_single_position_scan_is_saved_with_only_the_stitched_tiff_chosen():
+    """The default format; such a run used to end without any image."""
+    single = writer_flags(_p(ome_write_stitched_tiff=True, ome_write_zarr=False), [[{}], [{}]])
+    assert single["write_tiff"] and not single["write_stitched_tiff"]
+    grid = writer_flags(_p(ome_write_stitched_tiff=True, ome_write_zarr=False), [[{}, {}]])
+    assert grid["write_stitched_tiff"] and not grid["write_tiff"]
+
+
 def test_performance_mode_reads_the_plan_not_phantom_fields():
     # zStackEnabled/zStackStart/illuExposures never existed on ParameterValue: perf
     # mode scanned one plane at a 50 ms default until it was pointed at the plan.

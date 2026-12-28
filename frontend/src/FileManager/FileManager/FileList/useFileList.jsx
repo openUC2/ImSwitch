@@ -3,6 +3,7 @@ import ContentCutOutlined from "@mui/icons-material/ContentCutOutlined";
 import ContentPasteOutlined from "@mui/icons-material/ContentPasteOutlined";
 import CreateNewFolderOutlined from "@mui/icons-material/CreateNewFolderOutlined";
 import DeleteOutlined from "@mui/icons-material/DeleteOutlined";
+import DriveFileMoveOutlined from "@mui/icons-material/DriveFileMoveOutlined";
 import DriveFileRenameOutlineOutlined from "@mui/icons-material/DriveFileRenameOutlineOutlined";
 import FileDownloadOutlined from "@mui/icons-material/FileDownloadOutlined";
 import FileUploadOutlined from "@mui/icons-material/FileUploadOutlined";
@@ -201,7 +202,7 @@ const useFileList = (onRefresh, enableFilePreview, triggerAction, onFileOpen, on
       divider: !canOpenWithVizarr(lastSelectedFile),
     },
     {
-      title: "Open in OME-Zarr Viewer",
+      title: "Open in Image Viewer",
       icon: <ViewInArOutlined fontSize="small" />,
       onClick: handleOpenWithVizarr,
       hidden: !canOpenWithVizarr(lastSelectedFile) || selectedFiles.length > 1 || !onOpenWithVizarr,
@@ -244,7 +245,14 @@ const useFileList = (onRefresh, enableFilePreview, triggerAction, onFileOpen, on
       title: "Download",
       icon: <FileDownloadOutlined fontSize="small" />,
       onClick: handleDownloadItems,
-      hidden: lastSelectedFile?.isDirectory,
+    },
+    {
+      title: "Copy to",
+      icon: <DriveFileMoveOutlined fontSize="small" />,
+      onClick: () => {
+        setVisible(false);
+        triggerAction.show("copyTo");
+      },
     },
     {
       title: "Delete",

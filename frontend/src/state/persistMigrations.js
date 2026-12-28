@@ -5,7 +5,7 @@
 // stored copies along once, when PERSIST_VERSION goes up.
 import { wellLayoutDevelopment } from "../axon/WellSelectorUtils.js";
 
-export const PERSIST_VERSION = 4;
+export const PERSIST_VERSION = 5;
 
 const cloneLayout = (layout) => ({
   ...layout,
@@ -76,5 +76,11 @@ export const migrations = {
       ...state,
       experimentState: { ...exp, parameterValue: { ...exp.parameterValue, flatField: false } },
     };
+  },
+  // 2026-12-27: the stream settings (format, pixels sent, rate) get a button at the live image.
+  5: (state) => {
+    const items = state?.uiPreferencesState?.liveQuickItems;
+    if (!Array.isArray(items) || items.includes("stream")) return state;
+    return { ...state, uiPreferencesState: { ...state.uiPreferencesState, liveQuickItems: [...items, "stream"] } };
   },
 };

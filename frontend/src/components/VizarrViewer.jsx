@@ -3,9 +3,11 @@
  *
  * Reads NGFF 0.4 / 0.5 straight from the server's /imswitch/data mount with zarrita and
  * draws only the chunks under the canvas, from the pyramid level that matches the zoom,
- * on top of the coarsest level. Works offline: no external viewer, no CDN.
+ * on top of the coarsest level. OME-TIFFs come as zarr from the server. Never loads more than
+ * fits in the browser's memory (viewBudget), so a whole slide opens as fast as a single field.
+ * Works offline: no external viewer, no CDN.
  *
- * Left: datasets below the data folder, grouped by run folder, and the fields of a plate.
+ * Left: images below the data folder, grouped by run, and the fields of a plate.
  * Pure logic (levels, tiles, contrast, compositing) lives in omezarr/omeZarrModel.js.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -32,25 +34,37 @@ import { Close, FitScreen, Refresh } from "@mui/icons-material";
 
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice";
 import apiFileManagerGetDatasets from "../backendapi/apiFileManagerGetDatasets";
+import { runStartLabel } from "../axon/experiment-designer/LastScanBar";
+import { english, useT } from "../i18n";
 import DeconvolutionPanel from "./omezarr/DeconvolutionPanel";
 import {
   autoWindow,
+  ByteCache,
   compositeRGBA,
   cropAt,
   dataUrl,
   describeImage,
+  firstView,
   fitView,
   groupByFolder,
-  pickLevel,
+  placeOf,
+  planView,
   readNgff,
-  tilesInView,
+  sampleBlock,
+  viewBudget,
   zoomAt,
 } from "./omezarr/omeZarrModel";
 
-const CACHE_TILES = 400; // raw chunk planes kept in memory (LRU)
+const RAW_BYTES = 500e6; // chunk planes as loaded, kept in memory: more than two views (VIEW_BYTES)
+const DRAWN_BYTES = 300e6; // the same tiles in colour: one view of 48 megapixels and the overview
 
 const relPath = (p) => (p || "").replace(/^\/imswitch\/data/, "").replace(/\/+$/, "");
-const parentOf = (p) => p.slice(0, p.lastIndexOf("/")) || "/";
+const splitPath = (p) => ({ folder: p.slice(0, p.lastIndexOf("/")) || "/", name: p.slice(p.lastIndexOf("/") + 1) });
+/** A run by its start and name ("2026-12-22 09:58"), any other folder by its path. */
+const folderLabel = (folder) => {
+  const run = /\/(\d{8}_\d{6})_?([^/]*)$/.exec(folder);
+  return run ? [runStartLabel(run[1]), run[2]].filter(Boolean).join(" · ") : folder;
+};
 const toHex = (rgb) => `#${rgb.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
 const fromHex = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
@@ -68,12 +82,12 @@ async function readAttrs(url) {
 }
 
 /** The images of a dataset: the store itself, or every field of a plate or well. */
-async function listImages(url) {
+async function listImages(url, t = english) {
   const meta = await readAttrs(url);
-  if (!meta) throw new Error("No image here: not an OME-Zarr store, or a TIFF layout the viewer cannot read.");
+  if (!meta) throw new Error(t("No image here: not an OME-Zarr store, or a TIFF layout the viewer cannot read."));
   const ngff = readNgff(meta.attrs);
   if (ngff.kind === "image") return [{ label: "", url }];
-  if (ngff.kind !== "plate" && ngff.kind !== "well") throw new Error("Not an OME-NGFF image or plate.");
+  if (ngff.kind !== "plate" && ngff.kind !== "well") throw new Error(t("Not an OME-NGFF image or plate."));
   const wells = ngff.kind === "plate" ? ngff.wells : [""];
   const fields = await Promise.all(
     wells.map(async (w) => {
@@ -85,10 +99,10 @@ async function listImages(url) {
   return fields.flat();
 }
 
-async function openImage(url) {
+async function openImage(url, t = english) {
   const meta = await readAttrs(url);
   const ngff = readNgff(meta?.attrs);
-  if (ngff.kind !== "image") throw new Error("Not an OME-NGFF image.");
+  if (ngff.kind !== "image") throw new Error(t("Not an OME-NGFF image."));
   const root = zarr.root(new zarr.FetchStore(url));
   const arrays = await Promise.all(
     ngff.multiscales.datasets.map((d) =>
@@ -100,15 +114,25 @@ async function openImage(url) {
   return { url, arrays, info: describeImage(ngff, arrays.map((a) => a.shape), arrays[0].dtype) };
 }
 
-/** One y/x block of one channel at (t, z). */
-async function readBlock(arr, axes, t, c, z, y0, y1, x0, x1) {
+/** One y/x block of one channel at (time, z). */
+async function readBlock(arr, axes, time, c, z, y0, y1, x0, x1) {
   const sel = axes.map((a) =>
-    a === "t" ? t : a === "c" ? c : a === "z" ? z : a === "y" ? zarr.slice(y0, y1) : a === "x" ? zarr.slice(x0, x1) : 0,
+    a === "t" ? time : a === "c" ? c : a === "z" ? z : a === "y" ? zarr.slice(y0, y1) : a === "x" ? zarr.slice(x0, x1) : 0,
   );
   return (await zarr.get(arr, sel)).data;
 }
 
+/** Contrast of one channel, from the middle of the coarsest level. */
+async function sampleStats({ info, arrays }, time, c, z) {
+  const li = info.levels.length - 1;
+  const { y0, y1, x0, x1 } = sampleBlock(info.levels[li].shape.slice(-2));
+  return autoWindow(await readBlock(arrays[li], info.axes, time, c, z, y0, y1, x0, x1));
+}
+
+const budgetOf = ({ info, arrays }) => viewBudget(info.sizes.c, arrays[0].dtype);
+
 const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height = "100%", width = "100%" }) => {
+  const t = useT();
   const { ip, apiPort } = useSelector(connectionSettingsSlice.getConnectionSettingsState);
 
   const [groups, setGroups] = useState([]);
@@ -118,20 +142,20 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
   const [imageIndex, setImageIndex] = useState(0);
   const [image, setImage] = useState(null);
   const [channels, setChannels] = useState([]);
-  const [t, setT] = useState(0);
+  const [time, setTime] = useState(0);
   const [z, setZ] = useState(0);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [reload, setReload] = useState(0);
-  const [status, setStatus] = useState({ zoom: 1, level: 0, pending: 0 });
+  const [status, setStatus] = useState({ zoom: 1, level: 0, pending: 0, partial: false });
   const [deconv, setDeconv] = useState(false);
   const [cropSize, setCropSize] = useState(256);
 
   const canvasRef = useRef(null);
   const boxRef = useRef(null);
   const viewRef = useRef(null);
-  const rawRef = useRef(new Map()); // key -> {data} | {pending: true} | {error}
-  const tileRef = useRef(new Map()); // key -> {sig, canvas}
+  const rawRef = useRef(new ByteCache(RAW_BYTES)); // key -> {data} | {pending: true} | {error}
+  const tileRef = useRef(new ByteCache(DRAWN_BYTES)); // key -> {sig, canvas}
   const frameRef = useRef(0);
   const drawRef = useRef(() => {});
 
@@ -144,13 +168,13 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
   const loadDatasets = useCallback(() => {
     apiFileManagerGetDatasets()
       .then((list) => setGroups(groupByFolder(list)))
-      .catch((e) => setError(`Could not list datasets: ${e.message}`));
-  }, []);
+      .catch((e) => setError(t("Could not list the images: {error}", { error: e.message })));
+  }, [t]);
   useEffect(() => {
     if (!embedded) loadDatasets();
   }, [embedded, loadDatasets, ip, apiPort, reload]);
   useEffect(() => {
-    if (path && !/^https?:/.test(path)) setFolder(parentOf(path));
+    if (path && !/^https?:/.test(path)) setFolder(placeOf(splitPath(path)).folder);
     else if (!path && groups.length) setFolder((f) => f || groups[0].folder);
   }, [path, groups]);
 
@@ -161,7 +185,7 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
     setError(null);
     setImages([]);
     setImage(null);
-    listImages(dataUrl(ip, apiPort, path))
+    listImages(dataUrl(ip, apiPort, path), t)
       .then((list) => {
         if (!live) return;
         setImages(list);
@@ -171,9 +195,10 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, ip, apiPort, reload]);
 
-  // Image -> arrays, metadata, initial contrast from the coarsest level.
+  // Image -> arrays, metadata, initial contrast from (the middle of) the coarsest level.
   useEffect(() => {
     const entry = images[imageIndex];
     if (!entry) return undefined;
@@ -182,31 +207,31 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
     rawRef.current.clear();
     tileRef.current.clear();
     (async () => {
-      const img = await openImage(entry.url);
-      const { info, arrays } = img;
+      const img = await openImage(entry.url, t);
+      const { info } = img;
       const z0 = Math.floor(info.sizes.z / 2);
-      const coarse = arrays[arrays.length - 1];
-      const [h, w] = info.levels[info.levels.length - 1].shape.slice(-2);
       const chans = await Promise.all(
         info.channels.map(async (ch, c) => {
-          const stats = autoWindow(await readBlock(coarse, info.axes, 0, c, z0, 0, h, 0, w));
+          if (info.colour) return { ...ch, range: ch.end };
+          const stats = await sampleStats(img, 0, c, z0);
           const range = Math.max(stats.max, ch.auto ? 0 : ch.end, 1);
           return ch.auto ? { ...ch, start: stats.start, end: stats.end, range } : { ...ch, range };
         }),
       );
       if (!live) return;
       const box = boxRef.current;
-      viewRef.current = fitView(info.sizes.x, info.sizes.y, box.clientWidth, box.clientHeight);
-      setT(0);
+      viewRef.current = firstView(info.sizes, info.levels, box.clientWidth, box.clientHeight, budgetOf(img));
+      setTime(0);
       setZ(z0);
       setChannels(chans);
       setImage(img);
     })()
-      .catch((e) => live && setError(`Could not open ${entry.url}: ${e.message}`))
+      .catch((e) => live && setError(t("Could not open {name}: {error}", { name: entry.url, error: e.message })))
       .finally(() => live && setLoading(false));
     return () => {
       live = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [images, imageIndex]);
 
   const requestDraw = useCallback(() => {
@@ -223,27 +248,18 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
     (key, load) => {
       const cache = rawRef.current;
       const hit = cache.get(key);
-      if (hit) {
-        if (hit.data) {
-          cache.delete(key); // LRU: move to the end
-          cache.set(key, hit);
-        }
-        return hit.data || null;
-      }
+      if (hit) return hit.data || null;
       cache.set(key, { pending: true });
       load()
-        .then((data) => cache.set(key, { data }))
+        .then((data) => cache.set(key, { data }, data.byteLength))
         .catch((e) => {
           cache.set(key, { error: e });
-          setError(`Could not read a chunk: ${e.message}`);
+          setError(t("Could not read a part of the image: {error}", { error: e.message }));
         })
-        .finally(() => {
-          while (cache.size > CACHE_TILES) cache.delete(cache.keys().next().value);
-          requestDraw();
-        });
+        .finally(requestDraw);
       return null;
     },
-    [requestDraw],
+    [requestDraw, t],
   );
 
   drawRef.current = () => {
@@ -266,20 +282,19 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
     const v = { x: view.x, y: view.y, zoom: view.zoom * dpr };
     const { info, arrays } = image;
     const sig = JSON.stringify(channels.map((c) => [c.visible, c.rgb, c.start, c.end]));
-    const coarsest = info.levels.length - 1;
-    const best = pickLevel(info.levels, v.zoom);
+    const { layers, partial } = planView(
+      info.levels, (i) => arrays[i].chunks.slice(-2), v, W, H, budgetOf(image));
     let pending = 0;
-    const drawLevel = (li) => {
+    const drawLevel = ({ level: li, tiles }) => {
       const level = info.levels[li];
-      const chunk = arrays[li].chunks.slice(-2);
-      for (const tile of tilesInView(level, chunk, v, W, H)) {
-        const base = `${li}|${t}|${z}|${tile.ty}|${tile.tx}`;
+      for (const tile of tiles) {
+        const base = `${li}|${time}|${z}|${tile.ty}|${tile.tx}`;
         let entry = tileRef.current.get(base);
         if (!entry || entry.sig !== sig) {
           const planes = channels.map((ch, c) =>
             ch.visible
               ? raw(`${base}|${c}`, () =>
-                  readBlock(arrays[li], info.axes, t, c, z, tile.y0, tile.y0 + tile.h, tile.x0, tile.x0 + tile.w),
+                  readBlock(arrays[li], info.axes, time, c, z, tile.y0, tile.y0 + tile.h, tile.x0, tile.x0 + tile.w),
                 )
               : null,
           );
@@ -295,8 +310,7 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
           compositeRGBA(planes, channels, img.data);
           tctx.putImageData(img, 0, 0);
           entry = { sig, canvas: tc };
-          tileRef.current.set(base, entry);
-          if (tileRef.current.size > CACHE_TILES) tileRef.current.delete(tileRef.current.keys().next().value);
+          tileRef.current.set(base, entry, 4 * tile.w * tile.h);
         }
         const f = level.factor;
         ctx.imageSmoothingEnabled = f * v.zoom < 1;
@@ -309,8 +323,8 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
         );
       }
     };
-    drawLevel(coarsest); // whole image at once, so panning never shows holes
-    if (best !== coarsest) drawLevel(best);
+    layers.forEach(drawLevel); // the coarsest first: panning never shows holes
+    const best = layers[layers.length - 1].level;
     if (deconv) {
       // the crop a deconvolution preview takes: the middle of the view
       const crop = cropAt(view, box.clientWidth, box.clientHeight, cropSize, info.sizes.x, info.sizes.y);
@@ -321,11 +335,13 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
       ctx.setLineDash([]);
     }
     setStatus((s) =>
-      s.zoom === view.zoom && s.level === best && s.pending === pending ? s : { zoom: view.zoom, level: best, pending },
+      s.zoom === view.zoom && s.level === best && s.pending === pending && s.partial === partial
+        ? s
+        : { zoom: view.zoom, level: best, pending, partial },
     );
   };
 
-  useEffect(requestDraw, [image, channels, t, z, requestDraw, deconv, cropSize]);
+  useEffect(requestDraw, [image, channels, time, z, requestDraw, deconv, cropSize]);
 
   // Resize, wheel zoom (non-passive so the page does not scroll) and drag to pan.
   useEffect(() => {
@@ -386,13 +402,9 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
 
   const setChannel = (c, patch) => setChannels((list) => list.map((ch, i) => (i === c ? { ...ch, ...patch } : ch)));
   const autoChannel = (c) => {
-    const { info, arrays } = image;
-    const li = info.levels.length - 1;
-    const [h, w] = info.levels[li].shape.slice(-2);
-    readBlock(arrays[li], info.axes, t, c, z, 0, h, 0, w).then((data) => {
-      const s = autoWindow(data);
-      setChannel(c, { start: s.start, end: s.end, range: Math.max(channels[c].range, s.max) });
-    });
+    sampleStats(image, time, c, z).then((s) =>
+      setChannel(c, { start: s.start, end: s.end, range: Math.max(channels[c].range, s.max) }),
+    );
   };
 
   const group = useMemo(() => groups.find((g) => g.folder === folder), [groups, folder]);
@@ -405,7 +417,7 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
     if (!viewRef.current || !box || !info) return null;
     return cropAt(viewRef.current, box.clientWidth, box.clientHeight, cropSize, info.sizes.x, info.sizes.y);
   };
-  const name = path.split("/").pop();
+  const name = remote ? path.split("/").pop() : path && placeOf(splitPath(path)).label;
   const level = info?.levels[status.level];
 
   return (
@@ -417,17 +429,23 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
               select
               size="small"
               fullWidth
-              label="Run folder"
+              label={t("Scan or recording")}
               value={group ? folder : ""}
               onChange={(e) => setFolder(e.target.value)}
+              title={group ? folder : ""}
+              SelectProps={{ renderValue: folderLabel, MenuProps: { PaperProps: { sx: { maxWidth: 420, maxHeight: "70vh" } } } }}
             >
               {groups.map((g) => (
-                <MenuItem key={g.folder} value={g.folder} dense>
-                  {g.folder}
+                <MenuItem key={g.folder} value={g.folder} dense title={g.folder}>
+                  <ListItemText
+                    primary={folderLabel(g.folder)}
+                    secondary={g.items.map((d) => d.label).join(", ")}
+                    secondaryTypographyProps={{ noWrap: true }}
+                  />
                 </MenuItem>
               ))}
             </TextField>
-            <Tooltip title="Reload list">
+            <Tooltip title={t("Reload list")}>
               <IconButton size="small" onClick={() => setReload((n) => n + 1)}>
                 <Refresh fontSize="small" />
               </IconButton>
@@ -435,13 +453,17 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
           </Box>
           {!groups.length && (
             <Typography variant="body2" color="text.secondary" sx={{ px: 2 }}>
-              No OME-Zarr datasets in the data folder yet.
+              {t("No images in the data folder yet.")}
             </Typography>
           )}
           <List dense sx={{ overflow: "auto", flex: 1, py: 0 }}>
             {(group?.items || []).map((d) => (
               <ListItemButton key={d.path} selected={d.path === path} onClick={() => setPath(d.path)}>
-                <ListItemText primary={d.name.replace(/\.ome\.zarr$|\.zarr$/, "")} primaryTypographyProps={{ noWrap: true, title: d.name }} />
+                <ListItemText
+                  primary={d.label}
+                  secondary={d.format === "zarr" ? "OME-Zarr" : "OME-TIFF"}
+                  primaryTypographyProps={{ noWrap: true, title: d.path }}
+                />
               </ListItemButton>
             ))}
           </List>
@@ -449,7 +471,7 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
             <>
               <Divider />
               <Typography variant="caption" color="text.secondary" sx={{ px: 2, pt: 1 }}>
-                Fields ({images.length})
+                {t("Fields ({n})", { n: images.length })}
               </Typography>
               <List dense sx={{ overflow: "auto", maxHeight: "35%", py: 0 }}>
                 {images.map((im, i) => (
@@ -466,16 +488,25 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
       <Box sx={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0 }}>
         <Box sx={{ px: 1, py: 0.5, display: "flex", alignItems: "center", gap: 1, borderBottom: 1, borderColor: "divider" }}>
           <Typography variant="subtitle2" noWrap title={path} sx={{ minWidth: 0 }}>
-            {name || "OME-Zarr Viewer"}
+            {name || t("Image Viewer")}
           </Typography>
           {info && (
-            <Typography variant="caption" color="text.secondary" noWrap>
-              {info.sizes.x} × {info.sizes.y} px · {info.sizes.c} c · {info.sizes.z} z · {info.sizes.t} t ·{" "}
-              {image.arrays[0].dtype} · {info.levels.length} levels
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              noWrap
+              title={`${image.arrays[0].dtype} · ${t("{n} level(s)", { n: info.levels.length })}`}
+            >
+              {[
+                `${info.sizes.x} × ${info.sizes.y} px`,
+                info.sizes.c > 1 && !info.colour && t("{n} channels", { n: info.sizes.c }),
+                info.sizes.z > 1 && t("{n} Z planes", { n: info.sizes.z }),
+                info.sizes.t > 1 && t("{n} time points", { n: info.sizes.t }),
+              ].filter(Boolean).join(" · ")}
             </Typography>
           )}
           <Box sx={{ flex: 1 }} />
-          <Tooltip title="Deconvolve: preview on a crop, then the whole stack">
+          <Tooltip title={t("Deconvolve: preview on a crop, then the whole stack")}>
             <span>
               <Button
                 size="small"
@@ -484,27 +515,27 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
                 onClick={() => setDeconv((d) => !d)}
                 disabled={!info || remote}
               >
-                Deconvolve
+                {t("Deconvolve")}
               </Button>
             </span>
           </Tooltip>
           <Button size="small" onClick={oneToOne} disabled={!info}>
             1:1
           </Button>
-          <Tooltip title="Fit">
+          <Tooltip title={t("Show the whole image")}>
             <span>
               <IconButton size="small" onClick={fit} disabled={!info}>
                 <FitScreen fontSize="small" />
               </IconButton>
             </span>
           </Tooltip>
-          <Tooltip title="Reload">
+          <Tooltip title={t("Reload")}>
             <IconButton size="small" onClick={() => setReload((n) => n + 1)}>
               <Refresh fontSize="small" />
             </IconButton>
           </Tooltip>
           {onClose && (
-            <Tooltip title="Close">
+            <Tooltip title={t("Close")}>
               <IconButton size="small" onClick={onClose}>
                 <Close fontSize="small" />
               </IconButton>
@@ -524,9 +555,14 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
           sx={{ flex: 1, position: "relative", overflow: "hidden", bgcolor: "#000", cursor: "grab", touchAction: "none", minHeight: 200 }}
         >
           <canvas ref={canvasRef} style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+          {status.partial && ( // over the image: a line above it would change how much of it fits
+            <Alert severity="info" sx={{ position: "absolute", top: 8, left: 8, right: 8, py: 0, pointerEvents: "none" }}>
+              {t("This file has no small overview inside, so only the middle is shown. Zoom in with the mouse wheel to see one place in full; drag to move.")}
+            </Alert>
+          )}
           {!path && (
             <Typography color="text.secondary" sx={{ position: "absolute", top: "45%", width: "100%", textAlign: "center" }}>
-              Pick a dataset on the left, or use "Open" on a .zarr in the File Manager.
+              {t("Pick an image on the left, or use \"Open\" on an image in the File Manager.")}
             </Typography>
           )}
         </Box>
@@ -534,7 +570,7 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
         {info && (
           <Box sx={{ px: 2, py: 1, borderTop: 1, borderColor: "divider", maxHeight: "40%", overflow: "auto" }}>
             {[
-              ["T", info.sizes.t, t, setT],
+              ["T", info.sizes.t, time, setTime],
               ["Z", info.sizes.z, z, setZ],
             ]
               .filter(([, n]) => n > 1)
@@ -554,7 +590,7 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
                   value={toHex(ch.rgb)}
                   onChange={(e) => setChannel(c, { rgb: fromHex(e.target.value) })}
                   style={{ width: 22, height: 22, padding: 0, border: "none", background: "none" }}
-                  aria-label={`${ch.label} colour`}
+                  aria-label={t("Colour of {name}", { name: ch.label })}
                 />
                 <Typography variant="body2" noWrap sx={{ width: 110 }} title={ch.label}>
                   {ch.label}
@@ -571,14 +607,14 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
                   {Math.round(ch.start)}–{Math.round(ch.end)}
                 </Typography>
                 <Button size="small" onClick={() => autoChannel(c)}>
-                  Auto
+                  {t("Auto")}
                 </Button>
               </Box>
             ))}
             <Typography variant="caption" color="text.secondary" component="div" sx={{ fontFamily: "monospace", mt: 0.5 }}>
-              level {status.level} (1:{level?.factor}) · zoom {(status.zoom * 100).toFixed(status.zoom < 0.1 ? 1 : 0)} %
-              {info.pixelSize ? ` · ${info.pixelSize} ${info.unit === "micrometer" ? "µm" : info.unit}/px` : ""}
-              {images.length > 1 ? ` · field ${images[imageIndex]?.label}` : ""}
+              {t("level")} {status.level} (1:{level?.factor}) · {t("zoom")} {(status.zoom * 100).toFixed(status.zoom < 0.1 ? 1 : 0)} %
+              {info.pixelSize ? ` · ${Number(info.pixelSize.toPrecision(4))} ${info.unit === "micrometer" ? "µm" : info.unit}/px` : ""}
+              {images.length > 1 ? ` · ${t("field")} ${images[imageIndex]?.label}` : ""}
             </Typography>
           </Box>
         )}
@@ -587,7 +623,7 @@ const VizarrViewer = ({ zarrUrl = null, onClose = null, embedded = false, height
         <DeconvolutionPanel
           path={path}
           image={imageRel}
-          t={t}
+          t={time}
           z={z}
           getCrop={getCrop}
           cropSize={cropSize}

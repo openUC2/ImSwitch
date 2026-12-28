@@ -22,6 +22,8 @@ import apiPositionerControllerStartZStageSync from "../../backendapi/apiPosition
 import apiPositionerControllerCancelZStageSync from "../../backendapi/apiPositionerControllerCancelZStageSync";
 import apiPositionerControllerGetZStageSyncState from "../../backendapi/apiPositionerControllerGetZStageSyncState";
 import ZLiftLevelingPanel from "./ZLiftLevelingPanel";
+import { InfoTitle } from "../InfoHint";
+import { useT } from "../../i18n";
 
 // How often to poll the backend for Z-sync progress (no websocket signal).
 const POLL_INTERVAL_MS = 2000;
@@ -54,6 +56,7 @@ const phaseToActiveStep = (phase) => {
  * Z position. Progress is tracked by polling the backend every 2 s.
  */
 const ZStageSyncTab = () => {
+  const t = useT();
   const [syncState, setSyncState] = useState({
     active: false,
     phase: "idle",
@@ -93,7 +96,7 @@ const ZStageSyncTab = () => {
   const handleStart = async () => {
     try {
       setError("");
-      setStatus("Starting Z-stage synchronisation...");
+      setStatus(t("Starting Z-stage synchronisation..."));
       await apiPositionerControllerStartZStageSync({
         steps: Number(steps),
       });
@@ -101,17 +104,17 @@ const ZStageSyncTab = () => {
       setSyncState((prev) => ({ ...prev, active: true, phase: "starting" }));
       poll();
     } catch (err) {
-      setError(`Failed to start Z-stage sync: ${err.message}`);
+      setError(t("Failed to start Z-stage sync: {message}", { message: err.message }));
     }
   };
 
   const handleStop = async () => {
     try {
-      setStatus("Stopping Z-stage sync...");
+      setStatus(t("Stopping Z-stage sync..."));
       await apiPositionerControllerCancelZStageSync({});
       poll();
     } catch (err) {
-      setError(`Failed to stop Z-stage sync: ${err.message}`);
+      setError(t("Failed to stop Z-stage sync: {message}", { message: err.message }));
     }
   };
 
@@ -133,30 +136,29 @@ const ZStageSyncTab = () => {
       <Grid container spacing={3}>
         <Grid item xs={12} md={6}>
           <Paper sx={{ p: 2 }}>
-            <Typography variant="h6" gutterBottom>
-              Z-Stage Synchronisation
-            </Typography>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-              The Z stage is driven by two stepper motors. If one loses steps
-              they desync. This drives Z into the mechanical end-stop so both
-              motors realign, backs off by half, re-homes Z, then returns to the
-              current Z position.
-            </Typography>
+            <InfoTitle
+              info={
+                <>
+                  {t("The Z stage is driven by two stepper motors. If one loses steps they desync. This drives Z into the mechanical end-stop so both motors realign, backs off by half, re-homes Z, then returns to the current Z position.")}
+                </>
+              }
+            >
+              {t("Z-Stage Synchronisation")}
+            </InfoTitle>
 
             <Alert severity="warning" sx={{ mb: 2 }}>
-              The Z limit switch is temporarily disabled and Z is driven into the
-              mechanical stop. Make sure the stage is clear before starting.
+              {t("The Z limit switch is temporarily disabled and Z is driven into the mechanical stop. Make sure the stage is clear before starting.")}
             </Alert>
 
             <TextField
-              label="Travel (µm)"
+              label={t("Travel (µm)")}
               type="number"
               value={steps}
               onChange={(e) => setSteps(e.target.value)}
               fullWidth
               size="small"
               disabled={active}
-              helperText="How far to drive Z out (e.g. 10000 µm). Z then moves back by half."
+              helperText={t("How far to drive Z out (e.g. 10000 µm). Z then moves back by half.")}
               sx={{ mb: 2 }}
             />
 
@@ -174,7 +176,7 @@ const ZStageSyncTab = () => {
                 onClick={handleStart}
                 disabled={active}
               >
-                Start Sync
+                {t("Start Sync")}
               </Button>
               <Button
                 variant="contained"
@@ -183,7 +185,7 @@ const ZStageSyncTab = () => {
                 onClick={handleStop}
                 disabled={!active}
               >
-                Stop
+                {t("Stop")}
               </Button>
             </Stack>
           </Paper>
@@ -192,7 +194,7 @@ const ZStageSyncTab = () => {
         <Grid item xs={12} md={6}>
           <Paper sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Progress
+              {t("Progress")}
             </Typography>
 
             {active && <LinearProgress sx={{ mb: 2 }} />}
@@ -201,7 +203,7 @@ const ZStageSyncTab = () => {
               {PHASE_STEPS.map((step) => (
                 <Step key={step.key}>
                   <StepLabel error={syncState.phase === "error"}>
-                    {step.label}
+                    {t(step.label)}
                   </StepLabel>
                 </Step>
               ))}
@@ -210,8 +212,8 @@ const ZStageSyncTab = () => {
             <Divider sx={{ my: 2 }} />
 
             <Typography variant="caption" color="text.secondary">
-              Phase: {syncState.phase}
-              {syncState.message ? ` — ${syncState.message}` : ""}
+              {t("Phase:")}{" "}
+              {t(PHASE_STEPS.find((s) => s.key === syncState.phase)?.label || syncState.message || syncState.phase)}
             </Typography>
           </Paper>
         </Grid>

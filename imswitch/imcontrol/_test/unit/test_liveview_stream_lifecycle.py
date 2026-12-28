@@ -1,5 +1,5 @@
 """Live view with two cameras: a stream start or stop never leaves a worker that nobody can stop,
-and a stopped worker sends no more frames."""
+and a stopped worker sends no more frames. Closing the live view leaves a running scan its camera."""
 import logging
 import threading
 import time
@@ -8,6 +8,7 @@ import types
 import numpy as np
 
 from imswitch.imcommon.framework import Signal
+from imswitch.imcontrol.controller.controllers import LiveViewController as liveview
 from imswitch.imcontrol.controller.controllers.LiveViewController import (
     LiveViewController, StreamParams)
 
@@ -39,6 +40,17 @@ class _Worker:
         pass
 
 
+class _Camera:
+    def __init__(self):
+        self._running, self.parameters = True, {}
+
+    def stopAcquisition(self):
+        self._running = False
+
+    def startAcquisition(self):
+        self._running = True
+
+
 def _controller(create_delay_s=0.0):
     ctl = LiveViewController.__new__(LiveViewController)
     ctl._logger = logging.getLogger("test_liveview_stream_lifecycle")
@@ -47,10 +59,9 @@ def _controller(create_delay_s=0.0):
     ctl._lifecycleLock = threading.RLock()
     ctl._streamParams = {"jpeg": StreamParams(protocol="jpeg")}
     ctl._detectorParams = {}
-    camera = lambda: types.SimpleNamespace(_running=True, parameters={},  # noqa: E731
-                                           stopAcquisition=lambda: None)
+    ctl._stopLater = set()
     ctl._master = types.SimpleNamespace(
-        detectorsManager=_Detectors(Widefield=camera(), Observation=camera()))
+        detectorsManager=_Detectors(Widefield=_Camera(), Observation=_Camera()))
     ctl._commChannel = _CommChannel()
     ctl.created = []
 
@@ -101,3 +112,50 @@ def test_a_stopped_worker_sends_no_more_frames():
     assert [m["metadata"]["detector_name"] for m in received] == ["Widefield", "Observation"]
     assert list(ctl._activeStreams) == ["Observation"]
     ctl.stopLiveView("Observation")
+
+
+def _until(true, timeout=3):
+    end = time.time() + timeout
+    while not true() and time.time() < end:
+        time.sleep(0.01)
+    return true()
+
+
+def test_closing_the_live_view_stops_its_camera():
+    ctl = _controller()
+    ctl.startLiveView("Widefield", "jpeg")
+    ctl.stopLiveView("Widefield")
+    assert not ctl._master.detectorsManager["Widefield"]._running
+
+
+def test_a_running_scan_keeps_its_camera_until_it_is_through(monkeypatch):
+    # the scan's pictures come from the same camera: without it every further field was black
+    scan, asked = ["an experiment is running"], []
+    monkeypatch.setattr(liveview, "STOP_CHECK_S", 0.02)
+    monkeypatch.setattr(liveview, "busy_reasons", lambda *a, **k: asked.append(k) or list(scan))
+    ctl = _controller()
+    camera = ctl._master.detectorsManager["Widefield"]
+    ctl.startLiveView("Widefield", "jpeg")
+    ctl.stopLiveView("Widefield")
+    assert not ctl.isStreaming("Widefield") and camera._running
+    time.sleep(0.1)
+    assert camera._running
+
+    scan.clear()
+    assert _until(lambda: not camera._running)
+    assert _until(lambda: not ctl._stopLater)
+    assert all("SiLa2" in k["ignore"] for k in asked)   # a robot's lock may last for days
+
+
+def test_a_live_view_opened_again_keeps_its_camera(monkeypatch):
+    scan = ["an experiment is running"]
+    monkeypatch.setattr(liveview, "STOP_CHECK_S", 0.02)
+    monkeypatch.setattr(liveview, "busy_reasons", lambda *a, **k: list(scan))
+    ctl = _controller()
+    ctl.startLiveView("Widefield", "jpeg")
+    ctl.stopLiveView("Widefield")
+    ctl.startLiveView("Widefield", "jpeg")
+    scan.clear()
+    assert _until(lambda: not ctl._stopLater)
+    assert ctl._master.detectorsManager["Widefield"]._running
+    ctl.stopLiveView("Widefield")

@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from "react";
-import { useDispatch } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { Box, Button, Typography } from "@mui/material";
 import { useTheme, alpha } from "@mui/material/styles";
 import ImageIcon from "@mui/icons-material/Image";
 import FolderOpenIcon from "@mui/icons-material/FolderOpen";
 
 import apiExperimentControllerGetExperimentRuns from "../../backendapi/apiExperimentControllerGetExperimentRuns";
+import { getExperimentStatusState } from "../../state/slices/ExperimentStatusSlice";
 import * as vizarrViewerSlice from "../../state/slices/VizarrViewerSlice";
 import { openInFileManager } from "../../utils/openInFileManager";
+import { english, useT } from "../../i18n";
 
 const BUSY = ["running", "paused", "stopping"];
 
@@ -29,42 +31,60 @@ export function durationLabel(seconds) {
   return `${Math.floor(seconds / 3600)} h ${Math.round((seconds % 3600) / 60)} min`;
 }
 
+/** The images of a run, one per slide or area: its OME-Zarr if there is one, else its TIFF. */
+export function runImages(run) {
+  const areas = new Map();
+  (run?.images || []).forEach((image) => {
+    const area = image.area || image.path;
+    if (!areas.has(area)) areas.set(area, image);
+  });
+  return [...areas.values()];
+}
+
 /** One line about a finished run: start, frames and time, images. */
-export function lastScanSummary(run, now = new Date()) {
+export function lastScanSummary(run, now = new Date(), t = english) {
   const parts = [runStartLabel(run.id, now)];
   if (run.wallS > 0 && run.sPerFrame > 0) {
-    parts.push(`${Math.round(run.wallS / run.sPerFrame)} frames in ${durationLabel(run.wallS)}`);
+    const n = Math.round(run.wallS / run.sPerFrame);
+    parts.push(t(n === 1 ? "1 frame in {time}" : "{n} frames in {time}", { n, time: durationLabel(run.wallS) }));
   }
-  const n = run.images?.length || 0;
-  if (n) parts.push(n === 1 ? "1 image" : `${n} images`);
+  const images = runImages(run).length;
+  if (images) parts.push(images === 1 ? t("1 image") : t("{n} images", { n: images }));
   return parts.join(" · ");
 }
 
 /**
  * The newest run, under the experiment controls once nothing is running:
- * open its image in the OME-Zarr viewer, or its folder in the File Manager.
- * It is read again every time a run ends, so a scan is one click away from
- * being looked at.
+ * open its images (the first four) in the viewer, or its folder in the File Manager.
+ * It is read again every time a run ends and when its stitched image is written
+ * (in the background, minutes later), so a scan is one click away from being
+ * looked at. `onPace` gets what the last scan took per field, for the estimate.
  */
-const LastScanBar = ({ status }) => {
+const LastScanBar = ({ status, onPace }) => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
   const [run, setRun] = useState(null);
   const busy = BUSY.includes(status);
+  const pending = useSelector((state) => getExperimentStatusState(state)?.writer?.stitchedPending || 0);
 
   useEffect(() => {
     if (busy) return undefined;
     let live = true;
     apiExperimentControllerGetExperimentRuns(1)
-      .then((res) => live && setRun(res?.runs?.[0] || null))
+      .then((res) => {
+        if (!live) return;
+        setRun(res?.runs?.[0] || null);
+        onPace?.(res?.pace || null);
+      })
       .catch(() => live && setRun(null));
     return () => {
       live = false;
     };
-  }, [busy]);
+  }, [busy, pending, onPace]);
 
   if (busy || !run) return null;
-  const image = run.images?.[0];
+  const images = runImages(run);
   return (
     <Box
       sx={{
@@ -79,19 +99,20 @@ const LastScanBar = ({ status }) => {
       }}
     >
       <Typography variant="body2" color="text.secondary" noWrap sx={{ flex: "1 1 160px", minWidth: 0 }} title={run.dir}>
-        Last scan {lastScanSummary(run)}
+        {t("Last scan {run}", { run: lastScanSummary(run, undefined, t) })}
       </Typography>
-      {image && (
+      {images.slice(0, 4).map((image) => (
         <Button
+          key={image.path}
           size="small"
           startIcon={<ImageIcon />}
-          onClick={() => dispatch(vizarrViewerSlice.openViewer({ url: image.path, fileName: image.name }))}
+          onClick={() => dispatch(vizarrViewerSlice.openViewer({ url: image.path, fileName: image.area || image.name }))}
         >
-          Open image
+          {images.length === 1 ? t("Open image") : image.area || image.name}
         </Button>
-      )}
+      ))}
       <Button size="small" startIcon={<FolderOpenIcon />} onClick={() => openInFileManager(run.dir)}>
-        Show in File Manager
+        {t("Show in File Manager")}
       </Button>
     </Box>
   );

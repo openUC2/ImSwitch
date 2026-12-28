@@ -83,6 +83,7 @@ def _assess_focus_curve(zs, fvals, x0_fit, fit_y, popt, step):
       - is_valid: overall verdict; False means the result should not be
         trusted (flat curve or focus outside the scanned range)
       - r_squared, contrast, sigma, z_argmax, peak_at_edge, fit_argmax_delta
+      - flat: nothing to focus on; where the peak of a flat curve lies says nothing
       - warnings: human-readable list of everything that was flagged
     """
     zs = np.asarray(zs, dtype=float)
@@ -181,6 +182,7 @@ def _assess_focus_curve(zs, fvals, x0_fit, fit_y, popt, step):
         "is_valid": bool(not flat_curve and not peak_at_edge and not spike_like),
         "r_squared": None if r_squared is None else float(r_squared),
         "contrast": float(contrast),
+        "flat": bool(flat_curve),
         "sigma": None if sigma is None else float(sigma),
         "z_argmax": z_argmax,
         "peak_at_edge": bool(peak_at_edge),
@@ -367,6 +369,18 @@ class AutofocusController(ImConWidgetController):
         except Exception as e:
             self.__logger.warning(f"Could not initialize safety limits from stage: {e}")
 
+    def _zBounds(self) -> tuple:
+        """(lowest, highest) Z a focus run may go to here (user frame, µm): the travel limits,
+        and with the lens protection on the limit of the lens at this place."""
+        lo, hi = self._minZ, self._maxZ
+        stage = getattr(self, "stages", None)
+        if getattr(stage, "guardReplacesCeiling", lambda: False)():
+            bound = stage.guardLimit()
+            if bound is not None:
+                z = bound.z - float(stage.getStageOffsetAxis("Z"))
+                lo, hi = (lo, min(hi, z)) if stage.zTowardSign > 0 else (max(lo, z), hi)
+        return lo, hi
+
     def _setAutofocusState(self, state: AutofocusState):
         """Thread-safe state setter."""
         with self._stateLock:
@@ -404,10 +418,11 @@ class AutofocusController(ImConWidgetController):
                 return None, False, "Position is NaN - stage position not initialized"
 
             # Validate against limits
-            if current_z < self._minZ:
-                return None, False, f"Current position {current_z} is below minimum limit {self._minZ}"
-            if current_z > self._maxZ:
-                return None, False, f"Current position {current_z} is above maximum limit {self._maxZ}"
+            minZ, maxZ = self._zBounds()
+            if current_z < minZ:
+                return None, False, f"Current position {current_z} is below minimum limit {minZ}"
+            if current_z > maxZ:
+                return None, False, f"Current position {current_z} is above maximum limit {maxZ}"
 
             self._positionValidated = True
             return current_z, True, None
@@ -426,9 +441,10 @@ class AutofocusController(ImConWidgetController):
         Returns:
             Clamped position within safe bounds
         """
-        clamped = np.clip(position, self._minZ, self._maxZ)
+        minZ, maxZ = self._zBounds()
+        clamped = np.clip(position, minZ, maxZ)
         if clamped != position:
-            self.__logger.warning(f"Position {position} clamped to {clamped} (limits: {self._minZ} to {self._maxZ})")
+            self.__logger.warning(f"Position {position} clamped to {clamped} (limits: {minZ} to {maxZ})")
         return float(clamped)
 
     def _validateScanRange(self, center: float, rangez: float, axis: str = gAxis) -> tuple:
@@ -447,10 +463,11 @@ class AutofocusController(ImConWidgetController):
         scan_max = center + abs(rangez) / 2
 
         # Check if scan would exceed limits
-        if scan_min < self._minZ or scan_max > self._maxZ:
+        minZ, maxZ = self._zBounds()
+        if scan_min < minZ or scan_max > maxZ:
             # Try to adjust range to fit within limits
-            available_down = center - self._minZ
-            available_up = self._maxZ - center
+            available_down = center - minZ
+            available_up = maxZ - center
             adjusted_rangez = 2 * min(available_down, available_up, abs(rangez) / 2)
 
             if adjusted_rangez < abs(rangez) * 0.1:  # Less than 10% of requested range
@@ -482,6 +499,7 @@ class AutofocusController(ImConWidgetController):
                 error = 0
         except Exception:
             current_z, is_valid, error = 0, False, 1
+        minZ, maxZ = self._zBounds()
         return {
             "state": self._getAutofocusState().value,
             "isRunning": self.isAutofusRunning,
@@ -489,8 +507,8 @@ class AutofocusController(ImConWidgetController):
             "currentZ": current_z,
             "positionValid": is_valid,
             "positionError": error,
-            "minZ": self._minZ if self._minZ != -np.inf else None,
-            "maxZ": self._maxZ if self._maxZ != np.inf else None,
+            "minZ": minZ if minZ != -np.inf else None,
+            "maxZ": maxZ if maxZ != np.inf else None,
             "lastQuality": self._lastFocusQuality,
             "findSample": self._findSampleStatus(),
         }
@@ -498,7 +516,7 @@ class AutofocusController(ImConWidgetController):
 
 
     @APIExport(runOnUIThread=True)
-    def autoFocus(self, rangez: int = 100, resolutionz: int = 10, defocusz: int = 0, tSettle:float=0.1, isDebug:bool=False,
+    def autoFocus(self, rangez: float = 100.0, resolutionz: float = 10.0, defocusz: float = 0.0, tSettle:float=0.1, isDebug:bool=False,
                                nGauss:int=0, nCropsize:int=2048, focusAlgorithm:str="LAPE", static_offset:float=0.0, twoStage:bool=False, twoStageDivisor:int=10):
         """ #TODO: we should perhaps also pass through the z-position?
         Step-scan autofocus with Gaussian peak fit.
@@ -506,7 +524,7 @@ class AutofocusController(ImConWidgetController):
         Args:
             rangez: Full width of the Z scan in µm, centred on the current Z
                 (scans current ± rangez/2)
-            resolutionz: Step size in Z
+            resolutionz: Step size in Z (µm); a 20x needs fractions, e.g. 0.5
             defocusz: Defocus offset (currently unused)
             tSettle: Settling time between steps (seconds)
             isDebug: Save debug images if True
@@ -553,7 +571,7 @@ class AutofocusController(ImConWidgetController):
         return {"status": "started", "rangez": adjusted_rangez, "centerZ": current_z}
 
     @APIExport(runOnUIThread=True)
-    def autoFocusFast(self, sweep_range: float = 150.0, speed: float = None, defocusz: int = 0, axis: str = gAxis,
+    def autoFocusFast(self, sweep_range: float = 150.0, speed: float = None, defocusz: float = 0.0, axis: str = gAxis,
                       nCropsize: int = 2048, focusAlgorithm: str = "LAPE", static_offset: float = 0.0):
         """
         Continuous fast-sweep autofocus WITHOUT continuous Z-readback:
@@ -646,7 +664,7 @@ class AutofocusController(ImConWidgetController):
                 self.__logger.warning(f"Find sample: no objective information: {e}")
         currentZ = float(self.stages.position.get(gAxis, 0.0))
         plan = find_sample.plan(info.get("na"), info.get("focusZ"), currentZ, zMin, zMax, step,
-                                (self._minZ, self._maxZ))
+                                self._zBounds())
         plan.update(objective=info.get("name"), slot=info.get("slot"), currentZ=currentZ)
         return plan
 
@@ -1196,6 +1214,12 @@ class AutofocusController(ImConWidgetController):
                 self._startedAcquisition = True
             except Exception as e:
                 self.__logger.warning(f"Could not start the camera for autofocus: {e}")
+        # Part of a scan: its camera is in this mode already, and has to stay in it. Switched to
+        # free running here, the scan's later pictures began before the stage stood still.
+        self._partOfScan = self._scanTriggers(cam)
+        if self._partOfScan:
+            self._useTriggeredGrab = True
+            return True
         if cam is None or not hasattr(cam, "snapSync") or not hasattr(cam, "setTriggerSource"):
             self._useTriggeredGrab = False
             return False
@@ -1209,9 +1233,17 @@ class AutofocusController(ImConWidgetController):
             self.__logger.info("Autofocus: camera in software-trigger mode (in-sync grabs)")
         return ok
 
+    def _scanTriggers(self, cam) -> bool:
+        """Whether a scan (or an Aufgaben job) has this camera in software-trigger mode."""
+        scan = getattr(self._master, "getController", lambda name: None)("Experiment")
+        return cam is not None and getattr(scan, "mDetector", None) is cam \
+            and bool(getattr(scan, "_useTriggeredGrab", False))
+
     def _endTriggeredAcquisition(self):
-        """Restore continuous (free-run) acquisition for the live view."""
-        if getattr(self, "_useTriggeredGrab", False):
+        """Restore continuous (free-run) acquisition for the live view; a scan does it itself."""
+        if getattr(self, "_partOfScan", False):
+            self._partOfScan = self._useTriggeredGrab = False
+        elif getattr(self, "_useTriggeredGrab", False):
             self._useTriggeredGrab = False
             try:
                 if getattr(self, "camera", None) is not None and hasattr(self.camera, "setTriggerSource"):
@@ -1230,7 +1262,7 @@ class AutofocusController(ImConWidgetController):
         # Deterministic path: during a triggered scan, fire a software trigger and
         # return the frame it produces — guaranteed exposed after the move/settle.
         if getattr(self, "_useTriggeredGrab", False) and hasattr(self.camera, "snapSync"):
-            mFrame = self.camera.snapSync(timeout=2.0)
+            mFrame = self.camera.snapSync(timeout=max(2.0, 4 * self._exposureTimeSeconds() + 1.0))
             if returnFrameNumber:
                 getFN = getattr(self.camera, "getFrameNumber", None)
                 return mFrame, (getFN() if callable(getFN) else -1)

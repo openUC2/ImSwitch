@@ -43,6 +43,7 @@ import apiSettingsControllerGetDetectorParameterTree from "../backendapi/apiSett
 import apiSettingsControllerSetDetectorParameterValue from "../backendapi/apiSettingsControllerSetDetectorParameterValue";
 import apiSettingsControllerSetDetectorBinning from "../backendapi/apiSettingsControllerSetDetectorBinning";
 import apiSettingsControllerGetDetectorNames from "../backendapi/apiSettingsControllerGetDetectorNames";
+import { useT } from "../i18n";
 
 // Values that the camera reports back on its own (temperature, frame counter);
 // a slow poll keeps them current without fighting the user's typing.
@@ -72,6 +73,7 @@ const ParameterField = React.memo(function ParameterField({
   onChange,
   disabled,
 }) {
+  const t = useT();
   const { name, type, value, editable, options, units, min, max } = param;
   const label = units ? `${name} (${units})` : name;
 
@@ -104,7 +106,7 @@ const ParameterField = React.memo(function ParameterField({
         label={label}
         value={formatReadonlyValue(value)}
         disabled
-        helperText="read-only"
+        helperText={t("read-only")}
         FormHelperTextProps={{ sx: { minHeight: "1.2em", m: 0 } }}
       />
     );
@@ -143,8 +145,8 @@ const ParameterField = React.memo(function ParameterField({
           value={boolStr}
           onChange={(e) => commitValue(e.target.value === "true")}
         >
-          <MenuItem value="true">True</MenuItem>
-          <MenuItem value="false">False</MenuItem>
+          <MenuItem value="true">{t("True")}</MenuItem>
+          <MenuItem value="false">{t("False")}</MenuItem>
         </Select>
       </FormControl>
     );
@@ -180,7 +182,7 @@ const ParameterField = React.memo(function ParameterField({
       disabled={disabled}
       inputProps={type === "number" ? numberInputProps : undefined}
       helperText={
-        dirty ? "Press Enter or click outside to apply" : limitsText || " "
+        dirty ? t("Press Enter or click outside to apply") : limitsText || " "
       }
       FormHelperTextProps={{ sx: { minHeight: "1.2em", m: 0 } }}
       onChange={(e) => {
@@ -207,6 +209,7 @@ const ParameterField = React.memo(function ParameterField({
 // streamPanel: optional live-stream settings shown as a second tab, so the live
 // view has one settings dialog for everything camera-related.
 export default function CameraSettingsDialog({ open, onClose, streamPanel = null }) {
+  const t = useT();
   const [tab, setTab] = useState(0);
   const [detectorNames, setDetectorNames] = useState([]);
   // Only set by the detector picker; null means "whatever the backend
@@ -234,12 +237,12 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
           setError(null);
         }
       } catch (e) {
-        setError(`Could not load camera parameters: ${e?.message || e}`);
+        setError(t("Could not load camera parameters: {message}", { message: e?.message || e }));
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [],
+    [t],
   );
 
   // Detector list (only used to offer a picker when there is more than one).
@@ -283,17 +286,17 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
           name,
           value,
         });
-        if (updated?.error) setError(`Failed to set ${name}: ${updated.error}`);
+        if (updated?.error) setError(t("Failed to set {name}: {error}", { name, error: updated.error }));
         else setError(null);
         if (updated?.groups) setTree(updated);
       } catch (e) {
-        setError(`Failed to set ${name}: ${e?.message || e}`);
+        setError(t("Failed to set {name}: {message}", { name, message: e?.message || e }));
         await loadTree(selectedDetector, { silent: true });
       } finally {
         setBusy(false);
       }
     },
-    [targetDetector, selectedDetector, loadTree],
+    [targetDetector, selectedDetector, loadTree, t],
   );
 
   const handleBinningChange = useCallback(
@@ -305,18 +308,18 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
           detectorName: targetDetector,
         });
         if (result?.status === "error") {
-          setError(`Failed to set binning: ${result.error}`);
+          setError(t("Failed to set binning: {error}", { error: result.error }));
         } else {
           setError(null);
         }
       } catch (e) {
-        setError(`Failed to set binning: ${e?.message || e}`);
+        setError(t("Failed to set binning: {message}", { message: e?.message || e }));
       } finally {
         setBusy(false);
         await loadTree(selectedDetector, { silent: true });
       }
     },
-    [targetDetector, selectedDetector, loadTree],
+    [targetDetector, selectedDetector, loadTree, t],
   );
 
   const supportedBinnings = tree?.supportedBinnings || [];
@@ -336,14 +339,14 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
         sx={{ display: "flex", alignItems: "center", gap: 1 }}
       >
         <Box sx={{ flexGrow: 1 }}>
-          Camera settings
+          {t("Camera settings")}
           {tree?.model ? (
             <Typography variant="body2" color="text.secondary">
               {tree.detectorName} — {tree.model}
             </Typography>
           ) : null}
         </Box>
-        <Tooltip title="Reload from camera">
+        <Tooltip title={t("Reload from camera")}>
           <span>
             <IconButton
               onClick={() => loadTree(selectedDetector)}
@@ -353,15 +356,15 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
             </IconButton>
           </span>
         </Tooltip>
-        <IconButton onClick={onClose} aria-label="Close">
+        <IconButton onClick={onClose} aria-label={t("Close")}>
           <CloseIcon />
         </IconButton>
       </DialogTitle>
 
       {streamPanel ? (
         <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ px: 3 }}>
-          <Tab label="Camera" />
-          <Tab label="Live stream" />
+          <Tab label={t("Camera")} />
+          <Tab label={t("Live stream")} />
         </Tabs>
       ) : null}
 
@@ -394,34 +397,34 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
                 {tree.sensorWidth ? (
                   <Chip
                     size="small"
-                    label={`Sensor ${tree.sensorWidth} × ${tree.sensorHeight}`}
+                    label={t("Sensor {sensorWidth} × {sensorHeight}", { sensorWidth: tree.sensorWidth, sensorHeight: tree.sensorHeight })}
                   />
                 ) : null}
                 {tree.currentWidth ? (
                   <Chip
                     size="small"
-                    label={`Frame ${tree.currentWidth} × ${tree.currentHeight}`}
+                    label={t("Frame {currentWidth} × {currentHeight}", { currentWidth: tree.currentWidth, currentHeight: tree.currentHeight })}
                   />
                 ) : null}
                 {Array.isArray(tree.pixelSizeUm) ? (
                   <Chip
                     size="small"
-                    label={`Pixel ${Number(
+                    label={t("Pixel {pixelSizeUm} µm", { pixelSizeUm: Number(
                       tree.pixelSizeUm[tree.pixelSizeUm.length - 1],
-                    ).toFixed(3)} µm`}
+                    ).toFixed(3) })}
                   />
                 ) : null}
-                <Chip size="small" label={tree.isRGB ? "RGB" : "Mono"} />
+                <Chip size="small" label={tree.isRGB ? "RGB" : t("Mono")} />
                 {tree.cameraType ? (
                   <Chip size="small" label={tree.cameraType} />
                 ) : null}
                 <Chip
                   size="small"
                   color={tree.isConnected ? "success" : "default"}
-                  label={tree.isConnected ? "Connected" : "Not connected"}
+                  label={tree.isConnected ? t("Connected") : t("Not connected")}
                 />
                 {tree.isMock ? (
-                  <Chip size="small" color="warning" label="Mock camera" />
+                  <Chip size="small" color="warning" label={t("Mock camera")} />
                 ) : null}
               </Stack>
 
@@ -430,11 +433,11 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
                 {detectorNames.length > 1 ? (
                   <Grid item xs={12} sm={6} md={4}>
                     <FormControl size="small" fullWidth>
-                      <InputLabel id="camera-detector-label">Detector</InputLabel>
+                      <InputLabel id="camera-detector-label">{t("Detector")}</InputLabel>
                       <Select
                         labelId="camera-detector-label"
                         id="camera-detector-select"
-                        label="Detector"
+                        label={t("Detector")}
                         value={tree.detectorName || ""}
                         onChange={(e) => setSelectedDetector(e.target.value)}
                         disabled={busy}
@@ -452,18 +455,18 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
                 <Grid item xs={12} sm={6} md={4}>
                   <Tooltip
                     arrow
-                    title="Hardware/digital binning. Higher binning gives a smaller, brighter and less noisy image."
+                    title={t("Hardware/digital binning. Higher binning gives a smaller, brighter and less noisy image.")}
                   >
                     <FormControl
                       size="small"
                       fullWidth
                       disabled={busy || supportedBinnings.length < 2}
                     >
-                      <InputLabel id="camera-binning-label">Binning</InputLabel>
+                      <InputLabel id="camera-binning-label">{t("Binning")}</InputLabel>
                       <Select
                         labelId="camera-binning-label"
                         id="camera-binning-select"
-                        label="Binning"
+                        label={t("Binning")}
                         value={tree.binning ?? 1}
                         onChange={(e) => handleBinningChange(e.target.value)}
                       >
@@ -505,7 +508,7 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
 
               {groups.length === 0 && !loading ? (
                 <Typography variant="body2" color="text.secondary">
-                  This detector does not expose any parameters.
+                  {t("This detector does not expose any parameters.")}
                 </Typography>
               ) : null}
             </>
@@ -515,7 +518,7 @@ export default function CameraSettingsDialog({ open, onClose, streamPanel = null
 
       <DialogActions>
         {busy ? <CircularProgress size={20} sx={{ mr: 1 }} /> : null}
-        <Button onClick={onClose}>Close</Button>
+        <Button onClick={onClose}>{t("Close")}</Button>
       </DialogActions>
     </Dialog>
   );

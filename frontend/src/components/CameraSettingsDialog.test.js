@@ -1,6 +1,7 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import CameraSettingsDialog from "./CameraSettingsDialog";
+import WithLanguage from "../i18n/WithLanguage";
 import apiGetTree from "../backendapi/apiSettingsControllerGetDetectorParameterTree";
 import apiSetParam from "../backendapi/apiSettingsControllerSetDetectorParameterValue";
 import apiSetBinning from "../backendapi/apiSettingsControllerSetDetectorBinning";
@@ -107,7 +108,7 @@ beforeEach(() => {
 
 describe("CameraSettingsDialog", () => {
   it("shows the camera summary and every parameter group", async () => {
-    render(<CameraSettingsDialog open onClose={() => {}} />);
+    render(<CameraSettingsDialog open onClose={() => {}} />, { wrapper: WithLanguage });
 
     await screen.findByText(/ToupTek ITR3CMOS/);
     expect(screen.getByText("Sensor 4096 × 3000")).toBeInTheDocument();
@@ -118,7 +119,7 @@ describe("CameraSettingsDialog", () => {
   });
 
   it("renders read-only values (sensor temperature) as disabled fields", async () => {
-    render(<CameraSettingsDialog open onClose={() => {}} />);
+    render(<CameraSettingsDialog open onClose={() => {}} />, { wrapper: WithLanguage });
 
     const temperature = await screen.findByLabelText("temperature (°C)");
     expect(temperature).toBeDisabled();
@@ -126,7 +127,7 @@ describe("CameraSettingsDialog", () => {
   });
 
   it("sends a parameter update to the backend when a field is committed", async () => {
-    render(<CameraSettingsDialog open onClose={() => {}} />);
+    render(<CameraSettingsDialog open onClose={() => {}} />, { wrapper: WithLanguage });
 
     const exposure = await screen.findByLabelText("exposure (ms)");
     fireEvent.change(exposure, { target: { value: "250" } });
@@ -142,7 +143,7 @@ describe("CameraSettingsDialog", () => {
   });
 
   it("applies binning through the dedicated endpoint", async () => {
-    render(<CameraSettingsDialog open onClose={() => {}} />);
+    render(<CameraSettingsDialog open onClose={() => {}} />, { wrapper: WithLanguage });
 
     await screen.findByText(/ToupTek ITR3CMOS/);
     fireEvent.mouseDown(screen.getByLabelText("Binning"));
@@ -158,7 +159,7 @@ describe("CameraSettingsDialog", () => {
 
   it("surfaces backend errors instead of failing silently", async () => {
     apiGetTree.mockRejectedValueOnce(new Error("camera offline"));
-    render(<CameraSettingsDialog open onClose={() => {}} />);
+    render(<CameraSettingsDialog open onClose={() => {}} />, { wrapper: WithLanguage });
 
     expect(
       await screen.findByText(/Could not load camera parameters: camera offline/),

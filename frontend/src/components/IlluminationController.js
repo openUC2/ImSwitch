@@ -15,8 +15,10 @@ import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlic
 import * as laserSlice from "../state/slices/LaserSlice.js";
 import fetchExperimentControllerGetCurrentExperimentParams from "../middleware/fetchExperimentControllerGetCurrentExperimentParams.js";
 import fetchLaserRuntimeState from "../middleware/fetchLaserRuntimeState.js";
+import { useT } from "../i18n";
 
 export default function IlluminationController({ hostIP, hostPort }) {
+  const t = useT();
   const dispatch = useDispatch();
 
   // Get state from Redux
@@ -310,7 +312,7 @@ export default function IlluminationController({ hostIP, hostPort }) {
                       textAlign: "right",
                     }}
                   >
-                    {isActive ? "ON" : "OFF"}
+                    {isActive ? t("ON") : t("OFF")}
                   </Typography>
                   <Switch
                     checked={isActive}
@@ -318,7 +320,7 @@ export default function IlluminationController({ hostIP, hostPort }) {
                       setLaserActive(laserName, e.target.checked)
                     }
                     inputProps={{
-                      "aria-label": `${laserName} illumination enabled`,
+                      "aria-label": t("{laserName} illumination enabled", { laserName }),
                     }}
                   />
                 </Box>
@@ -326,7 +328,7 @@ export default function IlluminationController({ hostIP, hostPort }) {
             );
           })
         ) : (
-          <Typography>Loading laser names…</Typography>
+          <Typography>{t("Loading laser names…")}</Typography>
         )}
       </Grid>
     </Paper>

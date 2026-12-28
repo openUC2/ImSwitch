@@ -147,8 +147,19 @@ export const restoreObjectiveIllumination = async ({
     }
   }
 
+  // A preset lives in the browser: it may name lights of another setup, which
+  // the backend refuses (500s on every objective switch). Only this setup's.
+  let present = null;
+  try {
+    const response = await fetch(`${hostIP}:${hostPort}/imswitch/api/LaserController/getLaserNames`);
+    if (response.ok) present = await response.json();
+  } catch (_e) {
+    present = null;
+  }
+
   for (const [laserName, laserData] of Object.entries(preset.lasers)) {
     if (!laserName || !laserData) continue;
+    if (Array.isArray(present) && !present.includes(laserName)) continue;
 
     const encodedLaserName = encodeURIComponent(laserName);
     const { power, enabled } = laserData;

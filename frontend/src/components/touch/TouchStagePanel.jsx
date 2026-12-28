@@ -15,9 +15,12 @@ import KeyboardArrowRightRoundedIcon from "@mui/icons-material/KeyboardArrowRigh
 import StopRoundedIcon from "@mui/icons-material/StopRounded";
 import * as positionSlice from "../../state/slices/PositionSlice.js";
 import useStageJog from "../../hooks/useStageJog";
+import useMotorSteps, { MOTOR_STEP } from "../../hooks/useMotorSteps";
 import apiPositionerControllerStopAllAxes from "../../backendapi/apiPositionerControllerStopAllAxes";
+import { useT } from "../../i18n";
 
-const XY_STEPS = [10, 100, 1000];
+// µm; one step of the motor comes on top as the smallest
+const XY_STEPS = [1, 10, 100, 1000];
 const Z_STEPS = [1, 10, 100];
 const STORAGE_KEY = "imswitch-touch-stage-steps";
 // Same constant-velocity speed as the on-stream pad (PositionControllerComponent).
@@ -27,8 +30,8 @@ const readSteps = () => {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
     return {
-      xy: XY_STEPS.includes(saved.xy) ? saved.xy : 100,
-      z: Z_STEPS.includes(saved.z) ? saved.z : 10,
+      xy: [MOTOR_STEP, ...XY_STEPS].includes(saved.xy) ? saved.xy : 100,
+      z: [MOTOR_STEP, ...Z_STEPS].includes(saved.z) ? saved.z : 10,
     };
   } catch {
     return { xy: 100, z: 10 };
@@ -36,7 +39,7 @@ const readSteps = () => {
 };
 
 const fmt = (v) =>
-  Number.isFinite(Number(v)) ? Number(v).toFixed(1) : "—";
+  Number.isFinite(Number(v)) ? Number(v).toFixed(2) : "—";
 
 function StepSelector({ label, values, value, onChange }) {
   return (
@@ -63,8 +66,8 @@ function StepSelector({ label, values, value, onChange }) {
         }}
       >
         {values.map((v) => (
-          <ToggleButton key={v} value={v}>
-            {v}
+          <ToggleButton key={v.value} value={v.value}>
+            {v.label}
           </ToggleButton>
         ))}
       </ToggleButtonGroup>
@@ -73,9 +76,11 @@ function StepSelector({ label, values, value, onChange }) {
 }
 
 export default function TouchStagePanel({ buttonSize = 60, showA = false }) {
+  const t = useT();
   const position = useSelector(positionSlice.getPositionState);
   const [steps, setSteps] = useState(readSteps);
   const { jogHandlers } = useStageJog({ holdDelayMs: 700 });
+  const { stepOf, choicesFor } = useMotorSteps();
 
   useEffect(() => {
     try {
@@ -97,8 +102,8 @@ export default function TouchStagePanel({ buttonSize = 60, showA = false }) {
       {...jogHandlers(
         axis,
         axis === "Z"
-          ? { dist: sign * steps.z, mode: "repeat" }
-          : { dist: sign * steps.xy, speed: sign * CONTINUOUS_SPEED, mode: "continuous" },
+          ? { dist: sign * stepOf("Z", steps.z), mode: "repeat" }
+          : { dist: sign * stepOf(axis, steps.xy), speed: sign * CONTINUOUS_SPEED, mode: "continuous" },
       )}
       sx={{
         minWidth: 0,
@@ -156,21 +161,21 @@ export default function TouchStagePanel({ buttonSize = 60, showA = false }) {
           }}
         >
           <span />
-          {padButton("Y", -1, <KeyboardArrowUpRoundedIcon />, "Move Y up")}
+          {padButton("Y", -1, <KeyboardArrowUpRoundedIcon />, t("Move Y up"))}
           <span />
-          {padButton("X", -1, <KeyboardArrowLeftRoundedIcon />, "Move X left")}
+          {padButton("X", -1, <KeyboardArrowLeftRoundedIcon />, t("Move X left"))}
           <Button
             variant="contained"
             color="error"
-            aria-label="Stop all axes"
+            aria-label={t("Stop all axes")}
             onClick={stopAll}
             sx={{ minWidth: 0, p: 0, width: buttonSize, height: buttonSize, borderRadius: 2 }}
           >
             <StopRoundedIcon sx={{ fontSize: buttonSize * 0.55 }} />
           </Button>
-          {padButton("X", 1, <KeyboardArrowRightRoundedIcon />, "Move X right")}
+          {padButton("X", 1, <KeyboardArrowRightRoundedIcon />, t("Move X right"))}
           <span />
-          {padButton("Y", 1, <KeyboardArrowDownRoundedIcon />, "Move Y down")}
+          {padButton("Y", 1, <KeyboardArrowDownRoundedIcon />, t("Move Y down"))}
           <span />
         </Box>
 
@@ -183,29 +188,28 @@ export default function TouchStagePanel({ buttonSize = 60, showA = false }) {
             alignItems: "center",
           }}
         >
-          {padButton("Z", 1, <KeyboardArrowUpRoundedIcon />, "Move Z up")}
+          {padButton("Z", 1, <KeyboardArrowUpRoundedIcon />, t("Move Z up"))}
           <Typography variant="subtitle2" sx={{ fontWeight: 700, color: "text.secondary" }}>
             Z
           </Typography>
-          {padButton("Z", -1, <KeyboardArrowDownRoundedIcon />, "Move Z down")}
+          {padButton("Z", -1, <KeyboardArrowDownRoundedIcon />, t("Move Z down"))}
         </Box>
       </Box>
 
       <StepSelector
-        label="XY µm"
-        values={XY_STEPS}
+        label={t("XY µm")}
+        values={choicesFor("X", XY_STEPS)}
         value={steps.xy}
         onChange={(xy) => setSteps((s) => ({ ...s, xy }))}
       />
       <StepSelector
         label="Z µm"
-        values={Z_STEPS}
+        values={choicesFor("Z", Z_STEPS)}
         value={steps.z}
         onChange={(z) => setSteps((s) => ({ ...s, z }))}
       />
       <Typography variant="caption" sx={{ color: "text.secondary", lineHeight: 1.3 }}>
-        Tap to step. Hold an XY arrow to drive until you let go; holding Z
-        repeats single steps.
+        {t("Tap to step. Hold an XY arrow to drive until you let go; holding Z repeats single steps.")}
       </Typography>
     </Box>
   );

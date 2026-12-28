@@ -20,7 +20,7 @@ CAN_NODES = {
     21: ("laser", "laser_1", "esp32_UC2_canopen_slave_laser_release.bin"),
     22: ("laser", "laser_2", "esp32_UC2_canopen_slave_laser_release.bin"),
     30: ("led", "led_0", "esp32_UC2_canopen_slave_led_release.bin"),
-    31: ("led", "led_1", "esp32_UC2_canopen_slave_led_release.bin"),
+    31: ("led", "led_1", "esp32_UC2_canopen_slave_gpio_led_release.bin"),  # LED strip on a GPIO board
     40: ("galvo", "galvo", "esp32_UC2_canopen_slave_galvo_release.bin"),
 }
 

@@ -231,6 +231,10 @@ class StageIO:
         """Home the axes; with X or Y, Z goes away from the sample first (to the safe position
         when Z is homed, else by homing Z)."""
         axes = [ax for ax in ("Z", "X", "Y") if ax in set(axes)]
+        try:
+            self.manager.checkHoming()      # locked: before Z goes away from the sample
+        except Exception as e:
+            raise HomingFailed(str(e)) from None
         self.homing, self.homing_failed = True, False
         try:
             if ("X" in axes or "Y" in axes) and "Z" not in axes:

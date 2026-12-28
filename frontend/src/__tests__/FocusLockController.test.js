@@ -1,55 +1,42 @@
-import React from 'react';
-import { render, screen } from '@testing-library/react';
-import { Provider } from 'react-redux';
-import { configureStore } from '@reduxjs/toolkit';
-import FocusLockController from '../components/FocusLockController';
-import focusLockReducer from '../state/slices/FocusLockSlice';
+import { fireEvent, render, screen } from "@testing-library/react";
+import { Provider } from "react-redux";
+import store from "../state/store";
+import FocusLockController from "../components/FocusLockController";
 
-// Mock Chart.js
-jest.mock('react-chartjs-2', () => ({
-  Line: () => <div data-testid="focus-chart">Chart</div>
+jest.mock("react-chartjs-2", () => ({
+  Line: () => <div data-testid="focus-chart">Chart</div>,
 }));
 
-// Mock WebSocket context
-jest.mock('../context/WebSocketContext', () => ({
-  useWebSocket: () => null
+jest.mock("../context/WebSocketContext", () => ({
+  useWebSocket: () => null,
 }));
 
-// Create a test store
-const createTestStore = () => {
-  return configureStore({
-    reducer: {
-      focusLockState: focusLockReducer,
-    },
-  });
-};
+// no request leaves the test: a microscope may be listening on this computer
+jest.mock("../backendapi/createAxiosInstance", () => () => {
+  const pending = () => new Promise(() => {});
+  return { get: pending, post: pending };
+});
+global.fetch = () => new Promise(() => {});
 
-describe('FocusLockController', () => {
-  test('renders without crashing', () => {
-    const store = createTestStore();
-    
-    render(
-      <Provider store={store}>
-        <FocusLockController hostIP="http://localhost" hostPort="80" />
-      </Provider>
-    );
-    
-    expect(screen.getByText('Focus Lock Controller (Astigmatism-based)')).toBeInTheDocument();
-    expect(screen.getByText('Focus Lock Status')).toBeInTheDocument();
-    expect(screen.getByText('PI Controller Parameters')).toBeInTheDocument();
-    expect(screen.getByText('Astigmatism Parameters')).toBeInTheDocument();
-  });
+const show = () =>
+  render(
+    <Provider store={store}>
+      <FocusLockController hostIP="http://localhost" hostPort="80" />
+    </Provider>,
+  );
 
-  test('displays initial state correctly', () => {
-    const store = createTestStore();
-    
-    render(
-      <Provider store={store}>
-        <FocusLockController hostIP="http://localhost" hostPort="80" />
-      </Provider>
-    );
-    
-    expect(screen.getByText(/Focus Lock Disabled/)).toBeInTheDocument();
-    expect(screen.getByText(/Current Focus Value: 0.000/)).toBeInTheDocument();
-  });
+test("shows the cameras, the measurement and the three focus modes", () => {
+  show();
+  for (const text of ["Focus Lock Controller", "Live Focus Monitoring", "Focus Lock Camera", "Focus Control Modes"])
+    expect(screen.getByText(text)).toBeInTheDocument();
+  expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+    "Calibration", "Continuous Focus Lock", "One-Step Autofocus",
+  ]);
+});
+
+test("neither measures nor locks when it is opened", () => {
+  show();
+  expect(screen.getByText("Measurement OFF")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Continuous Focus Lock" }));
+  expect(screen.getByText("Focus Lock DISABLED")).toBeInTheDocument();
 });

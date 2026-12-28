@@ -15,6 +15,10 @@
                     "blacklevel": 100,
                     "image_width": 1000,
                     "image_height": 1000
+                },
+                "whiteBalance": {
+                    "red": 1.0,
+                    "blue": 1.0
                 }
             },
             "forAcquisition": true,
@@ -30,6 +34,20 @@
                 "cameraListIndexWIN": 0,
                 "isRGB": true,
                 "cameraEffPixelsize": 12.2,
+                "cameraDevicePath": "/dev/v4l/by-id/usb-Suyin_HD_Camera_200910120001-video-index0",
+                "captureWidth": 1280,
+                "captureHeight": 800,
+                "fourcc": "MJPG",
+                "exposureMode": "manual",
+                "exposureMs": 20,
+                "gain": 0,
+                "whiteBalanceTemperature": 4600,
+                "v4l2Controls": {
+                    "power_line_frequency": 1,
+                    "exposure_dynamic_framerate": 0,
+                    "backlight_compensation": 0,
+                    "sharpness": 0
+                },
                 "opencvcam": {
                     "exposure": 0,
                     "gain": 0,
@@ -75,6 +93,17 @@
                 "wavelength": 488,
                 "valueRangeMin": 0,
                 "valueRangeMax": 32768
+            }
+        },
+        "Overviewstrip": {
+            "analogChannel": null,
+            "digitalLine": null,
+            "managerName": "ESP32LEDMatrixManager",
+            "managerProperties": {
+                "rs232device": "ESP32",
+                "ledNodeId": 31,
+                "Nx": 41,
+                "Ny": 1
             }
         }
     },
@@ -137,6 +166,7 @@
                 "homeTimeoutZ": 20000,
                 "homeEndposReleaseA": 0,
                 "homeTimeoutA": 20000,
+                "zTowardSample": "positive",
                 "transportPositionA": 0.0,
                 "transportPositionX": 62919.48790073983,
                 "transportPositionY": 43624.640490135636,
@@ -149,14 +179,19 @@
                 "speedMultiplierX": 1,
                 "speedMultiplierY": 1,
                 "speedMultiplierZ": 1,
-                "limitXenabled": false,
+                "limitXenabled": true,
                 "hardLimitsEnabledX": true,
-                "limitYenabled": false,
+                "limitYenabled": true,
                 "hardLimitsEnabledY": true,
                 "limitZenabled": false,
                 "hardLimitsEnabledZ": true,
                 "limitAenabled": false,
-                "hardLimitsEnabledA": true
+                "hardLimitsEnabledA": true,
+                "minX": 0.0,
+                "maxX": 126466.875,
+                "minY": 0.0,
+                "maxY": 88166.5625,
+                "focusCeilingZ": 160000.0
             },
             "axes": [
                 "X",
@@ -169,8 +204,8 @@
             "forScanning": true,
             "resetOnClose": true,
             "stageOffsets": {
-                "stageOffsetPositionX": -725.3648504481207,
-                "stageOffsetPositionY": 1155.756467614774,
+                "stageOffsetPositionX": 715.1460603781634,
+                "stageOffsetPositionY": 6865.677645967946,
                 "stageOffsetPositionZ": 0.0,
                 "stageOffsetPositionA": 0.0
             }
@@ -182,6 +217,24 @@
     "valves": {},
     "processing": null,
     "aufgaben": null,
+    "ledPanel": {
+        "node": 32,
+        "autostart": true,
+        "brightness": 255,
+        "advert": {
+            "text": [
+                "openUC2 FRAME",
+                "UniteLabs | openUC2"
+            ],
+            "url": "openuc2.com",
+            "scenes": [
+                "logo",
+                "cubes",
+                "scope",
+                "ticker"
+            ]
+        }
+    },
     "digitalIO": null,
     "rs232devices": {
         "ESP32": {
@@ -195,7 +248,16 @@
         }
     },
     "mmcoreSettings": null,
-    "slm": null,
+    "slm": {
+        "display": "network",
+        "host": "192.168.9.2",
+        "port": 8000,
+        "displayIndex": 0,
+        "width": 1920,
+        "height": 1080,
+        "settleTimeMs": 50.0,
+        "calibrationDetector": null
+    },
     "sim": null,
     "dpc": null,
     "objective": {
@@ -221,12 +283,12 @@
         ],
         "immersions": [],
         "zPositions": [
-            10537.5,
-            16415.0
+            4155.9375,
+            7166.25
         ],
         "exposures": [
-            0.3,
-            10.0
+            5.0,
+            8.0
         ],
         "gains": [
             0.0,
@@ -303,32 +365,31 @@
             "WidefieldCamera::0": {
                 "affine_matrix": [
                     [
-                        -0.5983554504509924,
-                        -0.008294748692506241,
-                        -0.0
+                        -0.5981728516658102,
+                        -0.0066703103526569805,
+                        0.0
                     ],
                     [
-                        0.007489494849044443,
-                        -0.5940343473160173,
-                        -0.0
+                        0.007502732406221976,
+                        -0.5940423444489037,
+                        0.0
                     ]
                 ],
                 "metrics": {
-                    "scale_x_um_per_pixel": -0.5984023208657399,
-                    "scale_y_um_per_pixel": -0.5940922560066227,
-                    "rotation_deg": -0.758407796164468,
-                    "shear_deg": 0.08287051056657901,
-                    "condition_number": 1.0073992060958914,
-                    "determinant": 0.3555058129492434,
+                    "scale_x_um_per_pixel": -0.5982199022630112,
+                    "scale_y_um_per_pixel": -0.594079792652932,
+                    "rotation_deg": -0.6810995904385901,
+                    "shear_deg": 0.07528010723645195,
+                    "condition_number": 1.007093008276924,
+                    "determinant": 0.35539004874288666,
                     "method": "frame_calibration_via_grid",
                     "n_inliers": 9,
-                    "rmse_px": 1.231882912090338,
-                    "rmse_um": 0.7345068460047308,
+                    "rmse_px": 1.7774039832079431,
+                    "rmse_um": 1.0595991134606064,
                     "validation_ok": true,
-                    "validation_message": "4-slide insert with pinhole slides in slots 1 and 4: via tracked on a 3x3 grid",
-                    "note": "2026-12-01: stage X and Y reversed (home corner swapped); matrix of 2026-11-26T19:59:54 negated. Checked at 4x on the 384-well plate: -0.612 / -0.602 um/px, -0.65 deg (scales backlash-limited)."
+                    "validation_message": "4-slide insert with pinhole slides in slots 1 and 4: via tracked on a 3x3 grid"
                 },
-                "timestamp": "2026-12-01T11:56:44",
+                "timestamp": "2026-12-22T09:26:41",
                 "detector_name": "WidefieldCamera",
                 "objective_id": "0"
             },
@@ -389,6 +450,10 @@
         "omeroConnectionTimeout": 30,
         "omeroUploadTimeout": 300,
         "overviewCameraName": "ObservationCamera",
+        "overviewLight": {
+            "name": "Overviewstrip",
+            "value": 255
+        },
         "scanSpeedXY": 80000.0,
         "plateMapRotationDeg": 0.0,
         "platePlacements": {
@@ -412,7 +477,7 @@
                 },
                 "residual_um": 20.896177071137114,
                 "spacing_scale": 0.9996617804956869,
-                "timestamp": "2026-12-01T14:17:34"
+                "timestamp": "2026-12-01T14:17:35"
             }
         }
     },
@@ -431,7 +496,7 @@
         "uploadExperiments": false,
         "deleteAfterUpload": false,
         "syncInAsync": true,
-        "deconvolveActionHash": "c58c90edbf6e208e3deafdd6f885553d6e027573f0ddc3b59ced3911f016ef4f"
+        "deconvolveActionHash": ""
     },
     "sila2": {
         "enabled": true,
@@ -449,7 +514,35 @@
         "cloudEndpoint": null,
         "cloudPort": 443,
         "handoverPositionName": "Stage",
-        "plateOrigins": {}
+        "plateOrigins": {},
+        "zTowardSample": null,
+        "focusCeilingZ": null,
+        "focusMargin": 100.0,
+        "maxRelativeZ": 100.0,
+        "maxZOffset": 200.0,
+        "maxAutofocusRange": 200.0,
+        "safeZ": null,
+        "maxObjectiveFocusDifference": 3000.0,
+        "requireHoming": null,
+        "requireTravelLimits": null,
+        "requirePixelSizeCalibration": null,
+        "requireCollisionProtection": false,
+        "requirePlateForImaging": false,
+        "fallbackTravel": {},
+        "maxIntensityPercent": {},
+        "maxLightOnSeconds": 600.0,
+        "maxPositions": 10000,
+        "maxImagesPerRun": 20000,
+        "maxBinaryBytes": 134217728,
+        "maxPendingBinaryBytes": 268435456,
+        "maxExportPartBytes": 33554432,
+        "preparedLifetime": 600.0,
+        "previewRate": 2.0,
+        "evictableHours": 24.0,
+        "runRetention": 500,
+        "publishHttpUrl": false,
+        "executionLifetime": 180000.0,
+        "plateFocus": {}
     },
     "fovLock": null,
     "autofocus": null,
@@ -825,10 +918,14 @@
             "illuminationValue": 500,
             "maxGain": true,
             "autoExposure": true,
+            "minExposureMs": 2.0,
             "overviewIlluminationValue": 60,
             "overviewExposureMs": 10.0,
             "homeTurret": true,
-            "secondObjective": true,
+            "measureTravel": true,
+            "travelMaxUm": 200000,
+            "travelMarginUm": 500,
+            "secondObjective": false,
             "searchRadiusUm": 4000,
             "searchRadius2Um": 2000,
             "axesStepUm": 2000,
@@ -840,131 +937,152 @@
             "approachUm": 100,
             "zRetreatUm": 500,
             "zTowardsSample": 0,
+            "askZDirection": "auto",
+            "zProbeUm": 500,
+            "setFocusGuard": true,
+            "focusCeilingMarginUm": 300,
             "settleS": 0.2,
             "placementCheck": true,
             "maxRotationDeg": 0.3,
+            "measureTilt": false,
+            "tiltSearchUm": 1000,
             "measureBacklash": true,
             "applyBacklash": false,
             "manualFocusFallback": false
         },
         "result": {
-            "timestamp": "2026-11-26T19:59:54",
+            "timestamp": "2026-12-22T09:26:41",
             "detector": "WidefieldCamera",
             "target": "slides",
             "objectives": {
                 "0": {
                     "metrics": {
-                        "scale_x_um_per_pixel": 0.5984023208657399,
-                        "scale_y_um_per_pixel": 0.5940922560066227,
-                        "rotation_deg": 179.24159220383555,
-                        "shear_deg": 0.08287051056657901,
-                        "condition_number": 1.0073992060958914,
-                        "determinant": 0.3555058129492434
+                        "scale_x_um_per_pixel": 0.5982199022630112,
+                        "scale_y_um_per_pixel": 0.594079792652932,
+                        "rotation_deg": -0.6810995904385901,
+                        "shear_deg": 0.07528010723645195,
+                        "condition_number": 1.007093008276924,
+                        "determinant": 0.35539004874288666
                     },
-                    "rmsPx": 1.231882912090338,
-                    "z": 6960.0
+                    "rmsPx": 1.7774039832079431,
+                    "z": 5485.787156747516
                 }
             },
             "offset": {
                 "offset": [
-                    -725.3648504481207,
-                    1155.756467614774
+                    715.1460603781634,
+                    6865.677645967946
                 ],
                 "viaFoundAtUm": [
-                    94.82701545014424,
-                    -17.417180152879155
+                    -4.926084906754113,
+                    18.067873758576752
                 ]
             },
             "placement": {
                 "pinholes": {
                     "slot 4, centre": {
                         "plate": [
-                            108023.74310643873,
-                            40735.9055845151
+                            108196.09285162756,
+                            40666.41241177608
                         ],
                         "offsetUm": [
-                            -376.2568935612653,
-                            135.9055845151015
+                            -203.90714837244013,
+                            66.41241177608026
                         ],
-                        "diameterUm": 363.7786321854919
+                        "diameterUm": 355.8136694299136
                     },
                     "slot 1, -19 mm": {
                         "plate": [
-                            18484.399642671313,
-                            21615.80376323862
+                            18392.8284245881,
+                            21616.816271756114
                         ],
                         "offsetUm": [
-                            84.3996426713129,
-                            15.803763238618558
+                            -7.171575411899539,
+                            16.816271756113565
                         ],
-                        "diameterUm": 440.7132431064681
+                        "diameterUm": 453.6291241442483
                     },
                     "slot 1, +19 mm": {
                         "plate": [
-                            18315.599508015424,
-                            59626.302438737854
+                            18375.363578330394,
+                            59622.43111112337
                         ],
                         "offsetUm": [
-                            -84.40049198457564,
-                            26.302438737853663
+                            -24.636421669605625,
+                            22.43111112336919
                         ],
-                        "diameterUm": 270.2789730817089
+                        "diameterUm": 274.77032603281305
                     },
                     "slot 4, -19 mm": {
                         "plate": [
-                            108056.21754166727,
-                            21739.820912175124
+                            108190.92430270587,
+                            21658.078724884534
                         ],
                         "offsetUm": [
-                            -343.78245833273104,
-                            139.82091217512425
+                            -209.0756972941308,
+                            58.078724884533585
                         ],
-                        "diameterUm": 427.74692978321366
+                        "diameterUm": 434.5474646980676
                     },
                     "slot 4, +19 mm": {
                         "plate": [
-                            107998.15965842012,
-                            59742.0293292877
+                            108194.49194889049,
+                            59667.922036244156
                         ],
                         "offsetUm": [
-                            -401.8403415798821,
-                            142.02932928770315
+                            -205.50805110951478,
+                            67.9220362441556
                         ],
-                        "diameterUm": 265.6744451045018
+                        "diameterUm": 248.44118050331556
                     }
                 },
-                "rotationDeg": 0.08688334325880444,
-                "baselineScale": 0.9958205127788909,
+                "rotationDeg": 0.042375454069496596,
+                "baselineScale": 0.9977346378960688,
                 "rectCenter": [
-                    108023.74310643873,
-                    40735.9055845151
+                    108196.09285162756,
+                    40666.41241177608
                 ],
                 "slides": {
                     "1": {
-                        "rotationDeg": 0.25444211615059154,
+                        "rotationDeg": 0.026329317765387876,
                         "smallEnd": "+y"
                     },
                     "4": {
-                        "rotationDeg": 0.0875335731281527,
+                        "rotationDeg": -0.005377845599075513,
                         "smallEnd": "+y"
                     }
                 }
             },
             "backlash": {
-                "X": 0.14394312475055465,
-                "Y": 1.360543891807544
+                "X": 5.286295517813636,
+                "Y": 2.7968687418568865
             },
             "focus": {
                 "0": {
-                    "z": 6960.0,
+                    "z": 5485.787156747516,
                     "stepUm": 100.0
                 }
             },
             "pixelSizeMeasured": {
-                "0": 0.6003241938528008
+                "0": 0.59563866618813
             },
-            "repeatUm": 0.9518501158224884,
-            "verifyUm": 0.4903050842272331
+            "verifyUm": 1.0134766011916378,
+            "travel": {
+                "X": [
+                    0.0,
+                    126466.875
+                ],
+                "Y": [
+                    0.0,
+                    88166.5625
+                ]
+            },
+            "focusGuard": {
+                "zTowardSample": "positive",
+                "focusCeilingZ": 5785.8,
+                "source": "focus sweep",
+                "marginUm": 300.0
+            }
         }
     },
     "pulseStreamer": {
@@ -993,7 +1111,10 @@
         "Demo",
         "Arkitekt",
         "StageCenterCalibration",
-        "SiLa2"
+        "SiLa2",
+        "Deconvolution",
+        "LedPanel",
+        "SLM"
     ],
     "hypha": null,
     "HistoScan": null,

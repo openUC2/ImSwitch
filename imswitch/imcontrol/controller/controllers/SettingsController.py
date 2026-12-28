@@ -410,6 +410,14 @@ class SettingsController(ImConWidgetController):
             except Exception:
                 return None, None
         mBitDepth = getattr(detector, "bitDepth", None)
+        # the part of the sensor that is read out, each (x, y) in px; None: not adjustable
+        mRegion = None
+        if getattr(detector, 'croppable', False):
+            try:
+                mRegion = {key: [int(v) for v in getattr(detector, key)[:2]]
+                           for key in ('frameStart', 'shape', 'fullShape')}
+            except Exception:
+                mRegion = None
         mExposureMin, mExposureMax = _limits('exposure')
         mGainMin, mGainMax = _limits('gain')
         mParameterDict = {
@@ -426,6 +434,7 @@ class SettingsController(ImConWidgetController):
             'exposureMax': mExposureMax,
             'gainMin': mGainMin,
             'gainMax': mGainMax,
+            'region': mRegion,
         }
 
         # Include white-balance info when available (RGB cameras)
@@ -1001,13 +1010,34 @@ class SettingsController(ImConWidgetController):
                 try:
                     result['red_gain'] = detector.getParameter('red_gain')
                     result['blue_gain'] = detector.getParameter('blue_gain')
+                    result['awb_mode'] = 'manual'
                 except Exception:
                     pass
+            if mode == 'once' and result.get('red_gain') and result.get('blue_gain'):
+                self._storeWhiteBalance(detectorName, {"red": result['red_gain'], "blue": result['blue_gain']})
+            elif mode == 'auto':
+                self._storeWhiteBalance(detectorName, None)
 
             return result
 
         except Exception as e:
             return {'error': str(e)}
+
+    def _storeWhiteBalance(self, detectorName, gains):
+        """Keep the white balance in the setup (managerProperties.whiteBalance {red, blue}):
+        the camera starts with it instead of its own automatic one. None: automatic again."""
+        try:
+            props = self._setupInfo.detectors[detectorName].managerProperties
+            if gains is None:
+                if props.pop('whiteBalance', None) is None:
+                    return
+            else:
+                props['whiteBalance'] = {k: round(float(v), 4) for k, v in gains.items()}
+            from imswitch.imcontrol.model import configfiletools
+            options, _ = configfiletools.loadOptions()
+            configfiletools.saveSetupInfo(options, self._setupInfo)
+        except Exception as e:
+            self._logger.warning(f"White balance of {detectorName} not saved in the setup: {e}")
 
     @APIExport(runOnUIThread=True)
     def setColourGains(self, redGain: float = 1.0, blueGain: float = 1.0,
@@ -1052,6 +1082,7 @@ class SettingsController(ImConWidgetController):
 
         if errors:
             return {'error': '; '.join(errors)}
+        self._storeWhiteBalance(detectorName, {"red": redGain, "blue": blueGain})
 
         return {
             'status': 'ok',

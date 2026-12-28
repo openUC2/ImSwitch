@@ -36,7 +36,7 @@ export const ONBOARDING_TOUR_STEPS = [
     title: "Welcome to your openUC2 Microscope",
     intro:
       "This quick tour points out the main areas of the live view. " +
-      "Use <b>Next</b> / <b>Back</b> to move through it, <b>Skip section</b> to " +
+      "Use <b>Next</b> / <b>Back</b> to move through it, <b>Skip to …</b> to " +
       "jump over a group, or the <b>✕</b> to close the tour at any time.<br/><br/>" +
       "You can restart it later from the <b>⚙ Settings</b> menu (top-right).",
   },
@@ -48,8 +48,10 @@ export const ONBOARDING_TOUR_STEPS = [
     target: '[data-tour="live-view"]',
     title: "Live View",
     intro:
-      "The live camera stream is shown here. Use the on-image arrow buttons to " +
-      "nudge the stage, scroll to pan and pinch/scroll to zoom into the image.",
+      "The live camera image. The arrow buttons at its lower left move the stage, " +
+      "<b>+</b> and <b>−</b> zoom, and a double-click brings that spot to the middle.<br/><br/>" +
+      "The buttons appear while the mouse is over the image; the icon at its top left " +
+      "keeps them on screen.",
     position: "right",
   },
   {
@@ -121,9 +123,9 @@ export const ONBOARDING_TOUR_STEPS = [
     target: '[data-tour="stage-control"]',
     title: "Stage control",
     intro:
-      "Move the XYZ(A) stage. Switch between a precise <b>Axis View</b>, a " +
+      "Move the stage. Switch between a precise <b>Axis View</b>, a " +
       "<b>Joystick</b> and a <b>Virtual Joystick</b>, set step sizes and home " +
-      "the axes.",
+      "the axes.<br/><br/>Each panel on this side folds away with a click on its title.",
     position: "left",
     optional: true,
   },
@@ -185,8 +187,8 @@ export const ONBOARDING_TOUR_STEPS = [
     target: '[data-tour="app-manager"]',
     title: "App Manager (app store)",
     intro:
-      "Customize your workspace: enable or disable the apps that appear in the " +
-      "sidebar so you only see the tools you actually use.",
+      "All apps that work with this microscope. An app you open stays in the side " +
+      "menu until you take it out here.",
     position: "right",
     optional: true,
   },
@@ -212,7 +214,7 @@ export const ONBOARDING_TOUR_STEPS = [
     title: "You're all set",
     intro:
       "That's the quick overview. Explore at your own pace — you can reopen this " +
-      "tour any time from the <b>⚙ Settings</b> menu via <b>Start Intro Tour</b>." +
-      "In case you have questions, reach out to us via mail to support@openuc2.com",
+      "tour any time from the <b>⚙ Settings</b> menu via <b>Start Intro Tour</b>.<br/><br/>" +
+      "Questions? Write to support@openuc2.com.",
   },
 ];

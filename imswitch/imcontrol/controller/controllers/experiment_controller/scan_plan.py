@@ -93,10 +93,14 @@ def z_offsets(p: ParameterValue) -> List[float]:
 
 
 def writer_flags(p: ParameterValue, snake_tiles: List[List[Dict[str, Any]]]) -> Dict[str, bool]:
-    """Which outputs to write; single-position scans get one TIFF per position, never a stitch."""
+    """Which outputs to write; single-position scans get one TIFF per position, never a stitch.
+
+    With only the stitched TIFF chosen (the default) such a scan saved nothing at all: its one
+    field is that image.
+    """
     single = all(len(t) == 1 for t in snake_tiles)
     return {
-        "write_tiff": bool(p.ome_write_tiff),
+        "write_tiff": bool(p.ome_write_tiff) or (single and bool(p.ome_write_stitched_tiff)),
         "write_zarr": bool(p.ome_write_zarr),
         "write_stitched_tiff": bool(p.ome_write_stitched_tiff) and not single,
         "write_single_tiff": single,
@@ -188,8 +192,9 @@ def region_fovs(region_id, raw_fovs):
 
 
 def regions_to_areas(regions, region_meta):
-    """Region id + name + XY bounds, derived from the regions themselves so
-    the focus-map phase and the acquisition loop agree on what a region is.
+    """Region id + name + XY bounds + fields, derived from the regions themselves
+    so the focus-map phase and the acquisition loop agree on what a region is.
+    The fields keep the focus points inside an area that is no rectangle.
     """
     areas = []
     for fovs in regions:
@@ -203,6 +208,7 @@ def regions_to_areas(regions, region_meta):
                 "minX": min(xs), "maxX": max(xs),
                 "minY": min(ys), "maxY": max(ys),
             },
+            "positions": [{k: fov[k] for k in ("x", "y", "iX", "iY")} for fov in fovs],
         })
     return areas
 

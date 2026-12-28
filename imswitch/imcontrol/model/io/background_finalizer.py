@@ -150,11 +150,19 @@ class BackgroundFinalizer:
         return self._outstanding > 0
 
     def status(self) -> dict:
+        saver = self._saver.stats() if hasattr(self._saver, "stats") else {}
         with self._cond:
             return {
                 "framesQueued": self._saver.pending(),
+                # how full the frame queue is, and how long imaging waited for the disk
+                "queueCapacity": saver.get("capacity"),
+                "queuedMB": saver.get("queuedMB"),
+                "waitedForDiskS": saver.get("blockedS", 0.0),
                 "stitchedPending": self._outstanding,
                 "writing": self._current,
+                # share of the current stitched image's OME-TIFF export done (None before it)
+                "writingProgress": getattr(getattr(self, "_currentWriter", None), "export_progress", None)
+                if self._current else None,
                 "stitchedDone": self._done,
                 "errors": list(self._errors[-5:]),
                 "waitingForMemory": self._memory_wait,
@@ -169,6 +177,8 @@ class BackgroundFinalizer:
             self._done = 0
             self._errors = []
             self._waited_s = {"pending": 0.0, "memory": 0.0}
+        if hasattr(self._saver, "reset_blocked"):
+            self._saver.reset_blocked()
 
     # -- saver and finalizer threads ----------------------------------------------------------
     def _enqueue(self, writer) -> None:
@@ -194,6 +204,7 @@ class BackgroundFinalizer:
                 paths = getattr(writer, "file_paths", None)
                 name = getattr(paths, "base_dir", None) or repr(writer)
                 self._current = os.path.basename(str(name))
+                self._currentWriter = writer
             t0 = time.monotonic()
             try:
                 writer.finalize(memory_budget=self._budget())
@@ -207,6 +218,7 @@ class BackgroundFinalizer:
                     self._outstanding -= 1
                     self._done += 1
                     self._current = None
+                    self._currentWriter = None
                     self._cond.notify_all()
 
     def _log(self, level: str, text: str) -> None:

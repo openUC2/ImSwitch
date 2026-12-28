@@ -5,6 +5,8 @@ import SettingsMenu from "./SettingsMenu.jsx";
 import StorageButton from "../StorageButton.js";
 import * as uc2Slice from "../../state/slices/UC2Slice.js";
 import { SYSTEM_PAGE_KEYS } from "../SystemPage.jsx";
+import { APP_REGISTRY } from "../../constants/appRegistry.js";
+import { useT } from "../../i18n";
 
 /**
  * ImSwitch TopBar Component
@@ -21,13 +23,15 @@ const TopBar = ({
   // Height in px (App: 64 or 48 times the UI size); the content starts below it.
   height,
 }) => {
+  const t = useT();
   // Get backend connection status
   const uc2State = useSelector(uc2Slice.getUc2State);
   const isBackendConnected = uc2State.backendConnected;
   // The system pages are tabs of one "System" page.
-  const pageTitle = SYSTEM_PAGE_KEYS.includes(selectedPlugin)
-    ? "System"
-    : selectedPlugin;
+  const app = Object.values(APP_REGISTRY).find((a) => a.pluginId === selectedPlugin);
+  const pageTitle = t(
+    SYSTEM_PAGE_KEYS.includes(selectedPlugin) ? "System" : app?.name || selectedPlugin,
+  );
   return (
     <Box
       sx={(theme) => ({

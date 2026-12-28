@@ -44,3 +44,7 @@ export function useT() {
   const language = useSelector(getLanguage);
   return useCallback((text, vars) => translate(language, text, vars), [language]);
 }
+
+// t() for helpers that are also called without a component (tests, plain functions):
+// `summary(run, t = english)`.
+export const english = (text, vars) => translate("en", text, vars);

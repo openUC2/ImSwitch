@@ -8,10 +8,11 @@ import createAxiosInstance from "./createAxiosInstance";
  * GET /LiveViewController/stopLiveView
  * 
  * @param {string|null} detectorName - Name of detector (null = stop first active detector)
+ * @param {boolean} stopCamera - false keeps the camera running, to go on with another protocol
  * 
  * Returns: Dictionary with status
  */
-const apiLiveViewControllerStopLiveView = async (detectorName = null) => {
+const apiLiveViewControllerStopLiveView = async (detectorName = null, stopCamera = true) => {
   try {
     const axiosInstance = createAxiosInstance();
     const url = `/LiveViewController/stopLiveView`;
@@ -21,6 +22,8 @@ const apiLiveViewControllerStopLiveView = async (detectorName = null) => {
       params.detectorName = detectorName;
     }
     
+    if (!stopCamera) params.stopCamera = false;
+
     const response = await axiosInstance.get(url, { params });
     return response.data;
   } catch (error) {

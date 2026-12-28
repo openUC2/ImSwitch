@@ -4,8 +4,9 @@
  * image through the display -> camera affine (or is hidden there), a large part is printed in
  * tiles, the print area and the return of Z reach the backend, the parameters outlive the
  * app, a text and the test squares are drawn and sliced like an STL, Z can be tried out, a vat
- * has its own settings and never takes the part back to the film, Print asks first, and the registry gates the app on the DMDPrintController. The three.js scene and
- * the drawn parts are mocked (Jest cannot load three/examples).
+ * has its own settings and never takes the part back to the film, Print asks first, the UV light goes off when the app opens, a size
+ * can be changed on its own, a raft and a measured calibration reach the plan, and the registry gates the app on the DMDPrintController.
+ * The three.js scene and the drawn parts are mocked (Jest cannot load three/examples). Its parts: DMDPrintProcess.test.js.
  */
 import React from 'react';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -26,7 +27,10 @@ jest.mock('../components/dmdprint/PrintScene', () => (props) => (
 ));
 jest.mock('../components/dmdprint/drawnParts', () => ({
   TEST_LAYERS: [1, 2, 4], textStl: async (...args) => `text ${args}`, testStl: async (...args) => `squares ${args}`,
+  postsSize: () => ({ x: 20, y: 10, z: 200 }), postsStl: async (...args) => `posts ${args}`,
 }));
+const mockHomingStatus = jest.fn();
+jest.mock('../backendapi/apiPositionerControllerGetHomingStatus', () => () => mockHomingStatus());
 const mockMove = jest.fn();
 jest.mock('../backendapi/apiPositionerControllerMovePositionerXYZ', () => (...args) => mockMove(...args));
 jest.mock('../backendapi/apiSettingsControllerGetDetectorNames', () => () => Promise.resolve([]));
@@ -55,8 +59,10 @@ const mockPrint = {
   printModelFileUrl: jest.fn(), apiPrintGetField: jest.fn(), apiPrintPlan: jest.fn(),
   printLayerUrl: jest.fn(), apiPrintStart: jest.fn(), apiPrintPause: jest.fn(),
   apiPrintResume: jest.fn(), apiPrintStop: jest.fn(), apiPrintGetStatus: jest.fn(),
-  apiPrintShowLayer: jest.fn(), apiPrintLiftPart: jest.fn(),
+  apiPrintShowLayer: jest.fn(), apiPrintLiftPart: jest.fn(), apiPrintDarken: jest.fn(),
+  apiPrintGetSteps: jest.fn(), apiPrintGetCalibration: jest.fn(), apiPrintSetCalibration: jest.fn(),
 };
+const uncalibrated = { x: 1, y: 1, z: 1, depthUm: null, startMs: null, pwm: null, note: '' };
 const mockSlm = { apiSLMListSequences: jest.fn(), apiSLMGetStatus: jest.fn(), apiSLMMeasureArea: jest.fn() };
 beforeEach(() => {
   window.localStorage.clear();
@@ -68,6 +74,11 @@ beforeEach(() => {
   mockPrint.printLayerUrl.mockImplementation((layer, size) => `http://x/layer${layer}_${size}.png`);
   mockPrint.apiPrintGetStatus.mockResolvedValue({ running: false });
   mockPrint.apiPrintStart.mockResolvedValue({ running: true, phase: 'starting', done: 0, total: 3 });
+  mockPrint.apiPrintDarken.mockResolvedValue({ dark: true });
+  mockPrint.apiPrintGetSteps.mockResolvedValue([]);
+  mockPrint.apiPrintGetCalibration.mockResolvedValue(uncalibrated);
+  mockPrint.apiPrintSetCalibration.mockImplementation(async (body) => body);
+  mockHomingStatus.mockResolvedValue({ homingLocked: 'a vat may be in the way', homed: { Z: true } });
   mockSlm.apiSLMListSequences.mockResolvedValue([]);
   mockSlm.apiSLMGetStatus.mockResolvedValue(slmStatus);
 });
@@ -324,7 +335,7 @@ test('a vat: its own layer settings, no tiles or way back, and a part that can b
   // the focus on the glass is forgotten: it is not where the film is
   await planned({ lift: true, tiles: false, returnZ: false, zStartUm: null, zDirection: -1, layerUm: 50, baseLayers: 3, waitMs: 2000,
     liftUm: 1000, liftSpeedUmS: 500, returnSpeedUmS: 1000, approachUm: 200, approachSpeedUmS: 20, restMs: 500, baseWaitMs: 15000, endLiftUm: 5000, testGapUm: 0 });
-  expect(screen.getByText(/no homing, no change of the objective/)).toBeInTheDocument();
+  expect(screen.getByText(/no homing \(it is locked\), no change of the objective/)).toBeInTheDocument();
   expect(screen.queryByLabelText('Lift µm/s')).toBeNull();
   fireEvent.click(screen.getByText('Advanced'));
   fireEvent.change(screen.getByLabelText('Lift µm/s'), { target: { value: '300' } });
@@ -345,6 +356,7 @@ test('a vat: its own layer settings, no tiles or way back, and a part that can b
   await waitFor(() => expect(mockPrint.apiPrintStart).toHaveBeenCalledWith(expect.objectContaining({ lift: true, zStartUm: 0 })));
   expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/in the vat\? Z moves from 0.00 to the first layer at -50.00 µm, lifts the part by 1000 µm after every layer .* its highest, -5150.00 µm/));
   mockPrint.apiPrintLiftPart.mockResolvedValue({ ...stopped, z: -1100 });
+  mockPrint.apiPrintGetStatus.mockResolvedValue({ ...stopped, z: -1100 });  // as the backend: a poll may come right after
   fireEvent.click(await screen.findByText('Lift the part'));
   await screen.findByText(/stopped after 1\/3 layers · Z -1100.00 µm/);
 
@@ -405,6 +417,76 @@ test('the 3D view turns a part as the backend does (orient_model, scipy "xyz")',
   const n = new THREE.Vector3(1, 0, 0).applyQuaternion(toQuaternion(angles));
   const flat = new THREE.Vector3(1, 0, 0).applyQuaternion(toQuaternion(layFlat(angles, n)));
   expect(flat.z).toBeCloseTo(-1, 5);
+});
+
+test('the UV light goes off when the app opens, and the user hears it if it does not', async () => {
+  const { unmount } = renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  expect(mockPrint.apiPrintDarken).toHaveBeenCalledTimes(1);
+  unmount();
+  mockPrint.apiPrintDarken.mockRejectedValue({ response: { data: { detail: 'The UV light could not be switched off: no answer' } } });
+  renderApp();
+  await screen.findByText(/could not be switched off: no answer/);
+});
+
+test('unlinked, a size changes one side of the part only', async () => {
+  const planned = (body) => waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining(body)));
+  const type = (label, value) => {
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.blur(screen.getByLabelText(label));
+  };
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  fireEvent.click(screen.getByText('Part'));
+  type('Size z µm', '6');  // linked: all of it
+  await planned({ scale: 2, stretch: [1, 1, 1] });
+  fireEvent.click(screen.getByLabelText('Link x, y, z'));
+  type('Size z µm', '4.5');
+  await planned({ scale: 2, stretch: [1, 1, 1.5] });
+  type('Size x µm', '5');
+  await planned({ scale: 2, stretch: [0.5, 1, 1.5] });
+  fireEvent.click(screen.getByText('Undo stretch 0.5 × 1 × 1.5'));
+  await planned({ scale: 2, stretch: [1, 1, 1] });
+});
+
+test('a raft lies under the part; the calibrated light is offered for the layer height', async () => {
+  const planned = (body) => waitFor(() => expect(mockPrint.apiPrintPlan).toHaveBeenLastCalledWith(expect.objectContaining(body)));
+  mockPrint.apiPrintGetCalibration.mockResolvedValue({ ...uncalibrated, depthUm: 100, startMs: 20 });
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  fireEvent.click(screen.getByText('Layers and exposure'));
+  mockPrint.apiPrintPlan.mockResolvedValue({ ...plan, layers: 5, raft_layers: 2, raft_um: 100, layer_um: 50 });
+  fireEvent.click(screen.getByLabelText('Vat with film (lift between layers)'));
+  fireEvent.click(screen.getByLabelText('Raft'));
+  await planned({ lift: true, raftLayers: 2, raftUm: 100, raftMarginUm: 100, layerUm: 50 });
+  await screen.findByText(/a raft of 2 × 100 µm and 3 layers × 50 µm/);
+  expect(screen.getByTestId('scene')).toHaveTextContent('layerZ=50');  // the middle of the first raft layer
+  // 50 µm need 1.5 x 20 e^(1/2) ms, the raft 4 x 20 e
+  fireEvent.click(screen.getByText('Light as calibrated: 49 ms, base 220 ms'));
+  await planned({ exposureMs: 49, baseExposureMs: 220 });
+  expect(screen.queryByText(/Light as calibrated/)).toBeNull();
+  // the squares are printed as they are
+  fireEvent.click(screen.getByText('Part'));
+  fireEvent.click(screen.getByText('Test'));
+  await planned({ model: 'test_squares', raftLayers: 0 });
+});
+
+test('a print is measured on the camera image, and the size of the next ones corrected', async () => {
+  renderApp();
+  await screen.findByText(/3 layers × 1 µm/);
+  fireEvent.click(screen.getByText('Calibrate the print'));
+  fireEvent.click(screen.getByText('3 Size'));
+  fireEvent.click(screen.getByText('Set up the posts'));
+  await waitFor(() => expect(mockPrint.apiPrintUploadModel).toHaveBeenLastCalledWith('calibration_posts', 'posts 32,16'));
+  fireEvent.click(screen.getByText('Measure on the camera image'));
+  fireEvent.click(screen.getByTestId('live-view'));
+  fireEvent.click(screen.getByTestId('live-view'));
+  await screen.findByText('0 µm in x, 0 µm in y');  // twice the same spot
+  expect(screen.getByLabelText('points to measure')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Measured x µm'), { target: { value: '21' } });  // 20 µm were wanted
+  fireEvent.click(screen.getByText('Use it'));
+  await waitFor(() => expect(mockPrint.apiPrintSetCalibration).toHaveBeenCalledWith({ ...uncalibrated, x: 1.05 }));
+  await screen.findByText('x 1.05, y 1, z 1');
 });
 
 test('the registry gates the app on DMDPrintController', () => {

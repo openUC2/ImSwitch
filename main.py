@@ -16,6 +16,7 @@ if __name__ == '__main__':
     
      sudo firewall-cmd --add-port=8001/tcp --permanent
      sudo firewall-cmd --add-port=8001/udp --permanent
+     sudo firewall-cmd --add-port=3000/udp --permanent
      sudo firewall-cmd --add-port=9000/tcp --permanent     
      sudo firewall-cmd --add-port=31950/tcp --permanent # for esp ota
      sudo firewall-cmd --add-port=3333/tcp --permanent # for esp ota

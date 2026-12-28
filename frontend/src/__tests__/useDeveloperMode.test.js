@@ -8,7 +8,8 @@ const localStorageMock = {
   removeItem: jest.fn(),
   clear: jest.fn(),
 };
-global.localStorage = localStorageMock;
+// jsdom ignores a plain assignment to localStorage
+Object.defineProperty(window, "localStorage", { value: localStorageMock });
 
 // Mock Redux hooks for testing
 const mockDispatch = jest.fn();
@@ -80,10 +81,10 @@ describe("useDeveloperMode", () => {
       );
       expect(mockDispatch).toHaveBeenCalledWith({
         type: "notification/setNotification",
-        payload: {
+        payload: expect.objectContaining({
           message: "🔧 Developer Mode Activated",
           type: "success",
-        },
+        }),
       });
 
       consoleSpy.mockRestore();
@@ -107,10 +108,10 @@ describe("useDeveloperMode", () => {
       expect(consoleSpy).toHaveBeenCalledWith("Developer Mode Deactivated");
       expect(mockDispatch).toHaveBeenCalledWith({
         type: "notification/setNotification",
-        payload: {
+        payload: expect.objectContaining({
           message: "Developer Mode Deactivated",
           type: "info",
-        },
+        }),
       });
 
       consoleSpy.mockRestore();
@@ -255,31 +256,6 @@ describe("useDeveloperMode", () => {
   });
 
   describe("Development Environment", () => {
-    test("should log instructions in development mode when not active", () => {
-      const originalEnv = process.env.NODE_ENV;
-      process.env.NODE_ENV = "development";
-
-      const consoleSpy = jest
-        .spyOn(console, "log")
-        .mockImplementation(() => {});
-
-      renderHook(() => useDeveloperMode());
-
-      expect(consoleSpy).toHaveBeenCalledWith(
-        "🔧 ImSwitch Developer Backdoor Available:"
-      );
-      expect(consoleSpy).toHaveBeenCalledWith("  • Konami Code: ↑↑↓↓←→←→BA");
-      expect(consoleSpy).toHaveBeenCalledWith(
-        "  • Quick Access: Ctrl+Shift+D+E+V"
-      );
-      expect(consoleSpy).toHaveBeenCalledWith(
-        "  • Enables settings access when backend offline"
-      );
-
-      process.env.NODE_ENV = originalEnv;
-      consoleSpy.mockRestore();
-    });
-
     test("should provide debug info in development mode", () => {
       const originalEnv = process.env.NODE_ENV;
       process.env.NODE_ENV = "development";

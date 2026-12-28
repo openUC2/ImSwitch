@@ -81,6 +81,9 @@ class Devices(dict):
     def getAllDeviceNames(self):
         return list(self)
 
+    def allowHoming(self, allowed):  # PositionersManager
+        self.homing = allowed
+
     def getCurrentDetectorName(self):
         return next(iter(self))
 
@@ -448,7 +451,7 @@ def test_dmd_print_steps_z_exposes_every_layer_pauses_and_stops(printer, dmd_stu
     # stop during an exposure: the light goes off at once
     stage.move = first
     c.startPrint(req.model_copy(update={"baseExposureMs": 5000}))
-    while c.getPrintStatus().get("phase") != "exposing":
+    while not any(path == "/api/expose" and sent["ms"] == 5000 for path, sent in dmd_stub.posts):
         time.sleep(0.01)
     dmd_stub.posts.clear()
     c.stopPrint()
@@ -569,7 +572,8 @@ def vat(printer):
         way.update({"from": z_now(), "to": value, "t0": time.time(), "um_s": 100 * speed * 0.25})
     stage.move, stage.getPosition = move, get_position
     stage.forceStop = lambda axis: way.update({"from": z_now(), "to": z_now()})
-    wait, expose = c._wait, c._expose
+    wait, expose, z_to = c._wait, c._expose, c._z_to
+    c._z_to = lambda stage, axis, z, um_s, way: z_to(stage, axis, z, um_s, way / 100)
     c._wait = lambda ms: (c.events.append(("wait", ms)), wait(min(ms, 10)))
     c._expose = lambda frame, ms, i: (c.events.append(("expose", ms)), expose(frame, ms, i))
     c._slm.save_model("cube", binary_stl(box(0, 0.02, 0, 0.02, 0, 0.15)))  # 150 µm high
@@ -584,21 +588,26 @@ def test_vat_print_lifts_between_layers_and_never_returns_to_the_film(vat, dmd_s
     # the zero layer stays what was asked for: the app starts the print with it
     assert (plan["z_start"], plan["z_first"], plan["z_end"], plan["z_top"]) == (0, -50, -150, -3000)
     assert not plan["warnings"]
-    # per layer 0.8 s down, 10 s slowly, wait, light, 0.5 s rest, 2 s up
-    assert plan["estimated_s"] == pytest.approx(3 * 13.8 + 15 + 2 * 2 + 0.08 + 3)
+    # slowly (20 µm/s) only while the coverslip is less than 200 µm over the film
+    assert plan["time_s"] == pytest.approx({
+        "approaching": (150 + 100 + 50) / 20, "lowering": (800 + 850 + 900) / 1000,
+        "waiting": 15 + 2 + 2, "exposing": 0.08, "resting": 1.5,
+        "lifting": (980 + 3 * 1000 + 1850) / 500, "other": 3})
+    assert plan["estimated_s"] == pytest.approx(sum(plan["time_s"].values()))
     c.startPrint(c.req)
     c._thread.join(20)
     st = c.getPrintStatus()
     assert not st["error"] and not st["running"] and (st["done"], st["z"]) == (3, -3000)
 
     def layer(z, wait, ms):
-        return [("Z", z - 200), ("Z", z), ("wait", wait), ("expose", ms), ("wait", 500),
+        return [("Z", -200), ("Z", z), ("wait", wait), ("expose", ms), ("wait", 500),
                 ("Z", z - 1000)]
     assert c.events == [("Z", -1000), *layer(-50, 15000, 40), *layer(-100, 2000, 20),
                         *layer(-150, 2000, 20), ("Z", -3000)]
     assert c.speeds[:4] == [2000, 4000, 80, 2000]  # 500, 1000, 20, 500 µm/s in steps of 0.25 µm
     z = c.heights[c.heights.index(-1000.0):]  # all readings after the first lift
     assert max(z) == -50  # never lower than the first layer
+    assert not c._master.positionersManager.homing  # locked: the vat is in
     assert dmd_stub.posts[-1] == ("/api/light", {"on": False})
     with pytest.raises(HTTPException, match="stopped or failed"):
         c.liftPart()  # it hangs high already
@@ -625,7 +634,7 @@ def test_vat_print_pauses_lifted_and_comes_back_from_above(vat):
     c.events.clear()
     c.resumePrint()
     c._thread.join(20)
-    assert c.events[:4] == [("Z", -1050), ("X", 0.0), ("Z", -300), ("Z", -100)]
+    assert c.events[:4] == [("Z", -1050), ("X", 0.0), ("Z", -200), ("Z", -100)]
     assert c.getPrintStatus()["done"] == 3
 
 
@@ -634,7 +643,7 @@ def test_vat_print_stops_on_the_way_down_and_lifts_the_part(vat, monkeypatch):
     from imswitch.imcontrol.controller.controllers import DMDPrintController as module
     c = vat
     stage = c._master.positionersManager["Stage"]
-    c.startPrint(c.req.model_copy(update={"approachSpeedUmS": 1.0}))  # 2 s for the last stretch
+    c.startPrint(c.req.model_copy(update={"approachSpeedUmS": 1.0}))  # 1.5 s for the last stretch
     while ("Z", -50) not in c.events:
         time.sleep(0.01)
     with pytest.raises(HTTPException, match="stopped or failed"):
@@ -644,7 +653,7 @@ def test_vat_print_stops_on_the_way_down_and_lifts_the_part(vat, monkeypatch):
     c._thread.join(5)
     z = stage.getPosition()["Z"]
     time.sleep(0.1)
-    assert -250 < z < -60 and stage.getPosition()["Z"] == z  # halted, not at the layer
+    assert -200 < z < -60 and stage.getPosition()["Z"] == z  # halted, not at the layer
     assert c.getPrintStatus()["stopped"] and c.getPrintStatus()["done"] == 0
     c.liftPart()
     assert stage.getPosition()["Z"] == pytest.approx(z - 1000) and c.speeds[-1] == 2000
@@ -655,7 +664,7 @@ def test_vat_print_stops_on_the_way_down_and_lifts_the_part(vat, monkeypatch):
     stage.move = lambda value, axis, **kw: None if value == -50 else stuck(value, axis, **kw)
     c.startPrint(c.req.model_copy(update={"approachSpeedUmS": 500.0}))
     c._thread.join(20)
-    assert "did not arrive: it reads -250.0" in c.getPrintStatus()["error"]
+    assert "did not arrive: it reads -200.0" in c.getPrintStatus()["error"]
     assert not any(e[0] == "expose" for e in c.events)
 
 
@@ -709,6 +718,119 @@ def test_vat_test_squares_stay_at_one_height_with_one_lift_at_the_end(vat):
         c.pausePrint()
     c._thread.join(20)
     assert c.getPrintStatus()["done"] == 4 and not c.getPrintStatus()["error"]
-    assert [e for e in c.events if e[0] == "Z"] == [("Z", v) for v in (-1000, -250, -50, -3000)]
-    assert [e[1] for e in c.events if e[0] == "wait"] == [15000, 0, 0, 0, 500]
+    assert [e for e in c.events if e[0] == "Z"] == [("Z", v) for v in (-1000, -200, -50, -3000)]
+    assert [e[1] for e in c.events if e[0] == "wait"] == [15000, 500]
     assert [e for e in c.events if e[0] == "expose"] == [("expose", 20)] * 4
+
+
+def test_vat_print_says_what_happens_right_now(vat):
+    """The live picture in the app: the steps of the layer, which one runs and since when."""
+    import time
+    c = vat
+    c.startPrint(c.req.model_copy(update={"baseExposureMs": 400}))
+    while c.getPrintStatus().get("phase") != "exposing":
+        time.sleep(0.005)
+    time.sleep(0.1)
+    st = c.getPrintStatus()
+    assert [s["phase"] for s in st["steps"]] == ["lowering", "approaching", "waiting", "exposing",
+                                                 "resting", "lifting"]
+    assert st["step"] == 3 and 0.1 <= st["step_s"] < 0.4 and st["steps"][3]["s"] == 0.4
+    # heights of the coverslip over the zero layer: 200 µm down to 50, slowly
+    assert [st["steps"][1][k] for k in ("from_um", "to_um", "s")] == [200, 50, 7.5]
+    c.stopPrint()
+    c._thread.join(5)
+    # no answer mixes two layers: the app would draw one too many, or look for a step too far
+    c.startPrint(c.req)
+    while (now := c.getPrintStatus())["running"]:
+        lit = [s["to_um"] for s in now["steps"] if s["phase"] == "exposing"]
+        assert not lit or (lit == [50 * (now["layer"] + 1)] and now["step"] < len(now["steps"]))
+    assert now["done"] == 3 and not now["error"]
+    # the app plays a planned layer, too: from where the lift before it ended
+    c.planPrint(c.req)
+    steps = c.getPrintSteps(2)
+    assert [s["phase"] for s in steps] == [s["phase"] for s in st["steps"]]
+    assert (steps[0]["from_um"], steps[1]["to_um"], steps[-1]["to_um"]) == (1100, 150, 1150)
+    with pytest.raises(HTTPException, match="layer 3 of 3"):
+        c.getPrintSteps(3)
+    # a tall part: once the coverslip is 200 µm high, down in one go
+    steps = c._layer_steps({**c._plan, "over_um": [50, 100, 250]}, 2)
+    assert [(s["phase"], s["from_um"], s["to_um"]) for s in steps[:2]] == [
+        ("lowering", 1100, 250), ("waiting", 250, 250)]
+
+
+def test_vat_plan_warns_when_the_first_layer_cannot_reach_the_glass(vat):
+    c = vat
+    plan = c.planPrint(c.req.model_copy(update={"layerUm": 10, "baseWaitMs": 1500, "waitMs": 2000,
+                                                "exposureMs": 500, "baseExposureMs": 100}))
+    flow, light = plan["warnings"]
+    assert "for layer 1 the glass is 10 µm over the film" in flow and "33 min" in flow
+    assert "the wait is 1.5 s" in flow and "raft" in flow
+    assert "base layers get less light (100 ms) than the others (500 ms)" in light
+    raft = c.planPrint(c.req.model_copy(update={"layerUm": 10, "raftLayers": 2}))
+    assert not raft["warnings"]
+
+
+def test_a_raft_holds_the_part_on_the_glass(vat):
+    c = vat
+    # the 20 µm wide, 150 µm high part on two raft layers of 100 µm, 5 µm wider all around
+    req = c.req.model_copy(update={"raftLayers": 2, "raftUm": 100, "raftMarginUm": 5,
+                                   "baseLayers": 0})
+    plan = c.planPrint(req)
+    assert (plan["layers"], plan["raft_layers"], plan["height_um"]) == (5, 2, 350)
+    assert c._plan["heights"] == [-100, -200, -250, -300, -350]
+    assert c._plan["exposures_ms"] == [40, 40, 20, 20, 20]      # the raft gets the base exposure
+    assert c._plan["waits_ms"] == [15000, 15000, 2000, 2000, 2000]
+    raft, part = c._layer_frame(c._plan, 0), c._layer_frame(c._plan, 2)
+    # 30 x 30 px with round corners: 10 px of the 5 x 5 at each lie further than 5 px away
+    assert np.count_nonzero(part) == 400 and np.count_nonzero(raft) == 900 - 4 * 10
+    assert (raft[part > 0] == 255).all()
+    # on a glass slide without a vat: below the part, which begins 200 µm higher
+    glass = c.planPrint(req.model_copy(update={"lift": False}))
+    assert glass["layers"] == 5 and c._plan["heights"] == [0, -100, -200, -250, -300]
+    # the test squares need every layer as it is
+    assert c.planPrint(req.model_copy(update={"testGapUm": 50}))["layers"] == 3
+
+
+def test_what_was_measured_on_prints_corrects_size_and_height(vat):
+    c = vat
+    assert c.getPrintCalibration()["z"] == 1
+    # parts came out 10 % too wide in x; the stage counts 100 µm where it moves 50
+    from imswitch.imcontrol.controller.controllers.DMDPrintController import DMDPrintCalibration
+    stored = c.setPrintCalibration(DMDPrintCalibration(x=1.1, z=0.5, depthUm=120, startMs=30))
+    assert stored == c.getPrintCalibration() and stored["depthUm"] == 120
+    plan = c.planPrint(c.req)
+    assert plan["size_um"] == pytest.approx([20, 20, 150])          # what it will measure
+    assert plan["size_px"] == pytest.approx([20 / 1.1, 20])         # what is shown for it
+    assert (plan["z_scale"], plan["z_first"], plan["z_end"]) == (0.5, -100, -300)
+    assert plan["z_top"] == -3000                                   # the limit, in stage µm
+    c.startPrint(c.req)
+    c._thread.join(20)
+    assert not c.getPrintStatus()["error"] and c.getPrintStatus()["done"] == 3
+    assert c.events[:3] == [("Z", -2000), ("Z", -400), ("Z", -100)]
+    assert c.speeds[:4] == [4000, 8000, 160, 4000]                  # twice as fast for the stage
+    # a part stretched in one direction only; it still fits as a whole
+    plan = c.planPrint(c.req.model_copy(update={"stretch": [1.0, 0.5, 2.0], "zScale": 1.0}))
+    assert plan["size_um"] == pytest.approx([20, 10, 300]) and plan["layers"] == 6
+    assert plan["z_scale"] == 1 and plan["fit_scale"] == pytest.approx(3.2 * 0.9)
+    # a damaged file is no reason not to print
+    with open(c._slm._print_calibration_path(), "w") as f:
+        f.write('{"z": 90}')
+    assert c.getPrintCalibration()["z"] == 1
+
+
+def test_the_light_goes_off_when_the_print_app_opens(printer, dmd_stub):
+    c = printer
+    dmd_stub.posts.clear()
+    assert c.darkenPrinter()["dark"] and dmd_stub.posts == [("/api/light", {"on": False})]
+    # not while something uses the display
+    dmd_stub.posts.clear()
+    c._state["running"] = True
+    assert not c.darkenPrinter()["dark"] and not dmd_stub.posts
+    c._state["running"] = False
+    c._master.getController = lambda name: SimpleNamespace(isSLMInUse=lambda: name == "SLM")
+    assert not c.darkenPrinter()["dark"] and not dmd_stub.posts
+    # the user must know when the light may still be on
+    c._master.getController = lambda name: None
+    c._slm.light = lambda on: (_ for _ in ()).throw(RuntimeError("no answer from the DMD"))
+    with pytest.raises(HTTPException, match="could not be switched off: no answer"):
+        c.darkenPrinter()

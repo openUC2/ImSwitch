@@ -103,7 +103,7 @@ export const fetchPostWithTimeout = (url, data, timeout = 5000) => {
  * @returns {boolean} - True if error is timeout related
  */
 export const isTimeoutError = (error) => {
-  return error.name === "AbortError";
+  return error?.name === "AbortError";
 };
 
 export default fetchWithTimeout;

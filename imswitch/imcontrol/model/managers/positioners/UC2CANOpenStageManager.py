@@ -222,14 +222,14 @@ class UC2CANOpenStageManager(PositionerManager):
                 self.move(value=1, speed=1000, axis=iAxis, is_absolute=False, is_blocking=True, isEnable=True, timeout=0.2)
 
         # optional: home on startup
-        if self.homeOnStartX: self.home_x()
-        time.sleep(0.5)
-        if self.homeOnStartY: self.home_y()
-        time.sleep(0.5)
-        if self.homeOnStartZ: self.home_z()
-        time.sleep(0.5)
-        if self.homeOnStartA: self.home_a()
-        time.sleep(0.5)
+        frameHome = positionerInfo.managerProperties.get('frameHomeOnStart', 0)
+        onStart = [self.homeOnStartX, self.homeOnStartY, self.homeOnStartZ, self.homeOnStartA]
+        if self.homingLock and (any(onStart) or frameHome):
+            self.__logger.warning(f"Not homed at start: {self.homingLock}")
+            onStart, frameHome = [], 0
+        for wanted, home in zip(onStart, (self.home_x, self.home_y, self.home_z, self.home_a)):
+            if wanted: home()
+            time.sleep(0.5)
 
         # set speed for all axes
         self._speed = {"X": positionerInfo.managerProperties.get('speedX', 10000),
@@ -247,7 +247,7 @@ class UC2CANOpenStageManager(PositionerManager):
             self.__logger.error(f"Could not register motor-done callback: {e}")
 
         # do frame homing if enabled
-        if positionerInfo.managerProperties.get('frameHomeOnStart', 0):
+        if frameHome:
             self.frameHomingProcedure(False)
 
     # ------------------------------------------------------------------
@@ -667,6 +667,7 @@ class UC2CANOpenStageManager(PositionerManager):
             self.home_a(isBlocking)
 
     def home_x(self, isBlocking=False, *args, **kwargs):
+        self.checkHoming()
         if self._safeDistanceZHoming != 0:
             self.move(value=self._zPositionPriorHoming + self._safeDistanceZHoming,
                       speed=self.homeSpeedZ, axis="Z", is_absolute=True, is_blocking=True)
@@ -682,6 +683,7 @@ class UC2CANOpenStageManager(PositionerManager):
             self.__logger.info("No homing parameters set for X axis or not enabled in settings.")
 
     def home_y(self, isBlocking=False, *args, **kwargs):
+        self.checkHoming()
         if self._safeDistanceZHoming != 0:
             self.move(value=self._zPositionPriorHoming + self._safeDistanceZHoming,
                       speed=self.homeSpeedZ, axis="Z", is_absolute=True, is_blocking=True)
@@ -697,6 +699,7 @@ class UC2CANOpenStageManager(PositionerManager):
             self.__logger.info("No homing parameters set for Y axis or not enabled in settings.")
 
     def home_z(self, isBlocking=False, *args, hardHome=None, **kwargs):
+        self.checkHoming()
         if abs(self.homeStepsZ) > 0:
             self.move(value=self.homeStepsZ, speed=self.homeSpeedZ, axis="Z", is_absolute=False, is_blocking=True)
             self.move(value=-np.sign(self.homeStepsZ) * np.abs(self.homeEndposReleaseZ),
@@ -710,6 +713,7 @@ class UC2CANOpenStageManager(PositionerManager):
         self._zPositionPriorHoming = 0
 
     def home_a(self, isBlocking=False, *args, **kwargs):
+        self.checkHoming()
         if abs(self.homeStepsA) > 0:
             self.move(value=self.homeStepsA, speed=self.homeSpeedA, axis="A", is_absolute=False, is_blocking=True)
             self.move(value=-np.sign(self.homeStepsA) * np.abs(self.homeEndposReleaseA),
@@ -865,6 +869,7 @@ class UC2CANOpenStageManager(PositionerManager):
         if self._frameHomingState.get("active", False):
             self.__logger.warning("Frame homing already in progress; ignoring start request.")
             return
+        self.checkHoming()
 
         configuredLift = self._safeDistanceZHoming
         if configuredLift != 0:

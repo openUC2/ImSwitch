@@ -1,5 +1,4 @@
-import React from "react";
-import { useDispatch, useSelector } from "react-redux";
+import React, { useState } from "react";
 import {
   Button,
   Box,
@@ -9,22 +8,19 @@ import {
   Card,
   CardContent,
 } from "@mui/material";
-import * as socketDebugSlice from "../state/slices/SocketDebugSlice.js";
+import { socketLog, useMessageLog } from "../utils/messageLog.js";
+
+const IMAGE_SIGNALS = ["sigImageUpdated", "sigUpdateImage"];
 
 const SocketView = () => {
-  const dispatch = useDispatch();
+  const [filterImageUpdates, setFilterImageUpdates] = useState(true);
+  // newest first
+  const messages = useMessageLog(socketLog)
+    .filter(({ message }) => !filterImageUpdates || !IMAGE_SIGNALS.includes(message.name))
+    .reverse();
 
-  // Get messages from Redux
-  const socketDebugState = useSelector(socketDebugSlice.getSocketDebugState);
-  const { messages, filterImageUpdates } = socketDebugState;
-
-  const handleClearMessages = () => {
-    dispatch(socketDebugSlice.clearMessages());
-  };
-
-  const toggleImageFilter = () => {
-    dispatch(socketDebugSlice.setFilterImageUpdates(!filterImageUpdates));
-  };
+  const handleClearMessages = () => socketLog.clear();
+  const toggleImageFilter = () => setFilterImageUpdates(!filterImageUpdates);
 
   return (
     <Box
@@ -100,7 +96,7 @@ const SocketView = () => {
                 No messages received yet. Waiting for socket signals...
               </Typography>
             ) : (
-              messages.map((message, index) => (
+              messages.map(({ t, message }, index) => (
                 <Paper
                   key={index}
                   elevation={1}
@@ -122,11 +118,9 @@ const SocketView = () => {
                     <Typography variant="subtitle2" sx={{ fontWeight: "bold" }}>
                       {message.name}
                     </Typography>
-                    {message.timestamp && (
-                      <Typography variant="caption" color="text.secondary">
-                        {new Date(message.timestamp).toLocaleTimeString()}
-                      </Typography>
-                    )}
+                    <Typography variant="caption" color="text.secondary">
+                      {new Date(t).toLocaleTimeString()}
+                    </Typography>
                   </Box>
                   <Typography
                     variant="body2"

@@ -1,0 +1,492 @@
+# Hand-over: one simpler motion stack for the FRAME (2026-12-28)
+
+For a Claude Code session on the FRAME's Raspberry Pi, with the microscope attached. It works in
+three repositories:
+
+| Repository | What it is | State read on the Mac |
+|---|---|---|
+| ImSwitch (`openUC2/ImSwitch`) | microscope server and web app | `feat/slide-scanner` at `261a584f`, plus uncommitted work (section 3) |
+| UC2-REST (`openUC2/UC2-REST`) | Python library that talks to the board over USB serial | `origin/master` at `9e8b270`, tag `v0.2.0.55` |
+| uc2-esp32 (`youseetoo/uc2-esp32`) | firmware of the master and of every CAN board | `origin/main` at `4db90be7` |
+
+Everything below was read from code on a Mac. **Nothing was run on hardware**, and no firmware was
+built. Line numbers are of the commits above.
+
+Read first, in this order:
+
+1. `AGENTS.md` of ImSwitch, section 0 (hard rules).
+2. `.claude/skills/uc2-esp32-firmware/SKILL.md` of the firmware repository, with
+   `references/build-flash-test.md` and `references/canopen.md`.
+3. `docs/LIMITS_AND_OBJECTIVE_MODEL.md` (the limits and the objective records, decided).
+4. `imswitch/imcontrol/_test/hil/README.md` (the tests that run on the rig).
+
+## 1. Goal
+
+The user's direction, in their order of weight:
+
+- Make the firmware and the serial stack **simpler**, and the tracking of position and arrival
+  **robust**. No compatibility layer: firmware, UC2-REST and ImSwitch change together. UC2-REST must
+  notice at connect that a board does not fit and say that it has to be reflashed.
+- Replace the old handshake. The identity string `UC2_Feather` is obsolete.
+- Remove code that does the same thing in two places, in all three repositories.
+- Build the limits and objective model of `docs/LIMITS_AND_OBJECTIVE_MODEL.md`.
+- Find out whether the performance mode of the multidimensional acquisition works on this FRAME, and
+  make it work.
+- Bring the pages of the web app that deal with limits and objectives together.
+- Test everything end to end on the FRAME.
+
+Not now:
+
+- The PS game controller, and with it travel limits on the motor boards. Section 9 holds the rules
+  for when that comes.
+- A sensor that measures the allowed volume. The model leaves one place for it
+  (`LIMITS_AND_OBJECTIVE_MODEL.md`, 4.2).
+
+## 2. Rules
+
+- **Hardware.** `AGENTS.md` section 0 holds. Ask the operator before homing, before any Z move of more
+  than a few µm, before a lens change, before switching a laser or LED on, and before flashing. A
+  refused move (409) is the answer; never switch a limit off to get past it. One owner of the serial
+  port: stop ImSwitch before a script talks to the board.
+- **Each repository has its own rules.** In uc2-esp32: no `Co-Authored-By` and no agent attribution
+  in commits, stage files by name, the repository is public. In ImSwitch: as its `AGENTS.md` says.
+- **Branches.** Work on a branch in each repository, with the same name in all three, for example
+  `feat/protocol-3`. **Never push to `master` of UC2-REST:** every push there is published to PyPI at
+  once (`.github/workflows/release-on-push.yml`), and ImSwitch's `uc2-rest>=` would take it.
+- Commit and push only when the user asks.
+- Smallest diffs, reuse what exists, delete rather than add. Keep the tests that run without hardware
+  passing, and add one for every fix.
+- Report with numbers, the message of the failing step, and what was checked on hardware and what
+  was not.
+
+## 3. What is where
+
+On the Mac, uncommitted in ImSwitch on `feat/slide-scanner` (the user commits and pushes; check with
+`git log --oneline -3` and `git status` on the Pi):
+
+- fixes of unit tests (frontend and two backend tests);
+- the live view: detail windows up to the sensor size, a stream settings button on the image;
+- `docs/LIMITS_AND_OBJECTIVE_MODEL.md`, `docs/limits_model_reference.py`, this document.
+
+UC2-REST and uc2-esp32 were only read. The checkouts on the Mac are old; take both fresh from GitHub
+(`git clone --recursive` for the firmware: `main/cJSON` is a submodule).
+
+## 4. First: what is on this rig
+
+Nothing in this section moves or flashes anything. Write the answers into the table and keep it in
+this file: every later step refers to it.
+
+| Fact | How to read it | Value |
+|---|---|---|
+| Pi model, OS, free disk and RAM | `cat /proc/device-tree/model`, `uname -m`, `df -h`, `free -h` | |
+| How ImSwitch runs (container of the openUC2 OS, or a checkout) and how it is restarted | `docker ps`, `systemctl`, `ps aux` | |
+| ImSwitch commit that runs, and where its checkout is | `git log -1` there | |
+| UC2-REST that ImSwitch imports (version, or an editable checkout) | `python -c "import uc2rest, sys; print(uc2rest.__file__)"` in ImSwitch's environment | |
+| Setup file in use | `UC2ConfigController/getCurrentSetupFilename` | |
+| Serial port of the master | `UC2ConfigController/listSerialPorts` | |
+| Firmware version and image of the master and of every CAN node | `UC2ConfigController/checkFirmwareUpdates` | |
+| CAN nodes present (expected: 10, 11, 12, 13 motors; 20 laser; 30 LED; 31 strip; 32 panel; 60 GPIO) | the same answer | |
+| `stageOffsetPositionZ` of the setup (the model assumes 0) | `UC2ConfigController/readSetupFile` | |
+| `backlash<axis>` of the setup (section 6.6) | the same | |
+| Is the camera's trigger input wired to GPIO27 of the master? | look, or ask the operator | |
+| Firmware server in use (`uc2Config.firmwareServerUrl`, or a release) | `UC2ConfigController/getOTAFirmwareServer` | |
+
+If the Z offset is not 0, stop and ask the user before work package 4.
+
+Then the baseline, before any change, so that later failures can be told from old ones:
+
+```bash
+python -m imswitch.imcontrol._test.hil out-baseline board_link firmware_server camera_capture motor_axis_move
+```
+
+`motor_axis_move` moves each axis by 10 µm: ask first. Keep `out-baseline/summary.md`.
+
+## 5. Building and flashing firmware
+
+### 5.1 What exists already
+
+| Piece | Where | Does |
+|---|---|---|
+| CI build of every FRAME image | `uc2-esp32/.github/workflows/build-frame.yaml` | builds all `UC2_canopen_*_release` environments, the motor one once per axis; writes `version.json` with size and sha256 per image; publishes the container `firmware-image-server` (also for arm64) |
+| Firmware update in ImSwitch | `imswitch/imcontrol/model/canbus/`, `docs/FIRMWARE_VERSIONING.md` | `checkFirmwareUpdates`, `startFirmwareUpdate`: checks each download against `version.json`, sends it over CAN (up to 3 attempts), counts a board as done only when it reports the new version; the master last, over USB |
+| Sync before the rig tests | `python -m imswitch.imcontrol._test.hil out --sync-firmware` | brings every board to the server's version through the update above |
+| OTA through the master without ImSwitch | `uc2-esp32/tools/ota/canopen_ota_serial.py` | one node, one image |
+
+So flashing is solved as long as the three parts speak the same protocol. Two things are missing: a
+build on the Pi, and a way to flash when the protocol changes.
+
+Images and what they are for:
+
+| Board | Build environment | Image |
+|---|---|---|
+| Master (classic ESP32, node 1) | `UC2_canopen_master_release` | `esp32_UC2_canopen_master_release.bin` |
+| Motor boards (XIAO ESP32-S3; A, X, Y, Z = nodes 10 to 13) | `UC2_canopen_slave_motor_release`, built four times with `PLATFORMIO_BUILD_FLAGS="-DCAN_AXIS_ID=CAN_ID_MOT_<A\|X\|Y\|Z>"` | `esp32_UC2_canopen_slave_motor_release_mot<A\|X\|Y\|Z>.bin` |
+| Laser (20), LED (30) | `UC2_canopen_slave_laser_release`, `UC2_canopen_slave_led_release` | `esp32_<environment>.bin` |
+| LED strip (31), LED panel (32), GPIO (60) | `UC2_canopen_slave_gpio_led_release`, `UC2_canopen_slave_ledpanel_release`, `UC2_canopen_slave_gpio_release` | `esp32_<environment>.bin` |
+
+Which image a node runs is in its scan answer (`fwImage`). Do not guess: a second motor environment
+exists (`UC2_canopen_slave_accelmotor_release`), and a wrong image on a board needs a USB cable to
+undo (5.4).
+
+### 5.2 A build on the Pi
+
+Not tried: whether PlatformIO's ESP32 toolchains for these platform versions install on the Pi's
+64-bit ARM is the first thing to find out. If they do not, build in CI instead (push the branch, open
+a draft pull request, take the `firmware-image-server` container with the tag `sha-<7 characters>`).
+
+```bash
+sudo apt install -y ccache git python3-venv
+python3 -m venv ~/pio && ~/pio/bin/pip install "platformio==6.1.*" "esptool==4.*"
+git clone --recursive https://github.com/youseetoo/uc2-esp32 && cd uc2-esp32
+~/pio/bin/pio run -e UC2_canopen_master_release
+```
+
+- Write the exact versions of PlatformIO and esptool that worked into the build script; the `*` above
+  is only for the first try.
+- `ccache` has to be on the PATH: most environments name it as compiler launcher, and the build fails
+  at the first file without it.
+- The platform versions are pinned in `platformio.ini` on purpose (`platform-espressif32` v6.3.2 for
+  the master, `espressif32@6.9.0` for the XIAO boards). Keep them.
+- Not pinned today, so two builds of one commit can differ: `pip install platformio esptool` in CI,
+  two libraries taken from the head of a git repository (`Adafruit_NeoPixel`, `youseetoo/AccelStepper`),
+  and several `^` version ranges. **Pin them** (exact versions, git libraries by commit), in
+  `platformio.ini` and in the workflow. That is part of work package 1.
+- Build one environment at a time in one checkout: a script copies that environment's `PinConfig.h`
+  to `main/PinConfig.h` before each build.
+
+**One build script for CI and the Pi.** Today the steps that turn a build into the published images
+are shell lines inside `build-frame.yaml` (per-axis loop, file names, `tools/write_fw_manifest.py`).
+Move them into one script, `tools/build_frame_images.sh`, that writes `build/fw-images/` with the
+images and `version.json`, and let the workflow call it. Then the Pi and CI build the same way, and
+`version.json` gives every image its sha256.
+
+### 5.3 Giving the images to ImSwitch
+
+ImSwitch lists a firmware server by asking for JSON (`GET <url>/` with `Accept: application/json`,
+`model/canbus/firmware_server.py:163`), which is what Caddy's file browser answers. A plain
+`python -m http.server` does not.
+
+```bash
+docker run --rm -p 8090:80 -v "$PWD/build/fw-images:/srv" caddy:2 caddy file-server --browse --root /srv --listen :80
+```
+
+```bash
+curl -s -H 'Accept: application/json' http://localhost:8090/ | head -c 300
+```
+
+Then `UC2ConfigController/setOTAFirmwareServer?server_url=http://<host>:8090`, and
+`checkFirmwareUpdates` shows each board against the build. If the openUC2 OS on the Pi already runs a
+`firmware-image-server`, putting the folder behind it is the same thing; write into section 4 which
+one is used.
+
+### 5.4 Flashing
+
+**While firmware and UC2-REST speak the same protocol:** ImSwitch's update, or the rig tests with
+`--sync-firmware`. Nothing to build.
+
+**When the protocol changes** (work package 2), the old UC2-REST cannot talk to a new master, and the
+new one refuses an old master. Flashing then must not depend on the motion protocol. It does not have
+to: a USB flash is esptool, and the OTA through the master has lines of its own (`/ota_start`,
+`ota_status`, `ota_rx`). The order is therefore the reverse of ImSwitch's update:
+
+1. Stop ImSwitch (one owner of the port).
+2. Master over USB with esptool: the app image at `0x10000`. Its partition table has one app and no
+   OTA slot, so USB is its only way.
+3. Wait until the new master answers the handshake of section 6.3.
+4. Each CAN node through that master with `tools/ota/canopen_ota_serial.py --port <port> --baud 921600
+   --node <id> --binary <image>`. Before sending, compare the node's `fwImage` with the file name.
+5. Scan, and compare every node's version with `version.json`. Only then start ImSwitch.
+
+Put these five steps into one script in the firmware repository, `tools/flash_frame.py`, which takes
+the folder of 5.2: it belongs to the firmware commit it flashes, and it is what UC2-REST's error
+message points to. Keep the protocol of the OTA lines unchanged in work package 2, so that a new
+master can still update an old motor board. Check exactly that on one node before all others.
+
+**What can go wrong, as read from the code:**
+
+| Case | What happens | What to do |
+|---|---|---|
+| OTA to a motor board breaks off, or power is lost | the old image stays (two app slots) | repeat |
+| The new image has a good checksum but does not start, or is the image of another role | **the board is gone from the bus.** There is no rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is not set), and nothing compares the image with the node | USB-C cable on that board: bootloader at `0x0`, partitions at `0x8000`, `boot_app0` at `0xd000`, app at `0x10000`; if esptool does not connect, hold BOOT and tap RESET |
+| A merged image is written at `0x0` | the board's stored values are gone: its CAN node id, its position, its end-switch lock | use the app-only images for updates; a merged one only for a new or dead board, and set the node id afterwards |
+| The master's flash is interrupted | the master needs a USB reflash | never interrupt it; ImSwitch's cancel does not |
+| A motor board restarts | its position is kept, "homed" is not | home before relying on Z |
+
+To make it reliable, in work package 1:
+
+- Rollback on the XIAO boards: an image that does not get onto the CAN bus within some seconds after
+  its first start falls back to the one before.
+- The node refuses an image whose role is not its own (the image name is in the binary as
+  `UC2_FW_IMAGE`; the host sends it with `/ota_start`).
+
+## 6. The new serial protocol
+
+No compatibility: the old forms go, in the firmware, in UC2-REST and in ImSwitch, in one step.
+
+### 6.1 What is wrong today
+
+| Fact | Where |
+|---|---|
+| A board counts as UC2 when any line after `/state_get` contains `++`. `identity="UC2_Feather"` is stored and never compared | UC2-REST `mserial.py:368-398`, `:47` |
+| No protocol or version number exists, on either side | firmware `State.h:10-14`; UC2-REST |
+| A named port that fails falls back to a scan of all ports, and then to a mock, without an error | `mserial.py:156-161` |
+| Three ways to learn that a move ended: counting answer frames, `use_qid_done` (off, and it would break every `_get`), polling the position | `mserial.py:587-696`, `motor.py:984-1005` |
+| A failure comes back as a string (`"No response received"`, `"Failed to Send"`), "nothing to do" too | `mserial.py`, `motor.py:881` |
+| No frame within 1 s ends the wait whatever the timeout, and the flag it leaves aborts the next command of any thread | `mserial.py:682-697` |
+| A frame without a qid is filed under the last qid seen; qids wrap at 254 | `mserial.py:501-509`, `:400` |
+| Any line that contains the word "error" resets the reader | `mserial.py:471-479` |
+| Many getters fail on every call, because the answer is a list and they read it as a dict (`get_motors`, `get_soft_limits`, `isBusy`, the encoder functions) | `motor.py:1571`, `:1084`, `:294` |
+| Answers are wrapped as `++`, JSON, `--` and a NUL byte; four places write that framing themselves, past the output queue | firmware `SerialProcess.cpp:268-290`; `HomeMotor.cpp:906`, `FocusScan.cpp:108`, `MessageController.cpp:203`, `LedController.cpp:1280` |
+| Errors of the firmware carry no qid; an unknown task answers with qid -1 | `SerialProcess.cpp:462-546`, `:920` |
+| A full input queue (16) or output queue (10) drops a message with only a log line | `SerialProcess.cpp:386`, `:290` |
+| A move's qid ends after 30 s as `timeout`, however long the move is; the later `done` is ignored | `QidRegistry.h:12`, `QidRegistry.cpp:149` |
+| Position and arrival: section 2 of `LIMITS_AND_OBJECTIVE_MODEL.md` | |
+
+### 6.2 Lines and three kinds of message
+
+- In both directions: one JSON object per line, and nothing else on that port in a release image. No
+  `++`, no `--`, no NUL byte. A line that does not parse is dropped and counted (debug images print
+  log lines).
+- Every request carries a `qid`: a positive integer the host counts up, without wrapping.
+
+What the board sends is one of three kinds, told apart by one key:
+
+| Kind | Has | When |
+|---|---|---|
+| **reply** | `qid`, `ok` | exactly one per request, as soon as it is read and checked. `"ok": 1` with the data of a `_get`; or `"ok": 0` with `"error"` (one word from a fixed list: `bad_request`, `unknown_task`, `busy`, `limit`, `unreachable`, `estop`) and a `"message"` for people |
+| **end** | `qid`, `end` | exactly one per request that was accepted and takes time: a move, a jog, homing, a scan. `"end"` says how it ended: `reached`, `stopped`, `limit` (end switch), `replaced` (a newer command for the same axis), `timeout`, `error`. It carries the position of each axis of that request |
+| **event** | `event`, no `qid` | something the host did not ask for: an axis moved by the gamepad came to rest (`position`), the emergency stop, a camera trigger of a scan (`cam`), a fault of an axis |
+
+Rules that make it robust:
+
+1. The reply comes before the end. Neither is ever dropped: if a queue is full, the sender waits.
+   Events may be dropped, and the next one then says how many were lost.
+2. Every accepted request that takes time ends, also a move of length 0, a move refused at an end
+   switch (reply `ok: 0`, `limit`), and a move that a newer one replaces.
+3. A Stop is a request like any other: its reply carries the positions of the stopped axes; the moves
+   it ended get their `end` `stopped`.
+4. The board sets no time limit of its own on a move. It ends a move with `error` when the motor
+   board stops answering.
+5. A position is always steps of one axis, with its `stepperid`.
+
+In the firmware the reply is written in one place, the dispatcher in `SerialProcess.cpp`, from what
+a handler returns. The end is written in one place too, called by the path of local motors
+(`FocusMotor`) and by the CAN path (`CANopenModule.cpp:2854`).
+
+### 6.3 Handshake
+
+Request: `{"task": "/state_get", "qid": 1}`. Reply:
+
+```json
+{"qid": 1, "ok": 1, "uc2": 3, "firmware": "v2026.2.0-4-g1a2b3c4-t20270105101500",
+ "image": "esp32_UC2_canopen_master_release.bin", "board": "UC2_canopen_master",
+ "role": "master", "node": 1, "mac": "AA:BB:CC:DD:EE:FF"}
+```
+
+- `uc2` is the protocol number, an integer. It starts at 3 (the firmware calls today's generation
+  "V2.0") and goes up with every change that an older host or board would get wrong. One constant in
+  the firmware, one in UC2-REST (`uc2rest.PROTOCOL`). The package version cannot do this: a
+  development install reports `0.0.0`.
+- `firmware`, `image`, `board` are today's `identifier_version`, `identifier_image`, `pindef`.
+  `identifier_name`, `identifier_id`, `identifier_author`, `IDENTIFIER_NAME` go.
+- The scan of the bus (`/can_act` with `scan`) reports `uc2` per node as well.
+
+What UC2-REST does at connect:
+
+| It finds | It does |
+|---|---|
+| A named port that cannot be opened, or that does not answer within 3 s | raises. No scan of other ports, no mock. A mock only when asked for by name |
+| No port named | tries the USB serial ports and takes the first that answers with `uc2` (and `role` master, if only a master is wanted) |
+| An answer in the old form (a line with `++`, or `identifier_name`) | raises `FirmwareMismatch`: the board is UC2 but too old |
+| `uc2` other than its own number | raises `FirmwareMismatch` with the board's image, its firmware version, both numbers and what to do: "flash the firmware that belongs to this UC2-REST: in ImSwitch, System Update, Firmware, over a USB cable; without ImSwitch, `tools/flash_frame.py` of uc2-esp32" |
+| The master fits, a CAN node does not | connects, because the node can only be updated through the master, and lists the nodes in `client.outdated_nodes` |
+
+Recognising the old answer is the one place that knows the old form, and only for that message.
+
+ImSwitch: with a `FirmwareMismatch`, or with outdated nodes, `ESP32Manager` creates no stage, laser or
+LED on that board, and the web app opens the firmware dialog with the message. Its USB flash needs no
+connection to the board, and its update over CAN works as soon as the master fits.
+
+### 6.4 Motion
+
+`/motor_get`, reply:
+
+```json
+{"qid": 7, "ok": 1, "scan": 0, "steppers": [
+  {"stepperid": 1, "position": 123456, "moving": 0, "homed": 1, "limit": 0, "fresh": 1}]}
+```
+
+`moving` is the motor board's own state for a CAN axis. `fresh: 0` marks a value the motor board did
+not answer for just now. `limit` is -1, 0 or +1: the side an end switch locks.
+
+UC2-REST, the whole motor interface that is left:
+
+| Call | Returns |
+|---|---|
+| `motor.move(targets, absolute=True, speed, acceleration, wait=True, timeout)` | a `Move` with `end` and `positions`; without `wait`, one to `wait()` on |
+| `motor.jog(speeds)`, `motor.stop(ids)` | after the board's reply |
+| `motor.state(ids)` | per axis position, moving, homed, limit, fresh |
+| `motor.position`, `motor.moving`, `motor.homed` | what the board reported last; not a number before the first report |
+| `motor.home(id, …)`, `motor.scan(…)`, `motor.stop_scan()` | like `move` |
+
+- A failure is an exception (`NoAnswer`, `Refused` with the error word), never a string.
+- `position` holds only what the board reported. The target of the last command is kept apart, for
+  the estimate of the travel time.
+- One lock per board around writing a motor command; a Stop is written at once.
+- The board gets absolute targets only. A relative move is added by UC2-REST to the last target while
+  the axis moves, else to the reported position. `isabs` goes from the protocol.
+- One fallback, in one place: when a move's `end` does not come within its time limit, `Move.wait`
+  asks `motor.state()` once and decides from that.
+- Units and direction are applied in one place for moves, jogs and scans. Today a scan ignores the
+  direction of an axis (`motor.py:1704-1755`).
+
+### 6.5 Scan
+
+- A scan command while one runs is refused with `busy` **before** any setting is taken over. Today
+  the settings of the running scan are overwritten first (`MotorJsonParser.cpp:152-249`).
+- `/motor_get` says `"scan": 1` while one runs.
+- Stopping a scan also stops its axes, and the scan ends with `end` `stopped`.
+- The `end` carries the number of frames triggered and of moves that timed out.
+
+### 6.6 What goes
+
+Check each with a search over all three repositories and the firmware's own tools before deleting.
+
+| Repository | Goes |
+|---|---|
+| Firmware | the `++`/`--` framing and its four copies; `serialize(int)` (`SerialProcess.cpp:571`); the unused copy `processJsonDocument` (`:302`); `SerialProtocol.cpp` (MessagePack, about 750 lines, not built); the `qid`/`state` messages and `/qid_state`; `isDone` messages; relative moves; the `softlimits` keys; hard limits parsed twice (`MotorJsonParser.cpp:545`, `DeviceRouter.cpp:231`); blocks for builds without CANopen that refer to deleted code |
+| UC2-REST | `identity`, `host`, `port`, `logger` of `UC2Client`; the fallback to a mock; the second `MockSerial`; counting frames, `use_qid_done`, position polling, `_verify_reported_positions`, `resetLastCommand`, both `breakCurrentCommunication`; `startStageScanning` and `stopStageScanning` (the second raises on every call); `_probeDeviceIdentity`; `rotator.py`, a copy of an old `motor.py`, if nothing uses it; the `move_x`, `move_xy`, … wrappers if nothing calls them |
+| ImSwitch | what `LIMITS_AND_OBJECTIVE_MODEL.md` section 2 lists; `identity`, `host`, `port`, `override_firmwarecheck` in `ESP32Manager.py`; the fallbacks for older UC2-REST in `UC2ConfigManager.py`; `nudgeOnStart`; `BoardLimits.py` |
+
+Two bugs found on the way, to fix where they are:
+
+- Firmware: the direction of motor A is stored under the key `motainv` and read from `motainvert`, so
+  it is lost at a restart (`MotorJsonParser.cpp:393`, `FocusMotor.cpp:323`).
+- Firmware: a `hardlimits` entry without `enabled` switches the end switches of that axis **off**,
+  although the comment says the default is on (`MotorJsonParser.cpp:602`, `DeviceRouter.cpp:256`).
+
+Open, to decide with the user when section 4 is filled in: **backlash.** UC2-REST adds steps when an
+axis reverses and never takes them back, so the position the board reports is off by the backlash
+after a reversal (`motor.py:903-915`). If the setup's backlash is 0 this does not matter. If it is
+not, a position has two meanings today, and that has to end before ImSwitch trusts reports.
+
+### 6.7 A board for tests without hardware
+
+UC2-REST's `MockSerial` sends no valid answers, so it cannot test the protocol. ImSwitch has a
+simulated motor board of its own in `test_objective_guard_board.py`. Make one: a small class in
+UC2-REST that speaks the protocol of this section over a pipe (moves take time, end messages, Stop,
+an end switch, a wrong `uc2`), used by UC2-REST's tests and imported by ImSwitch's.
+
+## 7. Work packages
+
+In this order. Each ends with its checks of section 8 passing on the FRAME.
+
+| # | Package | Done when |
+|---|---|---|
+| 0 | Section 4: the table and the baseline run | the table is filled in |
+| 1 | Building and flashing (section 5): the build on the Pi or the CI route, pinned versions, `tools/build_frame_images.sh`, `tools/flash_frame.py`, rollback, the role check | every board is flashed from a build made on the Pi, twice, without a cable; one deliberately wrong image is refused |
+| 2 | The protocol (section 6) in the firmware and in UC2-REST, with the test board of 6.7 | UC2-REST's tests pass against the test board; on the FRAME checks 3 to 8 pass; an old master and an old motor board each give the mismatch message |
+| 3 | ImSwitch on the new protocol: `ESP32Manager`, `ESP32StageManager`, `GuardedStage.py` shrink as `LIMITS_AND_OBJECTIVE_MODEL.md` section 2 says, one row at a time | the unit tests pass; the rig tests pass as in the baseline or better |
+| 4 | Limits and objective records (`LIMITS_AND_OBJECTIVE_MODEL.md` sections 4 to 6): `model/stage_limits.py` from the reference file, the records, one set of focus points, the SiLA property, `BoardLimits.py` out | old and new answer agree in a test over random moves before the old code goes; checks 9 to 11 pass |
+| 5 | Performance mode (below) | check 12 passes, or the user decides to switch the mode off in the web app |
+| 6 | The web app (below) | the user has seen it on the FRAME |
+
+After each package: `AGENTS.md` section 4 and the documents it names say what is true now.
+
+### Package 5: is the performance mode working?
+
+Not known to. What the repositories say:
+
+- `docs/SLIDE_SCANNER.md` (2026-12-23): tested with a simulated camera and stage only. A run on the
+  FRAME on 2026-12-22 had no trigger at the camera; it waited 300 s, reported success and saved live
+  pictures as scan images. That reporting is fixed; whether a run works was not tried since.
+- The firmware has the scan for a master with CAN axes (`STAGE_SCAN=1`, `StageScan.cpp:10-17`), but
+  no record of a run on hardware.
+
+It needs one of two things: the camera's trigger input wired to GPIO27 of the master ("hardware"),
+or the trigger mode "software", in which the board reports each field and ImSwitch triggers.
+
+Known from the code, to look at in this order:
+
+| What | Where |
+|---|---|
+| A scan ignores the direction of an axis, so an inverted axis scans the wrong way | UC2-REST `motor.py:1704-1755` |
+| The scan waits until an axis reports exactly the target; when that times out, the picture is still taken and only counted | firmware `StageScan.cpp:235-257`, `:317` |
+| A start coordinate of 0 means "from where the stage is" | `StageScan.cpp:468-474` |
+| A report per field and per picture can overflow the output queue of 10 | `SerialProcess.cpp:290` |
+| The light is switched on a CAN node without a confirmation, and the exposure is not part of the timing (`tPost` is 50 ms whatever the exposure) | `StageScan.cpp:284-291`; `experiment_performance_mode.py` |
+| The trigger callback is registered through `UC2ConfigManager.ESP32` and removed through `mStage._rs232manager._esp32`; check that both are the same client | `experiment_performance_mode.py:734`, `:755` |
+
+### Package 6: the web app
+
+Today limits and lens values are spread over Motor Settings (travel, focus ceiling), the Objective
+page (lens protection, holder), FRAME Settings (homing, pixel calibration), the SiLA settings (focus
+ceiling) and notes in the live view. Proposed, and to be shown to the user before it is built:
+
+- **Objective page**, the one place for lenses and the Z limit: one card per lens with every value of
+  its record (focus, working distance, pixel size and when it was calibrated, camera settings); the
+  limit at the present place, which lens sets it and why; the sample (points, glass); the holder; the
+  warning for a pair of lenses that cannot work together.
+- **Motor Settings**: motors and travel ranges only. No focus ceiling.
+- **SiLA settings**: the limit, read only.
+- One message for a refused move everywhere, with a link to the Objective page (the `sigStageLimit`
+  toast exists).
+- Gone: "Half way to the glass / Own range / No limit", the switch for the lens beside the beam,
+  "Limits on the motor board".
+
+## 8. Checks on the FRAME
+
+Checks 5 to 11 run with the sample taken out. New checks become tests in
+`imswitch/imcontrol/_test/hil/` (one file each, as its README says), so that they run again later.
+
+| # | After | Check | Moves? | Passes when |
+|---|---|---|---|---|
+| 1 | 0 | The baseline run of section 4 | 10 µm per axis | recorded |
+| 2 | 1 | Flash all boards from a build on the Pi, then again | no | every node reports the build's version, both times; `firmware_server` passes |
+| 3 | 2 | `motor.state()` 500 times at rest, then during one long X move | X, slowly | at rest never moving; during the move always moving; nothing missing; no axis carries another's position |
+| 4 | 2 | A move of length 0; a Stop at rest; a move into a pressed end switch | X | each gives its one reply and, where accepted, its one end with the reason |
+| 5 | 2 | Start a long X move without waiting and read `motor.position` at once | X | it shows the start, not the target |
+| 6 | 2 | 200 times: Stop from a second thread 0 to 50 ms after a move command | X | the axis stands after every one, and every move has its end |
+| 7 | 2 | A master with the old firmware, then one motor board with the old firmware | no | `FirmwareMismatch` with the reflash text; the node in `outdated_nodes`; ImSwitch shows the firmware dialog and creates no stage |
+| 8 | 2 | A second scan while one runs | X, Y | refused with `busy`; the first ends where it was planned to |
+| 9 | 4 | With both lenses: Z up in steps of 50 µm from 500 µm below the limit | Z | the last allowed step ends at or below `zLimit`; the next is refused and names the lens that sets the limit |
+| 10 | 4 | Lens change with Z above the retract height | Z, turret | Z goes back first, the turret turns, Z comes up only as far as allowed |
+| 11 | 4 | A full FRAME calibration, then a scan of one slide with each lens, with a focus map | all | the report's foci equal `slots[k].focusZ`; the limit follows the slide's tilt; no move refused that was allowed before |
+| 12 | 5 | A 3 × 3 field scan in performance mode, trigger by software, then by cable if it is wired | X, Y, light | nine pictures each, at the planned places, and the board's count of triggers equals the pictures saved |
+| 13 | all | `python -m imswitch.imcontrol._test.hil out` | all | as the baseline or better |
+
+## 9. Later: limits on the motor boards, without locking an axis
+
+For the gamepad work. The firmware has no travel limit today, and ImSwitch's `BoardLimits.py`, which
+sent one, is removed in package 4. When limits come to the motor boards, they must never leave an
+axis that cannot be moved because the board believes a wrong position or state:
+
+1. A limit lives in RAM only. A restart of the board clears it; nothing of it is written to flash.
+2. It acts only while the axis was homed since the board started. Without that its position means
+   nothing, and the limit is off.
+3. Moving away from a limit is always allowed.
+4. Homing ignores it.
+5. One command clears all limits of a board, and `/motor_get` shows them (minimum, maximum, on or
+   off), so that the host can say why an axis does not move.
+6. The host sets them after connecting and after every change; it does not assume they are still
+   there.
+
+The same care is due to what exists already: the end-switch lock of a direction is stored in flash
+and survives a restart (`FocusMotor.cpp:553-567`). It lets the axis move away, and homing passes it.
+Today a move it refuses is reported only on the motor board's own USB port, so from the host the
+axis just does not move. With the protocol of section 6 that is a reply `ok: 0`, `limit`, and
+`/motor_get` shows the locked side. The lock is released with
+`{"task": "/motor_act", "hardlimits": {"steppers": [{"stepperid": 1, "clear": 1}]}}`.
+
+## 10. Not verified
+
+- Whether PlatformIO builds these environments on the Pi.
+- Whether the `firmware-image-server` container can be pulled on the Pi, and whether the Caddy line of
+  5.3 gives the listing ImSwitch expects.
+- How long an OTA to one node takes with today's firmware (measured once on a bench in September:
+  41 to 48 s for 880 KB).
+- Which firmware the FRAME's boards run, and whether all motor boards have the fix of 2026-12-19 for
+  positions of another axis.
+- Everything about performance mode on hardware.
+- The line numbers: they are of the commits in the table at the top. Read the code again before
+  relying on one.

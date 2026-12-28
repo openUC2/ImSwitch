@@ -7,7 +7,9 @@ INF = float("inf")
 
 class StageLimitError(ValueError):
     """A move target lies in the no-go area outside an axis' travel limits (reason
-    "travelLimit") or past the focus ceiling (reason "focusCeiling")."""
+    "travelLimit") or past the focus ceiling (reason "focusCeiling"), a lens would come too
+    close to the sample (reason "objectiveGuard"), or an axis would be homed while homing is
+    locked (reason "homingLocked")."""
 
     def __init__(self, message: str = "", reason: str = "travelLimit"):
         super().__init__(message)
@@ -238,6 +240,15 @@ class PositionerManager(ABC):
                           "enabled": bool(self.limitEnabled.get(ax))}
         return limits
 
+    # Homing lock: why no axis may be homed now, "" = it may. One for all stages, set by the
+    # PositionersManager before it creates them, so that homing at start-up is locked too.
+    homingLock = ""
+
+    def checkHoming(self):
+        """Raise StageLimitError (and tell the UI) while homing is locked."""
+        if self.homingLock:
+            raise self._limitBlocked(f"Homing refused: {self.homingLock}", reason="homingLocked")
+
     def _limitBlocked(self, message, reason="travelLimit", axis=None):
         """Tell the UI that a move was refused (``axis``: whose limit, for its "Change limit"
         button) and return the error to raise."""
@@ -251,7 +262,7 @@ class PositionerManager(ABC):
     def checkTravelLimits(self, deviceTargets):
         """Raise StageLimitError (and tell the UI) when a device-frame target
         {axis: µm} lies outside an enabled axis' [min, max]."""
-        ceiling = self.focusCeilingZ
+        ceiling = None if self.guardReplacesCeiling() else self.focusCeilingZ
         target_z = deviceTargets.get("Z")
         if ceiling is not None and target_z is not None and \
                 (float(target_z) - float(ceiling)) * self.zTowardSign > 0:
@@ -267,6 +278,19 @@ class PositionerManager(ABC):
                 raise self._limitBlocked(
                     f"{self.name} {ax}: move refused, target {target:.0f} µm (device frame) is "
                     f"outside the travel range [{lo:.0f}, {hi:.0f}] µm", axis=ax)
+
+    # Lens protection (GuardedStage.py): only the managers that check every move support it.
+    supportsObjectiveGuard = False
+    objectiveGuard = None
+
+    def guardReplacesCeiling(self) -> bool:
+        """With the lens protection working, its limit per lens counts instead of the one focus
+        ceiling for all of them."""
+        return False
+
+    def checkGuard(self, targets):
+        """Raise StageLimitError when the way to ``targets`` (device frame) brings a lens too
+        close to the sample. Without protection every way is fine."""
 
     def getDevicePositionAxis(self, axis="X"):
         """Raw device position (no offset applied) for the given axis.

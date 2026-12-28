@@ -23,7 +23,7 @@ def to_display(img):
     99.9th percentile, square-root stretched when the frame is mostly dark."""
     img = np.asarray(img)
     if img.ndim == 3 and img.dtype == np.uint8:
-        return img[..., :3].copy()
+        return cv2.cvtColor(np.ascontiguousarray(img[..., :3]), cv2.COLOR_RGB2BGR)
     g = img.astype(np.float32) if img.ndim == 2 else img.astype(np.float32).mean(axis=2)
     lo, hi = float(np.percentile(g, 0.1)), float(np.percentile(g, 99.9))
     x = np.clip((g - lo) / max(hi - lo, 1e-6), 0, 1)

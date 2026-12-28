@@ -57,7 +57,7 @@ import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as laserSlice from "../state/slices/LaserSlice.js";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 
-import apiLiveViewControllerSetStreamParameters from "../backendapi/apiLiveViewControllerSetStreamParameters";
+import apiLiveViewControllerSetDetectorStreamParameters from "../backendapi/apiLiveViewControllerSetDetectorStreamParameters";
 import apiLiveViewControllerGetStreamParameters from "../backendapi/apiLiveViewControllerGetStreamParameters";
 import apiLiveViewControllerStartLiveView from "../backendapi/apiLiveViewControllerStartLiveView";
 import apiLiveViewControllerStopLiveView from "../backendapi/apiLiveViewControllerStopLiveView";
@@ -66,6 +66,27 @@ import {
   apiLiveViewControllerGetLiveViewPresets,
   apiLiveViewControllerSetLiveViewPresets,
 } from "../backendapi/apiLiveViewControllerLiveViewPresets";
+import { useT } from "../i18n";
+
+const PRESET_PARAMS = [
+  "subsampling_factor", "throttle_ms", "jpeg_quality", "compression_algorithm",
+  "compression_level", "auto_contrast", "window_low", "window_high",
+];
+
+/** The stream parameters of a preset, in the names of the backend. */
+export const presetStreamParams = (preset) => {
+  if (preset.streamParams) return preset.streamParams;
+  const s = preset.streamSettings?.[preset.imageFormat];
+  if (!s) return null;
+  const params = {
+    subsampling_factor: s.subsampling?.factor ?? s.subsampling_factor,
+    throttle_ms: s.throttle_ms,
+    jpeg_quality: s.quality,
+    compression_algorithm: s.compression?.algorithm,
+    compression_level: s.compression?.level,
+  };
+  return Object.fromEntries(Object.entries(params).filter(([, v]) => v != null));
+};
 
 const STORAGE_KEY_V1 = "imswitch.streamPresets.v1";
 const STORAGE_KEY = "imswitch.streamPresets.v2";
@@ -109,6 +130,7 @@ const writePresets = (presets) => {
 };
 
 const StreamPresets = () => {
+  const t = useT();
   const dispatch = useDispatch();
   const liveStreamState = useSelector(liveStreamSlice.getLiveStreamState);
   const liveViewState = useSelector(liveViewSlice.getLiveViewState);
@@ -173,9 +195,9 @@ const StreamPresets = () => {
     writePresets(presets);
     if (serverLoaded.current)
       apiLiveViewControllerSetLiveViewPresets(presets).catch(() =>
-        setError("Presets saved in this browser only: the server did not answer."),
+        setError(t("Presets saved in this browser only: the server did not answer.")),
       );
-  }, [presets]);
+  }, [presets, t]);
 
   // Snapshot of "what the user would save right now."
   const currentSnapshot = useMemo(
@@ -282,10 +304,20 @@ const StreamPresets = () => {
     return result;
   };
 
+  const fetchStreamParams = async () => {
+    try {
+      const all = await apiLiveViewControllerGetStreamParameters();
+      const p = all?.per_detector?.[currentSnapshot.currentDetector];
+      return p ? Object.fromEntries(PRESET_PARAMS.map((key) => [key, p[key]])) : null;
+    } catch (_e) {
+      return null;
+    }
+  };
+
   const handleSave = async () => {
     const name = newName.trim();
     if (!name) {
-      setError("Please enter a name for the preset.");
+      setError(t("Please enter a name for the preset."));
       return;
     }
     setError("");
@@ -316,6 +348,9 @@ const StreamPresets = () => {
       streamSettings: saveSections.streaming
         ? currentSnapshot.streamSettings
         : null,
+      // What the server uses for this camera (names of StreamParams); presets saved before
+      // 2026-12 have only streamSettings.
+      streamParams: saveSections.streaming ? await fetchStreamParams() : null,
       snapFormat: saveSections.streaming ? currentSnapshot.snapFormat : null,
       recordFormat: saveSections.streaming
         ? currentSnapshot.recordFormat
@@ -335,7 +370,7 @@ const StreamPresets = () => {
     setPresets((prev) => [...prev, newPreset]);
     setNewName("");
     setSaveOpen(false);
-    setInfo(`Saved preset "${name}".`);
+    setInfo(t("Saved preset \"{name}\".", { name }));
   };
 
   const handleDelete = (id) => {
@@ -429,68 +464,13 @@ const StreamPresets = () => {
 
       // 1) Stream format + settings → Redux + backend
       if (sec.streaming && preset.imageFormat) {
-        dispatch(liveStreamSlice.setImageFormat(preset.imageFormat));
-        // Auto-stretch the histogram window to the format's native range, the
-        // same way StreamControlOverlay does it when the user clicks the
-        // protocol button — otherwise binary frames stay clipped to the old
-        // (likely JPEG 0–255) min/max and look black.
-        if (preset.imageFormat === "jpeg" || preset.imageFormat === "mjpeg") {
-          dispatch(liveStreamSlice.setMinVal(0));
-          dispatch(liveStreamSlice.setMaxVal(255));
-        } else {
-          // binary / webrtc → full 16-bit range
-          dispatch(liveStreamSlice.setMinVal(0));
-          dispatch(liveStreamSlice.setMaxVal(65535));
-        }
-      }
-      if (sec.streaming && preset.streamSettings) {
-        dispatch(liveStreamSlice.setStreamSettings(preset.streamSettings));
-      }
-      // Push the protocol-specific params to the backend so the actual stream
-      // matches what the preset describes. Because no stream is running at
-      // this point (we stopped everything in step 0), setStreamParameters
-      // just updates defaults — it won't auto-restart on the old detector.
-      if (sec.streaming && preset.streamSettings) {
-        const bin = preset.streamSettings.binary;
-        const jpg = preset.streamSettings.jpeg;
-        if (bin?.enabled) {
+        dispatch(liveStreamSlice.setFormat(preset.imageFormat));
+        const params = presetStreamParams(preset);
+        const name = preset.currentDetector || currentSnapshot.currentDetector;
+        if (params && name) {
           try {
-            await apiLiveViewControllerSetStreamParameters("binary", {
-              compression_algorithm: bin.compression?.algorithm,
-              compression_level: bin.compression?.level,
-              subsampling_factor:
-                bin.subsampling?.factor ?? bin.subsampling_factor ?? 4,
-              throttle_ms: bin.throttle_ms ?? 100,
-            });
-          } catch (_e) {
-            /* non-fatal */
-          }
-        }
-        if (jpg?.enabled) {
-          try {
-            await apiLiveViewControllerSetStreamParameters("jpeg", {
-              jpeg_quality: jpg.quality,
-              subsampling_factor:
-                jpg.subsampling?.factor ?? jpg.subsampling_factor ?? 1,
-              throttle_ms: jpg.throttle_ms ?? 100,
-            });
-          } catch (_e) {
-            /* non-fatal */
-          }
-        }
-        // MJPEG defaults use the same knobs as JPEG; the worker class
-        // is different on the backend but the StreamParams overlap.
-        const mjp = preset.streamSettings.mjpeg;
-        if (mjp?.enabled) {
-          try {
-            await apiLiveViewControllerSetStreamParameters("mjpeg", {
-              jpeg_quality: mjp.quality ?? jpg?.quality ?? 85,
-              subsampling_factor:
-                mjp.subsampling?.factor ??
-                mjp.subsampling_factor ??
-                jpg?.subsampling?.factor ??
-                1,
-              throttle_ms: mjp.throttle_ms ?? jpg?.throttle_ms ?? 100,
+            await apiLiveViewControllerSetDetectorStreamParameters(name, {
+              ...params, protocol: preset.imageFormat,
             });
           } catch (_e) {
             /* non-fatal */
@@ -651,59 +631,15 @@ const StreamPresets = () => {
         }
       }
 
-      // 6) Re-confirm backend stream params and push them back into Redux so
-      // the settings dialog / overlay reflects the new state on next open.
-      // Without this, the dialog keeps showing the pre-apply draft because it
-      // hydrates from Redux at mount time.
-      try {
-        const fresh = await apiLiveViewControllerGetStreamParameters();
-        const protos = fresh?.protocols || {};
-        const currentProtocol = fresh?.current_protocol || preset.imageFormat;
-        const merged = {
-          binary: {
-            enabled: protos.binary?.is_active ?? currentProtocol === "binary",
-            compression: {
-              algorithm: protos.binary?.compression_algorithm ?? "lz4",
-              level: protos.binary?.compression_level ?? 0,
-            },
-            subsampling: { factor: protos.binary?.subsampling_factor ?? 4 },
-            throttle_ms: protos.binary?.throttle_ms ?? 100,
-          },
-          jpeg: {
-            enabled: protos.jpeg?.is_active ?? currentProtocol === "jpeg",
-            quality: protos.jpeg?.jpeg_quality ?? 85,
-            subsampling: { factor: protos.jpeg?.subsampling_factor ?? 1 },
-            throttle_ms: protos.jpeg?.throttle_ms ?? 100,
-          },
-          webrtc: {
-            enabled: protos.webrtc?.is_active ?? currentProtocol === "webrtc",
-            max_width: protos.webrtc?.max_width ?? 1280,
-            throttle_ms: protos.webrtc?.throttle_ms ?? 33,
-            subsampling_factor: protos.webrtc?.subsampling_factor ?? 1,
-          },
-          crop_size:
-            protos.binary?.crop_size ||
-            protos.jpeg?.crop_size ||
-            protos.webrtc?.crop_size ||
-            0,
-        };
-        dispatch(liveStreamSlice.setStreamSettings(merged));
-        if (currentProtocol) {
-          dispatch(liveStreamSlice.setImageFormat(currentProtocol));
-        }
-      } catch (_e) {
-        /* ignore */
-      }
-
       if (illuErrors.length > 0) {
         setError(
-          `Applied preset "${preset.name}", but some illumination devices failed: ${illuErrors.join("; ")}`,
+          t("Applied preset \"{name}\", but some illumination devices failed: {illuErrors}", { name: preset.name, illuErrors: illuErrors.join("; ") }),
         );
       } else {
-        setInfo(`Applied preset "${preset.name}".`);
+        setInfo(t("Applied preset \"{name}\".", { name: preset.name }));
       }
     } catch (e) {
-      setError(`Failed to apply preset: ${e.message || e}`);
+      setError(t("Failed to apply preset: {message}", { message: e.message || e }));
     }
   };
 
@@ -780,17 +716,17 @@ const StreamPresets = () => {
 
   /** Validate the draft. Returns an error string or "" if OK. */
   const validateDraft = (d) => {
-    if (!d) return "No preset to save.";
-    if (!d.name || !d.name.trim()) return "Name must not be empty.";
+    if (!d) return t("No preset to save.");
+    if (!d.name || !d.name.trim()) return t("Name must not be empty.");
     if (d.exposure != null && d.exposure !== "" && !(Number(d.exposure) > 0)) {
-      return "Exposure must be a positive number.";
+      return t("Exposure must be a positive number.");
     }
     if (d.gain != null && d.gain !== "" && Number.isNaN(Number(d.gain))) {
-      return "Gain must be a number.";
+      return t("Gain must be a number.");
     }
     for (const l of d.illumination?.lasers || []) {
       if (l?.power != null && l.power !== "" && Number.isNaN(Number(l.power))) {
-        return `Laser "${l.name}" power must be a number.`;
+        return t("Laser \"{name}\" power must be a number.", { name: l.name });
       }
     }
     for (const l of d.illumination?.leds || []) {
@@ -799,7 +735,7 @@ const StreamPresets = () => {
         l.intensity !== "" &&
         Number.isNaN(Number(l.intensity))
       ) {
-        return `LED "${l.name}" intensity must be a number.`;
+        return t("LED \"{name}\" intensity must be a number.", { name: l.name });
       }
     }
     return "";
@@ -839,7 +775,7 @@ const StreamPresets = () => {
     setPresets((prev) =>
       prev.map((p) => (p.id === normalized.id ? normalized : p)),
     );
-    setInfo(`Updated preset "${normalized.name}".`);
+    setInfo(t("Updated preset \"{name}\".", { name: normalized.name }));
     closeEdit();
   };
 
@@ -865,7 +801,7 @@ const StreamPresets = () => {
       return;
     }
     setPresets((prev) => [...prev, clone]);
-    setInfo(`Saved preset "${clone.name}".`);
+    setInfo(t("Saved preset \"{name}\".", { name: clone.name }));
     closeEdit();
   };
 
@@ -881,7 +817,7 @@ const StreamPresets = () => {
       ...prev.filter((p) => p.name !== clone.name || p.id === editedId),
       clone,
     ]);
-    setInfo(`Saved preset "${clone.name}" (overwrote existing).`);
+    setInfo(t("Saved preset \"{name}\" (overwrote existing).", { name: clone.name }));
     setOverwriteConfirm(null);
     closeEdit();
   };
@@ -908,18 +844,18 @@ const StreamPresets = () => {
       >
         <FormControl size="small" sx={{ minWidth: 200, flexGrow: 1 }}>
           <InputLabel>
-            {presets.length ? `Preset (${presets.length} saved)` : "Preset"}
+            {presets.length ? t("Preset ({presets} saved)", { presets: presets.length }) : t("Preset")}
           </InputLabel>
           <Select
             label={
-              presets.length ? `Preset (${presets.length} saved)` : "Preset"
+              presets.length ? t("Preset ({presets} saved)", { presets: presets.length }) : t("Preset")
             }
             value={selectedId}
             onChange={(e) => setSelectedId(e.target.value)}
           >
             {presets.length === 0 && (
               <MenuItem value="" disabled>
-                <em>(none saved yet)</em>
+                <em>{t("(none saved yet)")}</em>
               </MenuItem>
             )}
             {presets.map((p) => {
@@ -952,7 +888,7 @@ const StreamPresets = () => {
             })}
           </Select>
         </FormControl>
-        <Tooltip title="Apply the selected preset">
+        <Tooltip title={t("Apply the selected preset")}>
           <span>
             <Button
               size="small"
@@ -961,11 +897,11 @@ const StreamPresets = () => {
               disabled={!selectedId}
               onClick={handleApplySelected}
             >
-              Apply
+              {t("Apply")}
             </Button>
           </span>
         </Tooltip>
-        <Tooltip title="Edit the selected preset">
+        <Tooltip title={t("Edit the selected preset")}>
           <span>
             <IconButton
               size="small"
@@ -976,7 +912,7 @@ const StreamPresets = () => {
             </IconButton>
           </span>
         </Tooltip>
-        <Tooltip title="Delete the selected preset">
+        <Tooltip title={t("Delete the selected preset")}>
           <span>
             <IconButton
               size="small"
@@ -988,7 +924,7 @@ const StreamPresets = () => {
             </IconButton>
           </span>
         </Tooltip>
-        <Tooltip title="Save objective, exposure, gain, illumination and stream settings as a preset (stored in this browser)">
+        <Tooltip title={t("Save objective, exposure, gain, illumination and stream settings as a preset (stored in this browser)")}>
           <Button
             size="small"
             variant="outlined"
@@ -999,7 +935,7 @@ const StreamPresets = () => {
               setSaveOpen(true);
             }}
           >
-            Save current
+            {t("Save current")}
           </Button>
         </Tooltip>
       </Stack>
@@ -1010,11 +946,10 @@ const StreamPresets = () => {
         fullWidth
         maxWidth="xs"
       >
-        <DialogTitle>Save current settings as preset</DialogTitle>
+        <DialogTitle>{t("Save current settings as preset")}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
-            Stored locally in your browser only. The following parameters will
-            be saved:
+            {t("Stored locally in your browser only. The following parameters will be saved:")}
           </Typography>
           <Box sx={{ mb: 2, p: 1, bgcolor: "action.hover", borderRadius: 1 }}>
             <Stack spacing={0.75}>
@@ -1023,26 +958,26 @@ const StreamPresets = () => {
                   size="small"
                   color="primary"
                   variant="outlined"
-                  label={`Detector: ${currentSnapshot.currentDetector || "(none)"}`}
+                  label={t("Detector: {detector}", { detector: currentSnapshot.currentDetector || t("(none)") })}
                 />
                 <Chip
                   size="small"
-                  label={`Protocol: ${currentSnapshot.imageFormat || "?"}`}
+                  label={t("Protocol: {imageFormat}", { imageFormat: currentSnapshot.imageFormat || "?" })}
                 />
               </Stack>
               {currentSnapshot.streamSettings?.jpeg?.enabled && (
                 <Stack direction="row" spacing={1} flexWrap="wrap">
                   <Chip
                     size="small"
-                    label={`JPEG quality: ${currentSnapshot.streamSettings.jpeg.quality ?? "?"}`}
+                    label={t("JPEG quality: {quality}", { quality: currentSnapshot.streamSettings.jpeg.quality ?? "?" })}
                   />
                   <Chip
                     size="small"
-                    label={`JPEG subsample: ×${currentSnapshot.streamSettings.jpeg.subsampling?.factor ?? currentSnapshot.streamSettings.jpeg.subsampling_factor ?? "?"}`}
+                    label={t("JPEG subsample: ×{factor}", { factor: currentSnapshot.streamSettings.jpeg.subsampling?.factor ?? currentSnapshot.streamSettings.jpeg.subsampling_factor ?? "?" })}
                   />
                   <Chip
                     size="small"
-                    label={`JPEG throttle: ${currentSnapshot.streamSettings.jpeg.throttle_ms ?? "?"}ms`}
+                    label={t("JPEG throttle: {throttleMs}ms", { throttleMs: currentSnapshot.streamSettings.jpeg.throttle_ms ?? "?" })}
                   />
                 </Stack>
               )}
@@ -1050,15 +985,15 @@ const StreamPresets = () => {
                 <Stack direction="row" spacing={1} flexWrap="wrap">
                   <Chip
                     size="small"
-                    label={`Codec: ${currentSnapshot.streamSettings.binary.compression?.algorithm ?? "?"} L${currentSnapshot.streamSettings.binary.compression?.level ?? "?"}`}
+                    label={t("Codec: {algorithm} L{level}", { algorithm: currentSnapshot.streamSettings.binary.compression?.algorithm ?? "?", level: currentSnapshot.streamSettings.binary.compression?.level ?? "?" })}
                   />
                   <Chip
                     size="small"
-                    label={`Bin subsample: ×${currentSnapshot.streamSettings.binary.subsampling?.factor ?? "?"}`}
+                    label={t("Bin subsample: ×{factor}", { factor: currentSnapshot.streamSettings.binary.subsampling?.factor ?? "?" })}
                   />
                   <Chip
                     size="small"
-                    label={`Bin throttle: ${currentSnapshot.streamSettings.binary.throttle_ms ?? "?"}ms`}
+                    label={t("Bin throttle: {throttleMs}ms", { throttleMs: currentSnapshot.streamSettings.binary.throttle_ms ?? "?" })}
                   />
                 </Stack>
               )}
@@ -1066,42 +1001,46 @@ const StreamPresets = () => {
                 <Stack direction="row" spacing={1} flexWrap="wrap">
                   <Chip
                     size="small"
-                    label={`WebRTC max-w: ${currentSnapshot.streamSettings.webrtc.max_width ?? "?"}`}
+                    label={t("WebRTC max-w: {maxWidth}", { maxWidth: currentSnapshot.streamSettings.webrtc.max_width ?? "?" })}
                   />
                   <Chip
                     size="small"
-                    label={`WebRTC subsample: ×${currentSnapshot.streamSettings.webrtc.subsampling_factor ?? "?"}`}
+                    label={t("WebRTC subsample: ×{subsamplingFactor}", { subsamplingFactor: currentSnapshot.streamSettings.webrtc.subsampling_factor ?? "?" })}
                   />
                   <Chip
                     size="small"
-                    label={`WebRTC throttle: ${currentSnapshot.streamSettings.webrtc.throttle_ms ?? "?"}ms`}
+                    label={t("WebRTC throttle: {throttleMs}ms", { throttleMs: currentSnapshot.streamSettings.webrtc.throttle_ms ?? "?" })}
                   />
                 </Stack>
               )}
               <Stack direction="row" spacing={1} flexWrap="wrap">
                 <Chip
                   size="small"
-                  label={`Objective: ${currentSnapshot.objective?.name || `#${currentSnapshot.objective?.currentObjective ?? "?"}`}`}
+                  label={t("Objective: {objective}", {
+                    objective:
+                      currentSnapshot.objective?.name ||
+                      `#${currentSnapshot.objective?.currentObjective ?? "?"}`,
+                  })}
                 />
                 <Chip
                   size="small"
-                  label={`Snap: ${currentSnapshot.snapFormat}`}
+                  label={t("Snap: {snapFormat}", { snapFormat: currentSnapshot.snapFormat })}
                   variant="outlined"
                 />
                 <Chip
                   size="small"
-                  label={`Rec: ${currentSnapshot.recordFormat}`}
+                  label={t("Rec: {recordFormat}", { recordFormat: currentSnapshot.recordFormat })}
                   variant="outlined"
                 />
                 <Chip
                   size="small"
-                  label="exposure + gain (fetched on save)"
+                  label={t("exposure + gain (fetched on save)")}
                   variant="outlined"
                 />
                 <Chip
                   size="small"
                   icon={<IlluminationIcon />}
-                  label="illumination (fetched on save)"
+                  label={t("illumination (fetched on save)")}
                   variant="outlined"
                   color="warning"
                 />
@@ -1111,15 +1050,15 @@ const StreamPresets = () => {
           <TextField
             autoFocus
             fullWidth
-            label="Preset name"
+            label={t("Preset name")}
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="e.g. Overview 4× JPEG"
+            placeholder={t("e.g. Overview 4× JPEG")}
           />
 
           <Box sx={{ mt: 2 }}>
             <Typography variant="caption" color="text.secondary">
-              Include in preset:
+              {t("Include in preset:")}
             </Typography>
             <FormGroup row>
               <FormControlLabel
@@ -1135,7 +1074,7 @@ const StreamPresets = () => {
                     }
                   />
                 }
-                label="Streaming / protocol"
+                label={t("Streaming / protocol")}
               />
               <FormControlLabel
                 control={
@@ -1150,7 +1089,7 @@ const StreamPresets = () => {
                     }
                   />
                 }
-                label="Exposure + gain"
+                label={t("Exposure + gain")}
               />
               <FormControlLabel
                 control={
@@ -1165,7 +1104,7 @@ const StreamPresets = () => {
                     }
                   />
                 }
-                label="Objective"
+                label={t("Objective")}
               />
               <FormControlLabel
                 control={
@@ -1180,7 +1119,7 @@ const StreamPresets = () => {
                     }
                   />
                 }
-                label="Illumination"
+                label={t("Illumination")}
               />
             </FormGroup>
             {saveSections.objective && (
@@ -1195,7 +1134,7 @@ const StreamPresets = () => {
                 }
                 label={
                   <Typography variant="caption">
-                    Also move Z to objective preset position on apply
+                    {t("Also move Z to objective preset position on apply")}
                   </Typography>
                 }
               />
@@ -1209,13 +1148,13 @@ const StreamPresets = () => {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setSaveOpen(false)}>Cancel</Button>
+          <Button onClick={() => setSaveOpen(false)}>{t("Cancel")}</Button>
           <Button
             variant="contained"
             onClick={handleSave}
             disabled={!newName.trim()}
           >
-            Save
+            {t("Save")}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1223,7 +1162,7 @@ const StreamPresets = () => {
       {/* ----- Edit preset dialog -------------------------------------- */}
       <Dialog open={editOpen} onClose={closeEdit} fullWidth maxWidth="sm">
         <DialogTitle>
-          Edit preset
+          {t("Edit preset")}
           {editDraft?.name ? ` — "${editDraft.name}"` : ""}
         </DialogTitle>
         <DialogContent dividers>
@@ -1233,18 +1172,18 @@ const StreamPresets = () => {
                 <TextField
                   fullWidth
                   size="small"
-                  label="Preset name"
+                  label={t("Preset name")}
                   value={editDraft.name ?? ""}
                   onChange={(e) => patchDraft({ name: e.target.value })}
                 />
-                <Tooltip title="Re-fetch live exposure / gain / illumination from the hardware and overwrite the form below">
+                <Tooltip title={t("Re-fetch live exposure / gain / illumination from the hardware and overwrite the form below")}>
                   <Button
                     size="small"
                     variant="outlined"
                     startIcon={<RefreshIcon />}
                     onClick={captureCurrentIntoDraft}
                   >
-                    Capture current
+                    {t("Capture current")}
                   </Button>
                 </Tooltip>
               </Stack>
@@ -1253,7 +1192,7 @@ const StreamPresets = () => {
                 <TextField
                   size="small"
                   type="number"
-                  label="Exposure (ms)"
+                  label={t("Exposure (ms)")}
                   value={editDraft.exposure ?? ""}
                   onChange={(e) => patchDraft({ exposure: e.target.value })}
                   inputProps={{ step: "any", min: 0 }}
@@ -1262,7 +1201,7 @@ const StreamPresets = () => {
                 <TextField
                   size="small"
                   type="number"
-                  label="Gain"
+                  label={t("Gain")}
                   value={editDraft.gain ?? ""}
                   onChange={(e) => patchDraft({ gain: e.target.value })}
                   inputProps={{ step: "any" }}
@@ -1271,7 +1210,7 @@ const StreamPresets = () => {
                 <TextField
                   size="small"
                   type="number"
-                  label="Objective slot"
+                  label={t("Objective slot")}
                   value={editDraft.objective?.currentObjective ?? ""}
                   onChange={(e) =>
                     patchDraft({
@@ -1299,7 +1238,7 @@ const StreamPresets = () => {
                 }
                 label={
                   <Typography variant="caption">
-                    Move Z to objective preset position on apply
+                    {t("Move Z to objective preset position on apply")}
                   </Typography>
                 }
               />
@@ -1308,7 +1247,7 @@ const StreamPresets = () => {
                 <>
                   <Divider textAlign="left">
                     <Typography variant="caption" color="text.secondary">
-                      Lasers
+                      {t("Lasers")}
                     </Typography>
                   </Divider>
                   <Stack spacing={1}>
@@ -1327,7 +1266,7 @@ const StreamPresets = () => {
                         <TextField
                           size="small"
                           type="number"
-                          label="Power"
+                          label={t("Power")}
                           value={l.power ?? ""}
                           onChange={(e) =>
                             patchDraftLaser(i, { power: e.target.value })
@@ -1341,7 +1280,7 @@ const StreamPresets = () => {
                           spacing={0.5}
                         >
                           <Typography variant="caption" color="text.secondary">
-                            On
+                            {t("On")}
                           </Typography>
                           <Switch
                             size="small"
@@ -1380,7 +1319,7 @@ const StreamPresets = () => {
                         <TextField
                           size="small"
                           type="number"
-                          label="Intensity"
+                          label={t("Intensity")}
                           value={l.intensity ?? ""}
                           onChange={(e) =>
                             patchDraftLed(i, { intensity: e.target.value })
@@ -1394,7 +1333,7 @@ const StreamPresets = () => {
                           spacing={0.5}
                         >
                           <Typography variant="caption" color="text.secondary">
-                            On
+                            {t("On")}
                           </Typography>
                           <Switch
                             size="small"
@@ -1415,10 +1354,10 @@ const StreamPresets = () => {
           )}
         </DialogContent>
         <DialogActions>
-          <Button onClick={closeEdit}>Cancel</Button>
-          <Button onClick={handleEditSaveAsNew}>Save As New</Button>
+          <Button onClick={closeEdit}>{t("Cancel")}</Button>
+          <Button onClick={handleEditSaveAsNew}>{t("Save As New")}</Button>
           <Button variant="contained" onClick={handleEditSave}>
-            Save
+            {t("Save")}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1428,21 +1367,22 @@ const StreamPresets = () => {
         open={!!overwriteConfirm}
         onClose={() => setOverwriteConfirm(null)}
       >
-        <DialogTitle>Overwrite existing preset?</DialogTitle>
+        <DialogTitle>{t("Overwrite existing preset?")}</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            A preset named <strong>{overwriteConfirm?.name}</strong> already
-            exists. Saving as new will replace it. Continue?
+            {t("A preset named \"{name}\" already exists. Saving as new will replace it. Continue?", {
+              name: overwriteConfirm?.name ?? "",
+            })}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setOverwriteConfirm(null)}>Cancel</Button>
+          <Button onClick={() => setOverwriteConfirm(null)}>{t("Cancel")}</Button>
           <Button
             color="warning"
             variant="contained"
             onClick={confirmOverwriteAsNew}
           >
-            Overwrite
+            {t("Overwrite")}
           </Button>
         </DialogActions>
       </Dialog>

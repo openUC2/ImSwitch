@@ -69,6 +69,7 @@ def make(monkeypatch):
         setup = types.SimpleNamespace(ledPanel={"node": 32, "minIntervalS": 0, **(block or {})})
         master = _Master(board._esp32 if board else None, controllers or {})
         monkeypatch.setattr(lpc.LedPanelController, "_loop", lambda self: None)  # driven by hand
+        monkeypatch.setattr(lpc, "resolve_device_name", lambda: "frame-7")
         c = lpc.LedPanelController(setup, channel, master, widget=None, factory=None,
                                    moduleCommChannel=None)
         c.saved = []
@@ -93,12 +94,22 @@ def test_first_flush_sends_the_settings_then_the_screen(make):
     assert c._flush()
     cmds = panel(c).commands
     assert cmds[0] == {"brightness": 128, "idle": 300, "interleave": 0, "flip": 0,
-                       "advert": {"url": "openuc2.com"}}
+                       "advert": {"url": "openuc2.com"}, "name": "frame-7"}
     assert cmds[1] == {"mode": "advert"}
     assert c._flush() and len(panel(c).commands) == 2           # nothing changed
     st = c.getLedPanelStatus()
     assert st["connected"] is True and st["brightness"] == 128
-    assert st["advert"] == {"url": "openuc2.com"}
+    assert st["advert"] == {"url": "openuc2.com"} and st["name"] == "frame-7"
+    assert panel(c).screen["name"] == "frame-7"
+
+
+def test_the_setup_names_the_panel_or_hides_the_name(make):
+    c = make({"name": "Lab 3 – FRAME"})
+    c._flush()
+    assert panel(c).commands[0]["name"] == "Lab 3 - FRAME"
+    c = make({"name": ""})
+    c._flush()
+    assert panel(c).commands[0]["name"] == "" and c.saved == []
 
 
 def test_experiment_steps_reach_the_panel(make):

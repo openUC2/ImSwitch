@@ -97,6 +97,18 @@
       ],
       "description": "Aufgaben options. ``{\"allowScripts\": true}`` offers the python_script and external_process steps (unsandboxed code; a run with them must be confirmed)."
     },
+    "ledPanel": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "LED panel display of a FRAME (64 x 32 RGB panel, CAN node 32; docs/LED_PANEL.md). Its presence loads LedPanelController, which shows the running experiment, job or SiLA command and else the advert. Keys: ``node`` (32; null when the panel board itself is the USB board), ``autostart`` (true), ``brightness`` (0-255), ``idleS`` (300), ``interleaveS`` (0), ``flip``, ``lingerS`` (30), ``sources`` ({\"experiment\": false, ...}), ``advert`` ({\"text\": [...], \"url\": \"...\", \"scenes\": [\"logo\", \"cubes\", \"scope\", \"ticker\"]})."
+    },
     "digitalIO": {
       "anyOf": [
         {
@@ -473,7 +485,7 @@
           "type": "null"
         }
       ],
-      "description": "Overview-camera slide registration config (per camera/layout, including stage XYZ positions and homographies). Persisted by ExperimentController."
+      "description": "Not used any more: the per-slide registration of the overview camera, replaced by the Slide Scanner's tray overview. Kept so that setup files that still have it load."
     },
     "frameCalibration": {
       "anyOf": [
@@ -897,8 +909,24 @@
       "properties": {
         "display": {
           "type": "string",
-          "description": "Output backend: \"virtual\" (nothing shown; tests and the virtual microscope), \"framebuffer\" (Linux /dev/fb<displayIndex>, the Raspberry Pi HDMI output, no X needed) or \"window\" (fullscreen window on monitor displayIndex; needs pygame-ce).",
+          "description": "Output backend: \"virtual\" (nothing shown; tests and the virtual microscope), \"framebuffer\" (Linux /dev/fb<displayIndex>, the Raspberry Pi HDMI output, no X needed), \"window\" (fullscreen window on monitor displayIndex; needs pygame-ce) or \"network\" (a DMD on its own Raspberry Pi running photondmd at host:port, e.g. the openUC2 Photon Ultra over USB; its light is switched from ImSwitch).",
           "default": "virtual"
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "display \"network\": the DMD's address, \"192.168.9.2\" over USB (photondmd image)."
+        },
+        "port": {
+          "type": "integer",
+          "description": "display \"network\": HTTP port of the photondmd server.",
+          "default": 8000
         },
         "displayIndex": {
           "type": "integer",
@@ -973,6 +1001,25 @@
             }
           ],
           "description": "Repository whose releases firmwareRelease refers to. None = youseetoo/uc2-esp32."
+        },
+        "axisNodes": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "CAN node of each axis' motor slave for the encoder endpoints, e.g. {\"X\": 11}. None = the firmware defaults A=10, X=11, Y=12, Z=13."
+        },
+        "collisionAutoStopOnStart": {
+          "type": "boolean",
+          "description": "Arm the collision auto-stop when ImSwitch starts (experimental): a trip of the collision sensor then cuts bus power and stops all motors.",
+          "default": false
         }
       }
     },
@@ -1127,9 +1174,38 @@
         "zPositions": {
           "type": "array"
         },
+        "exposures": {
+          "type": "array",
+          "description": "Camera exposure (ms) per slot: kept when the turret leaves a slot and set again when it comes back (a 20x needs far more than a 4x). None: left alone."
+        },
+        "gains": {
+          "type": "array",
+          "description": "Camera gain per slot, kept and set again like ``exposures``."
+        },
         "xyOffsets": {
           "type": "array",
           "description": "Parcentricity per slot (\u00b5m, stage XY). Switching slots moves XY by the difference, together with the relative Z move (i.e. unless skipZ)."
+        },
+        "workingDistances": {
+          "type": "array",
+          "description": "Working distance per slot (mm). None: not known, the slot cannot be protected."
+        },
+        "noseDiameters": {
+          "type": "array",
+          "description": "Diameter of the lens front per slot (mm), to keep it clear of the sample holder."
+        },
+        "limitModes": {
+          "type": "array",
+          "description": "How far a lens may pass its stored focus: auto (half the working distance), custom (limitMargins) or off (not limited)."
+        },
+        "limitMargins": {
+          "type": "array",
+          "description": "Allowed range past the stored focus per slot (\u00b5m), for the mode custom."
+        },
+        "guard": {
+          "type": "object",
+          "additionalProperties": {},
+          "description": "Lens protection (docs/OBJECTIVE_GUARD.md): enabled, parkedLens, turretClearanceUm, glassUm, surface, holder, firmwareLimits. Empty: off. Set on the Objective page."
         },
         "homeDirection": {
           "type": "integer",
@@ -1665,6 +1741,42 @@
             }
           ],
           "description": "Name of the detector to use as overview camera. If ``None``, the ExperimentController will look for a detector named ``\"overviewcamera\"`` and otherwise leave the overview feature disabled."
+        },
+        "overviewLight": {
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": {}
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Light of the overview camera: ``{\"name\": ..., \"value\": ...}``, a channel of ``lasers`` or an LED matrix (white, 0 to 255), e.g. a light strip with its own CAN node. The slide scanner switches it on, and all others off, while it takes overview pictures. ``None``: the lights stay as they are."
+        },
+        "scanSpeedXY": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "XY stage speed of scans and prescans that do not set their own, in the stage's speed units (UC2/ESP32: firmware steps/s; 80000 = 25 mm/s at 0.3125 \u00b5m/step). ``None``: 20000. Set it to what this stage was tested at."
+        },
+        "plateMapRotationDeg": {
+          "type": "number",
+          "description": "How the plate map shows the stage, in degrees: 0 = stage origin at the top left (X to the right, Y down), 180 = turned round, for a stage whose origin is at the front right as seen by the user (FRAME). A plate measured at one well lies this way.",
+          "default": 0.0
+        },
+        "platePlacements": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "description": "Measured plate placements by labware load name (model/labware/placement.py): stage \u00b5m of the first well, the plate's angle, the wells measured and when."
         }
       }
     },
@@ -1939,6 +2051,187 @@
             }
           },
           "description": "Plate origins taught with SetPlateOrigin: labware load name -> [dx, dy] \u00b5m, so that stage = well position in the labware definition + (dx, dy)."
+        },
+        "zTowardSample": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Z direction that moves the objective toward the sample: positive or negative. None: the stage's zTowardSample as the FRAME calibration measured it, else positive."
+        },
+        "focusCeilingZ": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Sample-side Z bound, \u00b5m, device frame. None: the stage's focusCeilingZ from the FRAME calibration. Required on a real stage for Z moves toward the sample; ImSwitch enforces it for every interface (PositionerManager)."
+        },
+        "focusMargin": {
+          "type": "number",
+          "description": "\u00b5m a Z target may lie beyond the reference focus toward the sample.",
+          "default": 100.0
+        },
+        "maxRelativeZ": {
+          "type": "number",
+          "description": "Largest MoveFocusBy distance, \u00b5m.",
+          "default": 100.0
+        },
+        "maxZOffset": {
+          "type": "number",
+          "description": "Largest FocusSettings.ZOffset and ZStack.TowardSample, \u00b5m.",
+          "default": 200.0
+        },
+        "maxAutofocusRange": {
+          "type": "number",
+          "description": "Largest autofocus range, \u00b5m.",
+          "default": 200.0
+        },
+        "safeZ": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Retract position, \u00b5m, device frame; None: the stage's safePositionZHoming."
+        },
+        "maxObjectiveFocusDifference": {
+          "type": "number",
+          "description": "Largest difference of the stored foci for an objective change with focus correction, \u00b5m (an estimate; measure on the stand).",
+          "default": 3000.0
+        },
+        "requireHoming": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absolute moves need a Home first; None: true on a real stage, false on a virtual one."
+        },
+        "requireTravelLimits": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Moves need enabled travel limits; None: true on a real stage."
+        },
+        "requirePixelSizeCalibration": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Imaging needs a calibrated pixel size; None: true on a real stage."
+        },
+        "requireCollisionProtection": {
+          "type": "boolean",
+          "description": "Z moves toward the sample need an armed collision sensor.",
+          "default": false
+        },
+        "requirePlateForImaging": {
+          "type": "boolean",
+          "description": "Imaging needs labware on the stage (hand-over).",
+          "default": false
+        },
+        "fallbackTravel": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "description": "{axis: [min, max]} \u00b5m for axes without enabled limits (virtual stage only)."
+        },
+        "maxIntensityPercent": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Intensity cap per illumination source, % of its range (missing: 100)."
+        },
+        "maxLightOnSeconds": {
+          "type": "number",
+          "description": "Longest SetIllumination on-time, s.",
+          "default": 600.0
+        },
+        "maxPositions": {
+          "type": "integer",
+          "default": 10000
+        },
+        "maxImagesPerRun": {
+          "type": "integer",
+          "default": 20000
+        },
+        "maxBinaryBytes": {
+          "type": "integer",
+          "default": 134217728
+        },
+        "maxPendingBinaryBytes": {
+          "type": "integer",
+          "default": 268435456
+        },
+        "maxExportPartBytes": {
+          "type": "integer",
+          "default": 33554432
+        },
+        "preparedLifetime": {
+          "type": "number",
+          "description": "s a prepared export or stitched image stays fetchable.",
+          "default": 600.0
+        },
+        "previewRate": {
+          "type": "number",
+          "description": "JPEG previews per second in intermediate responses.",
+          "default": 2.0
+        },
+        "evictableHours": {
+          "type": "number",
+          "default": 24.0
+        },
+        "runRetention": {
+          "type": "integer",
+          "default": 500
+        },
+        "publishHttpUrl": {
+          "type": "boolean",
+          "description": "Put RunSummary.DataUrl (the /imswitch/data URL of a run) into responses.",
+          "default": false
+        },
+        "executionLifetime": {
+          "type": "number",
+          "description": "s an observable command's result stays readable.",
+          "default": 180000.0
+        },
+        "plateFocus": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "number"
+            }
+          },
+          "description": "Taught plate focus: labware load name -> {objective slot (1-based, text): Z \u00b5m, device frame}."
         }
       }
     },

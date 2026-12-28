@@ -10,6 +10,8 @@ from uc2rest.home import Home
 from uc2rest.motor import Motor
 
 from imswitch.imcontrol.model.managers.positioners.ESP32StageManager import ESP32StageManager
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import (PositionerManager,
+                                                                             StageLimitError)
 
 
 class FakeParent:
@@ -132,3 +134,24 @@ def test_position_push_sharing_the_qid_does_not_read_as_zero():
     parent.post_json = lambda path, payload, **kw: [push]      # the answer itself got lost
     pos = stage.getPosition()
     assert pos["X"] == 100 and pos["Y"] == 200, pos           # last known, not 0
+
+
+def test_no_axis_is_homed_while_homing_is_locked(monkeypatch):
+    """SLM/DMD active: not at start, whatever the setup says, and not on request."""
+    def homed(parent):
+        return [p for p in parent.sent if "home" in p]
+
+    enabled = {f"home{axis}enabled": 1 for axis in "XYZA"}
+    monkeypatch.setattr(PositionerManager, "homingLock", "a vat is in the way.")
+    stage, parent, _ = make_stage(["X", "Y", "Z", "A"], homeOnStartZ=1, homeOnStartA=1,
+                                  frameHomeOnStart=1, **enabled)
+    assert not homed(parent) and not stage.isFrameHomingActive()
+    for home in (lambda: stage.doHome("Z"), stage.home_a, stage.frameHomingProcedure,
+                 stage.zStageSyncProcedure):
+        with pytest.raises(StageLimitError, match="a vat is in the way") as refused:
+            home()
+        assert refused.value.reason == "homingLocked"
+    assert not homed(parent) and not stage.isFrameHomingActive()
+    monkeypatch.setattr(PositionerManager, "homingLock", "")
+    stage.doHome("Z")
+    assert len(homed(parent)) == 1

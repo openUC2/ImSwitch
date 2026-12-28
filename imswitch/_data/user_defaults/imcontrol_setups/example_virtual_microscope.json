@@ -204,15 +204,16 @@
         }
     },
     "mmcoreSettings": null,
-    "slm_2": {
-        "display": "framebuffer",
+    "slm": {
+        "display": "network",
+        "host": "192.168.9.2",
+        "port": 8000,
         "displayIndex": 0,
         "width": 1920,
         "height": 1080,
         "settleTimeMs": 50.0,
         "calibrationDetector": null
     },
-    "slm": {"display": "network", "host": "192.168.9.2", "port": 8000, "settleTimeMs": 50},
     "sim": null,
     "dpc": null,
     "objective": {
@@ -241,8 +242,14 @@
             0,
             0
         ],
-        "exposures": [],
-        "gains": [],
+        "exposures": [
+            0.0,
+            0.0
+        ],
+        "gains": [
+            0.0,
+            0.0
+        ],
         "xyOffsets": [
             [
                 0,
@@ -368,6 +375,7 @@
         "omeroConnectionTimeout": 30,
         "omeroUploadTimeout": 600,
         "overviewCameraName": null,
+        "overviewLight": null,
         "scanSpeedXY": null,
         "plateMapRotationDeg": 0.0,
         "platePlacements": {
@@ -459,7 +467,35 @@
         "cloudEndpoint": null,
         "cloudPort": 443,
         "handoverPositionName": "Stage",
-        "plateOrigins": {}
+        "plateOrigins": {},
+        "zTowardSample": null,
+        "focusCeilingZ": null,
+        "focusMargin": 100.0,
+        "maxRelativeZ": 100.0,
+        "maxZOffset": 200.0,
+        "maxAutofocusRange": 200.0,
+        "safeZ": null,
+        "maxObjectiveFocusDifference": 3000.0,
+        "requireHoming": null,
+        "requireTravelLimits": null,
+        "requirePixelSizeCalibration": null,
+        "requireCollisionProtection": false,
+        "requirePlateForImaging": false,
+        "fallbackTravel": {},
+        "maxIntensityPercent": {},
+        "maxLightOnSeconds": 600.0,
+        "maxPositions": 10000,
+        "maxImagesPerRun": 20000,
+        "maxBinaryBytes": 134217728,
+        "maxPendingBinaryBytes": 268435456,
+        "maxExportPartBytes": 33554432,
+        "preparedLifetime": 600.0,
+        "previewRate": 2.0,
+        "evictableHours": 24.0,
+        "runRetention": 500,
+        "publishHttpUrl": false,
+        "executionLifetime": 180000.0,
+        "plateFocus": {}
     },
     "fovLock": {
         "camera": "WidefieldCamera",
@@ -524,9 +560,17 @@
         "StageMap",
         "OPM",
         "SiLa2",
-        "SLM", 
+        "SLM",
         "DMDPrint"
     ],
+    "slm_2": {
+        "display": "framebuffer",
+        "displayIndex": 0,
+        "width": 1920,
+        "height": 1080,
+        "settleTimeMs": 50.0,
+        "calibrationDetector": null
+    },
     "mct": null,
     "Flatfield": null,
     "pyroServerInfo": {

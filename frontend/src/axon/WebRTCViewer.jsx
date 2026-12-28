@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { Box, Alert, CircularProgress, Typography } from "@mui/material";
-import * as liveStreamSlice from "../state/slices/LiveStreamSlice.js";
+import * as liveFrameSlice from "../state/slices/LiveFrameSlice.js";
+import { useT } from "../i18n";
 
 /**
  * WebRTC viewer component for real-time low-latency video streaming.
  * Based on webrtc_stream.html implementation.
  */
 const WebRTCViewer = ({ detectorName, onDoubleClick }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const videoRef = useRef(null);
   const pcRef = useRef(null);
@@ -93,7 +95,7 @@ const WebRTCViewer = ({ detectorName, onDoubleClick }) => {
         startStatsMonitoring();
       } else if (pc.connectionState === "failed") {
         console.error("WebRTC connection failed");
-        setError("Connection failed");
+        setError(t("Connection failed"));
         stopStatsMonitoring();
       } else if (
         pc.connectionState === "disconnected" ||
@@ -116,7 +118,7 @@ const WebRTCViewer = ({ detectorName, onDoubleClick }) => {
 
     pcRef.current = pc;
     return pc;
-  }, [isLocalConnection]);
+  }, [isLocalConnection, t]);
 
   // Start stats monitoring
   const startStatsMonitoring = useCallback(() => {
@@ -164,7 +166,7 @@ const WebRTCViewer = ({ detectorName, onDoubleClick }) => {
             const bps = Math.round((bytesDelta * 8) / (elapsed / 1000)); // bits per second
 
             // Update Redux stats
-            dispatch(liveStreamSlice.setStats({ fps, bps }));
+            dispatch(liveFrameSlice.setStats({ fps, bps }));
             console.log(`[WebRTCViewer] FPS: ${fps}, BPS: ${bps}`);
 
             // Reset counters
@@ -191,7 +193,7 @@ const WebRTCViewer = ({ detectorName, onDoubleClick }) => {
     }
     setStats(null);
     // Reset Redux stats
-    dispatch(liveStreamSlice.setStats({ fps: 0, bps: 0 }));
+    dispatch(liveFrameSlice.setStats({ fps: 0, bps: 0 }));
   }, [dispatch]);
 
   // Negotiate WebRTC connection
@@ -453,7 +455,7 @@ const WebRTCViewer = ({ detectorName, onDoubleClick }) => {
       {connectionState === "connecting" && (
         <Box sx={{ position: "absolute", top: 16, left: 16, zIndex: 10 }}>
           <Alert severity="info" icon={<CircularProgress size={20} />}>
-            Connecting to WebRTC stream...
+            {t("Connecting to WebRTC stream...")}
           </Alert>
         </Box>
       )}
@@ -482,13 +484,13 @@ const WebRTCViewer = ({ detectorName, onDoubleClick }) => {
           }}
         >
           <Typography variant="caption" component="div">
-            Packets: {stats.packetsReceived} (Lost: {stats.packetsLost})
+            {t("Packets: {packetsReceived} (Lost: {packetsLost})", { packetsReceived: stats.packetsReceived, packetsLost: stats.packetsLost })}
           </Typography>
           <Typography variant="caption" component="div">
-            Frames: {stats.framesDecoded}
+            {t("Frames: {framesDecoded}", { framesDecoded: stats.framesDecoded })}
           </Typography>
           <Typography variant="caption" component="div">
-            Data: {(stats.bytesReceived / 1024 / 1024).toFixed(2)} MB
+            {t("Data: {bytesReceived} MB", { bytesReceived: (stats.bytesReceived / 1024 / 1024).toFixed(2) })}
           </Typography>
         </Box>
       )}
@@ -524,7 +526,7 @@ const WebRTCViewer = ({ detectorName, onDoubleClick }) => {
             fontWeight: "bold",
           }}
         >
-          ● LIVE (WebRTC)
+          {t("● LIVE (WebRTC)")}
         </Box>
       )}
     </Box>

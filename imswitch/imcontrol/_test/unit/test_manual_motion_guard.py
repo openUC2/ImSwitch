@@ -9,6 +9,8 @@ from fastapi import FastAPI
 
 from imswitch.imcontrol.controller import busy
 from imswitch.imcontrol.controller.server.ImSwitchServer import _stage_motion_guard
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import PositionerManager
+from imswitch.imcontrol.model.managers.PositionersManager import PositionersManager
 
 API = "/imswitch/api"
 
@@ -97,6 +99,41 @@ def test_nothing_is_refused_when_idle_or_without_a_guard(guard):
     assert busy.manual_motion_refusal(path) is None              # no PositionerController
     guard(_master(Experiment=_experiment("idle")))
     assert busy.manual_motion_refusal(path) is None
+
+
+def test_nothing_is_homed_while_homing_is_locked(guard, monkeypatch):
+    """SLM/DMD active: a printing plate or a vat may be in the way. Other moves pass."""
+    refused = guard(_master())
+    monkeypatch.setattr(PositionerManager, "homingLock", "the DMD is active.")
+    homing = [f"{controller}/{method}" for controller, methods in busy.HOMING.items()
+              for method in methods]
+    for path in homing:
+        detail = busy.manual_motion_refusal(f"{API}/{path}")
+        assert detail["reason"] == "homingLocked" and "the DMD is active" in detail["message"], path
+    assert len(refused) == len(homing) == 9                      # a toast each
+    for path in ("movePositioner", "getHomingStatus", "setHomingAllowed", "cancelFrameHoming"):
+        assert busy.manual_motion_refusal(f"{API}/PositionerController/{path}") is None, path
+    monkeypatch.setattr(PositionerManager, "homingLock", "")
+    assert busy.manual_motion_refusal(f"{API}/PositionerController/homeAxis") is None
+
+
+def test_the_user_can_allow_homing_until_the_next_print(monkeypatch):
+    from imswitch.imcontrol.controller.controllers.PositionerController import PositionerController
+    monkeypatch.setattr(PositionerManager, "homingLock", "")     # put back after the test
+    manager = PositionersManager({}, None, homingLock="a vat may be in the way.")
+    manager._subManagers["Stage"] = types.SimpleNamespace(axes=["Z", "A"],
+                                                          isAxisHomed=lambda axis: axis == "Z")
+    c = PositionerController.__new__(PositionerController)
+    c._PositionerController__logger = types.SimpleNamespace(warning=lambda text: None)
+    c._hasHomedSinceStartup = c._homingRecommendationDismissed = False
+    c._master = types.SimpleNamespace(positionersManager=manager)
+    status = c.getHomingStatus()
+    assert status["homingLocked"] == "a vat may be in the way." == PositionerManager.homingLock
+    assert status["homed"] == {"Z": True, "A": False}
+    assert c.setHomingAllowed(True)["homingLocked"] == ""
+    assert manager.allowHoming(False) and c.getHomingStatus()["homingLocked"]   # a print starts
+    PositionersManager({}, None)                                 # a setup without a DMD
+    assert not c.getHomingStatus()["homingLocked"]
 
 
 def _call(path):

@@ -21,7 +21,6 @@ import {
   TableCell,
   TableContainer,
   Paper,
-  Slider,
   Alert,
   Divider,
   Tooltip,
@@ -40,15 +39,17 @@ import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import * as positionSlice from "../../state/slices/PositionSlice";
 import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
 import apiPositionerControllerMovePositionerXYZ from "../../backendapi/apiPositionerControllerMovePositionerXYZ";
+import FocusSlider from "../../components/FocusSlider";
 import FreeNumberField from "../../components/FreeNumberField";
 import ZStackVisualization from "./ZStackVisualization";
+import { useT } from "../../i18n";
 
 const UI_TABS = { RANGE: "range", INDIVIDUAL: "individual", TABLE: "table" };
 
 /**
  * ZStackPanel — ZEN-style Z-Stack configuration: an oblique animation of the
  * focal plane within the sample, First/Last bounds that mutually recompute
- * against slice count/interval, a position slider, and (Individual/Table
+ * against slice count/interval, a focus slider, and (Individual/Table
  * tabs) hand-picked non-uniform Z planes.
  *
  * The backend only ever receives RELATIVE offsets (zStackMin/zStackMax/
@@ -59,12 +60,14 @@ const UI_TABS = { RANGE: "range", INDIVIDUAL: "individual", TABLE: "table" };
  * set the first time the user presses "Set First"/"Set Last"/"Add current Z".
  */
 const ZStackPanel = () => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
 
   const experimentState = useSelector(experimentSlice.getExperimentState);
   const experimentUI = useSelector(experimentUISlice.getExperimentUIState);
-  const positionState = useSelector(positionSlice.getPositionState);
+  // only Z: the panel is not drawn again while the stage moves in X/Y
+  const currentZ = useSelector((state) => positionSlice.getPositionState(state).z);
 
   const parameterValue = experimentState.parameterValue;
   const anchorZ = experimentUI.dimensions[DIMENSIONS.Z_FOCUS]?.zStackAnchorZ;
@@ -78,22 +81,27 @@ const ZStackPanel = () => {
   const [keepMode, setKeepMode] = useState("interval");
   const [nudgeStep, setNudgeStep] = useState(5);
 
-  const toAbs = useCallback((offset) => (anchored ? anchorZ + offset : offset), [anchored, anchorZ]);
-  const toOffset = useCallback((abs) => (anchored ? abs - anchorZ : abs), [anchored, anchorZ]);
+  // Until First/Last are set the offsets lie around where the stage is. They used to be shown as
+  // absolute positions then, and a click on the drawing sent the stage to about Z = 0.
+  const baseZ = anchored ? anchorZ : currentZ;
+  const toAbs = useCallback((offset) => baseZ + offset, [baseZ]);
+  const toOffset = useCallback((abs) => abs - baseZ, [baseZ]);
+  const anchorHere = useCallback(() => {
+    if (!anchored) dispatch(experimentUISlice.setZStackAnchorZ(currentZ));
+  }, [anchored, currentZ, dispatch]);
 
   // Anchors on first use (if not yet anchored) and returns the relative
   // offset for the live stage Z — shared by Set First / Set Last / Add slice.
   const captureCurrentAsOffset = useCallback(() => {
-    const currentZ = positionState.z;
     if (!anchored) {
       dispatch(experimentUISlice.setZStackAnchorZ(currentZ));
       return 0;
     }
     return currentZ - anchorZ;
-  }, [anchored, anchorZ, positionState.z, dispatch]);
+  }, [anchored, anchorZ, currentZ, dispatch]);
 
   const handleReanchor = useCallback(() => {
-    const newAnchor = positionState.z;
+    const newAnchor = currentZ;
     if (anchored) {
       // Preserve every currently-shown absolute value under the new anchor.
       const firstAbsCurrent = anchorZ + parameterValue.zStackMin;
@@ -109,7 +117,7 @@ const ZStackPanel = () => {
       }
     }
     dispatch(experimentUISlice.setZStackAnchorZ(newAnchor));
-  }, [anchored, anchorZ, parameterValue.zStackMin, parameterValue.zStackMax, parameterValue.zStackOffsets, positionState.z, dispatch]);
+  }, [anchored, anchorZ, parameterValue.zStackMin, parameterValue.zStackMax, parameterValue.zStackOffsets, currentZ, dispatch]);
 
   const range = Math.abs(parameterValue.zStackMax - parameterValue.zStackMin);
   const stepSize = parameterValue.zStackStepSize || 1;
@@ -137,11 +145,13 @@ const ZStackPanel = () => {
     reconcileAfterBoundsChange(parameterValue.zStackMin, offset);
   };
   const handleFirstAbsCommit = (newAbs) => {
+    anchorHere();
     const offset = toOffset(newAbs);
     dispatch(experimentSlice.setZStackMin(offset));
     reconcileAfterBoundsChange(offset, parameterValue.zStackMax);
   };
   const handleLastAbsCommit = (newAbs) => {
+    anchorHere();
     const offset = toOffset(newAbs);
     dispatch(experimentSlice.setZStackMax(offset));
     reconcileAfterBoundsChange(parameterValue.zStackMin, offset);
@@ -161,13 +171,14 @@ const ZStackPanel = () => {
 
   const moveToZ = useCallback(
     (zAbs) => {
+      anchorHere(); // else the drawing moves along with the stage
       apiPositionerControllerMovePositionerXYZ({
         z: zAbs,
         isAbsolute: true,
         speed: parameterValue.z_speed || 3000,
       }).catch((error) => console.error("[ZStackPanel] Error moving Z:", error));
     },
-    [parameterValue.z_speed],
+    [parameterValue.z_speed, anchorHere],
   );
 
   const applyNudge = (delta) => {
@@ -201,9 +212,6 @@ const ZStackPanel = () => {
     .map((v, i) => ({ v, i }))
     .sort((a, b) => a.v - b.v);
 
-  const sliderMin = Math.min(firstAbs, lastAbs);
-  const sliderMax = Math.max(firstAbs, lastAbs);
-
   return (
     <Box>
       {/* Anchor status + global Z offset */}
@@ -223,12 +231,12 @@ const ZStackPanel = () => {
           size="small"
           color={anchored ? "primary" : "default"}
           variant={anchored ? "filled" : "outlined"}
-          label={anchored ? `Anchored @ ${anchorZ.toFixed(2)} µm` : "Not yet anchored"}
+          label={anchored ? t("Anchored @ {anchorZ} µm", { anchorZ: anchorZ.toFixed(2) }) : t("Not yet anchored")}
         />
-        <Tooltip title="Anchor First/Last/slices to the current stage Z, preserving today's absolute positions.">
+        <Tooltip title={t("Anchor First/Last/slices to the current stage Z, preserving today's absolute positions.")}>
           <span>
             <Button size="small" startIcon={<AnchorIcon />} onClick={handleReanchor}>
-              Re-anchor to current Z
+              {t("Re-anchor to current Z")}
             </Button>
           </span>
         </Tooltip>
@@ -237,44 +245,44 @@ const ZStackPanel = () => {
 
         <Typography variant="body2" sx={{ fontWeight: 500 }}>
           <SwapVertIcon fontSize="small" sx={{ verticalAlign: "middle", mr: 0.5 }} />
-          Global Z Offset
+          {t("Global Z Offset")}
         </Typography>
-        <IconButton size="small" onClick={() => applyNudge(-nudgeStep)} title={`Shift stack down ${nudgeStep} µm`}>
+        <IconButton size="small" onClick={() => applyNudge(-nudgeStep)} title={t("Shift stack down {nudgeStep} µm", { nudgeStep })}>
           <Typography variant="body2">−</Typography>
         </IconButton>
         <FreeNumberField
-          label="Step (µm)"
+          label={t("Step (µm)")}
           value={nudgeStep}
           onCommit={(v) => setNudgeStep(Math.abs(v) || 5)}
           sx={{ width: 100 }}
         />
-        <IconButton size="small" onClick={() => applyNudge(nudgeStep)} title={`Shift stack up ${nudgeStep} µm`}>
+        <IconButton size="small" onClick={() => applyNudge(nudgeStep)} title={t("Shift stack up {nudgeStep} µm", { nudgeStep })}>
           <AddIcon fontSize="small" />
         </IconButton>
         <Typography variant="caption" color="textSecondary">
-          Shifts First/Last (and any individual slices) together — use if the sample has moved in Z.
+          {t("Shifts First/Last (and any individual slices) together — use if the sample has moved in Z.")}
         </Typography>
       </Box>
 
       {parameterValue.overrideZWithCurrentZ && (
         <Alert severity="info" icon={<WarningAmberIcon />} sx={{ mb: 2 }}>
-          "Override per-group Z with current Z" is enabled (Tiling tab). This range is still
-          applied as an offset — it will be centred on whatever Z each position is overridden to.
+          {t("\"Override per-group Z with current Z\" is enabled (Tiling tab). This range is still applied as an offset — it will be centred on whatever Z each position is overridden to.")}
         </Alert>
       )}
 
       <Tabs value={uiTab} onChange={handleTabChange} sx={{ mb: 2 }}>
-        <Tab label="Range" value={UI_TABS.RANGE} />
-        <Tab label="Individual Slices" value={UI_TABS.INDIVIDUAL} />
-        <Tab label="Table" value={UI_TABS.TABLE} />
+        <Tab label={t("Range")} value={UI_TABS.RANGE} />
+        <Tab label={t("Individual Slices")} value={UI_TABS.INDIVIDUAL} />
+        <Tab label={t("Table")} value={UI_TABS.TABLE} />
       </Tabs>
 
       {uiTab === UI_TABS.RANGE && (
         <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
+          <FocusSlider speed={parameterValue.z_speed || 3000} />
           <ZStackVisualization
             firstAbs={firstAbs}
             lastAbs={lastAbs}
-            currentAbs={positionState.z}
+            currentAbs={currentZ}
             slicesAbs={rangeSlicesAbs}
             onSeek={moveToZ}
           />
@@ -283,43 +291,43 @@ const ZStackPanel = () => {
             <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
               <Box>
                 <FreeNumberField
-                  label="First (µm)"
+                  label={t("First (µm)")}
                   value={firstAbs}
                   onCommit={handleFirstAbsCommit}
                   fixedDecimals={2}
                   sx={{ width: 140 }}
                 />
                 <Button size="small" startIcon={<MyLocationIcon />} onClick={handleSetFirst} sx={{ mt: 0.5 }}>
-                  Set First
+                  {t("Set First")}
                 </Button>
               </Box>
               <Box>
                 <FreeNumberField
-                  label="Last (µm)"
+                  label={t("Last (µm)")}
                   value={lastAbs}
                   onCommit={handleLastAbsCommit}
                   fixedDecimals={2}
                   sx={{ width: 140 }}
                 />
                 <Button size="small" startIcon={<MyLocationIcon />} onClick={handleSetLast} sx={{ mt: 0.5 }}>
-                  Set Last
+                  {t("Set Last")}
                 </Button>
               </Box>
             </Box>
 
             <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "flex-start" }}>
               <Typography variant="body2" sx={{ minWidth: 100, pt: 1 }}>
-                Range: <strong>{range.toFixed(2)} µm</strong>
+                {t("Range:")} <strong>{range.toFixed(2)} µm</strong>
               </Typography>
               <FreeNumberField
-                label="Slices"
+                label={t("Slices")}
                 value={slices}
                 onCommit={handleSlicesCommit}
                 min={1}
                 sx={{ width: 100 }}
               />
               <FreeNumberField
-                label="Interval (µm)"
+                label={t("Interval (µm)")}
                 value={stepSize}
                 onCommit={handleIntervalCommit}
                 fixedDecimals={2}
@@ -330,37 +338,25 @@ const ZStackPanel = () => {
 
             <FormControl>
               <FormLabel sx={{ typography: "caption" }}>
-                Keep fixed when First/Last change
+                {t("Keep fixed when First/Last change")}
               </FormLabel>
               <RadioGroup row value={keepMode} onChange={(e) => setKeepMode(e.target.value)}>
-                <FormControlLabel value="interval" control={<Radio size="small" />} label="Interval" />
-                <FormControlLabel value="slices" control={<Radio size="small" />} label="Slices" />
+                <FormControlLabel value="interval" control={<Radio size="small" />} label={t("Interval")} />
+                <FormControlLabel value="slices" control={<Radio size="small" />} label={t("Slices")} />
               </RadioGroup>
             </FormControl>
 
-            <Box>
-              <Typography variant="caption" color="textSecondary">
-                Position (µm)
-              </Typography>
-              <Slider
-                value={Math.min(sliderMax, Math.max(sliderMin, positionState.z))}
-                min={sliderMin}
-                max={sliderMax}
-                step={stepSize}
-                valueLabelDisplay="auto"
-                onChangeCommitted={(e, v) => moveToZ(v)}
-              />
-            </Box>
           </Box>
         </Box>
       )}
 
       {uiTab === UI_TABS.INDIVIDUAL && (
         <Box sx={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
+          <FocusSlider speed={parameterValue.z_speed || 3000} />
           <ZStackVisualization
             firstAbs={firstAbs}
             lastAbs={lastAbs}
-            currentAbs={positionState.z}
+            currentAbs={currentZ}
             slicesAbs={individualSlicesAbs}
             onSeek={moveToZ}
           />
@@ -369,26 +365,26 @@ const ZStackPanel = () => {
             <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
               <Box>
                 <FreeNumberField
-                  label="First (µm)"
+                  label={t("First (µm)")}
                   value={firstAbs}
                   onCommit={handleFirstAbsCommit}
                   fixedDecimals={2}
                   sx={{ width: 140 }}
                 />
                 <Button size="small" startIcon={<MyLocationIcon />} onClick={handleSetFirst} sx={{ mt: 0.5 }}>
-                  Set First
+                  {t("Set First")}
                 </Button>
               </Box>
               <Box>
                 <FreeNumberField
-                  label="Last (µm)"
+                  label={t("Last (µm)")}
                   value={lastAbs}
                   onCommit={handleLastAbsCommit}
                   fixedDecimals={2}
                   sx={{ width: 140 }}
                 />
                 <Button size="small" startIcon={<MyLocationIcon />} onClick={handleSetLast} sx={{ mt: 0.5 }}>
-                  Set Last
+                  {t("Set Last")}
                 </Button>
               </Box>
             </Box>
@@ -400,13 +396,13 @@ const ZStackPanel = () => {
               onClick={handleAddCurrentZSlice}
               sx={{ alignSelf: "flex-start" }}
             >
-              Add current Z as slice
+              {t("Add current Z as slice")}
             </Button>
 
             <Stack direction="row" flexWrap="wrap" gap={1}>
               {sortedIndividualWithIndex.length === 0 && (
                 <Typography variant="caption" color="textSecondary">
-                  No slices yet — move the stage and click "Add current Z as slice".
+                  {t("No slices yet — move the stage and click \"Add current Z as slice\".")}
                 </Typography>
               )}
               {sortedIndividualWithIndex.map(({ v, i }) => (
@@ -427,8 +423,8 @@ const ZStackPanel = () => {
             <Table size="small">
               <TableHead>
                 <TableRow>
-                  <TableCell>Offset (µm)</TableCell>
-                  <TableCell>Absolute (µm)</TableCell>
+                  <TableCell>{t("Offset (µm)")}</TableCell>
+                  <TableCell>{t("Absolute (µm)")}</TableCell>
                   <TableCell align="right" />
                 </TableRow>
               </TableHead>
@@ -437,7 +433,7 @@ const ZStackPanel = () => {
                   <TableRow>
                     <TableCell colSpan={3}>
                       <Typography variant="caption" color="textSecondary">
-                        No slices yet — use "Add row" below.
+                        {t("No slices yet — use \"Add row\" below.")}
                       </Typography>
                     </TableCell>
                   </TableRow>
@@ -485,7 +481,7 @@ const ZStackPanel = () => {
             startIcon={<AddIcon />}
             onClick={() => dispatch(experimentSlice.addZStackOffset((parameterValue.zStackMin + parameterValue.zStackMax) / 2))}
           >
-            Add row
+            {t("Add row")}
           </Button>
         </Box>
       )}

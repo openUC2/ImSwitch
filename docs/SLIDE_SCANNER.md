@@ -1,9 +1,10 @@
 # Slide scanning (histology)
 
-Whole-slide scanning of histology slides runs in the existing **WellPlate**
-(Multi-dimensional acquisition) app and ExperimentController: no separate app.
-What it adds is a tissue finder on the prescan, shading correction, and the
-instrument's tested scan speed.
+Whole-slide scanning of histology slides runs on the ExperimentController, from
+two apps: the **Slide Scanner** app (tray first, see [below](#slide-scanner-app))
+and the **WellPlate** (Multi-dimensional acquisition) app, which takes the steps
+one by one. Both use the tissue finder on the prescan, shading correction, and
+the instrument's tested scan speed.
 
 ```mermaid
 flowchart LR
@@ -19,7 +20,152 @@ flowchart LR
 | Prescan | PRESCAN sweeps the bounding box of the selection with the objective chosen in *Prescan with* (default: the lowest magnification), lines one field of that objective apart, and the run's first lit channel switched on. Objective, light, X, Y and Z are put back afterwards; the live view keeps running. Colour cameras give colour strips. | `StageMapController.startPrescan(objectiveSlot, illumination, intensity)` |
 | Detect tissue | Button next to PRESCAN. Searches the slide slots the prescan covers; each tissue region becomes a freehand area (outline kept, re-tiled when the objective changes, with the run's tile overlap) with its autofocus points, and the focus map is switched on; the slide-wide selection and earlier tissue areas are replaced; pen marks are left out (colour prescans); the clear-glass spot becomes the shading reference and shading correction is switched on. Says so when no light is set under Channels. | `StageMapController.detectTissue` |
 | Scan | START as usual. With the focus map on, the areas' own focus points are measured instead of a grid over their bounds (also in the plate-map preview). Output → *Shading Correction (flat-field)*. XY speed "This instrument" = `experiment.scanSpeedXY`. | `ExperimentController.startWellplateExperiment` |
-| Results | One OME-Zarr (and stitched OME-TIFF) per section; *Open Vizarr*. Recent runs with their images: `getExperimentRuns`. | `ExperimentController` |
+| Results | One OME-Zarr (and stitched OME-TIFF) per section; *Open image*. Recent runs with their images: `getExperimentRuns`. | `ExperimentController` |
+
+## Slide Scanner app
+
+`frontend/src/components/slidescanner`, backend `SlideScannerController` (loaded
+with Experiment).
+
+The app is for one job, scanning the slides of a tray; the settings it does not show (Z
+stacks, several channels, time series) are in the Multi-dimensional acquisition, which takes
+over the slides' areas with one click (*How to scan*, last line). Both drive the same engine.
+Three tabs:
+
+| Tab | What it does |
+|---|---|
+| Tray | Four numbered steps: tick and name the slides, *Take overview*, *How to scan* (objective, light, exposure, focus, where to save; under *More settings* overlap, shading, files), *Scan* with the estimate. The sections found are drawn on the tray (click one to leave it out). While a scan runs: the fields taken and the growing scan picture. When it is done, *Your scan is finished* opens its images. |
+| Microscope | Live view in the light and with the exposure of the scan; the tray as navigator (double-click to go there), objective, the focus of the slide; two stage positions on one slide mark an area that is scanned with that slide. *‹ Slides and settings* leads back. |
+| Scanned slides | `getExperimentRuns`: each image opens in the Image Viewer, each run's folder in the File Manager. |
+
+Each slide has a row of its own under *Slides in the tray*:
+
+- **What of it is scanned (ROI)**: *Tissue found* (the sections of the overview that are not
+  clicked away, and drawn areas), *Own areas only*, or *Whole slide* (the glass without 1 mm
+  at its rim; focused where tissue was found). Switching keeps the sections and areas.
+- **Own areas**: *Draw an area* above the map, then drag over a slide; × deletes a drawn one.
+  Or in the Microscope tab, from corner to corner.
+- **Live** drives to the tissue near the middle of the slide's first section and shows it in the
+  Microscope tab.
+- **Focus** drives to the tissue and autofocuses there in the light of the scan (`focusSlide`).
+  The Z found is kept with the slide until *Forget* and shown in its row: the scan's focus map
+  starts searching there on this slide (`FocusMapConfig.start_z`), and with the focus set to
+  *One Z per slide* the slide is scanned at it. A focus measured with another objective is
+  carried over by the difference of the two stored foci. When it lies more than 1000 µm from the
+  current Z (Z was homed or reset since), the app asks to focus that slide again. When nothing
+  gets sharp, the row says why.
+
+*Save to* is the drive all apps write to (the same setting as the storage button in the top bar,
+which also tests how fast a drive writes). A scan that does not fit on it is announced before
+it starts.
+
+```mermaid
+flowchart LR
+  A[Tick slides] --> B{Overview camera<br/>calibrated?}
+  B -- yes --> C[captureTrayOverview<br/>snapshots stitched in stage µm]
+  B -- no --> D[startPrescan<br/>objective with the widest field]
+  C --> E[detectTissue<br/>tiles for the scanning objective]
+  D --> E
+  E --> F[planSlideScan<br/>estimate]
+  F --> G[startSlideScan<br/>objective, then startWellplateExperiment]
+```
+
+The run is the WellPlate's: one scan area per section, named after its slide
+("K-0412 HE A", "K-0412 HE B"), area ids new per run (the focus map reuses a fit
+whose id it knows), the section's own focus points, the first slide's clear glass
+for the shading reference, OME-Zarr plus stitched OME-TIFF and the pyramid. The plan
+is a pure function, `model/slide_scan.py` (tests `test_slide_scan.py`). A changed
+objective or overlap finds the sections again (the tiles depend on the field).
+
+### Overview camera
+
+The overview camera is the setup's `experiment.overviewCameraName` (else a
+detector named `ObservationCamera`). It is fixed to the stand and the slides move
+with the stage, so one mapping from camera pixels to stage µm, taken with the
+stage at S₀, places every snapshot:
+
+    stage point = M(pixel) + (S − S₀)
+
+How many snapshots it takes depends on the white behind the slides. The capture plans with
+the true shape of the lit area (`overview_camera.capture_positions`): one picture shows about
+90 x 59 mm at the slides, so the four slides need 4 positions with white everywhere, 6 or 7
+with only the two objectives in front of it.
+
+The picture is also on the WellPlate app's plate map: *New overview*, step 1 of the slide
+steps under the map, takes slides 1-4, or those chosen with its arrow; the others keep their
+last picture (`captureTrayOverview` pastes the new slides into the stored picture,
+`slotTimes` says when each was taken). There it is the layer *Overview camera image*, slide
+by slide (`ExperimentController/getOverviewOverlayData`); the layer *Stage map / prescan
+tiles* leaves it out, although the StageMap holds it as its prescan (its tile has `source`
+`"overview"`). The tab *Overview* shows the overview camera live (a double-click brings the
+place under the objective, `overviewPixelToStage`), calibrates it with the stage, lines it
+up with the microscope, and names what keeps an overview from being taken now
+(`overviewCamera.problems`), as the capture would refuse it:
+
+- **Size.** The camera sends frames of another size than the calibration was taken with.
+  A webcam without `captureWidth` / `captureHeight` in its managerProperties opens at
+  640 x 480; the FRAME's calibration is at 1280 x 800.
+- **Z.** The calibration's Z (stored with it) is where every overview is taken. The capture
+  moves Z there only away from the objective, so it needs the stage's `zTowardSample`
+  (measured by the FRAME calibration). Without it, or when the way there leads towards the
+  sample, Z must be moved there first.
+
+So snapshots at several stage positions stitch into one tray picture
+(`model/overview_camera.py`, 50 µm/px, feathered overlaps). `captureTrayOverview`
+moves the stage only when one snapshot does not show the ticked slots, returns it
+afterwards, and gives the picture to the StageMap as its prescan
+(`setPrescanPicture`), so `detectTissue` and the plate map work on it unchanged.
+
+The mapping is the newest of three:
+
+- the calibration with the stage (`calibrateOverviewWithStage`, best): the stage
+  carries the loaded slides through the view, and details seen again after known
+  steps give scale, tilt and lens distortion. The same frames give the white
+  reference: where the camera sees lit white behind the slides, and how bright it is.
+  Captures then use only those pixels and divide by the white, at the calibration's Z
+  and exposure. Z only moves away from the objective for it, and returns. What it
+  cannot know is the pixel under the objective: it keeps the last one. *Line up with
+  the microscope* (`alignOverviewWithMicroscope`) sets it from the microscope's own
+  pictures: it finds the last scan's picture (every field where the stage took it), else the
+  microscope's prescan (its lines are placed by the camera lag), on the last
+  tray picture (normalised correlation at 50 µm/px, within 10 mm), and shifts the mapping
+  and that picture by the difference; it refuses when the match is below 0.6 or not
+  clearly better than anywhere 1 mm or more away. Every finished prescan does it by itself
+  (StageMapController, logged; a refusal changes nothing). On the FRAME (2026-12-21) a 4x scan of
+  9 x 16 mm with pen marks scored 0.98 against 0.60, and the overview was 2.3 mm off. By
+  hand: `anchorOverviewCamera` (a detail's place in the tray picture, and the stage
+  position that brings it under the objective). The mapping is stored with the stage
+  offset of its frame and follows a new one (another FRAME calibration, another setup);
+- the FRAME calibration's overview step (`frameCalibration.result.overview.H`,
+  calibration plate);
+- points clicked in the app (*Calibrate the overview camera*): one snapshot, the
+  four corners of slot 1 and of slot 4 (skip those not seen, four needed),
+  stored in `<config>/slidescanner/overview_camera.json`.
+
+The overview camera can have a light of its own, for example an LED strip next to the stage:
+choose it in the *Overview* section. While overview pictures are taken it is on and all other
+lights are off, then everything is as before. After choosing another light, calibrate with the
+stage again: the white reference belongs to the light. How to add a strip to the setup:
+[OVERVIEW_CAMERA.md](OVERVIEW_CAMERA.md), §5.8.
+
+Requirements, the two set-ups (dark and white background), the calibration and capture
+plan, and the checks still open on the FRAME: [OVERVIEW_CAMERA.md](OVERVIEW_CAMERA.md).
+
+| Endpoint (`SlideScannerController/…`) | |
+|---|---|
+| `getSlideScannerInfo` | slots, objectives with their field, lights, overview camera state and its light; `overviewCamera.size` and `.z` of its calibration, `.problems`: why an overview would be refused now |
+| `setOverviewLight` (POST) | `{name, value}`: the light for overview pictures, saved in the setup; empty name: lights stay as set by hand |
+| `snapOverviewCamera` | base64 JPEG, stage position, corners in stage µm once calibrated |
+| `overviewPixelToStage` | `x, y, width, height`: the stage position that puts what pixel (x, y) of a width x height picture shows under the objective, `warning` when Z stands away from the calibration's (the slides are seen at another height) or it is not anchored; moves nothing |
+| `calibrateOverviewCamera` (POST) | `{pixels, stage, stageX, stageY, width, height}` |
+| `calibrateOverviewWithStage` (POST) | `{columns, rows, exposureMs, speed}`, 6 x 5 positions by default; without `exposureMs` the longest that does not saturate the white; moves X and Y over the whole travel, in the background |
+| `getOverviewCalibrationState` / `stopOverviewCalibration` | `{running, step, done, total, result, error}` |
+| `anchorOverviewCamera` (POST) | `{pictureX, pictureY, stageX, stageY}`: shifts the mapping and the last tray picture |
+| `alignOverviewWithMicroscope` (POST) | shifts the mapping and the last tray picture onto the microscope's last scan, else its prescan: `{shiftX, shiftY, score, reference}`; 409 with the reason when the match is not clear; moves nothing |
+| `captureTrayOverview` (POST) | `{slots}`; counts as busy for runs and manual moves; also says from how many positions, in what time, and what share of the slides was on lit background (`shown`); slides of the last picture not in `slots` stay |
+| `getTrayOverview` | the last tray picture with its bounds, also after a restart (`<config>/slidescanner/tray_overview.png`) |
+| `focusSlide` (POST) | `{x, y, profile}`: drives there and autofocuses with the objective in the beam, in the scan's light and exposure: `{z, objectiveSlot}`; 409 with the reason when nothing gets sharp; `AutofocusController/stopAutofocus` ends it |
+| `planSlideScan` / `startSlideScan` (POST) | `{slides: [{slot, name, blank, sections, focus}], profile}`; `focus`: the answer of `focusSlide` |
 
 ## Tissue detection (`imswitch/imcontrol/model/tissue_detection.py`)
 
@@ -242,8 +388,18 @@ field once, one region named after the first (`areaBrush.joinOverlappingAreas`
 in `CoordinateCalculator`). A note under the map names such groups.
 
 **Last scan.** Under the experiment controls, once nothing runs: the newest run
-(start, frames, time), *Open image* (OME-Zarr viewer) and *Show in File Manager*
-(its folder).
+(start, frames, time), *Open image* (Image Viewer; one button per slide or area, up to four)
+and *Show in File Manager* (its folder).
+
+**Start and end of a run.** Whatever app is open, a message says that imaging started and, when
+its image is written, "Your imaging is finished. Do you want to see the result?" with a button
+that opens it (`RunNotifier.jsx`). A run that ended early says why (`getExperimentStatus().error`:
+the step that failed and its error); a run stopped by hand says nothing.
+
+**Estimated duration.** The summary under the steps uses the pace of the newest run that took at
+least 50 images (`getExperimentRuns().pace`, from its `step_timings.json`): seconds to the next
+field and seconds per image, the lights that are on, and about 8 s per focus point. On the FRAME
+(20x, 2026-12-23) 1,118 fields come out at the 8.7 minutes they took.
 
 **Stage Map.** A live map left running no longer refuses the WellPlate prescan
 ("A scan is already running") or the experiment: they stop it.
@@ -300,8 +456,76 @@ frame while free RAM would drop below the reserve (`IMSWITCH_MIN_FREE_RAM_MB`,
 default 10 % of the RAM, between 400 MB and 2 GB) and the writer still has
 frames or a region in hand. The pyramid build gets half of the RAM above the
 reserve. The Experiment panel shows what is being written and how long imaging
-waited (`getExperimentStatus().writer`); the run ends when the last stitched
-image is written.
+waited (`getExperimentStatus().writer`, `stitchedPending` images to go). The run
+is over, and the next one may start, once the last frame is taken; its images
+are written meanwhile.
+
+**Overview level.** The full pyramid is off by default (it costs minutes on a
+slide), so an image wider or higher than 4096 px gets one small level while its
+tiles are written: `NgffImage` keeps it at the power of two that fits
+(`OVERVIEW_PX` in `model/aufgaben/storage.py`), and the exported OME-TIFF carries
+it as its last level. It costs about 4 % of the writing time. File Manager
+previews read only that level.
+
+**Image Viewer.** Opens OME-Zarr and OME-TIFF (the server hands a TIFF out as
+zarr, `/FileManager/tiffzarr/…`). It draws the overview level first and the full
+resolution only where it shows, and never holds more than 48 megapixels of one
+level, so a slide opens as fast as a field. A large image without small levels
+(written before 2026-12-23) shows its middle, with a note. Its list on the left
+names a run by its start and an image by its slide or area; everything a run wrote
+is under the run, whichever folder it lies in (`omeZarrModel.placeOf`).
+
+## Output step
+
+| Choice | What it writes |
+|---|---|
+| OME-TIFF (default) | `stitched.ome.tif` per slide or area, after the scan, in the background. `ome_write_tiff` and `ome_write_stitched_tiff` are two flags for this one file. |
+| OME-Zarr | The same image as the canvas itself, `<area>.ome.zarr`, complete when the scan ends. |
+| Individual TIFFs | Every field as taken, under `tiles/`. With one of the above every field is written twice. |
+| Smaller copies | The 2x, 4x and 8x pyramid (`ome_pyramid`). |
+
+A run with one field per position writes that field in the chosen format. Until
+2026-12-23 such a run saved nothing when only the stitched OME-TIFF was chosen,
+which is the default (`scan_plan.writer_flags`).
+
+## The camera during a scan
+
+The live view and the scan share one camera. Closing the live view during a scan
+closes the view only; the camera stops when the run is over. A live view opened
+during a scan stays open after it. No field gets an old picture: a camera that sends
+nothing is started again, twice, then the run ends with *The camera sends no
+pictures* (`hardware_api._grabNewFrame`). Until 2026-12-23 closing the live view
+stopped the camera under the scan: the fields after it were black on the FRAME, and
+the last picture over and over on other cameras.
+
+Each picture is triggered once the stage stands still. Two things broke that until
+2026-12-23: an autofocus inside a scan left the camera free running for the rest of
+the scan, and with exposures longer than the time between two fields (from about
+0.3 s) every picture could be the one triggered at the field before, exposed while
+the stage moved. The scan's autofocus now leaves the trigger mode alone, and the Hik
+driver drops a picture that comes sooner than its exposure takes
+(`CameraHIK.snapSoftwareTrigger`). The Allied Vision and Toupcam drivers have the same
+code without that check: not tried there.
+
+## Performance mode
+
+The stage controller drives a whole area, switches the light and triggers the
+camera itself (`experiment_performance_mode.py`, firmware `stagescan`); ImSwitch
+only takes the pictures. What it does not do: autofocus, focus map (not measured
+then), shading correction, a height per area, an exposure per light. Each area is
+scanned as its full rectangle, at most 100 × 100 fields, and the live image
+stands still meanwhile.
+
+- **Trigger.** By cable (TTL to the camera) or by software (the controller
+  reports each field, ImSwitch triggers). No picture for 20 s ends the run with
+  the reason. A run on the FRAME without a trigger at the camera (2026-12-22) used
+  to wait 300 s, report success, and then save live pictures as scan images while
+  the live view stayed blocked.
+- **Z stacks, time points, Stop.** A stack is relative to the focus, every time
+  point starts at the area's first field again, and Stop ends all areas and time
+  points. Pictures that are missing at the end are counted in the run's error.
+- Tested with a simulated camera and stage only; the FRAME needs a trigger cable
+  or the software trigger to try it.
 
 ## Untested / open
 
@@ -328,3 +552,12 @@ image is written.
 - At start-up a position reply can read an axis as 0 (X once read 725 µm instead
   of 52309 µm); any later read corrects it, and prescans and runs read the
   position afresh, but the UI showed the wrong X until then.
+- Slide Scanner app: tested in Jest and on the virtual microscope only. Open on
+  the FRAME: tissue detection on overview-camera pictures (tuned on transmitted
+  light prescans; the overview camera sees the slides under room light), the
+  clicked calibration's accuracy at the slot corners, the light the overview
+  camera needs, and whether a re-homed stage keeps the mapping. The tray map turns
+  round with `plateMapRotationDeg` (180) like the plate map; whether it then shows
+  the tray as it lies on the FRAME is still to be checked. The plan for checking
+  these on the FRAME:
+  [OVERVIEW_CAMERA.md](OVERVIEW_CAMERA.md) §6.

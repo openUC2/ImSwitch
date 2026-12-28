@@ -38,6 +38,7 @@ class WebSMLMBridge:
             self._connection += 1
             self._pending = []
             self._ready.clear()
+            self.frames_sent = self.frames_acked = self.frames_skipped = 0
             self.connected = False
             self.running = True
 
@@ -57,6 +58,11 @@ class WebSMLMBridge:
                     self._ready.append(chunk)
                 else:
                     self.frames_skipped += len(chunk)
+
+    @property
+    def full(self) -> bool:
+        """True while the page has enough to do; more frames may be skipped."""
+        return len(self._ready) >= self.MAX_IN_FLIGHT
 
     def status(self) -> Dict[str, Any]:
         return {"connected": self.connected, "framesSent": self.frames_sent,

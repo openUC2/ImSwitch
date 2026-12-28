@@ -1,4 +1,4 @@
-import { runStartLabel, durationLabel, lastScanSummary } from "./LastScanBar";
+import { runStartLabel, durationLabel, lastScanSummary, runImages } from "./LastScanBar";
 
 const now = new Date(2026, 10, 28, 21, 30);
 
@@ -24,4 +24,12 @@ test("the summary counts frames from the timing and the images", () => {
   };
   expect(lastScanSummary(run, now)).toBe("20:54 · 71 frames in 32 s · 1 image");
   expect(lastScanSummary({ id: "20261128_205154", images: [] }, now)).toBe("20:51");
+  expect(lastScanSummary({ id: "20261128_205154", wallS: 1, sPerFrame: 1 }, now)).toBe("20:51 · 1 frame in 1 s");
+});
+
+test("one image per slide, its OME-Zarr before the TIFF of the same slide", () => {
+  const image = (area, kind) => ({ area, kind, name: `${area}.${kind}`, path: `/r/${area}.${kind}` });
+  const run = { images: [image("Slide-1", "zarr"), image("Slide-2", "zarr"), image("Slide-1", "tiff"), image("Slide-3", "tiff")] };
+  expect(runImages(run).map((i) => i.name)).toEqual(["Slide-1.zarr", "Slide-2.zarr", "Slide-3.tiff"]);
+  expect(runImages(null)).toEqual([]);
 });

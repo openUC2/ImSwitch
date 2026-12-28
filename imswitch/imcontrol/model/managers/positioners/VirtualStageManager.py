@@ -1,9 +1,10 @@
 from imswitch.imcommon.model import initLogger
+from .GuardedStage import GuardedStageMixin
 from .PositionerManager import PositionerManager
 import threading
 import time
 
-class VirtualStageManager(PositionerManager):
+class VirtualStageManager(GuardedStageMixin, PositionerManager):
     # start_stage_scanning only moves: no camera triggers, so a firmware-timed
     # stage scan would wait for frames forever. Aufgaben hides fast_stage_scan.
     scanTriggersFrames = False
@@ -70,8 +71,17 @@ class VirtualStageManager(PositionerManager):
         axes = list(axis) if axis in ("XY", "XYZ") else [axis]
         values = list(value) if len(axes) > 1 else [value]
         offsets = self.stageOffsetPositions
-        self.checkTravelLimits({ax: (v if is_absolute else self._position.get(ax, 0) + v) + offsets.get(ax, 0)
-                                for ax, v in zip(axes, values)})
+        targets = {ax: (v if is_absolute else self._position.get(ax, 0) + v) + offsets.get(ax, 0)
+                   for ax, v in zip(axes, values)}
+        self.checkTravelLimits(targets)
+        legs = self.guardLegs(targets)
+        if len(legs) > 1:       # one after the other: the lens is never up while XY crosses
+            for leg in legs:
+                name = "".join(leg)
+                user = [v - offsets.get(ax, 0) for ax, v in leg.items()]
+                self.move(user if len(leg) > 1 else user[0], name, is_absolute=True,
+                          is_blocking=is_blocking or leg is not legs[-1], speed=speed)
+            return
         before = dict(self._positioner.position)
         ox = self.stageOffsetPositions.get("X", 0)
         oy = self.stageOffsetPositions.get("Y", 0)
@@ -222,18 +232,22 @@ class VirtualStageManager(PositionerManager):
 
 
     def home_x(self, is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="X", is_absolute=True)
         self.setPosition(axis="X", value=0)
 
     def home_y(self,is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="Y", is_absolute=True)
         self.setPosition(axis="Y", value=0)
 
     def home_z(self,is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="Z", is_absolute=True)
         self.setPosition(axis="Z", value=0)
 
     def home_a(self, is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="A", is_absolute=True)
         self.setPosition(axis="A", value=0)
 
@@ -372,6 +386,13 @@ class VirtualStageManager(PositionerManager):
             illumination = (0, 0, 0, 0)  # Default to no illumination
         if led is None:
             led = 0
+
+        area = {}       # as on the real stage: a start of 0 means "from here"
+        for ax, start, step, n in (("X", xstart, xstep, nx), ("Y", ystart, ystep, ny)):
+            first = start or self._position.get(ax, 0) + self.stageOffsetPositions.get(ax, 0)
+            last = first + step * (max(int(n), 1) - 1)
+            area[ax] = (min(first, last), max(first, last))
+        self.checkGuard(area)
 
         # For virtual stage, we simulate the scanning by updating positions
         # The actual movement will be handled by the experiment controller

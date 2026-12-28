@@ -480,7 +480,8 @@ class GoniometerController(LiveUpdatedController):
         return frame
 
     def _normalise_frame(self, frame):
-        """Ensure uint8 BGR with percentile-based contrast stretch.
+        """Ensure uint8 BGR with percentile-based contrast stretch. Colour frames
+        arrive RGB, as every ImSwitch camera delivers them.
 
         Normalises by the 1st–99th percentile so that a single hot pixel or
         a near-uniformly-bright 16-bit frame does not collapse to white.
@@ -497,7 +498,7 @@ class GoniometerController(LiveUpdatedController):
             frame = f.astype(np.uint8)
         if len(frame.shape) == 2:
             return cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
-        return frame
+        return cv2.cvtColor(np.ascontiguousarray(frame[..., :3]), cv2.COLOR_RGB2BGR)
 
     def _image_to_base64(self, image):
         """Encode image to base64 data-URI (JPEG)."""

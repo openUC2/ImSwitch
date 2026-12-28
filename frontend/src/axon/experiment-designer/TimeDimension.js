@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from "react";
+import React, { useMemo } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   Box,
@@ -24,10 +24,8 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import InfoOutlinedIcon from "@mui/icons-material/InfoOutlined";
 
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
-import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
-import { DIMENSIONS } from "../../state/slices/ExperimentUISlice";
 import FreeNumberField from "../../components/FreeNumberField";
-import { burstOf } from "./burst";
+import { useT } from "../../i18n";
 
 /**
  * TimeDimension - Time-lapse configuration interface
@@ -40,6 +38,7 @@ import { burstOf } from "./burst";
  *   - Drift correction
  */
 const TimeDimension = () => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
 
@@ -57,46 +56,19 @@ const TimeDimension = () => {
     const totalSeconds = interval * (count - 1);
     
     if (totalSeconds < 60) {
-      return `${Math.round(totalSeconds)} seconds`;
+      return t("{n} seconds", { n: Math.round(totalSeconds) });
     } else if (totalSeconds < 3600) {
-      return `${(totalSeconds / 60).toFixed(1)} minutes`;
+      return t("{n} minutes", { n: (totalSeconds / 60).toFixed(1) });
     } else {
       const hours = Math.floor(totalSeconds / 3600);
       const minutes = Math.round((totalSeconds % 3600) / 60);
       return `${hours}h ${minutes}m`;
     }
-  }, [parameterValue.timeLapsePeriod, parameterValue.numberOfImages]);
-
-  // Update summary when parameters change
-  useEffect(() => {
-    const count = parameterValue.numberOfImages || 1;
-    const interval = parameterValue.timeLapsePeriod || 0;
-    
-    const burst = burstOf(parameterValue, true);
-    let summary;
-    if (burst) {
-      summary = `Max speed · ${{
-        frames: `${count} frames`, duration: `${burst.seconds} s`, manual: "until stopped",
-      }[burst.stop]}`;
-    } else if (count <= 1) {
-      summary = "Single timepoint";
-    } else {
-      summary = `Period ${interval}s · ${count} timepoints`;
-    }
-
-    dispatch(experimentUISlice.setDimensionSummary({
-      dimension: DIMENSIONS.TIME,
-      summary,
-    }));
-    dispatch(experimentUISlice.setDimensionConfigured({
-      dimension: DIMENSIONS.TIME,
-      configured: Boolean(burst) || count > 1,
-    }));
-  }, [parameterValue, dispatch]);
+  }, [parameterValue.timeLapsePeriod, parameterValue.numberOfImages, t]);
 
   // Interval presets
   const intervalPresets = [
-    { label: "0 (max speed)", value: 0 },
+    { label: t("0 (max speed)"), value: 0 },
     { label: "1s", value: 1 },
     { label: "5s", value: 5 },
     { label: "10s", value: 10 },
@@ -123,7 +95,7 @@ const TimeDimension = () => {
         }}
       >
         <Typography variant="body2" color="textSecondary">
-          Estimated minimum duration:
+          {t("Estimated minimum duration:")}
         </Typography>
         <Chip
           label={totalDuration}
@@ -132,14 +104,14 @@ const TimeDimension = () => {
           variant="outlined"
         />
         <Typography variant="caption" color="textSecondary" sx={{ fontStyle: "italic" }}>
-          (Actual scan may take longer due to stage movement, autofocus, and acquisition time)
+          {t("(Actual scan may take longer due to stage movement, autofocus, and acquisition time)")}
         </Typography>
       </Box>}
 
       {/* Period between acquisitions */}
       <Box sx={{ mb: 3 }}>
         <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 600 }}>
-          Period (time between acquisitions)
+          {t("Period (time between acquisitions)")}
         </Typography>
         
         {/* Preset buttons */}
@@ -160,7 +132,7 @@ const TimeDimension = () => {
         {/* Custom period input */}
         <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
           <TextField
-            label="Period"
+            label={t("Period")}
             type="number"
             size="small"
             value={parameterValue.timeLapsePeriod}
@@ -169,12 +141,11 @@ const TimeDimension = () => {
             sx={{ width: 150 }}
           />
           <Typography variant="body2" color="textSecondary">
-            seconds
+            {t("seconds")}
           </Typography>
         </Box>
         <Typography variant="caption" color="textSecondary" sx={{ mt: 0.5, fontStyle: "italic" }}>
-          Time between the start of one acquisition and the start of the next.
-          If the acquisition takes longer than the period, the next one starts immediately.
+          {t("Time between the start of one acquisition and the start of the next. If the acquisition takes longer than the period, the next one starts immediately.")}
         </Typography>
       </Box>
 
@@ -182,37 +153,34 @@ const TimeDimension = () => {
       {maxSpeed && (
         <Box sx={{ mb: 3 }}>
           <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 600 }}>
-            Record every camera frame
+            {t("Record every camera frame")}
           </Typography>
           <Box sx={{ display: "flex", alignItems: "center", gap: 2, flexWrap: "wrap" }}>
             <ToggleButtonGroup
-              size="small" exclusive value={burstStop} aria-label="When to stop"
+              size="small" exclusive value={burstStop} aria-label={t("When to stop")}
               onChange={(_, value) => value && dispatch(experimentSlice.setBurstStop(value))}
             >
-              <ToggleButton value="frames">Frames</ToggleButton>
-              <ToggleButton value="duration">Time</ToggleButton>
-              <ToggleButton value="manual">Until stopped</ToggleButton>
+              <ToggleButton value="frames">{t("Frames")}</ToggleButton>
+              <ToggleButton value="duration">{t("Time")}</ToggleButton>
+              <ToggleButton value="manual">{t("Until stopped")}</ToggleButton>
             </ToggleButtonGroup>
             {burstStop === "frames" && (
               <FreeNumberField
-                label="Frames" value={parameterValue.numberOfImages || 1} min={1} fullWidth={false}
+                label={t("Frames")} value={parameterValue.numberOfImages || 1} min={1} fullWidth={false}
                 onCommit={(v) => dispatch(experimentSlice.setNumberOfImages(Math.round(v)))}
                 sx={{ width: 140 }}
               />
             )}
             {burstStop === "duration" && (
               <FreeNumberField
-                label="Seconds" value={burstSeconds} min={0.1} fullWidth={false}
+                label={t("Seconds")} value={burstSeconds} min={0.1} fullWidth={false}
                 onCommit={(v) => dispatch(experimentSlice.setBurstDurationS(v))}
                 sx={{ width: 140 }}
               />
             )}
           </Box>
           <Typography variant="caption" color="textSecondary" component="div" sx={{ mt: 1 }}>
-            One position, one plane and one channel: the camera runs at full speed into one file and the light
-            stays on meanwhile. A shorter exposure and a smaller camera region give more frames per second;
-            OME-TIFF (Output) keeps up with faster cameras than OME-Zarr. With several positions, planes or
-            channels, "Frames" takes them one by one as before; the other two need a single one.
+            {t("One position, one plane and one channel: the camera runs at full speed into one file and the light stays on meanwhile. A shorter exposure and a smaller camera region give more frames per second; OME-TIFF (Output) keeps up with faster cameras than OME-Zarr. With several positions, planes or channels, \"Frames\" takes them one by one as before; the other two need a single one.")}
           </Typography>
         </Box>
       )}
@@ -220,7 +188,7 @@ const TimeDimension = () => {
       {/* Number of timepoints */}
       {!maxSpeed && <Box sx={{ mb: 3 }}>
         <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: 600 }}>
-          Number of Timepoints
+          {t("Number of Timepoints")}
         </Typography>
         
         <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
@@ -260,24 +228,24 @@ const TimeDimension = () => {
         }}
       >
         <Typography variant="caption" color="textSecondary" sx={{ mb: 1, display: "block" }}>
-          Duration Calculator
+          {t("Duration Calculator")}
         </Typography>
         <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
           <Box>
             <Typography variant="caption" color="textSecondary">
-              First acquisition
+              {t("First acquisition")}
             </Typography>
             <Typography variant="body2">0:00</Typography>
           </Box>
           <Box>
             <Typography variant="caption" color="textSecondary">
-              Last acquisition
+              {t("Last acquisition")}
             </Typography>
             <Typography variant="body2">{totalDuration}</Typography>
           </Box>
           <Box>
             <Typography variant="caption" color="textSecondary">
-              Total frames
+              {t("Total frames")}
             </Typography>
             <Typography variant="body2">{parameterValue.numberOfImages || 1}</Typography>
           </Box>
@@ -294,7 +262,7 @@ const TimeDimension = () => {
         }}
       >
         <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Typography variant="body2">Advanced Settings</Typography>
+          <Typography variant="body2">{t("Advanced Settings")}</Typography>
         </AccordionSummary>
         <AccordionDetails>
           <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -302,9 +270,9 @@ const TimeDimension = () => {
             <Box>
               <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mb: 0.5 }}>
                 <Typography variant="caption" sx={{ fontWeight: 500 }}>
-                  Autofocus every N rounds
+                  {t("Autofocus every N rounds")}
                 </Typography>
-                <Tooltip title="Run autofocus only every Nth timepoint/round to correct focus drift during long time-lapses (1 = every round). Skipped rounds reuse the last measured focus offset. Requires autofocus to be enabled in the Z/Focus dimension." arrow>
+                <Tooltip title={t("Run autofocus only every Nth timepoint/round to correct focus drift during long time-lapses (1 = every round). Skipped rounds reuse the last measured focus offset. Requires autofocus to be enabled in the Z/Focus dimension.")} arrow>
                   <InfoOutlinedIcon sx={{ fontSize: 14, color: "text.disabled", cursor: "help" }} />
                 </Tooltip>
               </Box>
@@ -319,7 +287,7 @@ const TimeDimension = () => {
                 }
                 inputProps={{ min: 1 }}
                 sx={{ width: 100 }}
-                helperText="Run autofocus at this round interval"
+                helperText={t("Run autofocus at this round interval")}
               />
             </Box>
 
@@ -328,9 +296,9 @@ const TimeDimension = () => {
               control={<Switch size="small" disabled />}
               label={
                 <Box>
-                  <Typography variant="body2">Drift Correction</Typography>
+                  <Typography variant="body2">{t("Drift Correction")}</Typography>
                   <Typography variant="caption" color="textSecondary">
-                    Compensate for XY drift between timepoints (coming soon)
+                    {t("Compensate for XY drift between timepoints (coming soon)")}
                   </Typography>
                 </Box>
               }
@@ -341,9 +309,9 @@ const TimeDimension = () => {
               control={<Switch size="small" disabled />}
               label={
                 <Box>
-                  <Typography variant="body2">Channel-specific Timing</Typography>
+                  <Typography variant="body2">{t("Channel-specific Timing")}</Typography>
                   <Typography variant="caption" color="textSecondary">
-                    Different intervals per channel (coming soon)
+                    {t("Different intervals per channel (coming soon)")}
                   </Typography>
                 </Box>
               }

@@ -113,13 +113,15 @@ class ImSwitchMicroscope:
         return self._master.lasersManager[source]
 
     def begin(self) -> None:
-        """Deterministic, post-move frames for the duration of a run."""
+        """Deterministic, post-move frames for the duration of a run, live view open or not."""
+        self._exp._startCameraForRun()
         self._exp._beginTriggeredAcquisition()
 
     def end(self) -> None:
         exp = self._get("Experiment")   # absent on setups without it; nothing to restore
         if exp is not None:
             exp._endTriggeredAcquisition()
+            exp._stopCameraAfterRun()
 
     # -- what is there ----------------------------------------------------------
     def capabilities(self) -> Set[str]:

@@ -223,6 +223,14 @@ class ParameterValue(BaseModel):
     autoFocusHillClimbingMinStep: float = 1.0
     autoFocusHillClimbingStepReduction: float = 0.5
     autoFocusHillClimbingMaxIterations: int = 50
+    # Sent by the Z / Focus panel and silently dropped before 2026-12-22, so its
+    # "Two-Stage Focus", algorithm, crop and offset never reached a run. Two-stage:
+    # the coarse sweep, then one 10x finer around its peak; what a 20x/0.75 needs
+    # (depth of field ~1 µm) over a slide that tilts tens of µm between focus points.
+    autoFocusTwoStage: bool = False
+    autoFocusAlgorithm: str = "LAPE"
+    autoFocusCropsize: int = 2048
+    autoFocusStaticOffset: float = 0.0
     autofocus_target_focus_setpoint: Optional[float] = None
     autofocus_max_attempts: int = 2
     # --- Autofocus scheduling --------------------------------------------
@@ -433,6 +441,10 @@ class ParameterValue(BaseModel):
             "max_attempts": self.autofocus_max_attempts,
             "target_focus_setpoint": self.autofocus_target_focus_setpoint,
             "af_software_method": self.autoFocusSoftwareMethod,
+            "af_two_stage": self.autoFocusTwoStage,
+            "af_algorithm": self.autoFocusAlgorithm,
+            "af_cropsize": self.autoFocusCropsize,
+            "af_static_offset": self.autoFocusStaticOffset,
             "af_hc_initial_step": self.autoFocusHillClimbingInitialStep,
             "af_hc_min_step": self.autoFocusHillClimbingMinStep,
             "af_hc_step_reduction": self.autoFocusHillClimbingStepReduction,
@@ -511,6 +523,14 @@ class FocusMapConfig(BaseModel):
     grid_points: Optional[List[Dict[str, Any]]] = Field(
         default=None,
         description="Curated grid positions [{x, y, group_id?}] replacing the generated focus grid per group",
+    )
+
+    # Where a region's autofocus searches start, when it is known: slides in one
+    # holder sit at different heights (the slide scanner's focus per slide).
+    start_z: Optional[Dict[str, float]] = Field(
+        default=None,
+        description="Z (µm) the searches of a region start from, by its group_id; "
+                    "the others start from the current Z",
     )
 
 

@@ -382,6 +382,24 @@ def J_metrics(J):
     }
 
 
+def second_objective_problems(J0, J1, max_anisotropy=0.03, max_rotation_deg=3.0):
+    """Why J1 cannot be the second objective's matrix next to the first one's J0 ([]: it can).
+    Both look through the same camera: an objective changes the scale, but it cannot mirror
+    or turn the image, and the pixels stay square."""
+    J0, J1 = np.asarray(J0, float), np.asarray(J1, float)
+    m, out = J_metrics(J1), []
+    if np.linalg.det(J0) * np.linalg.det(J1) < 0:
+        return ["its image is mirrored against the first objective's"]
+    ratio = m["scale_x_um_per_pixel"] / m["scale_y_um_per_pixel"]
+    if abs(ratio - 1) > max_anisotropy:
+        out.append(f"{m['scale_x_um_per_pixel']:.4f} x {m['scale_y_um_per_pixel']:.4f} µm/px: pixels are square")
+    turn = J1 @ np.linalg.inv(J0)                  # = scale x rotation between the two
+    angle = abs(float(np.degrees(np.arctan2(turn[1, 0] - turn[0, 1], turn[0, 0] + turn[1, 1]))))
+    if angle > max_rotation_deg:
+        out.append(f"its image is turned by {angle:.1f}° against the first objective's")
+    return out
+
+
 def affine_for_store(J):
     """2x3 matrix in PixelCalibration's convention (maps the registering shift = minus the
     content displacement to stage µm, see affine_stage_calibration.compute_affine_matrix)."""

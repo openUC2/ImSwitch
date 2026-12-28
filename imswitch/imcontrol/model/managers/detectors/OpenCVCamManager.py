@@ -8,20 +8,30 @@ from .DetectorManager import DetectorManager, DetectorAction, DetectorNumberPara
 # "property does not exist" warnings from the camera wrapper.
 _HARDWARE_READABLE_PARAMS = (
     'exposure', 'gain', 'blacklevel', 'image_width', 'image_height',
-    'pixel_format', 'exposure_mode',
+    'pixel_format', 'exposure_mode', 'awb_mode', 'white_balance_temperature',
 )
 
 
 class OpenCVCamManager(DetectorManager):
-    """ DetectorManager that deals with TheImagingSource cameras and the
-    parameters for frame extraction from them.
+    """ DetectorManager for USB (UVC) webcams through OpenCV, e.g. the FRAME's
+    overview camera.
 
     Manager properties:
 
-    - ``cameraListIndex`` -- the camera's index in the Allied Vision camera list (list
-      indexing starts at 0); set this string to an invalid value, e.g. the
-      string "mock" to load a mocker
-    - ``av`` -- dictionary of Allied Vision camera properties
+    - ``cameraListIndex`` -- index into the /dev/video* nodes (Linux), else
+      OpenCV's camera index
+    - ``cameraDevicePath`` -- the camera's stable name, e.g.
+      ``/dev/v4l/by-id/usb-...-video-index0`` or a ``/dev/v4l/by-path/`` name:
+      only this camera is opened, never another in its place
+    - ``captureWidth``, ``captureHeight``, ``fourcc`` (default MJPG) -- the
+      picture size asked for (the camera's default without them)
+    - ``exposureMode`` (auto | manual), ``exposureMs``, ``gain``,
+      ``whiteBalanceTemperature`` (K; sets the white balance to manual) --
+      set at start and at every reopen
+    - ``v4l2Controls`` -- further V4L2 controls by the names ``v4l2-ctl
+      --list-ctrls`` prints, e.g. ``{"power_line_frequency": 1, "sharpness": 0}``;
+      ``powerLineFrequency`` is short for the first
+    - ``opencvcam`` -- initial values of the parameters below (older setups)
 
     Note that the OpenCV/V4L backend has no binning control, so this manager
     only ever reports a binning of 1.
@@ -29,15 +39,15 @@ class OpenCVCamManager(DetectorManager):
 
     def __init__(self, detectorInfo, name, **_lowLevelManagers):
         self.__logger = initLogger(self, instanceName=name)
-
+        props = detectorInfo.managerProperties
 
         try: # FIXME: get that form the real camera
-            isRGB = detectorInfo.managerProperties['isRGB']
+            isRGB = props['isRGB']
         except:
             isRGB = False
 
         try:
-            pixelSize = detectorInfo.managerProperties['cameraEffPixelsize'] # mum
+            pixelSize = props['cameraEffPixelsize'] # mum
         except:
             # returning back to default pixelsize
             pixelSize = 1
@@ -46,25 +56,53 @@ class OpenCVCamManager(DetectorManager):
         # per-detector affine calibration has been loaded from the setup config.
         flipImage = (False, False)
 
-        self._camera = self._getOpenCVObj(detectorInfo.managerProperties['cameraListIndex'], isRGB, flipImage)
+        controls = dict(props.get('v4l2Controls') or {})
+        if 'powerLineFrequency' in props:
+            controls.setdefault('power_line_frequency', props['powerLineFrequency'])
+        size = (props['captureWidth'], props['captureHeight']) \
+            if props.get('captureWidth') and props.get('captureHeight') else None
+        self._camera = self._getOpenCVObj(props.get('cameraListIndex', 0), isRGB, flipImage,
+                                          devicePath=props.get('cameraDevicePath'), captureSize=size,
+                                          fourcc=props.get('fourcc', 'MJPG'), controls=controls)
 
         model = self._camera.model
         self._running = False
 
-        for propertyName, propertyValue in detectorInfo.managerProperties['opencvcam'].items():
-            self._camera.setPropertyValue(propertyName, propertyValue)
+        # the explicit keys win over the older 'opencvcam' block
+        explicit = {'exposure': props.get('exposureMs'), 'gain': props.get('gain'),
+                    'white_balance_temperature': props.get('whiteBalanceTemperature'),
+                    'exposure_mode': props.get('exposureMode'),
+                    'awb_mode': 'manual' if props.get('whiteBalanceTemperature') else None}
+        for propertyName, propertyValue in (props.get('opencvcam') or {}).items():
+            if explicit.get(propertyName) is None:
+                self._camera.setPropertyValue(propertyName, propertyValue)
+        for propertyName, propertyValue in explicit.items():   # values first, then the modes
+            if propertyValue is not None:
+                self._camera.setPropertyValue(propertyName, propertyValue)
 
         fullShape = (self._camera.getPropertyValue('image_width'),
                      self._camera.getPropertyValue('image_height'))
 
+        def now(name, default):
+            try:
+                value = self._camera.getPropertyValue(name)
+            except Exception:
+                return default
+            return default if value is None or value is False else value
+
+        def limits(control, scale=1.0):
+            info = getattr(self._camera, 'controlInfo', lambda _: None)(control)
+            return {} if not info else {'valueMin': info['min'] * scale, 'valueMax': info['max'] * scale}
+
         # Prepare parameters
         parameters = {
-            'exposure': DetectorNumberParameter(group='Misc', value=100, valueUnits='ms',
-                                                editable=True),
-            # manual: 'exposure' is applied (V4L2 only); auto: the camera's own auto exposure
-            'exposure_mode': DetectorListParameter(group='Misc', value='auto', options=['auto', 'manual'],
-                                                   editable=True),
-            'gain': DetectorNumberParameter(group='Misc', value=1, valueUnits='arb.u.',
+            # V4L2 counts the exposure in 100 µs
+            'exposure': DetectorNumberParameter(group='Misc', value=now('exposure', 100), valueUnits='ms',
+                                                editable=True, **limits('exposure_time_absolute', 0.1)),
+            # manual: 'exposure' is applied; auto: the camera's own auto exposure
+            'exposure_mode': DetectorListParameter(group='Misc', value=now('exposure_mode', 'auto'),
+                                                   options=['auto', 'manual'], editable=True),
+            'gain': DetectorNumberParameter(group='Misc', value=now('gain', 1), valueUnits='arb.u.',
                                             editable=True),
             'blacklevel': DetectorNumberParameter(group='Misc', value=100, valueUnits='arb.u.',
                                             editable=True),
@@ -76,6 +114,13 @@ class OpenCVCamManager(DetectorManager):
             'Camera pixel size': DetectorNumberParameter(group='Miscellaneous', value=pixelSize,
                                                 valueUnits='µm', editable=True)
             }
+        if isRGB:
+            # manual: 'white_balance_temperature' is applied; auto: the camera's own
+            parameters['awb_mode'] = DetectorListParameter(group='Misc', value=now('awb_mode', 'auto'),
+                                                           options=['auto', 'manual'], editable=True)
+            parameters['white_balance_temperature'] = DetectorNumberParameter(
+                group='Misc', value=now('white_balance_temperature', 4600), valueUnits='K', editable=True,
+                **limits('white_balance_temperature'))
 
         # Prepare actions
         actions = {
@@ -145,7 +190,19 @@ class OpenCVCamManager(DetectorManager):
         status['isMock'] = self._camera.model == "mock"
         status['isConnected'] = getattr(self._camera, 'camera', None) is not None
         status['isAcquiring'] = self._running
+        try:   # device path and node, size, pixel format, V4L2 controls
+            status['device'] = self._camera.deviceInfo()
+        except Exception:
+            pass
         return status
+
+    def getDeviceInfo(self):
+        """What identifies the camera and its picture (device, size, format, V4L2
+        controls); {} for the stand-in camera."""
+        try:
+            return self._camera.deviceInfo()
+        except Exception:
+            return {}
 
     def setFlipImage(self, flipY: bool, flipX: bool):
         """
@@ -219,11 +276,11 @@ class OpenCVCamManager(DetectorManager):
     def openPropertiesDialog(self):
         self._camera.openPropertiesGUI()
 
-    def _getOpenCVObj(self, cameraindex=0, isRGB=0, flipImage=(False, False)):
+    def _getOpenCVObj(self, cameraindex=0, isRGB=0, flipImage=(False, False), **options):
         try:
             from imswitch.imcontrol.model.interfaces.opencvcam import CameraOpenCV
             self.__logger.debug('Trying to initialize OpenCV IMX219 camera')
-            camera = CameraOpenCV(cameraindex, isRGB=isRGB, flipImage=flipImage)
+            camera = CameraOpenCV(cameraindex, isRGB=isRGB, flipImage=flipImage, **options)
         except Exception as e:
             self.__logger.error(e)
             self.__logger.warning('Failed to initialize OpenCV IMX219 camera, loading TIS mocker')

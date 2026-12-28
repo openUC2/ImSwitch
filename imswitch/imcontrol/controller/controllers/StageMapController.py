@@ -1199,6 +1199,25 @@ class StageMapController(ImConWidgetController):
             self._prescanThread = None
             self._emitStatus()
             self._logger.info("Prescan finished")
+            if not self._lastError and not self._shouldStop.is_set():
+                self._lineUpOverview()
+
+    def _lineUpOverview(self):
+        """After a prescan: move the overview camera's picture onto it when they disagree
+        (SlideScannerController.alignOverviewWithMicroscope; it refuses an unclear match).
+        The prescan is the microscope's own picture of the slides."""
+        try:
+            scanner = self._master.getController("SlideScanner")
+        except Exception:
+            return
+        if scanner is None or not hasattr(scanner, "alignOverviewWithMicroscope"):
+            return
+        try:
+            out = scanner.alignOverviewWithMicroscope()
+            self._logger.info(f"Overview lined up with the prescan: moved X {out['shiftX']:+.0f}, "
+                              f"Y {out['shiftY']:+.0f} µm (match {out['score']:.2f})")
+        except Exception as e:
+            self._logger.info(f"Overview not lined up with the prescan: {getattr(e, 'detail', e)}")
 
     # Camera lag of the first prescan after a start (HIK on the FRAME: 42-90 ms);
     # later prescans start from the last one's.
@@ -1325,7 +1344,9 @@ class StageMapController(ImConWidgetController):
             # skipZ=False so the turret's own saved focus for that lens is
             # applied — that is the refocus, and it is the only one available
             # without a sample-dependent autofocus.
-            objective.moveToObjective(slot=objectiveSlot, skipZ=False)
+            answer = objective.moveToObjective(slot=objectiveSlot, skipZ=False)
+            if isinstance(answer, dict) and answer.get("accepted") is False:
+                raise RuntimeError(answer.get("message") or answer.get("reason"))
             self._waitForObjective(objective)
             state["slot"] = current
         except Exception as e:
@@ -1936,8 +1957,57 @@ class StageMapController(ImConWidgetController):
                             min(startX, endX), max(startX, endX), span, scale, forward=True)
         return strip, scale
 
+    def setPrescanPicture(self, picture: np.ndarray, bounds: Dict[str, float],
+                          umPerPx: float, source: str = "overview") -> Optional[int]:
+        """Make ``picture`` (row 0 at ``bounds`` minY) the map's prescan, as a finished
+        prescan leaves it: what detectTissue works from. The slide scanner's tray picture
+        from the overview camera; its tile carries ``source``, so the plate map can leave
+        it to its overview layer."""
+        if self._sessionPath is None:
+            self._createSession()
+        self._dropTiles("prescan")
+        if source != "overview":
+            # A new overview is another layer: the last scan's fields stay on the map (they
+            # vanished with every "New overview", 2026-12-22, and the line-up lost its reference)
+            self._resetScanMosaic()
+        return self._addStrip(picture, bounds["minX"], bounds["maxX"],
+                              (bounds["minY"] + bounds["maxY"]) / 2.0, umPerPx, source=source)
+
+    def hasOverviewPrescan(self) -> bool:
+        """The map's prescan is the overview camera's tray picture."""
+        with self._tilesLock:
+            return any(t.get("kind") == "prescan" and t.get("source") == "overview"
+                       for t in self._tiles)
+
+    def microscopePicture(self, upp: float = 50.0):
+        """The microscope's own picture of the slides, to line the overview camera up with:
+        the last scan's picture (every field where the stage took it), else the prescan
+        (composed at ``upp`` µm per pixel; its lines are placed by the camera lag, and a
+        wrong lag combs them: FRAME 2026-12-22, every other line 2 mm off in X). (image,
+        bounds in stage µm, covered pixels, "last scan" or "prescan"), or None."""
+        with self._scanLock:
+            composed = self._scanMosaic.compose(1600)
+        if composed is not None:
+            img, (x0, y0, x1, y1) = composed
+            covered = (img.max(axis=2) if img.ndim == 3 else img) > 0
+            return img, {"minX": x0, "maxX": x1, "minY": y0, "maxY": y1}, covered, "last scan"
+        with self._tilesLock:
+            prescan = [dict(t) for t in self._tiles if t.get("kind") == "prescan"
+                       and t.get("source", "microscope") != "overview" and t.get("preview")]
+        strips = []
+        for tile in prescan:
+            img = self._decodePreview(tile["preview"], colour=True)
+            if img is not None:
+                strips.append(tissue_detection.Strip(img, tile["x"], tile["y"],
+                                                     tile["widthUm"], tile["heightUm"]))
+        if not strips:
+            return None
+        composed = tissue_detection.compose(strips, upp=upp)
+        return composed.image, composed.bounds, composed.covered, "prescan"
+
     def _addStrip(self, strip: np.ndarray, minX: float, maxX: float, y: float,
-                  pixelSize: float, replaceId: Optional[int] = None) -> Optional[int]:
+                  pixelSize: float, replaceId: Optional[int] = None,
+                  source: str = "microscope") -> Optional[int]:
         """Push one prescan line into the existing tile store as a wide tile; its id.
 
         ``pixelSize`` is the strip's own µm/px (coarser than the camera's).
@@ -1962,6 +2032,7 @@ class StageMapController(ImConWidgetController):
             "heightUm": float(strip.shape[0] * pixelSize),
             "channel": self._getActiveChannel(),
             "kind": "prescan",
+            "source": source,
             "rawPath": "",
             "timestamp": time.time(),
             "preview": preview,
@@ -1979,6 +2050,7 @@ class StageMapController(ImConWidgetController):
             "id": tileId, "x": tile["x"], "y": tile["y"],
             "widthUm": tile["widthUm"], "heightUm": tile["heightUm"],
             "channel": tile["channel"], "image": preview, "format": "jpeg",
+            "kind": "prescan", "source": source,
         })
         return tileId
 
@@ -2932,6 +3004,7 @@ class StageMapController(ImConWidgetController):
                     "heightUm": tile["heightUm"],
                     "channel": tile["channel"],
                     "kind": tile.get("kind", "tile"),
+                    "source": tile.get("source", "microscope"),
                     "timestamp": tile["timestamp"],
                 }
                 if includePreviews:

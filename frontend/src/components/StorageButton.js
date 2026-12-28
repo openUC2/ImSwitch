@@ -27,6 +27,139 @@ import { setNotification } from "../state/slices/NotificationSlice";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 import { getStorageState } from "../state/slices/StorageSlice";
 import apiStorageControllerSetActivePath from "../backendapi/apiStorageControllerSetActivePath";
+import apiStorageControllerTestWriteSpeed from "../backendapi/apiStorageControllerTestWriteSpeed";
+import { useT } from "../i18n";
+
+const formatSize = (bytes) => {
+  if (typeof bytes !== "number") return "?";
+  const gb = bytes / 1024 ** 3;
+  if (gb >= 1) return `${gb.toFixed(2)} GB`;
+  const mb = bytes / 1024 ** 2;
+  return `${mb.toFixed(2)} MB`;
+};
+
+const getUsagePercent = (usage) => {
+  if (!usage) return null;
+  if (typeof usage.percent_used === "number") return usage.percent_used;
+  if (
+    typeof usage.used === "number" &&
+    typeof usage.total === "number" &&
+    usage.total > 0
+  ) {
+    return (usage.used / usage.total) * 100;
+  }
+  return null;
+};
+
+const errorText = (err) => {
+  const detail = err?.response?.data?.detail;
+  return typeof detail === "string" ? detail : err?.message || String(err);
+};
+
+// One storage device: how full it is, how fast it takes images, SELECT. A drive
+// ImSwitch may not write to is shown with the reason and cannot be selected.
+const StorageRow = ({ device, detail, Icon, switching, speed, testing, onSelect, onTest }) => {
+  const t = useT();
+  const isActive = Boolean(device.is_active);
+  const isSwitching = switching === device.path;
+  const usable = device.writable !== false;
+  const percent = getUsagePercent(device.usage);
+  const barColor = percent > 90 ? "error.main" : percent > 75 ? "warning.main" : "success.main";
+  return (
+    <ListItem
+      sx={{
+        mb: 0.5,
+        display: "flex",
+        alignItems: "center",
+        gap: 1,
+        p: 1,
+        bgcolor: isActive ? "action.selected" : "transparent",
+        borderRadius: 1,
+        border: 1,
+        borderColor: isActive ? "success.main" : "divider",
+      }}
+    >
+      <ListItemIcon sx={{ minWidth: 32 }}>
+        <Icon fontSize="small" color={isActive ? "success" : "action"} />
+      </ListItemIcon>
+      <Box sx={{ flex: 1, minWidth: 0 }}>
+        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 0.5 }}>
+          <Typography variant="body2" sx={{ fontWeight: isActive ? "bold" : "normal" }} noWrap>
+            {t(device.label)}
+          </Typography>
+          {device.usage && (
+            <Typography variant="caption" color="text.secondary" sx={{ whiteSpace: "nowrap", ml: 1 }}>
+              {formatSize(device.usage.used)} / {formatSize(device.usage.total)}
+            </Typography>
+          )}
+        </Box>
+        {typeof percent === "number" && (
+          <LinearProgress
+            variant="determinate"
+            value={percent}
+            sx={{
+              height: 6,
+              borderRadius: 1,
+              bgcolor: "action.hover",
+              "& .MuiLinearProgress-bar": { bgcolor: barColor },
+            }}
+          />
+        )}
+        {detail && (
+          <Typography variant="caption" color="text.secondary" sx={{ mt: 0.25, display: "block" }}>
+            {detail}
+          </Typography>
+        )}
+        {device.note && (
+          <Typography
+            variant="caption"
+            color={usable ? "text.secondary" : "warning.main"}
+            sx={{ mt: 0.25, display: "block", overflowWrap: "anywhere" }}
+          >
+            {device.note}
+          </Typography>
+        )}
+        {usable && (
+          <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1 }}>
+            <Button
+              size="small"
+              onClick={() => onTest(device.path)}
+              disabled={Boolean(testing)}
+              sx={{ textTransform: "none", p: 0, minWidth: 0 }}
+            >
+              {testing === device.path ? t("Writing for 10 s…") : t("Test write speed")}
+            </Button>
+            {speed && (
+              <Typography variant="caption" color="text.secondary">
+                {t("{writeMBs} MB/s: a camera image ({imageMB} MB) takes {imageS} s, the slowest {slowestImageS} s", { writeMBs: speed.writeMBs, imageMB: speed.imageMB, imageS: speed.imageS, slowestImageS: speed.slowestImageS })}
+              </Typography>
+            )}
+          </Box>
+        )}
+      </Box>
+      {isActive ? (
+        <Chip
+          label={t("ACTIVE")}
+          color="success"
+          size="small"
+          icon={<CheckCircleIcon fontSize="small" />}
+          sx={{ fontWeight: "bold" }}
+        />
+      ) : (
+        <Button
+          variant="contained"
+          color="primary"
+          size="small"
+          onClick={() => onSelect(device.path, true)}
+          disabled={isSwitching || !usable}
+          startIcon={isSwitching ? <CircularProgress size={12} /> : null}
+        >
+          {isSwitching ? t("Switching...") : t("SELECT")}
+        </Button>
+      )}
+    </ListItem>
+  );
+};
 
 /**
  * StorageButton Component
@@ -39,6 +172,7 @@ import apiStorageControllerSetActivePath from "../backendapi/apiStorageControlle
  * @param {boolean} disabled - Disable button when backend is not connected
  */
 const StorageButton = ({ onStorageChange, disabled = false }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const connectionSettings = useSelector(getConnectionSettingsState);
   const storageState = useSelector(getStorageState);
@@ -46,6 +180,8 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
   const [error, setError] = useState(null);
   const [switching, setSwitching] = useState(null);
   const [previousDriveCount, setPreviousDriveCount] = useState(0);
+  const [testing, setTesting] = useState(null); // path of the drive being tested
+  const [speeds, setSpeeds] = useState({}); // path -> result of its last test
   const storageUsageAlertLevelRef = useRef(null);
 
   const open = Boolean(anchorEl);
@@ -61,27 +197,6 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
   const defaultDevice = storageStatus.default_device || null;
   const activeDevice = storageStatus.active_device || null;
   const isLoadingStorage = !storageState.hasReceivedSnapshot;
-
-  const formatSize = (bytes) => {
-    if (typeof bytes !== "number") return "Unknown";
-    const gb = bytes / 1024 ** 3;
-    if (gb >= 1) return `${gb.toFixed(2)} GB`;
-    const mb = bytes / 1024 ** 2;
-    return `${mb.toFixed(2)} MB`;
-  };
-
-  const getUsagePercent = (usage) => {
-    if (!usage) return null;
-    if (typeof usage.percent_used === "number") return usage.percent_used;
-    if (
-      typeof usage.used === "number" &&
-      typeof usage.total === "number" &&
-      usage.total > 0
-    ) {
-      return (usage.used / usage.total) * 100;
-    }
-    return null;
-  };
 
   const getUsageLevel = (percent) => {
     if (typeof percent !== "number") return "normal";
@@ -113,16 +228,29 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
           message:
             result.message ||
             (targetDevice?.is_internal
-              ? "Switched to internal storage"
-              : "Switched to external storage"),
+              ? t("Switched to internal storage")
+              : t("Switched to external storage")),
           type: "success",
         }),
       );
     } catch (err) {
       console.error("Failed to switch drive:", err);
-      setError(`Failed to switch drive: ${err.message}`);
+      setError(t("Failed to switch drive: {err}", { err: errorText(err) }));
     } finally {
       setSwitching(null);
+    }
+  };
+
+  const handleTestSpeed = async (path) => {
+    setTesting(path);
+    setError(null);
+    try {
+      const result = await apiStorageControllerTestWriteSpeed(path);
+      setSpeeds((all) => ({ ...all, [path]: result }));
+    } catch (err) {
+      setError(t("Speed test: {err}", { err: errorText(err) }));
+    } finally {
+      setTesting(null);
     }
   };
 
@@ -141,14 +269,14 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
       const newDrive = externalDrives[externalDrives.length - 1];
       dispatch(
         setNotification({
-          message: `New drive detected: ${newDrive.label || newDrive.path}`,
+          message: t("New drive detected: {label}", { label: newDrive.label || newDrive.path }),
           type: "info",
         }),
       );
     }
 
     setPreviousDriveCount(externalDrives.length);
-  }, [dispatch, externalDrives, previousDriveCount]);
+  }, [dispatch, externalDrives, previousDriveCount, t]);
 
   useEffect(() => {
     const usagePercent = getUsagePercent(activeDevice?.usage);
@@ -165,21 +293,21 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
       return;
     }
 
-    const levelText = currentLevel === "critical" ? "critical" : "high";
+    const levelText = currentLevel === "critical" ? t("critical") : t("high");
     const severity = currentLevel === "critical" ? "warning" : "info";
-    const storageLabel = activeDevice?.label || "active storage";
+    const storageLabel = activeDevice?.label || t("active storage");
     const usageText =
       typeof usagePercent === "number"
         ? `${usagePercent.toFixed(1)}%`
-        : "unknown";
+        : t("unknown");
 
     dispatch(
       setNotification({
-        message: `Storage usage ${levelText} on ${storageLabel} (${usageText} used).`,
+        message: t("Storage usage {levelText} on {storageLabel} ({usageText} used).", { levelText, storageLabel, usageText }),
         type: severity,
       }),
     );
-  }, [activeDevice, dispatch]);
+  }, [activeDevice, dispatch, t]);
 
   return (
     <>
@@ -187,8 +315,8 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
         onClick={handleClick}
         title={
           disabled
-            ? "Storage Management (Backend not connected)"
-            : "Storage Management"
+            ? t("Storage Management (Backend not connected)")
+            : t("Storage Management")
         }
         size="small"
         disabled={disabled}
@@ -212,7 +340,7 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
           horizontal: "right",
         }}
       >
-        <Box sx={{ width: 400, maxHeight: 500, overflow: "auto" }}>
+        <Box sx={{ width: 460, maxWidth: "calc(100vw - 32px)", maxHeight: "80vh", overflow: "auto" }}>
           {/* Header */}
           <Box
             sx={{
@@ -228,7 +356,7 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
               variant="h6"
               sx={{ display: "flex", alignItems: "center", gap: 1 }}
             >
-              <SdStorageIcon /> Select Storage
+              <SdStorageIcon />{" "}{t("Select Storage")}
             </Typography>
             <Box>
               <IconButton size="small" onClick={handleClose}>
@@ -273,7 +401,7 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
                 <CheckCircleIcon fontSize="small" />
                 <Typography variant="subtitle2" component="div">
-                  FileManager Base Directory
+                  {t("FileManager Base Directory")}
                 </Typography>
               </Box>
               <Typography
@@ -281,12 +409,12 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
                 component="div"
                 sx={{ mt: 1, fontFamily: "monospace", fontSize: "0.85rem" }}
               >
-                {storageStatus.active_path || "Not set"}
+                {storageStatus.active_path || t("Not set")}
               </Typography>
               {activeDevice?.usage && (
                 <Box sx={{ mt: 1, display: "flex", gap: 1 }}>
                   <Chip
-                    label={`Free: ${formatSize(activeDevice.usage.free)}`}
+                    label={t("Free: {free}", { free: formatSize(activeDevice.usage.free) })}
                     size="small"
                     sx={{
                       bgcolor: "rgba(255, 255, 255, 0.2)",
@@ -294,7 +422,7 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
                     }}
                   />
                   <Chip
-                    label={`Total: ${formatSize(activeDevice.usage.total)}`}
+                    label={t("Total: {total}", { total: formatSize(activeDevice.usage.total) })}
                     size="small"
                     sx={{
                       bgcolor: "rgba(255, 255, 255, 0.2)",
@@ -339,7 +467,7 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
                     mb: 0.25,
                   }}
                 >
-                  Before removing a drive:
+                  {t("Before removing a drive:")}
                 </Typography>
                 <Typography
                   variant="caption"
@@ -351,7 +479,7 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
                     fontSize: "0.7rem",
                   }}
                 >
-                  Unmount it in the Admin Panel first
+                  {t("Unmount it in the Admin Panel first")}
                 </Typography>
               </Box>
               <Button
@@ -374,13 +502,13 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
                   px: 1,
                 }}
               >
-                Open Panel
+                {t("Open Panel")}
               </Button>
             </Box>
 
             {/* Internal Storage */}
             <Typography variant="subtitle2" sx={{ mb: 1, fontWeight: "bold" }}>
-              Internal Storage
+              {t("Internal Storage")}
             </Typography>
 
             {isLoadingStorage ? (
@@ -389,118 +517,16 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
               </Box>
             ) : defaultDevice ? (
               <List dense>
-                <ListItem
-                  sx={{
-                    mb: 1,
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1,
-                    p: 1,
-                    bgcolor: defaultDevice.is_active
-                      ? "action.selected"
-                      : "transparent",
-                    borderRadius: 1,
-                    border: 1,
-                    borderColor: defaultDevice.is_active
-                      ? "success.main"
-                      : "divider",
-                  }}
-                >
-                  <ListItemIcon sx={{ minWidth: 32 }}>
-                    <FolderIcon
-                      fontSize="small"
-                      color={defaultDevice.is_active ? "success" : "action"}
-                    />
-                  </ListItemIcon>
-                  <Box sx={{ flex: 1, minWidth: 0 }}>
-                    <Box
-                      sx={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        mb: 0.5,
-                      }}
-                    >
-                      <Typography
-                        variant="body2"
-                        sx={{
-                          fontWeight: defaultDevice.is_active
-                            ? "bold"
-                            : "normal",
-                        }}
-                        noWrap
-                      >
-                        {defaultDevice.label}
-                      </Typography>
-                      {typeof getUsagePercent(defaultDevice.usage) ===
-                        "number" && (
-                        <Typography variant="caption" color="text.secondary">
-                          {getUsagePercent(defaultDevice.usage).toFixed(1)}%
-                          used
-                        </Typography>
-                      )}
-                    </Box>
-                    {typeof getUsagePercent(defaultDevice.usage) ===
-                      "number" && (
-                      <LinearProgress
-                        variant="determinate"
-                        value={getUsagePercent(defaultDevice.usage)}
-                        sx={{
-                          height: 6,
-                          borderRadius: 1,
-                          bgcolor: "action.hover",
-                          "& .MuiLinearProgress-bar": {
-                            bgcolor: (theme) => {
-                              const usage = getUsagePercent(
-                                defaultDevice.usage,
-                              );
-                              if (usage > 90) return "error.main";
-                              if (usage > 75) return "warning.main";
-                              return "success.main";
-                            },
-                          },
-                        }}
-                      />
-                    )}
-                    {defaultDevice.path && (
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        sx={{ mt: 0.25, display: "block" }}
-                      >
-                        {defaultDevice.path}
-                      </Typography>
-                    )}
-                  </Box>
-                  {defaultDevice.is_active ? (
-                    <Chip
-                      label="ACTIVE"
-                      color="success"
-                      size="small"
-                      icon={<CheckCircleIcon fontSize="small" />}
-                      sx={{ fontWeight: "bold" }}
-                    />
-                  ) : (
-                    <Button
-                      variant="contained"
-                      color="primary"
-                      size="small"
-                      onClick={() =>
-                        handleSelectDrive(defaultDevice.path, true)
-                      }
-                      disabled={switching === defaultDevice.path}
-                      startIcon={
-                        switching === defaultDevice.path ? (
-                          <CircularProgress size={12} />
-                        ) : null
-                      }
-                    >
-                      {switching === defaultDevice.path
-                        ? "Switching..."
-                        : "SELECT"}
-                    </Button>
-                  )}
-                </ListItem>
+                <StorageRow
+                  device={defaultDevice}
+                  detail={defaultDevice.path}
+                  Icon={FolderIcon}
+                  switching={switching}
+                  speed={speeds[defaultDevice.path]}
+                  testing={testing}
+                  onSelect={handleSelectDrive}
+                  onTest={handleTestSpeed}
+                />
               </List>
             ) : null}
 
@@ -511,7 +537,7 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
               variant="subtitle2"
               sx={{ mb: 1.5, fontWeight: "bold" }}
             >
-              External Drives ({externalDrives.length})
+              {t("External Drives ({externalDrives})", { externalDrives: externalDrives.length })}
             </Typography>
 
             {isLoadingStorage ? (
@@ -521,116 +547,24 @@ const StorageButton = ({ onStorageChange, disabled = false }) => {
             ) : externalDrives.length === 0 ? (
               <Box sx={{ mt: 1, p: 2, textAlign: "center" }}>
                 <Typography variant="body2" color="text.secondary">
-                  No external drives detected.
+                  {t("No external drives detected.")}
                 </Typography>
               </Box>
             ) : (
               <List dense>
-                {externalDrives.map((drive, index) => {
-                  const isActive = Boolean(drive.is_active);
-                  const isSwitching = switching === drive.path;
-
-                  return (
-                    <ListItem
-                      key={index}
-                      sx={{
-                        mb: 0.5,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 1,
-                        p: 1,
-                        bgcolor: isActive ? "action.selected" : "transparent",
-                        borderRadius: 1,
-                        border: 1,
-                        borderColor: isActive ? "success.main" : "divider",
-                      }}
-                    >
-                      <ListItemIcon sx={{ minWidth: 32 }}>
-                        <SdStorageIcon
-                          fontSize="small"
-                          color={isActive ? "success" : "action"}
-                        />
-                      </ListItemIcon>
-                      <Box sx={{ flex: 1, minWidth: 0 }}>
-                        <Box
-                          sx={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "center",
-                            mb: 0.5,
-                          }}
-                        >
-                          <Typography
-                            variant="body2"
-                            sx={{ fontWeight: isActive ? "bold" : "normal" }}
-                            noWrap
-                          >
-                            {drive.label}
-                          </Typography>
-                          {drive.usage && (
-                            <Typography
-                              variant="caption"
-                              color="text.secondary"
-                            >
-                              {formatSize(drive.usage.used)} /{" "}
-                              {formatSize(drive.usage.total)}
-                            </Typography>
-                          )}
-                        </Box>
-                        {typeof getUsagePercent(drive.usage) === "number" && (
-                          <LinearProgress
-                            variant="determinate"
-                            value={getUsagePercent(drive.usage)}
-                            sx={{
-                              height: 6,
-                              borderRadius: 1,
-                              bgcolor: "action.hover",
-                              "& .MuiLinearProgress-bar": {
-                                bgcolor: (theme) => {
-                                  const usage = getUsagePercent(drive.usage);
-                                  if (usage > 90) return "error.main";
-                                  if (usage > 75) return "warning.main";
-                                  return "success.main";
-                                },
-                              },
-                            }}
-                          />
-                        )}
-                        {drive.filesystem && (
-                          <Typography
-                            variant="caption"
-                            color="text.secondary"
-                            sx={{ mt: 0.25, display: "block" }}
-                          >
-                            {drive.filesystem}
-                          </Typography>
-                        )}
-                      </Box>
-                      {isActive ? (
-                        <Chip
-                          label="ACTIVE"
-                          color="success"
-                          size="small"
-                          icon={<CheckCircleIcon fontSize="small" />}
-                          sx={{ fontWeight: "bold" }}
-                        />
-                      ) : (
-                        <Button
-                          variant="contained"
-                          color="primary"
-                          size="small"
-                          onClick={() => handleSelectDrive(drive.path, true)}
-                          disabled={isSwitching}
-                          startIcon={
-                            isSwitching ? <CircularProgress size={12} /> : null
-                          }
-                        >
-                          {isSwitching ? "Switching..." : "SELECT"}
-                        </Button>
-                      )}
-                    </ListItem>
-                  );
-                })}
+                {externalDrives.map((drive) => (
+                  <StorageRow
+                    key={drive.path}
+                    device={drive}
+                    detail={drive.filesystem === "unknown" ? "" : drive.filesystem}
+                    Icon={SdStorageIcon}
+                    switching={switching}
+                    speed={speeds[drive.path]}
+                    testing={testing}
+                    onSelect={handleSelectDrive}
+                    onTest={handleTestSpeed}
+                  />
+                ))}
               </List>
             )}
           </Box>

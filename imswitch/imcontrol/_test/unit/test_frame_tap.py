@@ -27,6 +27,7 @@ def test_hik_queues_every_frame_for_a_burst_and_goes_back_to_the_newest():
     cam.camera, cam._CameraHIK__logger = Sdk(), log
     cam.is_streaming, cam.isRGB, cam._bufferLock = False, False, threading.Lock()
     cam.SensorWidth, cam.SensorHeight, cam.DEBUG = 256, 256, False
+    cam._hostRate = None
     for name in ("frame_buffer", "frameid_buffer", "triggerindex_buffer", "arrival_buffer"):
         setattr(cam, name, collections.deque(maxlen=3))
     got = []

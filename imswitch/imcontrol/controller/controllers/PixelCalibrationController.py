@@ -256,7 +256,7 @@ class PixelCalibrationController(LiveUpdatedController):
         flip_x = scale_x < 0
         flip_y = scale_y < 0
 
-        if hasattr(detector, "setFlipImage"):
+        if hasattr(detector, "setFlipImage") and detector_name not in self._rawDetectors:
             try:
                 detector.setFlipImage(flip_y, flip_x)
                 self._logger.info(
@@ -314,6 +314,20 @@ class PixelCalibrationController(LiveUpdatedController):
                 self._logger.info(f"[{detector_name}] flip reset to (False, False) for calibration")
             except Exception as exc:
                 self._logger.warning(f"[{detector_name}] flip reset failed: {exc}")
+
+    # Detectors whose flip stays off while a calibration measures on the raw sensor
+    _rawDetectors = frozenset()
+
+    def keepRaw(self, detector_name: str, on: bool):
+        """``on``: switch the detector's flip off and keep it off until called with False. An
+        objective change applies the new objective's stored flip: in the middle of the FRAME
+        calibration its second objective was measured on mirrored frames, and the flip found
+        there was the old one's opposite (FRAME, 2026-12-08)."""
+        if on:
+            self._rawDetectors = self._rawDetectors | {detector_name}
+            self._resetDetectorFlip(detector_name)
+        else:
+            self._rawDetectors = self._rawDetectors - {detector_name}
 
     def _restoreAppliedFlip(self, detector_name: str):
         """Re-apply the flip/pixel-size of the detector's *currently active* calibration.
@@ -1253,7 +1267,7 @@ class PixelCalibrationClass:
         # Deterministic path: during a triggered run, fire a software trigger and
         # use the frame it produces — guaranteed exposed after the move/settle.
         if getattr(self, "_useTriggeredGrab", False) and hasattr(self._detector, "snapSync"):
-            mFrame = self._detector.snapSync(timeout=2.0)
+            mFrame = self._detector.snapSync(timeout=self._grab_timeout_s(frameSync))
             if mFrame is None:
                 mFrame = self._detector.getLatestFrame(returnFrameNumber=False)
             cur_fn = self._detector.getFrameNumber() if hasattr(self._detector, "getFrameNumber") else -1

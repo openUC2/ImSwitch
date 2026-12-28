@@ -175,6 +175,8 @@ def _recording_controller(pixel_size=1.0):
     c.strips = []
     c._shouldStop = types.SimpleNamespace(is_set=lambda: False)
     c._prescanThread = None
+    c._lastError = ""
+    c._lineUpOverview = lambda: None
     c._emitStatus = lambda: None
     c._master = types.SimpleNamespace(getController=lambda name: None)
     c._detector = None

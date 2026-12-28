@@ -4,7 +4,7 @@ import { useDispatch, useSelector } from "react-redux";
 //import { FixedSizeList as List } from "react-window";
 
 import * as experimentSlice from "../state/slices/ExperimentSlice";
-import * as positionSlice from "../state/slices/PositionSlice.js";
+import useReadPosition from "../hooks/useReadPosition";
 import * as wellSelectorSlice from "../state/slices/WellSelectorSlice.js";
 
 import apiPositionerControllerMovePositionerXYZ from "../backendapi/apiPositionerControllerMovePositionerXYZ.js";
@@ -21,6 +21,7 @@ import {
   InputLabel,
   Box,
 } from "@mui/material";
+import { useT } from "../i18n";
 //##################################################################################
 
 export const ViewMode = Object.freeze({
@@ -31,6 +32,7 @@ export const ViewMode = Object.freeze({
 
 //##################################################################################
 const PointListEditorComponent = () => {
+  const t = useT();
   //local state
   const [viewMode, setViewMode] = useState(ViewMode.NAME);
 
@@ -39,7 +41,7 @@ const PointListEditorComponent = () => {
 
   // Access global Redux state
   const experimentState = useSelector(experimentSlice.getExperimentState);
-  const positionState = useSelector(positionSlice.getPositionState);
+  const readPosition = useReadPosition();
   // The plate map's move speed (the XY speed selector), so Goto moves like a click on the map
   const moveSpeedXY = useSelector(
     (s) => Number(wellSelectorSlice.getWellSelectorState(s)?.moveCameraSpeedXY) || 20000,
@@ -87,7 +89,7 @@ const PointListEditorComponent = () => {
   //##################################################################################
   const handleSetCurrentZ = (index) => {
     // Override the point's Z with the current stage Z position from Redux
-    handlePointChanged(index, "z", positionState.z);
+    handlePointChanged(index, "z", readPosition().z);
   };
 
   //##################################################################################
@@ -145,7 +147,7 @@ const PointListEditorComponent = () => {
       }}
     >
       {/* Header */}
-      <h4 style={{ margin: "0", padding: "0" }}>Point List Editor</h4>
+      <h4 style={{ margin: "0", padding: "0" }}>{t("Point List Editor")}</h4>
 
       {/* Remove item button */}
       <div
@@ -163,22 +165,22 @@ const PointListEditorComponent = () => {
 
         {/* view mode */}
         <FormControl>
-          <InputLabel>Parameter</InputLabel>
+          <InputLabel>{t("Parameter")}</InputLabel>
           <Select
             sx={{ height: "32px" }}
-            label="Parameter"
+            label={t("Parameter")}
             value={viewMode}
             onChange={(e) => setViewMode(e.target.value)}
           >
-            <MenuItem value={ViewMode.NAME}>Name</MenuItem>
-            <MenuItem value={ViewMode.POSITION}>Position</MenuItem>
-            <MenuItem value={ViewMode.SHAPE}>Shape</MenuItem>
+            <MenuItem value={ViewMode.NAME}>{t("Name")}</MenuItem>
+            <MenuItem value={ViewMode.POSITION}>{t("Position")}</MenuItem>
+            <MenuItem value={ViewMode.SHAPE}>{t("Shape")}</MenuItem>
           </Select>
         </FormControl>
 
         {/* delete all */}
         <Button variant="contained" onClick={handleDeleteAll}>
-          delete all
+          {t("delete all")}
         </Button>
       </div>
 
@@ -234,7 +236,7 @@ const PointListEditorComponent = () => {
                   onChange={(e) =>
                     handlePointChanged(index, "name", e.target.value)
                   }
-                  placeholder="name"
+                  placeholder={t("name")}
                   style={{ flex: 1 }} // Ensures inputs take equal space
                 />
               )}
@@ -248,7 +250,7 @@ const PointListEditorComponent = () => {
                   onChange={(e) =>
                     handlePointChanged(index, "x", parseFloat(e.target.value))
                   }
-                  placeholder="X value"
+                  placeholder={t("X value")}
                   style={{ flex: 1 }} // Ensures inputs take equal space
                 />
               )}
@@ -262,7 +264,7 @@ const PointListEditorComponent = () => {
                   onChange={(e) =>
                     handlePointChanged(index, "y", parseFloat(e.target.value))
                   }
-                  placeholder="Y value"
+                  placeholder={t("Y value")}
                   style={{ flex: 1 }} // Ensures inputs take equal space
                 />
               )}
@@ -276,7 +278,7 @@ const PointListEditorComponent = () => {
                   onChange={(e) =>
                     handlePointChanged(index, "z", parseFloat(e.target.value))
                   }
-                  placeholder="Z value"
+                  placeholder={t("Z value")}
                   style={{ flex: 1 }} // Ensures inputs take equal space
                 />
               )}
@@ -293,9 +295,9 @@ const PointListEditorComponent = () => {
                         handlePointChanged(index, "shape", e.target.value)
                       }
                     >
-                      <MenuItem value={Shape.EMPTY}>Off</MenuItem>
-                      <MenuItem value={Shape.RECTANGLE}>Rect</MenuItem>
-                      <MenuItem value={Shape.CIRCLE}>Circle</MenuItem>
+                      <MenuItem value={Shape.EMPTY}>{t("Off")}</MenuItem>
+                      <MenuItem value={Shape.RECTANGLE}>{t("Rect")}</MenuItem>
+                      <MenuItem value={Shape.CIRCLE}>{t("Circle")}</MenuItem>
                     </Select>
                   </FormControl>
                 </>
@@ -317,7 +319,7 @@ const PointListEditorComponent = () => {
                         parseInt(e.target.value, 10)
                       )
                     }}
-                    placeholder="Y value"
+                    placeholder={t("Y value")}
                     style={{ flex: 1 }} // Ensures inputs take equal space
                   />
                   <div></div>
@@ -333,7 +335,7 @@ const PointListEditorComponent = () => {
                         parseInt(e.target.value, 10)
                       );
                     }}
-                    placeholder="Y value"
+                    placeholder={t("Y value")}
                     style={{ flex: 1 }} // Ensures inputs take equal space
                   />
                   <div>±Y:</div>
@@ -349,7 +351,7 @@ const PointListEditorComponent = () => {
                         parseInt(e.target.value, 10)
                       )
                     }}
-                    placeholder="Y value"
+                    placeholder={t("Y value")}
                     style={{ flex: 1 }} // Ensures inputs take equal space
                   />
                   <div></div>
@@ -365,7 +367,7 @@ const PointListEditorComponent = () => {
                         parseInt(e.target.value, 10)
                       )
                     }}
-                    placeholder="Y value"
+                    placeholder={t("Y value")}
                     style={{ flex: 1 }} // Ensures inputs take equal space
                   />
                 </>
@@ -375,7 +377,7 @@ const PointListEditorComponent = () => {
               {/* Input for circle value */}
               {viewMode == ViewMode.SHAPE && item.shape == Shape.CIRCLE && (
                 <>
-                  <div>rX:</div>
+                  <div>{t("rX:")}</div>
                   <Input
                     type="number"
                     value={item.circleRadiusX}
@@ -388,10 +390,10 @@ const PointListEditorComponent = () => {
                         parseInt(e.target.value, 10)
                       )
                     }}
-                    placeholder="Y value"
+                    placeholder={t("Y value")}
                     style={{ flex: 1 }} // Ensures inputs take equal space
                   />
-                  <div>rY:</div>
+                  <div>{t("rY:")}</div>
                   <Input
                     type="number"
                     value={item.circleRadiusY}
@@ -404,7 +406,7 @@ const PointListEditorComponent = () => {
                         parseInt(e.target.value, 10)
                       )
                     }}
-                    placeholder="Y value"
+                    placeholder={t("Y value")}
                     style={{ flex: 1 }} // Ensures inputs take equal space
                   />
                 </>
@@ -415,9 +417,9 @@ const PointListEditorComponent = () => {
                 <Button
                   sx={{ padding: "0px" }}
                   onClick={() => handleSetCurrentZ(index)}
-                  title="Set Z to current stage position"
+                  title={t("Set Z to current stage position")}
                 >
-                  Set Z
+                  {t("Set Z")}
                 </Button>
               )}
               {/* Goto buttons: XY-only and XYZ */}
@@ -428,9 +430,9 @@ const PointListEditorComponent = () => {
                   onClick={() =>
                     handleGotoButtonClick(item.x, item.y, item.z, false)
                   }
-                  title="Move to this point's XY position (Z unchanged)"
+                  title={t("Move to this point's XY position (Z unchanged)")}
                 >
-                  Goto
+                  {t("Goto")}
                 </Button>
               )}
               {viewMode != ViewMode.READONLY && (
@@ -440,9 +442,9 @@ const PointListEditorComponent = () => {
                   onClick={() =>
                     handleGotoButtonClick(item.x, item.y, item.z, true)
                   }
-                  title="Move to this point's XYZ position (includes Z)"
+                  title={t("Move to this point's XYZ position (includes Z)")}
                 >
-                  Goto +Z
+                  {t("Goto +Z")}
                 </Button>
               )}
               {/* Remove item button*/}
@@ -451,7 +453,7 @@ const PointListEditorComponent = () => {
                   sx={{ padding: "0px" }}
                   onClick={() => handleRemovePoint(index)}
                 >
-                  Delete
+                  {t("Delete")}
                 </Button>
               )}
             </div> //<------------------------------------------END ITEM

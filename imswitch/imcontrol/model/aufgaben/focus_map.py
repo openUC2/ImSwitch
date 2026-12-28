@@ -116,6 +116,59 @@ class FocusMapResult:
         }
 
 
+def keep_grid_on_fields(grid: List[Tuple[float, float]],
+                        fields: Optional[List[List[Dict[str, float]]]]) -> List[Tuple[float, float]]:
+    """Move grid points that lie off the scanned fields onto them.
+
+    A hand-drawn area does not fill its bounding box: a grid over the box puts
+    points on bare glass, where there is nothing to focus on. As soon as one
+    point misses the fields, every point that is not on an inner field (one with
+    scanned fields on all four sides) goes to the nearest inner field; without
+    inner fields (a strip one field wide) to the nearest field. A filled
+    rectangle keeps its grid.
+
+    The plate map previews the same points: ``keepGridOnFields`` in
+    frontend/src/axon/experiment-designer/plannedFocusGrid.js, tested with the
+    same example.
+
+    Args:
+        grid: (x, y) points
+        fields: the scanned fields {x, y, iX, iY}, one list per area (each area
+            has a raster of its own)
+    """
+    areas = []
+    for positions in fields or []:
+        if not positions:
+            continue
+        xy = np.array([(p["x"], p["y"]) for p in positions], dtype=float)
+        index = np.array([(p.get("iX") or 0, p.get("iY") or 0) for p in positions], dtype=int)
+        span = np.ptp(index, axis=0)
+        # 0.6 of a step: on a field or in the overlap between two, no farther
+        reach = np.where(span > 0, 0.6 * np.ptp(xy, axis=0) / np.maximum(span, 1), 1.0)
+        taken = {tuple(i) for i in index.tolist()}
+        inner = np.array([all((ix + dx, iy + dy) in taken
+                              for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+                          for ix, iy in index.tolist()])
+        areas.append((xy, reach, inner))
+    if not grid or not areas:
+        return grid
+
+    def on_fields(point, inner_only=False):
+        return any(bool(np.any(np.all(np.abs((xy[inner] if inner_only else xy) - point)
+                                      <= reach + 1e-6, axis=1)))
+                   for xy, reach, inner in areas)
+
+    if all(on_fields(g) for g in grid):
+        return grid
+    targets = np.concatenate([xy[inner] for xy, _, inner in areas])
+    inner_only = len(targets) > 0
+    if not inner_only:
+        targets = np.concatenate([xy for xy, _, _ in areas])
+    return [g if on_fields(g, inner_only)
+            else tuple(targets[np.argmin(((targets - g) ** 2).sum(axis=1))].tolist())
+            for g in grid]
+
+
 class FocusMap:
     """
     Manages focus-surface estimation for a single region.
@@ -163,7 +216,9 @@ class FocusMap:
                       rows: int = 3,
                       cols: int = 3,
                       add_margin: bool = False,
-                      margin_fraction: float = 0.05) -> List[Tuple[float, float]]:
+                      margin_fraction: float = 0.05,
+                      fields: Optional[List[List[Dict[str, float]]]] = None,
+                      ) -> List[Tuple[float, float]]:
         """
         Generate a uniform measurement grid within the given bounds.
 
@@ -173,6 +228,8 @@ class FocusMap:
             cols: number of grid columns
             add_margin: if True, shrink the grid inward by margin_fraction
             margin_fraction: fraction of width/height to use as margin
+            fields: the fields scanned in these bounds, one list per area;
+                keeps the points on them (see keep_grid_on_fields)
 
         Returns:
             List of (x, y) tuples representing measurement positions
@@ -201,6 +258,7 @@ class FocusMap:
         for y in ys:
             for x in xs:
                 grid.append((float(x), float(y)))
+        grid = keep_grid_on_fields(grid, fields)
 
         # Deduplicate grid points (handles degenerate single-FOV bounds where
         # e.g. minX == maxX produces identical columns in the grid)
@@ -587,6 +645,7 @@ class FocusMap:
         rows: int = 3,
         cols: int = 3,
         logger=None,
+        fields: Optional[List[List[Dict[str, float]]]] = None,
     ) -> "FocusMap":
         """
         Create a new FocusMap for a different region by sampling this fitted
@@ -602,6 +661,7 @@ class FocusMap:
             rows:       number of sample rows
             cols:       number of sample columns
             logger:     optional logger
+            fields:     the scanned fields of the region, one list per area
 
         Returns:
             A new FocusMap instance with interpolated points, already fitted.
@@ -611,7 +671,7 @@ class FocusMap:
                 f"FocusMap [{self.group_id}]: cannot interpolate – not fitted yet"
             )
 
-        grid = FocusMap.generate_grid(bounds=bounds, rows=rows, cols=cols)
+        grid = FocusMap.generate_grid(bounds=bounds, rows=rows, cols=cols, fields=fields)
 
         new_fm = FocusMap(
             group_id=group_id,

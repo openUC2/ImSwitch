@@ -8,7 +8,8 @@ from ..basecontrollers import ImConWidgetController
 from imswitch.imcommon.model import initLogger
 from typing import Optional
 from imswitch.imcontrol.model import configfiletools
-from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import (PositionerManager,
+                                                                             StageLimitError)
 from ..busy import guard_manual_motion, stage_busy_reasons
 
 
@@ -84,10 +85,12 @@ class PositionerController(ImConWidgetController):
         guard_manual_motion(self._master, self._onManualMoveRefused)
 
     def _onManualMoveRefused(self, detail):
-        """Toast for a manual move refused while a run drives the stage, like a travel limit."""
+        """Toast for a manual move refused while a run drives the stage (or a homing while it
+        is locked), like a travel limit."""
         names = self._master.positionersManager.getAllDeviceNames()
         self._commChannel.sigStageLimit.emit({"positioner": names[0] if names else "",
-                                              "message": detail["message"], "reason": "busy"})
+                                              "message": detail["message"],
+                                              "reason": detail["reason"]})
 
     def _onHomingDeviceUpdate(self, isHomed):
         """Firmware home-status callback (best-effort).
@@ -296,10 +299,27 @@ class PositionerController(ImConWidgetController):
 
     @APIExport(runOnUIThread=False)
     def getHomingStatus(self):
+        """Whether anything was homed since ImSwitch started, ``homed``: per axis of the first
+        positioner what its board says (None = it does not), and ``homingLocked``: why homing is
+        refused now ("" = it is not; setHomingAllowed)."""
+        manager = self._master.positionersManager
+        names = manager.getAllDeviceNames()
+        asks = getattr(manager[names[0]], "isAxisHomed", None) if names else None
         return {
             "hasHomedSinceStartup": self._hasHomedSinceStartup,
-            "homingRecommendationDismissed": self._homingRecommendationDismissed
+            "homingRecommendationDismissed": self._homingRecommendationDismissed,
+            "homingLocked": PositionerManager.homingLock,
+            "homed": {axis: asks(axis) for axis in manager[names[0]].axes} if asks else {},
         }
+
+    @APIExport(runOnUIThread=False, requestType="POST")
+    def setHomingAllowed(self, allowed: bool):
+        """Lift the homing lock of a setup with an SLM/DMD (True: nothing stands in the way of
+        the axes, the vat and the plate are out), or put it back (False). The next DMD print and
+        the next start of ImSwitch put it back as well. Moves nothing. Returns getHomingStatus."""
+        lock = self._master.positionersManager.allowHoming(allowed)
+        self.__logger.warning(f"Homing locked: {lock}" if lock else "Homing allowed by the user")
+        return self.getHomingStatus()
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def dismissHomingRecommendation(self):
@@ -367,6 +387,17 @@ class PositionerController(ImConWidgetController):
         limit on that side. Moves outside an enabled range are refused (sigStageLimit)."""
         return self._master.positionersManager.execOnAll(
             lambda p: p.getTravelLimitsUser() if hasattr(p, 'getTravelLimitsUser') else {})
+
+    @APIExport()
+    def getPositionerMotorSteps(self) -> Dict[str, Dict[str, float]]:
+        """The smallest move of every axis in µm, one step of its motor: {positioner: {axis: µm}}.
+        An axis is missing where the positioner does not say (then treat 1 µm as the smallest).
+        Moves nothing."""
+        def steps(positioner):
+            sizes = getattr(positioner, 'stepSizes', None) or {}
+            return {axis: round(abs(float(size)), 6) for axis, size in sizes.items()
+                    if axis in positioner.axes and size}
+        return self._master.positionersManager.execOnAll(steps)
 
     @APIExport()
     def getStageMotionLock(self) -> Dict[str, Any]:
@@ -685,7 +716,10 @@ class PositionerController(ImConWidgetController):
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         self.__logger.debug(f"Moving to sample loading position for positioner {positionerName}")
-        self._master.positionersManager[positionerName].moveToSampleLoadingPosition(speed=speed, is_blocking=is_blocking)
+        try:
+            self._master.positionersManager[positionerName].moveToSampleLoadingPosition(speed=speed, is_blocking=is_blocking)
+        except StageLimitError as e:
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
 
     # ========================================================================
     # Frame homing (collision-safe Z-first global homing) and transport position
@@ -732,15 +766,26 @@ class PositionerController(ImConWidgetController):
         return {"active": False, "axes": {}, "phase": "idle", "message": "", "cancelled": False}
 
     @APIExport(runOnUIThread=True)
-    def moveToTransportPosition(self, positionerName: Optional[str] = None, speed: float = 10000, isBlocking: bool = True):
-        """Move the stage to the stored transportation (locking) position."""
+    def moveToTransportPosition(self, positionerName: Optional[str] = None, speed: float = 10000, isBlocking: bool = True,
+                                sampleRemoved: bool = False):
+        """Move the stage to the stored transportation (locking) position. With the lens
+        protection on it is refused (409) where it would bring a lens to the sample, unless
+        ``sampleRemoved`` says that the sample is out."""
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         manager = self._master.positionersManager[positionerName]
         if not hasattr(manager, 'moveToTransportPosition'):
             return {"success": False, "error": "Transport position not supported"}
         self.__logger.debug(f"Moving to transport position for positioner {positionerName}")
-        manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking)
+        if getattr(manager, "objectiveGuard", None) is None:
+            manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking)
+            return {"success": True}
+        try:
+            manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking, sampleRemoved=sampleRemoved)
+            if sampleRemoved:
+                self._master.getController("Objective").forgetSample()
+        except StageLimitError as e:
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
         return {"success": True}
 
     @APIExport(runOnUIThread=False)

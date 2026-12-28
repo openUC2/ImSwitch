@@ -61,15 +61,16 @@ describe("Configuration Validation Utilities", () => {
         scanner1: { managerName: "UC2ConfigScanner" },
       },
       positioners: { stage1: {}, stage2: {} },
+      lasers: { laser488: {} },
     };
 
     const preview = createConfigurationPreview(config);
 
     expect(preview.valid).toBe(true);
-    expect(preview.detectors).toBe(1);
-    expect(preview.actuators).toBe(3);
-    expect(preview.positioners).toBe(2);
-    expect(preview.lasers).toBe(2);
-    expect(preview.scanners).toBe(1);
+    expect(preview.detectorCount).toBe(1);
+    expect(preview.actuatorCount).toBe(3);
+    expect(preview.positionerCount).toBe(2);
+    expect(preview.laserCount).toBe(1);
+    expect(preview.totalDevices).toBe(7);
   });
 });

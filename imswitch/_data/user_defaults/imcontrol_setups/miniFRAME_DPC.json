@@ -151,8 +151,7 @@
             "axes": [
                 "X",
                 "Y",
-                "Z",
-                "A"
+                "Z"
             ],
             "isPositiveDirection": true,
             "forPositioning": true,
@@ -180,9 +179,11 @@
         }
     },
     "mmcoreSettings": null,
-    "slm": null,
-    "sim": null,
-    "dpc": null,
+    "slm": {
+    "display": "network",
+    "host": "192.168.9.2",
+    "port": 8000,
+    "settleTimeMs": 50},
     "objective": {
         "pixelsizes": [
             0.2,
@@ -378,28 +379,7 @@
         "Objective",
         "Experiment",
         "LEDMatrix",
-        "DPC"
-    ],
-    "mct": {
-        "monitorIdx": 2,
-        "width": 1080,
-        "height": 1920,
-        "wavelength": 0,
-        "pixelSize": 0,
-        "angleMount": 0,
-        "patternsDirWin": "C:\\Users\\wanghaoran\\Documents\\ImSwitchConfig\\imcontrol_slm\\488\\",
-        "patternsDir": "/users/bene/ImSwitchConfig/imcontrol_sim/488"
-    },
-    "nonAvailableWidgets": [
-        "STORMRecon",
-        "imswitch_arkitekt_next",
-        "DPC",
-        "Holo",
-        "FFT",
-        "Hypha",
-        "FocusLock",
-        "HistoScan",
-        "FocusLock",
-        "FOVLock"
+        "DPC", 
+        "SLM"
     ]
 }

@@ -1,13 +1,23 @@
 from .MultiManager import MultiManager
+from .positioners.PositionerManager import PositionerManager
 
 
 class PositionersManager(MultiManager):
     """ PositionersManager interface for dealing with PositionerManagers. It is
     a MultiManager for positioners. """
 
-    def __init__(self, positionerInfos, commChannel, **lowLevelManagers):
+    def __init__(self, positionerInfos, commChannel, homingLock="", **lowLevelManagers):
+        """``homingLock``: why this setup must not home its axes ("" = it may). It holds from the
+        start (homeOnStart, frameHomeOnStart) until allowHoming(True)."""
+        self._homingLockReason = homingLock
+        self.allowHoming(False)
         lowLevelManagers['commChannel'] = commChannel
         super().__init__(positionerInfos, 'positioners', **lowLevelManagers)
+
+    def allowHoming(self, allowed: bool) -> str:
+        """Lift the setup's homing lock (True) or put it back; returns the lock that holds now."""
+        PositionerManager.homingLock = "" if allowed else self._homingLockReason
+        return PositionerManager.homingLock
 
 
         # Copyright (C) 2020-2024 ImSwitch developers

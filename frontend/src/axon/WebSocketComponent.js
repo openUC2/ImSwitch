@@ -1,18 +1,17 @@
 import React from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useSelector } from "react-redux";
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice.js";
 import * as webSocketSlice from "../state/slices/WebSocketSlice.js";
+import { socketLog, useMessageLog } from "../utils/messageLog.js";
 
 //##################################################################################
 const WebSocketComponent = () => {
-  // redux dispatcher
-  const dispatch = useDispatch();
-
   // Access global Redux state
   const connectionSettingsState = useSelector(
     connectionSettingsSlice.getConnectionSettingsState
   );
   const webSocketState = useSelector(webSocketSlice.getWebSocketState);
+  useMessageLog(socketLog); // keeps the count below up to date
 
   //##################################################################################
   return (
@@ -55,7 +54,7 @@ const WebSocketComponent = () => {
           </tr>
           <tr>
             <td>Signal Count</td>
-            <td>{webSocketState.signalCount}</td>
+            <td>{socketLog.total()}</td>
           </tr>
         </tbody>
       </table>

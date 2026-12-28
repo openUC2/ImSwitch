@@ -61,6 +61,12 @@ class FakeStage:
     def forceStop(self, axis="all"):
         self._stop.set()
 
+    homingLock = ""
+
+    def checkHoming(self):
+        if self.homingLock:
+            raise StageLimitError(self.homingLock, reason="homingLocked")
+
     def doHome(self, axis, isBlocking=True, **_):
         self._pos[axis] = 0.0 - self.stageOffsetPositions[axis]
 

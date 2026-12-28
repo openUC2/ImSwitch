@@ -109,6 +109,55 @@ def _cameraCandidates(number, checksums, claimed, logger):
     return [i for i, c in enumerate(checksums) if c not in claimed]
 
 
+# The Bayer conversion that fits a raw frame after it was mirrored in X or Y (even width and height).
+_BAYER_MIRRORED_X = {"RG": "GR", "GR": "RG", "BG": "GB", "GB": "BG"}
+_BAYER_MIRRORED_Y = {"RG": "GB", "GB": "RG", "BG": "GR", "GR": "BG"}
+
+
+class WhiteError(ValueError):
+    """Why the picture cannot give the white (shown to the user)."""
+
+
+def white_of(frame, share=0.05, saturated=250):
+    """Mean (R, G, B) of the brightest ``share`` of the picture: the clear glass or the bare
+    light in view. Raises WhiteError when that is clipped (the white is unknown) or dark."""
+    px = np.asarray(frame)[::4, ::4, :3].reshape(-1, 3).astype(np.float32)
+    level = px.mean(axis=1)
+    bright = px[level >= np.percentile(level, 100 * (1 - share))]
+    if (bright.max(axis=1) >= saturated).mean() > 0.5:
+        raise WhiteError("the brightest part of the picture is clipped: shorten the exposure "
+                         "(or dim the light) first")
+    rgb = bright[bright.max(axis=1) < saturated].mean(axis=0)
+    if rgb.min() < 10:
+        raise WhiteError("the picture is too dark: nothing bright in view")
+    return tuple(float(v) for v in rgb)
+
+
+def flip_frame(frame, flip):
+    """``frame`` mirrored by ``flip`` = (Y, X). cv2 instead of np.flip: copying a view that
+    numpy turned on both axes takes 60 ms for 6 MP in colour on a Raspberry Pi 5."""
+    import cv2
+    y, x = bool(flip[0]), bool(flip[1])
+    if not (x or y):
+        return frame
+    return cv2.flip(frame, -1 if x and y else (0 if y else 1))
+
+
+def debayer(raw, code, flip=(False, False)):
+    """RGB from the mosaic ``raw`` (cv2 ``code`` COLOR_Bayer??2RGB), mirrored by ``flip`` = (Y, X):
+    the mosaic is turned first, a third of the bytes of the colour picture."""
+    import cv2
+    if raw.shape[0] % 2 or raw.shape[1] % 2:
+        return flip_frame(cv2.cvtColor(raw, code), flip)
+    names = {getattr(cv2, f"COLOR_Bayer{n}2RGB"): n for n in _BAYER_MIRRORED_X}
+    name = names[code]
+    if flip[0]:
+        name = _BAYER_MIRRORED_Y[name]
+    if flip[1]:
+        name = _BAYER_MIRRORED_X[name]
+    return cv2.cvtColor(flip_frame(raw, flip), getattr(cv2, f"COLOR_Bayer{name}2RGB"))
+
+
 class CameraHIK:
     """Minimal wrapper that grabs frames via SDK callback (no polling)."""
 
@@ -153,6 +202,8 @@ class CameraHIK:
         self._bufferLock = threading.Lock()
         # Live-stream latency instrumentation (see getStreamDiagnostics()).
         self._streamStats = self._newStreamStats()
+        self._autoRate = None          # frame rate cap set by _keepUp, None: none
+        self._hostRate = None          # frames/s the host took when it fell behind (_keepUp)
         self._nodeNumRet = None       # hex return of MV_CC_SetImageNodeNum
         self._grabStrategyRet = None  # hex return of MV_CC_SetGrabStrategy
         self.camera = None
@@ -434,8 +485,9 @@ class CameraHIK:
         # getLast() / the debug stack return whatever the SDK wrote most
         # recently — not the frame acquired at this fid. This is what made grabs
         # appear "out of sync" with the stage unless the settle time was large.
-        # Store an owned, contiguous copy (NBuffer is small, so this is cheap).
-        frame = np.array(frame, copy=True)
+        # Store an owned, contiguous array; a colour conversion or a flip already made one.
+        if not (frame.flags.owndata and frame.flags.c_contiguous):
+            frame = np.array(frame, copy=True)
         with self._bufferLock:
             self.frame_buffer.append(frame)
             self.frameid_buffer.append(fid)
@@ -474,6 +526,7 @@ class CameraHIK:
                 self._pix_logged = True
 
             frame = None
+            flipped = False     # the raw mosaic was turned before the colour conversion
 
             # build NumPy view over the SDK buffer (zero-copy)
             # For >8-bit unpacked mono formats, each pixel is 2 bytes (uint16)
@@ -553,7 +606,8 @@ class CameraHIK:
                         (c_ubyte * nSize).from_address(addressof(pData.contents)),
                         dtype=np.uint8
                     ).reshape(h, w)
-                    frame = cv2.cvtColor(raw, bayer_map[pix])
+                    frame = debayer(raw, bayer_map[pix], self.flipImage)
+                    flipped = True
 
             else:
                 buf = np.frombuffer(
@@ -603,11 +657,8 @@ class CameraHIK:
                 self.__logger.error(f"Unsupported pixel type 0x{pix:x}")
                 return
 
-            # Apply flip if needed (zero-CPU operation using numpy)
-            if self.flipImage[0]:  # flipY
-                frame = np.flip(frame, axis=0)
-            if self.flipImage[1]:  # flipX
-                frame = np.flip(frame, axis=1)
+            if not flipped:
+                frame = flip_frame(frame, self.flipImage)
 
             # on mac we want to print the current pixel
             if platform == "darwin" and self.frame_tap is None:
@@ -706,6 +757,9 @@ class CameraHIK:
         if self.is_streaming:
             return
         self.flushBuffer()
+        # The camera numbers its pictures from the start again: a second run of one picture
+        # would otherwise wait for a number other than the one it already has.
+        self.frameNumber = -1
 
         if self.camera is None:
             self.reconnectCamera()
@@ -763,6 +817,10 @@ class CameraHIK:
 
         # Fresh latency stats for this streaming session.
         self._streamStats = self._newStreamStats()
+        # A host that fell behind before will again: start below it (see _keepUp).
+        if self._hostRate and "cont" in str(getattr(self, "trigger_source", "Continuous")).lower():
+            self._autoRate = 0.85 * self._hostRate
+            self._applyAutoRate(self._autoRate)
         # What the camera itself expects to deliver (exposure/bandwidth-limited).
         # If the callback fps ends up BELOW this, the surplus is piling up in the
         # camera's on-board memory (see cam_lag_ms_* in the stream stats).
@@ -967,6 +1025,11 @@ class CameraHIK:
         mode = str(mode).lower()
         if mode not in self._AWB_MODES:
             raise ValueError(f"white balance mode must be one of {list(self._AWB_MODES)}")
+        if mode == "once" and self.isRGB:
+            if self.white_balance_once() is not None:      # WhiteError propagates: the reason
+                return "manual"
+            self.__logger.warning("White balance on the picture failed (no live frame?): "
+                                  "the camera's own Once instead")
         ret = self.camera.MV_CC_SetEnumValue("BalanceWhiteAuto", self._AWB_MODES[mode])
         if ret != 0:
             self.__logger.warning(f"Set BalanceWhiteAuto={mode} failed 0x{ret:x}")
@@ -982,6 +1045,65 @@ class CameraHIK:
                 self.camera.MV_CC_SetEnumValue("BalanceWhiteAuto", self._AWB_MODES["manual"])
             return "manual"
         return mode
+
+    def _fresh_frame(self, timeout, frames=4, settle=0.3):
+        """A frame exposed after this call: ``frames`` new ones and ``settle`` s later (frames
+        in the camera's and the SDK's buffers still carry the old gains; with 2 the white
+        balance measured one of them and blue overshot from 1.39 to 3.28, FRAME 2026-12-22).
+        In software-trigger mode it triggers them."""
+        with self._bufferLock:
+            last = self.frameid_buffer[-1] if self.frameid_buffer else None
+        start = time.time()
+        deadline, seen = start + timeout, 0
+        triggered = self.trigger_source == MV_TRIGGER_SOURCE_SOFTWARE
+        next_trigger = 0.0
+        while time.time() < deadline:
+            if triggered and time.time() >= next_trigger:
+                self.send_trigger()
+                next_trigger = time.time() + 0.2
+            with self._bufferLock:
+                fid = self.frameid_buffer[-1] if self.frameid_buffer else None
+                frame = self.frame_buffer[-1] if self.frame_buffer else None
+            if fid is not None and fid != last:
+                last, seen = fid, seen + 1
+                if seen >= frames and time.time() - start >= settle:
+                    return frame
+            time.sleep(0.01)
+        return None
+
+    def white_balance_once(self, timeout=3.0):
+        """White balance on what is in view: put clear glass (no tissue, no pen) or the bare
+        light under the objective. The camera's red and blue gains (BalanceRatio) are set so
+        its brightest unsaturated pixels come out grey, white balance manual after; (red,
+        blue) or None without live frames. The camera's own Once does not get there: on the
+        MV-CS060-10UC with the FRAME's LED (2026-12-22) it stopped at red 1.55, blue 1.39
+        where 1.49 and 2.29 made the light grey (blue 22 % short: the yellow tissue scans)."""
+        if self.camera.MV_CC_SetEnumValue("BalanceWhiteAuto", self._AWB_MODES["manual"]) != 0:
+            return None
+        started = not self.is_streaming          # the live view may be off: frames for the measurement
+        if started:
+            self.start_live()
+        try:
+            return self._white_balance_rounds(timeout)
+        finally:
+            if started:
+                self.stop_live()
+
+    def _white_balance_rounds(self, timeout):
+        red, blue = self.get_balance_ratio("red") or 1.0, self.get_balance_ratio("blue") or 1.0
+        for _ in range(3):
+            frame = self._fresh_frame(timeout)
+            if frame is None or frame.ndim != 3:
+                return None
+            r, g, b = white_of(frame)        # WhiteError: the caller says why
+            if max(abs(g / r - 1), abs(g / b - 1)) < 0.02:
+                break
+            red = float(np.clip(red * g / r, 0.25, 3.9))
+            blue = float(np.clip(blue * g / b, 0.25, 3.9))
+            self.set_balance_ratio("red", red)
+            self.set_balance_ratio("blue", blue)
+        self.__logger.info(f"White balance on the picture: red x{red:.3f}, blue x{blue:.3f}")
+        return red, blue
 
     def _balance_selector(self, colour):
         return {"red": 0, "green": 1, "blue": 2}[colour]
@@ -1257,6 +1379,7 @@ class CameraHIK:
         elif property_name == "roi_size":
             self.roi_size = property_value
         elif property_name == "frame_rate":
+            self._autoRate = self._hostRate = None
             self.set_frame_rate(property_value)
         elif property_name == "trigger_source":
             self.setTriggerSource(property_value)
@@ -1362,6 +1485,8 @@ class CameraHIK:
                 return False
 
             self.trigger_source = trigger_source      # remember selection
+            if "cont" not in tlow and self._autoRate is not None:
+                self._applyAutoRate(None)              # the trigger sets the pace now (start_live caps again)
             return True
 
         finally:
@@ -1497,15 +1622,26 @@ class CameraHIK:
         AFTER this call — i.e. after the stage move/settle — which eliminates the
         free-run buffer lag that otherwise desyncs grabs from the stage. We flush
         first so no pre-trigger frame can be mistaken for the triggered one.
+
+        A picture that comes sooner than its exposure takes was begun before the trigger, and
+        is dropped: the one that was running when free running ended (the camera still sends
+        it), or one that came too late for its own call. The camera keeps our trigger until
+        that exposure is through, so once such a picture was returned, every later one of the
+        series was the previous call's, exposed while the stage moved (FRAME 2026-12-23, seen
+        with exposures longer than the time between two pictures).
         """
+        exposure_s = (self.get_exposuretime()[0] or 0) / 1e6
         self.flushBuffer()
         prev_id = self.frameNumber
+        t0 = time.monotonic()
         if not self.send_trigger():
             return self.getLast()
-        t0 = time.time()
-        while time.time() - t0 < timeout:
-            if self.frame_buffer and self.frameid_buffer[-1] != prev_id:
-                return self.frame_buffer[-1]
+        while time.monotonic() - t0 < timeout:
+            fid = self.frameid_buffer[-1] if self.frameid_buffer else prev_id
+            if fid != prev_id:
+                if time.monotonic() - t0 >= exposure_s:
+                    return self.frame_buffer[-1]
+                prev_id = fid
             time.sleep(0.003)
         self.__logger.warning("snapSoftwareTrigger: timed out waiting for triggered frame")
         return self.frame_buffer[-1] if self.frame_buffer else None
@@ -1598,6 +1734,8 @@ class CameraHIK:
         s["_last_frame_num"] = frame_num
         if lost_packets:
             s["lost_packets"] += int(lost_packets)
+        if s["frames"] % self.KEEP_UP_EVERY == 0:
+            self._keepUp(s)
         # Periodic compact report so the buildup is visible in plain logs.
         if s["frames"] % 200 == 0:
             fmt = lambda v: "n/a" if v is None else f"{v:.0f}"
@@ -1616,6 +1754,59 @@ class CameraHIK:
                 self.__logger.warning(line + "  <-- frame backlog building upstream of Python (SDK/driver queue)")
             else:
                 self.__logger.info(line)
+
+    KEEP_UP_EVERY = 40      # frames between two looks at whether the host keeps up
+    LATE_MS = 100.0         # pictures this late (the camera's clock against the host's) mean a queue
+
+    def _keepUp(self, s):
+        """Free-running camera faster than the callback: cap it below what gets through.
+
+        The surplus waits in the camera's memory, and every picture comes late: 0.6 s at
+        60 fps against 14 (FRAME, 2026-12-17), which put a prescan's frames 15 mm off. On
+        frames dropped, or pictures more than LATE_MS late and getting later (a camera only a little faster than
+        the host fills its memory slowly, without dropping any), the cap goes to 70 % of what got through (a queue drains only as fast
+        as the cap is below that), later up to 85 % of it; what got through is remembered,
+        so the next start begins capped (start_live). A trigger takes the cap off
+        (setTriggerSource), and so does setting the frame rate. ``frame_rate`` keeps what the
+        user asked for. The camera is set from a thread of its own: this runs in the SDK's
+        callback."""
+        missed = s["frame_gaps"] - s.get("_gaps_before", 0)
+        s["_gaps_before"] = s["frame_gaps"]
+        if "cont" not in str(getattr(self, "trigger_source", "Continuous")).lower():
+            return
+        if s["frames"] <= self.KEEP_UP_EVERY or s["callback_ms_avg"] <= 0:
+            return                                  # the first frames are slower
+        through = s["fps_callback"] or 1000.0 / s["callback_ms_avg"]
+        late, before = s.get("cam_lag_ms_now"), s.get("_late_before")
+        s["_late_before"] = late
+        growing = late is not None and before is not None and late > self.LATE_MS and late > before + 20
+        if missed > 0.1 * self.KEEP_UP_EVERY or growing:
+            limit = self._autoRate or float(s.get("resulting_fps") or through)
+            self._hostRate = min(through, limit) if self._hostRate is None else min(self._hostRate, through, limit)
+            rate = max(2.0, 0.7 * self._hostRate)
+        elif self._autoRate is not None and self._hostRate and self._autoRate < 0.8 * self._hostRate \
+                and (late is None or late < 0.5 * self.LATE_MS):
+            rate = 0.85 * self._hostRate
+        else:
+            return
+        self._autoRate = rate
+        threading.Thread(target=self._applyAutoRate, args=(rate,), daemon=True).start()
+
+    def _applyAutoRate(self, rate):
+        """Cap the camera at ``rate`` fps, or (None) give back what the user asked for."""
+        asked = self.frame_rate
+        try:
+            if rate is None:
+                self.set_frame_rate(asked)
+            else:
+                self.set_frame_rate(rate)
+                self.__logger.info(f"Camera capped at {rate:.1f} fps: the host does not keep up with more, "
+                                   "and pictures would come late")
+        except Exception as e:
+            self.__logger.warning(f"Could not set the camera's frame rate: {e}")
+        finally:
+            self.frame_rate = asked
+            self._autoRate = rate
 
     def getStreamDiagnostics(self) -> dict:
         """Snapshot of the streaming pipeline health (poll while live view runs).

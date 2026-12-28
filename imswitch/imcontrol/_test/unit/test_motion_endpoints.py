@@ -10,6 +10,7 @@ from fastapi import APIRouter, FastAPI
 from uc2rest import NoAnswer
 
 from imswitch.imcommon.model import APIExport, initLogger
+from imswitch.imcontrol.controller.controllers.ExperimentController import ExperimentController
 from imswitch.imcontrol.controller.controllers.PositionerController import PositionerController
 from imswitch.imcontrol.controller.server.ImSwitchServer import app, includeAPIRoute
 
@@ -96,6 +97,8 @@ def test_what_can_wait_for_the_stage_does_not_hold_up_the_server():
         if getattr(func, "_APIExport", False) and func._APIRequestType == "GET" \
                 and {"isBlocking", "is_blocking"} & set(inspect.signature(func).parameters):
             assert func._APIRunInThreadpool, name
+    for name in ("stopExperiment", "forceStopExperiment"):      # the stage goes back to where it was
+        assert getattr(ExperimentController, name)._APIRunInThreadpool, name
 
 
 def test_a_move_that_was_waited_for_says_how_it_ended(rig):

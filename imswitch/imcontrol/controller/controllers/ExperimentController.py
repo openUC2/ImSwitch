@@ -627,7 +627,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         else:
             return {"status": "error", "message": f"Cannot pause in current state: {workflow_status}"}
 
-    @APIExport()
+    @APIExport(runInThreadpool=True)        # it waits for the stage
     def resumeExperiment(self):
         """Resume the experiment. Only works in normal mode."""
         # Check workflow manager status (normal mode)
@@ -729,7 +729,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         return results
 
 
-    @APIExport()
+    @APIExport(runInThreadpool=True)
     def forceStopExperiment(self):
         """Force stop the experiment. Works for both normal and performance modes."""
         results = {}

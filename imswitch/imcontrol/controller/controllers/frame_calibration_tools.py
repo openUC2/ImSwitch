@@ -575,24 +575,6 @@ def spiral(radius, step):
         k += 1
 
 
-def home_status(reply):
-    """'done' / 'timeout' / error text from a blocking uc2rest Home.home() reply."""
-    if isinstance(reply, list):
-        for frame in reversed(reply):
-            h = frame.get("home") if isinstance(frame, dict) else None
-            if isinstance(h, dict) and "status" in h:
-                return str(h["status"])
-            if isinstance(h, dict) and "steppers" in h:     # legacy firmware
-                st = h["steppers"]
-                st = st[0] if isinstance(st, list) and st else st
-                if isinstance(st, dict) and "isDone" in st:
-                    return "done" if st["isDone"] else "timeout"
-        return "no home-done frame received"
-    if reply == "done":
-        return "done"
-    return f"error: {reply!r}"
-
-
 def travel_limits(start, end, margin, min_span=10000.0):
     """Device-frame [lo, hi] from the homed position ``start`` and the position ``end``
     where the far end switch stopped the axis, ``margin`` inside the switch. (None, None)
@@ -727,9 +709,6 @@ def _demo():
     rig = [30, 31, 30, 29, 28, 27, 27, 27, 28, 30, 31, 33, 36, 49, 64, 60, 43]
     assert not focus_peaked(rig) and focus_peaked(rig + [35]) and not focus_peaked([30, 31, 32, 31, 30])
     assert len(spiral(1000, 500)) == 25 and spiral(1000, 500)[0] == (0.0, 0.0)
-    assert home_status([{"qid": 3}, {"home": {"stepperid": 1, "status": "done", "pos": 0}, "qid": 3}]) == "done"
-    assert home_status([{"home": {"stepperid": 1, "status": "timeout"}}]) == "timeout"
-    assert home_status("No response received").startswith("error")
     print("frame_calibration_tools self-check OK")
 
 

@@ -47,13 +47,14 @@ class Stage:
     def move(self, value, axis, is_absolute=True, is_blocking=True, **_):
         x = value + self.offset[axis] if is_absolute else self.cmd[axis] + value
         if axis == "Z" and self.zHomed and x * self.zIn < 0:
-            return                                           # into the end stop: the firmware does not move
+            return "limit"                                   # into the end stop: the firmware does not move
         self.cmd[axis] = x
         b, y = BACKLASH.get(axis, 0.0), self.real[axis]
         if x - y > b / 2:
             self.real[axis] = x - b / 2
         elif y - x > b / 2:
             self.real[axis] = x + b / 2
+        return "reached"
 
     def getPosition(self):
         return {a: self.cmd[a] - self.offset[a] for a in self.axes}
@@ -64,7 +65,7 @@ class Stage:
     def doHome(self, axis, isBlocking=False):
         self.cmd[axis] = self.real[axis] = 0.0
         self.zHomed |= axis == "Z"
-        return [{"qid": 1}, {"home": {"stepperid": 1, "status": "done", "pos": 0}, "qid": 1}]
+        return "reached"
 
     def stopAll(self):
         pass
@@ -664,7 +665,7 @@ class CeilingStage(Stage):
         if axis == "Z" and self.focusCeilingZ is not None and (target - self.focusCeilingZ) * self.zIn > 0:
             raise StageLimitError(f"Z: target {target:.0f} µm is past the focus ceiling {self.focusCeilingZ:.0f} µm",
                                   "focusCeiling")
-        super().move(value, axis, is_absolute, is_blocking, **kw)
+        return super().move(value, axis, is_absolute, is_blocking, **kw)
 
 
 def test_an_old_focus_ceiling_does_not_stop_the_new_focus_search():
@@ -725,6 +726,25 @@ def test_the_working_distance_bounds_the_focus_sweeps():
     stage.guardReplacesCeiling = lambda: True               # the lens protection does it better
     ctrl._focus(1, {}, 1.0)
     assert seen["ceiling"] is None
+
+
+def test_a_stop_ends_the_step_and_is_not_followed_by_a_second_try():
+    from imswitch.imcontrol.controller.controllers.FrameCalibrationController import StepError
+    stage, moves = Stage(), []
+    ctrl = _bare_controller(stage, Camera(stage))
+    stage.move = lambda value, **kw: moves.append(value) or "stopped"
+    with pytest.raises(StepError, match="X was stopped"):
+        ctrl._move(x=100, y=200, approach=0)
+    assert moves == [100]
+
+
+def test_a_homing_that_did_not_end_at_the_switch_stops_the_run():
+    from imswitch.imcontrol.controller.controllers.FrameCalibrationController import StepError
+    stage = Stage()
+    ctrl = _bare_controller(stage, Camera(stage))
+    stage.doHome = lambda axis, isBlocking: "timeout" if axis == "X" else "reached"
+    with pytest.raises(StepError, match="X homing: timeout"):
+        ctrl._step_homing({"homeTurret": False})
 
 
 def test_a_refusal_by_the_lens_protection_says_how_to_go_on():

@@ -436,10 +436,10 @@ class FrameCalibrationController(ImConWidgetController):
                 self._warn(f"homing disabled for {ax} in the config (home{ax}enabled)")
                 continue
             t0 = time.time()
-            status = fct.home_status(stage.doHome(ax, isBlocking=True))
+            end = stage.doHome(ax, isBlocking=True)
             dt = time.time() - t0
-            if status != "done":
-                msg = (f"{ax} homing: {status} after {dt:.0f} s - check the {ax} end stop "
+            if end != "reached":
+                msg = (f"{ax} homing: {end} after {dt:.0f} s - check the {ax} end stop "
                        f"(wiring, homeEndstoppolarity{ax}, homeDirection{ax}, homeTimeout{ax})")
                 if ax == "A":
                     self._warn(msg + "; turret positions stay open-loop")
@@ -1903,17 +1903,19 @@ class FrameCalibrationController(ImConWidgetController):
             for attempt in (1, 2):
                 self._checkAbort()
                 try:
-                    stage.move(value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed)
+                    end = stage.move(value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed)
                 except StageLimitError as e:     # refused (travel limit): the sweeps end there
                     hint = _OLD_FOCUS if ax == "Z" and e.reason == "objectiveGuard" else ""
                     raise StepError(str(e) + hint) from e
+                if end == "stopped":             # by a Stop of the user: not once more
+                    raise StepError(f"{ax} was stopped")
                 got = self._pos()[ax]
                 if abs(got - v) <= tol:
                     self._ctx.setdefault("at", {})[ax] = float(v)    # verified: later steps use this, not a fresh read
                     break
                 self._logger.warning(f"{ax} reads {got:.1f} after a move to {v:.1f} (attempt {attempt})")
             else:
-                raise StepError(f"{ax} did not reach {v:.0f} µm (reads {got:.0f} µm) - stall, end stop or lost serial reply")
+                raise StepError(f"{ax} did not reach {v:.0f} µm (reads {got:.0f} µm, the move ended with {end!r}) - end stop or stall?")
         time.sleep(s["settleS"])
 
     def _grab(self, name=None, frames=2, timeout=5.0):

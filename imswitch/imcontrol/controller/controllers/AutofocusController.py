@@ -380,6 +380,18 @@ class AutofocusController(ImConWidgetController):
             lo, hi = (lo, min(hi, z)) if stage.zTowardSign > 0 else (max(lo, z), hi)
         return lo, hi
 
+    def _noteFocus(self, z: float, axis: str = gAxis):
+        """The sample is in focus at ``z`` (user µm) here: the Z limit of the lenses follows its surface."""
+        objective = self._master.getController("Objective")
+        if axis != "Z" or objective is None:
+            return
+        try:
+            why = objective.sampleInFocus(z)
+        except Exception as e:              # the focus is found all the same
+            why = e
+        if why:
+            self.__logger.info(f"Focus not used for the Z limit: {why}")
+
     def _setAutofocusState(self, state: AutofocusState):
         """Thread-safe state setter."""
         with self._stateLock:
@@ -763,6 +775,8 @@ class AutofocusController(ImConWidgetController):
             state["peaks"] = sorted(peaks, key=lambda p: -p["score"])
             self.stages.move(value=best["z"], axis=gAxis, is_absolute=True, is_blocking=True)
             state["bestZ"] = best["z"]
+            if not best.get("atEdge"):
+                self._noteFocus(best["z"])
             self.sigUpdateFocusValue.emit({"bestzpos": best["z"]})
             return self._findSampleEnd(state, "done", _findSampleMessage(best, state["peaks"]))
         except _SweepStopped:
@@ -1397,6 +1411,7 @@ class AutofocusController(ImConWidgetController):
 
             self.__logger.info(f"Autofocus Value is: {final_z:.2f} (took {elapsed:.1f}s)")
             self._lastAutofocusZ = final_z
+            self._noteFocus(final_z - static_offset, axis)
             return final_z
         except Exception as e:
             self.__logger.error(f"Autofocus error: {e}")
@@ -1687,6 +1702,8 @@ class AutofocusController(ImConWidgetController):
         self.stages.move(value=best_target, axis=axis, is_absolute=True, is_blocking=True)
 
         final_z = best_target
+        if self._lastFocusQuality is not None and self._lastFocusQuality["is_valid"]:
+            self._noteFocus(final_z - static_offset, axis)
         self._setAutofocusState(AutofocusState.FINISHED)
         self._commChannel.sigAutoFocusRunning.emit(False)
         self.sigUpdateFocusValue.emit({"bestzpos": final_z})

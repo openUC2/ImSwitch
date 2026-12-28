@@ -353,6 +353,22 @@ def test_the_sample_surface():
         c.addObjectiveGuardPoint(api.SurfacePointRequest())
 
 
+def test_what_autofocus_finds_lowers_the_limit_and_the_refusal_says_so():
+    c, stage, board = make(slot=0, z=F4 - 300)
+    assert c.sampleInFocus(F4 - 300) == "" and c.states[-1]["surface"]["found"] == 1
+    s = c.getObjectiveGuard()
+    assert s["surface"]["points"] == [] and s["surface"]["here"] == -300 and s["limit"]["z"] == F20 - 300 + 500
+    with pytest.raises(StageLimitError, match="An autofocus found the sample 300 µm nearer .* that another sample is in"):
+        stage.move(F20 + 300, "Z", is_absolute=True)
+    assert "store its focus again" in c.sampleInFocus(F4 + 5000)
+    assert c.sampleInFocus(F4 + 100, at=(30000, 0)) == "" and len(stage.sample.points) == 2
+    # the other lens' focus does not follow what an autofocus found: that may have been something else
+    c.saveCurrentZPosition(0)
+    assert [lens.focusZ for lens in c._lenses] == [F4 - 300, F20] and not stage.sample.points
+    c._guardStage = None
+    assert "no stage" in c.sampleInFocus(F4)
+
+
 def test_storing_a_focus_on_a_measured_sample_moves_the_other_one_along():
     c, stage, _ = make(slot=0, z=F4 + 250)
     c.addObjectiveGuardPoint(api.SurfacePointRequest(glassUm=0))

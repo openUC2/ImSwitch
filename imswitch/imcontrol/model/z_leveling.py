@@ -24,6 +24,8 @@ from typing import Dict, Iterable, Optional
 
 import numpy as np
 
+from .stage_limits import fit_plane as _plane
+
 LIFT_SPACING_MM = 178.0    # FR120 CAD: LZ40 focus stages at y = -89 and +89 mm
 LEVER_RATIO = 1.04         # Z per push of the LZ40 bell-crank (CAD)
 ADJUST_PITCH_UM = 500.0    # an M3 thread per turn (assumed adjustment)
@@ -40,9 +42,9 @@ def fit_plane(points: Iterable[Dict]) -> Optional[Dict]:
     A = np.column_stack([pts[:, 0], pts[:, 1], np.ones(len(pts))])
     if np.linalg.matrix_rank(A) < 3:
         return None
-    (a, b, c), *_ = np.linalg.lstsq(A, pts[:, 2], rcond=None)
+    a, b, c = _plane(pts)
     residual = pts[:, 2] - A @ np.array([a, b, c])
-    return {"a": float(a), "b": float(b), "c": float(c), "n": int(len(pts)),
+    return {"a": a, "b": b, "c": c, "n": int(len(pts)),
             "rms_um": float(np.sqrt(np.mean(residual ** 2))),
             "span_x_mm": float(np.ptp(pts[:, 0]) / 1000.0),
             "span_y_mm": float(np.ptp(pts[:, 1]) / 1000.0)}

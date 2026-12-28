@@ -134,16 +134,45 @@ class ObjectiveGuardApiMixin:
         if self._guardStage is not None and self._guardStage.sample.forget():
             self._guardChanged(save=False)
 
+    def sampleInFocus(self, z=None, at=None, sure=False) -> str:
+        """The sample is in focus at ``z`` (µm, None: where Z is) at the place ``at`` ((x, y), None: here)
+        with the lens in the beam: the limits follow its surface. ``sure``: the operator says so, not an
+        autofocus. Returns why it cannot be used, "" when it was."""
+        stage = self._guardStage
+        if stage is None:
+            return "This setup has no stage the lens protection can work with."
+        stage.getPosition()         # asks the board
+        limits, slot = stage.limits, stage.guardSlot()
+        if slot is None:
+            return "Which objective is in the beam is not known: switch to one first."
+        if not limits.homed:
+            return "Z was not homed since the motor board started: home it first."
+        focus = next((lens.focusZ for lens in limits.lenses if lens.slot == slot), None)
+        if focus is None:
+            return f"No focus is stored for {self._lenses[slot].name}."
+        x, y, here = (stage.getDevicePositionAxis(ax) for ax in ("X", "Y", "Z"))
+        ox, oy, oz = self._guardOffsets()
+        x, y = (x, y) if at is None else (at[0] + ox, at[1] + oy)
+        z = here if z is None else z + oz
+        if abs(z - focus) > MAX_SURFACE_UM:
+            return (f"This is {abs(z - focus) / 1000:.1f} mm from the stored focus of {self._lenses[slot].name}: "
+                    "store its focus again instead.")
+        stage.sample.add(FocusPoint(x, y, z, slot, sure), limits.lenses, limits.towards)
+        self._logger.info(f"The sample is in focus at X {x:.0f}, Y {y:.0f}, Z {z:.0f} µm: {z - focus:+.0f} µm from the "
+                          f"stored focus (slot {slot})")
+        self._guardChanged(save=False)
+        return ""
+
     def _storeFocus(self, slot: int, z: float):
         """Keeps ``z`` (user µm) as the focus of ``slot``. Measured on the sample in place, whose height
         is known, the other lens' focus moves along: both are then stored for this sample. A value
         typed in says nothing about the sample: what was measured on it is forgotten."""
         stage, shift, here = self._guardStage, 0.0, False
-        if stage is not None and stage.sample.points:
+        if stage is not None and any(p.sure for p in stage.sample.points):
             here = slot == stage.guardSlot() and abs(float(stage.getPosition()["Z"]) - z) <= 2.0
             if here:
-                limits, (x, y) = stage.limits, (stage.getDevicePositionAxis(ax) for ax in ("X", "Y"))
-                shift = limits.towards * limits.above.lowest((x, y, x, y))
+                limits, at = stage.limits, (stage.getDevicePositionAxis(ax) for ax in ("X", "Y"))
+                shift = limits.towards * stage.sample.plane(limits.lenses, limits.towards, told=True).at(*at)
         self._configManager.update(slot, focusZ=z)
         other = self._lenses[1 - slot]
         if shift and other.configured and other.focusZ is not None:
@@ -277,7 +306,9 @@ class ObjectiveGuardApiMixin:
             "flat": sample.kind != "plane" and not limits.above.rim(None),
             "surface": {"kind": sample.kind, "warning": sample.warning, "tiltX": sample.a * 1000, "tiltY": sample.b * 1000,
                         "here": t * rise, "glassUm": limits.glassUm,
-                        "points": [{"x": p.x - ox, "y": p.y - oy, "z": p.z - oz, "slot": p.slot} for p in stage.sample.points]},
+                        "points": [{"x": p.x - ox, "y": p.y - oy, "z": p.z - oz, "slot": p.slot}
+                                   for p in stage.sample.points if p.sure],
+                        "found": sum(not p.sure for p in stage.sample.points)},      # by autofocus
             "holder": {**holder, "hasModel": isinstance(stage.holder, HolderMap),
                        "openings": [[o[0] - ox, o[1] - oy, o[2] - ox, o[3] - oy] for o in holder["openings"]]},
             "travel": [limits.travel["X"][0] - ox, limits.travel["Y"][0] - oy,
@@ -347,24 +378,10 @@ class ObjectiveGuardApiMixin:
         surface from now on. One or two points give its height, three or more its tilt. Use the
         low magnification: it is in focus far away from the glass."""
         self._needGuard()
-        stage = self._guardStage
-        stage.getPosition()         # asks the board
-        limits, slot = stage.limits, stage.guardSlot()
-        if slot is None:
-            raise HTTPException(409, "Which objective is in the beam is not known: switch to one first.")
-        if not limits.homed:
-            raise HTTPException(409, "Z was not homed since the motor board started: home it first.")
-        focus = next((lens.focusZ for lens in limits.lenses if lens.slot == slot), None)
-        if focus is None:
-            raise HTTPException(409, f"No focus is stored for {self._lenses[slot].name}.")
-        x, y, z = (stage.getDevicePositionAxis(ax) for ax in ("X", "Y", "Z"))
-        if abs(z - focus) > MAX_SURFACE_UM:
-            raise HTTPException(409, f"This is {abs(z - focus) / 1000:.1f} mm from the stored focus of "
-                                     f"{self._lenses[slot].name}: store its focus again instead.")
-        stage.sample.add(FocusPoint(x, y, z, slot))
-        stage.sample.glassUm = request.glassUm
-        self._logger.info(f"The sample is in focus at X {x:.0f}, Y {y:.0f}, Z {z:.0f} µm: {z - focus:+.0f} µm from the "
-                          f"stored focus (slot {slot}, glass {request.glassUm} µm)")
+        why = self.sampleInFocus(sure=True)
+        if why:
+            raise HTTPException(409, why)
+        self._guardStage.sample.glassUm = request.glassUm
         self._guardChanged(save=False)
         return self.getObjectiveGuard()
 

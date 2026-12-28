@@ -64,7 +64,8 @@
       "tiltY": 0.0,
       "here": 0.0,
       "glassUm": null,
-      "points": []
+      "points": [],
+      "found": 0
     },
     "holder": {
       "enabled": false,
@@ -144,7 +145,8 @@
       "tiltY": 0.0,
       "here": 0.0,
       "glassUm": null,
-      "points": []
+      "points": [],
+      "found": 0
     },
     "holder": {
       "enabled": false,
@@ -248,7 +250,8 @@
       "tiltY": 0.0,
       "here": 0.0,
       "glassUm": null,
-      "points": []
+      "points": [],
+      "found": 0
     },
     "holder": {
       "enabled": false,
@@ -335,7 +338,8 @@
           "z": 7266.0,
           "slot": 1
         }
-      ]
+      ],
+      "found": 0
     },
     "holder": {
       "enabled": true,

@@ -15,7 +15,7 @@ import pytest
 from dataclasses_json import dataclass_json
 
 from imswitch.imcontrol.model.stage_limits import (FocusPoint, HolderMap, Limits, Objective, Plane, SampleInHolder,
-                                                   SampleInPlace, Window, depth_of_field_um, plane_through, suggest_lens)
+                                                   SampleInPlace, Window, depth_of_field_um, fit_plane, plane_through, suggest_lens)
 
 SPOT = (60000, 40000, 60000, 40000)
 HERE = {"X": (60000, 60000), "Y": (40000, 40000), "Z": (5000, 5000), "A": (0, 0)}
@@ -274,12 +274,46 @@ def test_the_sample_in_place_is_known_from_where_it_was_in_focus():
     assert sample.forget() and not sample.points and sample.glassUm is None
 
 
+def found(sample, x, y, z, slot=0):
+    sample.add(FocusPoint(x, y, z, slot, sure=False), frame().lenses, 1)
+    return sample.plane(frame().lenses, 1)
+
+
 def test_autofocus_results_in_one_corner_do_not_lift_the_limit():
     sample = SampleInPlace()
-    sample.add(FocusPoint(0, 0, 5300, 0, sure=False))
-    assert sample.plane(frame().lenses, 1).at(0, 0) == 0
+    assert found(sample, 0, 0, 5300).at(0, 0) == 0
     sample.add(FocusPoint(0, 0, 5300, 0))                       # the operator says so
     assert sample.plane(frame().lenses, 1).at(0, 0) == 300
+    assert found(sample, 100, 0, 5290).at(0, 0) == 290          # does not take the operator's point away
+    assert [p.sure for p in sample.points] == [True, False]
+    assert sample.plane(frame().lenses, 1, told=True).at(0, 0) == 300
+
+
+def test_an_autofocus_result_that_does_not_fit_starts_anew():
+    sample = SampleInPlace()
+    for x, y in ((0, 0), (20000, 0), (0, 20000), (20000, 20000)):       # a slide, tilted by 34 µm per mm
+        surface = found(sample, x, y, 5000 + 0.034 * x)
+    assert surface.kind == "plane" and surface.at(20000, 0) == pytest.approx(680)
+    assert found(sample, 40000, 0, 5000 + 1360 - 150).kind == "plane" and len(sample.points) == 5
+    assert found(sample, 30000, 5000, 5000) == Plane()          # another slide: level, and lower there
+    assert len(sample.points) == 1
+    # before there is a plane, a slide may be tilted: only what no slide can be starts anew
+    assert found(sample, 32000, 5000, 4800).at(0, 0) == -200 and len(sample.points) == 2
+    assert found(sample, 34000, 5000, 5150).at(0, 0) == 0 and len(sample.points) == 1
+    assert found(SampleInPlace(), 0, 0, 5000, slot=7).kind == "none"    # a lens nothing is known about
+
+
+def test_only_the_last_autofocus_results_are_kept():
+    sample = SampleInPlace()
+    sample.add(FocusPoint(0, 0, 5000, 0))
+    for i in range(150):
+        found(sample, 2000 * (i + 1), 0, 5000)
+    assert len(sample.points) == 102 and sample.points[0].sure and sample.points[-1].x == 300000
+
+
+def test_one_plane_fit():
+    a, b, c = fit_plane([(x, y, 0.002 * x - 0.001 * y + 50) for x in (60000, 100000) for y in (0, 20000)])
+    assert (a, b, c) == (pytest.approx(0.002), pytest.approx(-0.001), pytest.approx(50))
 
 
 # --------------------------------------------------------------------------------- the lens record

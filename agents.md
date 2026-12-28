@@ -333,8 +333,10 @@ may pass its stored focus by half its working distance and stays below the sampl
 would touch first sets the limit, whether it is in the beam or beside it (`model/stage_limits.py`,
 `docs/LIMITS_AND_OBJECTIVE_MODEL.md`). It counts as soon as a focus is stored and the stage knows which
 Z direction leads to the sample (`zTowardSample` in its managerProperties, measured by the FRAME
-calibration or set on the Objective page). Asked before every move, for every interface; checked is the
-way, not only the target. A move that brings a lens too close returns 409 `{reason: "objectiveGuard"}`:
+calibration or set on the Objective page). It follows the height and the tilt of the sample in place:
+every autofocus that finds it, a scan's focus map and "The sample is in focus here" on the Objective page
+are points of its surface, until the transport position or `clearObjectiveGuardSurface` says that another
+sample is in. Asked before every move, for every interface; checked is the way, not only the target. A move that brings a lens too close returns 409 `{reason: "objectiveGuard"}`:
 retract (`ObjectiveController/retractObjective`) or stop and report. Never switch the protection off or
 add a surface point to get a move through. The calibration's Z-direction question
 (`getFrameCalibrationStatus` → `question`, answered with `answerFrameCalibrationQuestion(answer)`) is
@@ -497,8 +499,7 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
   stores the current Z as that objective's focus (Live View: "Store focus")
 - `calibrateObjective(homeDirection, homePolarity)` — **ask first**
 - `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`; for the
-  lens protection `workingDistance` (mm), `noseDiameter` (mm), `limitMode` (auto/custom/off),
-  `limitMargin` (µm past the focus)
+  Z limit `workingDistance` (mm) and `noseDiameter` (mm)
 - Lens protection: `getObjectiveGuard()` (state, the Z limit here and the distance to it),
   `getObjectiveGuardMap(slot, nx, ny)`, `getObjectiveLibrary()`; **ask first**:
   `setObjectiveGuardEnabled(enabled)`, `setObjectiveGuardSettings`, `addObjectiveGuardPoint`,

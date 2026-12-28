@@ -1015,6 +1015,9 @@ class FrameCalibrationController(ImConWidgetController):
             pc.setCalibrationData(detectorName=self._ctx["det"], affineMatrix=store,
                                   objectiveId=str(slot), metrics=m)
         direction = self._storeZDirection()
+        tilt, inFocus = self._ctx.get("tilt") or {}, getattr(self._master.getController("Objective"), "sampleInFocus", None)
+        for p in (tilt.get("after") or tilt.get("before") or {}).get("points", ()) if inFocus else ():
+            inFocus(p["z"], (p["x"], p["y"]))
         self._ctx["saved"] = True
         result = self._summary()
         self._fc()["result"] = result

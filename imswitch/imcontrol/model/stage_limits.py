@@ -28,6 +28,8 @@ SLOT_UM = 1000.0            # the turret this close to a slot's position: that l
 MAX_TILT = 0.05             # a steeper plane (3°) is a wrong point, not a tilted slide
 MIN_BASELINE_UM = 1500.0    # points closer together than this say nothing about a tilt
 SAME_PLACE_UM = 1000.0      # a second focus point this close to another one replaces it
+OTHER_SAMPLE_UM = 200.0     # an autofocus result this far off the surface found before: another sample is in
+FOUND_POINTS = 100          # that many autofocus results are kept
 
 Span = Tuple[float, float]                  # (lo, hi): where an axis may be; lo == hi when it stands
 Rect = Tuple[float, float, float, float]    # x0, y0, x1, y1
@@ -339,6 +341,15 @@ class Limits:
         return {"x": xs, "y": ys, "z": rows}
 
 
+def fit_plane(points: Sequence[Tuple[float, float, float]]) -> Tuple[float, float, float]:
+    """(a, b, c) of the least-squares plane z = a x + b y + c through ``points`` (x, y, z)."""
+    pts = np.asarray(points, dtype=float)
+    cx, cy = pts[:, 0].mean(), pts[:, 1].mean()
+    (a, b, c), *_ = np.linalg.lstsq(np.column_stack([pts[:, 0] - cx, pts[:, 1] - cy, np.ones(len(pts))]),
+                                    pts[:, 2], rcond=None)
+    return float(a), float(b), float(c - a * cx - b * cy)
+
+
 def plane_through(points: Sequence[Tuple[float, float, float]], sure: bool = True) -> Plane:
     """The height of the sample from the points (x, y, rise) at which it was in focus, for the limits.
 
@@ -351,22 +362,19 @@ def plane_through(points: Sequence[Tuple[float, float, float]], sure: bool = Tru
     if not len(pts):
         return Plane()
     nearest, highest = float(pts[:, 2].min()), float(pts[:, 2].max())
-    if not sure:
-        nearest = min(nearest, 0.0)
-    offset = Plane(c=nearest, highest=nearest, kind="offset")
+    offset = Plane(c=nearest, highest=nearest, kind="offset") if sure or nearest < 0 else Plane()
     if len(pts) < 3:
         return offset
-    centre = pts[:, :2].mean(axis=0)
-    xy = pts[:, :2] - centre
-    if np.linalg.svd(xy, compute_uv=False)[-1] / math.sqrt(len(pts)) < MIN_BASELINE_UM / 2:
+    xy = pts[:, :2]
+    if np.linalg.svd(xy - xy.mean(axis=0), compute_uv=False)[-1] / math.sqrt(len(pts)) < MIN_BASELINE_UM / 2:
         offset.warning = "pointsTooClose"
         return offset
-    (a, b, c), *_ = np.linalg.lstsq(np.column_stack([xy, np.ones(len(pts))]), pts[:, 2], rcond=None)
+    a, b, c = fit_plane(pts)
     if math.hypot(a, b) > MAX_TILT:
         offset.warning = "tooSteep"
         return offset
-    c += min(0.0, float((pts[:, 2] - xy @ (a, b) - c).min())) - a * centre[0] - b * centre[1]
-    return Plane(float(a), float(b), float(c), highest, "plane")
+    c += min(0.0, float((pts[:, 2] - xy @ (a, b) - c).min()))
+    return Plane(a, b, c, highest, "plane")
 
 
 class FocusPoint(NamedTuple):
@@ -378,6 +386,26 @@ class FocusPoint(NamedTuple):
     sure: bool = True       # the operator said so; False: an autofocus found it
 
 
+def _heights(points: Sequence[FocusPoint], lenses: Sequence[Objective], towards: int) -> List[Tuple[float, float, float]]:
+    """(x, y, height against the reference sample) of the points taken with a lens whose focus is stored."""
+    focus = {lens.slot: lens.focusZ for lens in lenses if lens.focusZ is not None}
+    return [(p.x, p.y, towards * (p.z - focus[p.slot])) for p in points if p.slot in focus]
+
+
+def _fits(x: float, y: float, height: float, before: Sequence[Tuple[float, float, float]]) -> bool:
+    """The height lies on the surface through the points ``before``. While these give no plane, the
+    sample may be tilted between them and here."""
+    plane = plane_through(before)
+    if plane.kind == "plane":
+        return abs(plane.a * x + plane.b * y + plane.c - height) <= OTHER_SAMPLE_UM
+    away, near = min((math.hypot(p[0] - x, p[1] - y), p[2]) for p in before)
+    return abs(near - height) <= OTHER_SAMPLE_UM + MAX_TILT * away
+
+
+def _elsewhere(points: Sequence[FocusPoint], place: FocusPoint) -> List[FocusPoint]:
+    return [p for p in points if max(abs(p.x - place.x), abs(p.y - place.y)) > SAME_PLACE_UM]
+
+
 class SampleInPlace:
     """The sample on the stage: where it was in focus, and the glass it is seen through. Only known while
     ImSwitch runs: after a restart nobody can say whether it is still the same one."""
@@ -386,9 +414,17 @@ class SampleInPlace:
         self.points: List[FocusPoint] = []
         self.glassUm: Optional[float] = None    # None: not known, the setup's counts
 
-    def add(self, point: FocusPoint):
-        """A later point replaces the ones at the same place."""
-        self.points = [p for p in self.points if max(abs(p.x - point.x), abs(p.y - point.y)) > SAME_PLACE_UM] + [point]
+    def add(self, point: FocusPoint, lenses: Sequence[Objective] = (), towards: int = 1):
+        """A later point replaces the ones at the same place, one of an autofocus none of the operator's.
+        An autofocus result that does not fit to the ones before: another sample is in, or something
+        else was in focus then. Only the new one counts."""
+        sure, found = [p for p in self.points if p.sure], [p for p in self.points if not p.sure]
+        new, before = _heights([point], lenses, towards), _heights(found, lenses, towards)
+        if point.sure:
+            sure = _elsewhere(sure, point)
+        elif new and before and not _fits(*new[0], before):
+            found = []
+        self.points = [*sure, *_elsewhere(found, point)[-FOUND_POINTS:], point]
 
     def forget(self) -> bool:
         """Another sample is in, or may be. Returns whether anything was known about this one."""
@@ -396,11 +432,12 @@ class SampleInPlace:
         self.points, self.glassUm = [], None
         return known
 
-    def plane(self, lenses: Sequence[Objective], towards: int) -> Plane:
-        """Its height against the reference sample that the foci of ``lenses`` were stored on."""
-        focus = {lens.slot: lens.focusZ for lens in lenses if lens.focusZ is not None}
-        points = [p for p in self.points if p.slot in focus]
-        return plane_through([(p.x, p.y, towards * (p.z - focus[p.slot])) for p in points], any(p.sure for p in points))
+    def plane(self, lenses: Sequence[Objective], towards: int, told: bool = False) -> Plane:
+        """Its height against the reference sample that the foci of ``lenses`` were stored on.
+        ``told``: only as the operator said, not as autofocus found it."""
+        sure = _heights([p for p in self.points if p.sure], lenses, towards)
+        found = [] if told else _heights([p for p in self.points if not p.sure], lenses, towards)
+        return plane_through(sure + found, bool(sure))
 
 
 # What the lens picker offers: typical values, not checked against data sheets. The nose is the

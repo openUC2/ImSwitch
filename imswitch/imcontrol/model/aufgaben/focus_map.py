@@ -19,6 +19,8 @@ from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 
+from ..stage_limits import fit_plane
+
 # Attempt imports for surface fitting
 try:
     from scipy.interpolate import RBFInterpolator, RectBivariateSpline
@@ -205,7 +207,7 @@ class FocusMap:
         self._fit_stats = FitStats()
         self._is_fitted = False
         self._constant_z: Optional[float] = None
-        self._plane_coeffs: Optional[np.ndarray] = None  # (a, b, c): z = a*x + b*y + c
+        self._plane_coeffs: Optional[Tuple[float, float, float]] = None  # (a, b, c): z = a*x + b*y + c
 
     # ------------------------------------------------------------------
     # Grid generation
@@ -402,7 +404,7 @@ class FocusMap:
                     zs, "the points lie on one line, which does not define a "
                         "plane - using constant Z")
             else:
-                self._fit_plane(xs, ys, zs)
+                self._plane_coeffs = fit_plane(np.column_stack([xs, ys, zs]))
                 self._fit_stats.method = "plane"
                 self._fit_stats.fallback_used = True
                 self._fit_stats.fallback_reason = (
@@ -501,20 +503,6 @@ class FocusMap:
         self._is_fitted = True
         if reason and self._logger:
             self._logger.warning(f"FocusMap [{self.group_id}]: {reason}")
-
-    def _fit_plane(self, xs: np.ndarray, ys: np.ndarray, zs: np.ndarray) -> None:
-        """Least-squares tilted plane: z = a*x + b*y + c.
-
-        Used for 2-3 points, where a spline/RBF surface is not defined. For 3
-        non-collinear points this is the exact interpolating plane; for 2 points
-        or collinear points np.linalg.lstsq returns the minimum-norm solution
-        (a sensible ramp / flat surface).
-        """
-        A = np.column_stack([xs, ys, np.ones_like(xs, dtype=float)])
-        coeffs, *_ = np.linalg.lstsq(A, zs, rcond=None)
-        self._plane_coeffs = coeffs
-        self._interpolator = None
-        self._constant_z = None
 
     def _fit_spline(self, xs: np.ndarray, ys: np.ndarray, zs: np.ndarray) -> None:
         """Fit using scipy griddata (linear interpolation) as a practical spline substitute."""

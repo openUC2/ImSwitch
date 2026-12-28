@@ -88,7 +88,7 @@ export default function SampleSurfacePanel({ guard, busy, onAdd, onClear }) {
         >
           {t("The sample is in focus here")}
         </Button>
-        <Button onClick={onClear} disabled={busy || !measured} sx={{ minHeight: 44 }}>
+        <Button onClick={onClear} disabled={busy || !(measured || surface.found)} sx={{ minHeight: 44 }}>
           {t("Another sample is in")}
         </Button>
       </Box>
@@ -124,6 +124,11 @@ export default function SampleSurfacePanel({ guard, busy, onAdd, onClear }) {
         ) : (
           <Typography variant="body2" sx={{ color: "text.secondary" }}>
             {t("Not measured: the sample counts as lying where the foci were stored.")}
+          </Typography>
+        )}
+        {surface.found > 0 && (
+          <Typography variant="body2" sx={{ color: "text.secondary", mt: 0.75 }}>
+            {t("Places found by autofocus, which count too: {n}", { n: surface.found })}
           </Typography>
         )}
         {surface.warning === "pointsTooClose" && (

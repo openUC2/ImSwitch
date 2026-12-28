@@ -24,6 +24,7 @@ jest.mock("../../backendapi/apiObjectiveGuard.js", () => ({
   apiSetObjectiveGuardEnabled: jest.fn(),
   apiSetObjectiveGuardSettings: jest.fn(),
   apiAddObjectiveGuardPoint: jest.fn(),
+  apiClearObjectiveGuardSurface: jest.fn(),
   apiTeachHolderEdge: jest.fn(),
   apiRetractObjective: jest.fn(),
 }));
@@ -56,7 +57,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   api.apiGetObjectiveLibrary.mockResolvedValue(LIBRARY);
   api.apiGetObjectiveGuardMap.mockResolvedValue(STATES.map);
-  [api.apiSetObjectiveGuardEnabled, api.apiSetObjectiveGuardSettings, api.apiAddObjectiveGuardPoint, api.apiTeachHolderEdge]
+  [api.apiSetObjectiveGuardEnabled, api.apiSetObjectiveGuardSettings, api.apiAddObjectiveGuardPoint,
+    api.apiClearObjectiveGuardSurface, api.apiTeachHolderEdge]
     .forEach((f) => f.mockResolvedValue(STATES.on));
   setParameters.mockResolvedValue({});
 });
@@ -176,6 +178,14 @@ test("the sample: which side it is on goes along with the place", async () => {
   fireEvent.click(await screen.findByRole("radio", { name: /Seen through a slide/ }));
   fireEvent.click(screen.getByRole("button", { name: "The sample is in focus here" }));
   await waitFor(() => expect(api.apiAddObjectiveGuardPoint).toHaveBeenCalledWith(1000));
+});
+
+test("the sample: what autofocus found counts too, and can be forgotten", async () => {
+  await show({ ...STATES.on, surface: { ...STATES.on.surface, found: 3 } });
+  fireEvent.click(screen.getByText("The sample"));
+  expect(await screen.findByText("Places found by autofocus, which count too: 3")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Another sample is in" }));
+  await waitFor(() => expect(api.apiClearObjectiveGuardSurface).toHaveBeenCalled());
 });
 
 test("the holder: a map from above and its edges", async () => {

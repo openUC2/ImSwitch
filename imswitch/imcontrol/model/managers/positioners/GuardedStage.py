@@ -201,6 +201,12 @@ class GuardedStageMixin:
             why += f" It counts for the whole stage until {' and '.join(lost)} {'is' if len(lost) == 1 else 'are'} homed."
         elif refusal.present and refusal.why in ("sample", "holder"):
             why += " Retract Z first."
+        elif refusal.why in ("sample", "holder"):
+            where, limits = self.guardWhere(), self.limits
+            nearer = -limits.above.lowest((where["X"][0], where["Y"][0], where["X"][1], where["Y"][1]))
+            if nearer > 0 and not any(p.sure for p in self.sample.points):
+                why += (f" An autofocus found the sample {nearer:.0f} µm nearer than the stored focus: if that was "
+                        "wrong, tell the Objective page that another sample is in.")
         return self._limitBlocked(why + " Lens protection, Objective page.", reason=GUARD_REASON, axis="Z")
 
     def guardAsk(self) -> Dict[str, object]:

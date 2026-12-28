@@ -3848,6 +3848,7 @@ const de = {
     "Hier liegt diese Probe {distance} weiter vom Objektiv weg als der gespeicherte Fokus.",
   "Here this sample lies {distance} closer to the lens than the stored focus.":
     "Hier liegt diese Probe {distance} näher am Objektiv als der gespeicherte Fokus.",
+  "Places found by autofocus, which count too: {n}": "Vom Autofokus gefundene Stellen, die mitzählen: {n}",
   "Tilt: {x} µm/mm in X, {y} µm/mm in Y.": "Neigung: {x} µm/mm in X, {y} µm/mm in Y.",
   "The places are too close together to say how the slide is tilted. Measure further apart.":
     "Die Stellen liegen zu nah beieinander, um die Neigung des Objektträgers zu bestimmen. Weiter auseinander messen.",

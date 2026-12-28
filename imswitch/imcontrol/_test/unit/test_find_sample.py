@@ -131,8 +131,9 @@ def _microscope(planes, start_z, na=0.1, stored=7160.0, um_per_blur=25.0, busy=N
     c._findSampleState = None
     c.stages = _Stage(start_z)
     c.led = _Light()
+    c.noted = []        # what the lens protection is told
     objective = types.SimpleNamespace(currentFocusInfo=lambda: {
-        "slot": 0, "name": "4x", "na": na, "focusZ": stored})
+        "slot": 0, "name": "4x", "na": na, "focusZ": stored}, sampleInFocus=c.noted.append)
     controllers = {"Objective": objective, **(busy or {})}
     c._master = types.SimpleNamespace(getController=controllers.get, lasersManager={"LED": c.led})
     quiet = types.SimpleNamespace(emit=lambda *a: None)
@@ -168,7 +169,7 @@ def test_it_finds_the_focus_and_never_passes_the_top_of_the_window():
     assert st["phase"] == "done", st["message"]
     assert st["bestZ"] == pytest.approx(7230.0, abs=10.0)  # the fine step is 10 µm
     assert max(c.stages.moves) <= 8160.0
-    assert c.stages.position["Z"] == st["bestZ"]
+    assert c.stages.position["Z"] == st["bestZ"] and c.noted == [st["bestZ"]]
     assert c._findSampleStatus()["curve"][0]["z"] == 5660.0
 
 
@@ -183,7 +184,7 @@ def test_without_a_peak_z_goes_back_to_where_it_started():
     c = _microscope([], start_z=7000.0)
     st = _run(c)
     assert st["phase"] == "error" and "No focus" in st["message"]
-    assert c.stages.position["Z"] == 7000.0 and st["bestZ"] is None
+    assert c.stages.position["Z"] == 7000.0 and st["bestZ"] is None and c.noted == []
 
 
 def test_a_stop_leaves_z_where_it_is():
@@ -222,3 +223,13 @@ def test_refused_while_an_experiment_runs():
     res = c.findSample(tSettle=0.0)
     assert res["status"] == "error" and "experiment" in res["message"]
     assert c.stages.moves == []
+
+
+def test_autofocus_hands_on_the_focus_and_not_where_the_user_wants_to_be():
+    c = _microscope([(7230.0, 1.0)], start_z=7200.0)
+    c.stages.getPosition = lambda: dict(c.stages.position)
+    best = c.doAutofocusBackground(rangez=400, resolutionz=20, tSettle=0.0, nCropsize=192, static_offset=30.0)
+    assert best == pytest.approx(7260.0, abs=15.0) == c.stages.position["Z"] and c.noted == [best - 30.0]
+    c = _microscope([], start_z=7200.0)
+    c.stages.getPosition = lambda: dict(c.stages.position)
+    assert c.doAutofocusBackground(rangez=400, resolutionz=20, tSettle=0.0, nCropsize=192) is None and c.noted == []

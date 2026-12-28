@@ -18,6 +18,8 @@ import math
 import cv2
 import numpy as np
 
+from imswitch.imcontrol.model.stage_limits import fit_plane
+
 # FRAME calibration plate, KiCad "calibration-plate" Rev E (SBS footprint)
 PLATE = {
     "key": "plate",
@@ -309,8 +311,7 @@ def predict_focus(points, x, y, z_ref, limit, min_span_mm=10.0):
     xs, ys = np.array([p["x"] for p in points], float), np.array([p["y"] for p in points], float)
     zp = None
     if len(points) >= 3 and min(np.ptp(xs), np.ptp(ys)) >= 1000 * min_span_mm:
-        A = np.column_stack([xs, ys, np.ones(len(points))])
-        (a, b, c), *_ = np.linalg.lstsq(A, np.array([p["z"] for p in points], float), rcond=None)
+        a, b, c = fit_plane([(p["x"], p["y"], p["z"]) for p in points])
         zp = a * x + b * y + c
     if zp is None:
         zp = points[int(np.argmin(np.hypot(xs - x, ys - y)))]["z"]

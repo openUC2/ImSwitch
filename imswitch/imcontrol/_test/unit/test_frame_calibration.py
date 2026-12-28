@@ -180,6 +180,7 @@ class Objective:
 
     def __init__(self, stage, cam, lenses):
         self.stage, self.cam, self.lenses, self.req = stage, cam, lenses, 0
+        self.inFocus = []
         self._currentObjective = 0
 
     def moveToObjective(self, slot, skipZ=False):
@@ -194,7 +195,11 @@ class Objective:
         return {"accepted": True, "requestId": self.req}
 
     def getstatus(self):
-        return {"slotConfigured": [True, True], "isMovingObjective": False, "lastCompletedObjectiveRequestId": self.req}
+        return {"slotConfigured": [lens.configured for lens in self.lenses], "isMovingObjective": False,
+                "lastCompletedObjectiveRequestId": self.req}
+
+    def sampleInFocus(self, z, at):
+        self.inFocus.append({"x": at[0], "y": at[1], "z": z})
 
     def saveCurrentZPosition(self, slot):
         self.lenses[slot].focusZ = self.stage.getPosition()["Z"]
@@ -283,9 +288,8 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
             lens.focusZ, lens.workingDistanceMm = z_focus + z_in * before - z_in * DZ[lens.slot], mm
     stage.objectives = objective            # as the ObjectiveController hands them over
     master.objectiveManager = ObjectiveManager(objective)
-    if two_objectives:
-        controllers["Objective"] = Objective(stage, cam, objective.slots)
-        controllers["Objective"].changed = objective_changed
+    controllers["Objective"] = Objective(stage, cam, objective.slots)
+    controllers["Objective"].changed = objective_changed
     earlier = {} if before is None else {str(lens.slot): {"z": lens.focusZ} for lens in objective.slots}
     ctrl._setupInfo = SimpleNamespace(
         frameCalibration={"settings": {"settleS": 0.0, "secondObjective": two_objectives, "target": target,
@@ -437,6 +441,8 @@ def test_z_tilt_measured_and_lifts_resynced():
     assert abs(ctrl._status["result"]["objectives"]["0"]["z"] - z_via) < 10, (ctrl._status["result"]["objectives"], z_via)
     assert {x["name"]: x["status"] for x in ctrl._status["steps"]}["tilt"] == "warn"    # X tilt: adjust by hand
     assert any(f["title"].startswith("Z tilt") for f in ctrl._figures)
+    found = ctrl._master.getController("Objective").inFocus     # the Z limit follows the target's tilt
+    assert found == [{k: p[k] for k in "xyz"} for p in t["after"]["points"]] and len(found) == 6
 
 
 def test_z_tilt_on_the_plate_without_a_lift_sync():

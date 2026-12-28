@@ -74,22 +74,22 @@ UC2-REST and uc2-esp32 were only read. The checkouts on the Mac are old; take bo
 ## 4. First: what is on this rig
 
 Nothing in this section moves or flashes anything. Write the answers into the table and keep it in
-this file: every later step refers to it.
+this file: every later step refers to it. Read on the Pi on 2026-12-28, before any change.
 
 | Fact | How to read it | Value |
 |---|---|---|
-| Pi model, OS, free disk and RAM | `cat /proc/device-tree/model`, `uname -m`, `df -h`, `free -h` | |
-| How ImSwitch runs (container of the openUC2 OS, or a checkout) and how it is restarted | `docker ps`, `systemctl`, `ps aux` | |
-| ImSwitch commit that runs, and where its checkout is | `git log -1` there | |
-| UC2-REST that ImSwitch imports (version, or an editable checkout) | `python -c "import uc2rest, sys; print(uc2rest.__file__)"` in ImSwitch's environment | |
-| Setup file in use | `UC2ConfigController/getCurrentSetupFilename` | |
-| Serial port of the master | `UC2ConfigController/listSerialPorts` | |
-| Firmware version and image of the master and of every CAN node | `UC2ConfigController/checkFirmwareUpdates` | |
-| CAN nodes present (expected: 10, 11, 12, 13 motors; 20 laser; 30 LED; 31 strip; 32 panel; 60 GPIO) | the same answer | |
-| `stageOffsetPositionZ` of the setup (the model assumes 0) | `UC2ConfigController/readSetupFile` | |
-| `backlash<axis>` of the setup (section 6.6) | the same | |
-| Is the camera's trigger input wired to GPIO27 of the master? | look, or ask the operator | |
-| Firmware server in use (`uc2Config.firmwareServerUrl`, or a release) | `UC2ConfigController/getOTAFirmwareServer` | |
+| Pi model, OS, free disk and RAM | `cat /proc/device-tree/model`, `uname -m`, `df -h`, `free -h` | Raspberry Pi 5 Model B Rev 1.1, aarch64, Debian with kernel 6.12.47; 31 GB of 117 GB free; 8 GB RAM, about 4.5 GB available. One heavy job at a time: parallel builds stopped the Pi for an hour on 2026-12-26 |
+| How ImSwitch runs (container of the openUC2 OS, or a checkout) and how it is restarted | `docker ps`, `systemctl`, `ps aux` | From the checkout: `.venv/bin/python main2.py`, stopped and started by hand. The container of the openUC2 OS (`imswitch-server-1`, `ghcr.io/openuc2/imswitch:26.1.0-beta.0`) is stopped |
+| ImSwitch commit that runs, and where its checkout is | `git log -1` there | `/home/pi/ImSwitch`, `feat/slide-scanner` at `f2913dea` |
+| UC2-REST that ImSwitch imports (version, or an editable checkout) | `python -c "import uc2rest, sys; print(uc2rest.__file__)"` in ImSwitch's environment | 0.2.0.55 from PyPI, in `/home/pi/ImSwitch/.venv` (Python 3.13) |
+| Setup file in use | `UC2ConfigController/getCurrentSetupFilename` | `FRAME-berry-muscle.json` in `imswitch/_data/user_defaults/imcontrol_setups/` |
+| Serial port of the master | `UC2ConfigController/listSerialPorts` | `/dev/ttyUSB0` (CP2102, 921600 baud). The setup names `/dev/cu.usbserial-0001`, a port of a Mac: today only the scan of all ports finds the board |
+| Firmware version and image of the master and of every CAN node | `UC2ConfigController/checkFirmwareUpdates` | master `v2026.1.0-beta.0-17-g4809683-t20261220145005-dirty`; nodes 10 to 13 and 30 `v2026.0.0-beta.5` (2026-11-26); node 60 `v2026.0.0-beta.5-5-g20207d6-t20261130143844`. Images `esp32_UC2_canopen_*_release.bin` of their role; node 10 runs the motor image without an axis. **No motor board has the position fix of 2026-12-19 (`bc6d881e`)** |
+| CAN nodes present (expected: 10, 11, 12, 13 motors; 20 laser; 30 LED; 31 strip; 32 panel; 60 GPIO) | the same answer | 10, 11, 12, 13, 30, 60. Not there: 20, 31, 32 |
+| `stageOffsetPositionZ` of the setup (the model assumes 0) | `UC2ConfigController/readSetupFile` | 0 (X 715.1, Y 6865.7, A 0) |
+| `backlash<axis>` of the setup (section 6.6) | the same | 0 on X, Y, Z and A, so the open question of 6.6 does not arise. The calibration measured 5.3 µm on X and 2.8 µm on Y and does not apply them (`applyBacklash` is false) |
+| Is the camera's trigger input wired to GPIO27 of the master? | look, or ask the operator | Not known; the run of 2026-12-22 got no triggered picture |
+| Firmware server in use (`uc2Config.firmwareServerUrl`, or a release) | `UC2ConfigController/getOTAFirmwareServer` | `firmware-image-server` of the openUC2 OS on this Pi (`http://localhost/firmware/`), version `v2026.1.0-beta.0`; `uc2Config` of the setup is empty |
 
 If the Z offset is not 0, stop and ask the user before work package 4.
 

@@ -346,7 +346,8 @@ UC2-REST, the whole motor interface that is left:
   the settings of the running scan are overwritten first (`MotorJsonParser.cpp:152-249`).
 - `/motor_get` says `"scan": 1` while one runs.
 - Stopping a scan also stops its axes, and the scan ends with `end` `stopped`.
-- The `end` carries the number of frames triggered and of moves that timed out.
+- A scan ends at its first move that does not arrive, and `end` says why. It carries the number of
+  frames triggered.
 
 ### 6.6 What goes
 

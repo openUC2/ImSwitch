@@ -291,7 +291,7 @@ setup declares its hardware.
 | `getPositionerNames()` | List of configured positioners |
 | `getPositionerPositions()` | `{name: {X: µm, Y: …, Z: …, A: …}}` — **call this first** |
 | `movePositioner(positionerName, axis="X", dist, isAbsolute=False, isBlocking=False, speed=None)` | Distances in **µm** |
-| `movePositionerXYZ(positionerName, x, y, z, a, isAbsolute, isBlocking, speed)` | Coordinated multi-axis move |
+| `movePositionerXYZ(positionerName, x, y, z, a, isAbsolute, isBlocking, speed)` | Coordinated multi-axis move. With `isBlocking` the answer has `end`: `reached`, or why it did not arrive (`stopped`, `limit`, `replaced`, `error`) |
 | `setPositioner(positionerName, axis, position)` | Sets the *reported* position; does not move |
 | `setPositionerSpeed(positionerName, axis, speed)` | |
 | `getPositionerMotorSteps()` | Smallest move per axis in µm (one motor step) |
@@ -299,9 +299,9 @@ setup declares its hardware.
 | `stepPositionerUp/Down(positionerName, axis)` | One configured step |
 | `movePositionerForever(positionerName, axis, speed, is_stop)` | Constant-velocity; **you must stop it** |
 | `movePositionerForeverXYZA(...)` | Same, all axes |
-| `stopAxis(positionerName, axis)` / `stopAllAxes(positionerName)` | Emergency stop for a move |
-| `homeAxis(positionerName, axis, isBlocking, homeDirection, homeSpeed, …)` | **Ask first.** Drives to endstop |
-| `getHomingStatus()` / `dismissHomingRecommendation()` | |
+| `stopAxis(positionerName, axis)` / `stopAllAxes(positionerName)` | Emergency stop for a move, a homing or a scan. 200 means that the axes stand; 409 `unreachable`: a motor board did not confirm it |
+| `homeAxis(positionerName, axis, isBlocking, homeDirection, homeSpeed, …)` | **Ask first.** Drives to endstop. With `isBlocking` a homing that failed is a 409 |
+| `getHomingStatus()` / `dismissHomingRecommendation()` | `homed` per axis is what its motor board says: homed since that board started |
 | `startFrameHoming` / `cancelFrameHoming` / `getFrameHomingState` | Full-frame homing routine |
 | `moveToSampleLoadingPosition(positionerName, speed, is_blocking)` | **Ask first** |
 | `moveToTransportPosition` / `getTransportPosition` / `setTransportPosition` | **Ask first**. Motor positions (device frame), like the loading position; "save current" takes the motor positions |
@@ -309,7 +309,7 @@ setup declares its hardware.
 | `getStageOffsetAxis` / `setStageOffsetAxis` / `resetStageOffsetAxis` | User-frame ↔ device-frame offset |
 | `getStageTravelLimits()` | Per positioner and axis `{min, max, enabled}` in the user frame; moves outside an enabled range are refused (409, `sigStageLimit`) |
 | `getDevicePositionAxis` / `getTruePositionerPositionWithoutOffset` | Raw device frame |
-| `startStageScan(xstart, xstep, nx, ystart, ystep, ny, tsettle)` (POST) / `stopStageScan` | Firmware-timed raster |
+| `startStageScan(xstart, xstep, nx, ystart, ystep, ny, tsettle)` (POST) / `stopStageScan` | Firmware-timed raster in the user frame; without a start from where the stage is. One at a time |
 | `startZStageSync` / `cancelZStageSync` / `getZStageSyncState` | |
 
 **Coordinate frames.** ImSwitch reports positions in a *user frame* = device frame − stage
@@ -317,10 +317,16 @@ offset (`ESP32StageManager.getPosition`; an absolute move adds the offset back).
 device frame. Absolute moves are interpreted in the user frame. If the two disagree,
 investigate the offset before moving.
 
+**The board refuses.** What a motion endpoint cannot do is a **409** with `{reason, message}`. Besides the
+limits below, `reason` can be a word of the board: `busy` (a scan or an update runs), `limit` (an end switch
+locks this direction), `unreachable` (the motor board does not answer), `estop` (the emergency stop is
+pressed). Any other endpoint that asks the board returns **503** with the reason when the board refuses or
+does not answer. Without stage, lasers and LEDs `getFirmwareUpdatePrompt()` says what is wrong and what helps.
+
 **Travel limits.** `min<ax>` / `max<ax>` / `limit<ax>enabled` (setup managerProperties, measured for X/Y by
 the FRAME calibration step `travel`) are in the **device frame**, like the loading and the transport position. A move outside them returns **409** with the
-reason and a `sigStageLimit` toast; a jog stops at the limit. Homing, transport, sample loading and firmware
-stage scans are not checked. A 409 is the answer — do not disable the limit to get past it.
+reason and a `sigStageLimit` toast; a jog stops at the limit. Homing and the moves to the transport and the
+loading position are not checked. A 409 is the answer — do not disable the limit to get past it.
 
 **Focus guard.** The stage's `zTowardSample` (`positive` / `negative`) and `focusCeilingZ` (device
 frame, µm; managerProperties) are measured by the FRAME calibration (step "Z direction towards the
@@ -810,9 +816,8 @@ Confirm before calling:
   axis on their own: **ask first**), `resetAxisEncoder(axis, policy)`, `calibrateAxisEncoder(axis)`
   (**moves the axis**). CAN node per axis A=10, X=11, Y=12, Z=13 or `uc2Config.axisNodes`
 - Transport: `reconnect(port, baudrate)`, `setSerialConfig(port, baudrate, persist)`,
-  `writeSerial(payload)`, `probeDeviceState`
-- Triggers/GPIO: `setDigitalOut`, `setupDigitalOutPin`, `setTrigger(...)`, `sendTrigger`,
-  `resetTriggerTable`, `getDigitalIn`, `actDigitalIn`
+  `writeSerial(payload)` (one JSON command, returns the board's reply, also a refusal), `probeDeviceState`
+- Triggers/GPIO: `setDigitalOut`, `setTrigger(...)`, `sendTrigger`, `resetTriggerTable`, `getDigitalIn`
 - Lifecycle: `espRestart`, `restartCANDevice`, `stopImSwitch`, `restartImSwitch`,
   `powerOffHost(reboot)` (POST; stops motors, lights off, then logind power-off/reboot on the host),
   `moveToSampleMountingPosition`
@@ -1103,30 +1108,26 @@ pip install uc2rest
 ```python
 import uc2rest
 
-esp = uc2rest.UC2Client(serialport="COM3")          # Windows
-# esp = uc2rest.UC2Client(serialport="/dev/ttyUSB0")  # Linux / macOS
-
-print(esp.is_connected)
-print(esp.state.get_firmware_info())
+esp = uc2rest.UC2Client(serialport="/dev/ttyUSB0", baudrate=921600)   # a FRAME; Windows: "COM3"
+print(esp.serial.info)      # firmware, image, role and MAC address, as the board says them
 ```
 
-Constructor arguments worth knowing:
+`UC2Client` returns connected or raises (both are a `UC2Error`):
+
+- `NoAnswer`: the port cannot be opened, or no UC2 board answers there. It never takes another port instead.
+- `FirmwareMismatch`: the firmware on the board speaks another serial protocol than this `uc2rest`. The
+  text says what is on the board and how to flash the firmware that fits.
 
 | Argument | Meaning |
 |---|---|
-| `serialport` | Port name. **Required** — this is the only transport |
-| `baudrate` | Default `115200` |
-| `identity` | Expected device identity string, default `"UC2_Feather"` |
+| `serialport` | Port name. `None` or `"auto"`: the first USB serial port with a UC2 board. `"mock"`: a simulated board |
+| `baudrate` | 921600 for a FRAME master and the CAN HAT, 115200 (default) for most other boards |
+| `device_id`, `requireMaster` | With `"auto"`: only the board with this USB serial number, only a CAN master |
 | `NLeds` | LED-matrix pixel count, default `64` |
-| `DEBUG` | Log every serial exchange |
-| `skipFirmwareCheck` | Skip the version handshake |
-| `device_id`, `requireMaster` | Select a specific board / require the CAN master |
-| `SerialManager` | Browser transport (PyScript / Web Serial) |
-| `isPyScript` | Running under PyScript |
+| `DEBUG` | Log every line that goes over the cable |
 
-**Wi-Fi/HTTP has been removed.** The `host` / `port` arguments are deprecated and ignored;
-passing `host=` without `serialport=` only logs a warning and leaves you unconnected. Serial
-is the only supported transport.
+`esp.outdated_nodes` lists the boards on the CAN bus whose firmware does not fit. The master does not
+move their motors: update them first.
 
 On Linux the user must be in the `dialout` group:
 
@@ -1136,79 +1137,66 @@ sudo usermod -a -G dialout $USER
 
 ### 6.2 Device model
 
-Every hardware block is an attribute on the client
-(`uc2rest/UC2Client.py`, one module per block):
+Every hardware block is an attribute on the client, one module per block in `uc2rest/`. The README of
+UC2-REST lists them all.
 
-| Attribute | Module | Representative calls |
-|---|---|---|
-| `esp.motor` | `motor.py` | `move_x/y/z/t`, `move_xy`, `move_xyz`, `move_xyzt`, `move_axis_by_name`, `move_forever`, `stop`, `get_position`, `set_position`, `setup_motor`, `set_backlash`, `set_motor_acceleration`, `set_motor_enable`, `startStageScanning`, `startFocusScanning`, `setTrigger`, `setAxisMode`, `getAxisFeedback`, `calibrateAxis` |
-| `esp.home` | `home.py` | `home_x/y/z/a`, `home_xy`, `home(axis, …)`, `stop_home` |
-| `esp.led` | `ledmatrix.py` | `setAll`, `setSingle`, `setIntensity`, `setPattern`, `send_LEDMatrix_rings`, `send_LEDMatrix_circles`, `send_LEDMatrix_halves`, `send_LEDMatrix_off`, `send_LEDMatrix_status` |
-| `esp.laser` | `laser.py` | `set_laser(channel, value)`, `set_laserpin`, `set_servo` |
-| `esp.galvo` | `galvo.py` | `set_dac`, `set_galvo_scan`, `stop_galvo_scan`, `set_position`, `set_arbitrary_points`, `generate_circle_points`, `generate_grid_points`, `set_trigger_mode` |
-| `esp.objective` | `objective.py` | `home`, `calibrate`, `move(slot)`, `toggle`, `setPositions`, `getstatus` |
-| `esp.rotator` | `rotator.py` | filter wheel / rotation stage |
-| `esp.gripper` | `gripper.py` | open / close |
-| `esp.state` | `state.py` | `get_state`, `get_firmware_info`, `is_master`, `isBusy`, `set_power`, `get_estop`, `set_estop_polarity`, `register_emergency_callback`, `espRestart`, `pairBT`, `getHeap` |
-| `esp.can` / `esp.canota` | `can.py`, `canota.py` | CAN bus scan/addressing; OTA firmware updates |
-| `esp.digitalout` / `esp.digitalin` / `esp.gpio` | | TTL I/O |
-| `esp.analog` | `analog.py` | analogue outputs |
-| `esp.temperature` / `esp.fan` | | NTC sensor, fan control |
-| `esp.i2c` / `esp.lcd` / `esp.ptz` | | I²C bus, LCD, pan-tilt-zoom |
-| `esp.camera` / `esp.camera_trigger` | | ESP32-camera and trigger lines |
-| `esp.wifi` | `wifi.py` | ESP32 network helpers |
-| `esp.message` | `message.py` | generic callbacks / triggers |
-| `esp.cmdRecorder` | `cmdrecorder.py` | record and replay command sequences |
+| Attribute | Representative calls |
+|---|---|
+| `esp.motor` | `setup_motor(axis, stepSize, direction)`, `move({"X": 1000, "Y": 500}, speed, absolute, wait)`, `jog`, `stop`, `home`, `scan`, `state`, `set_motor_enable` |
+| `esp.laser`, `esp.led`, `esp.get_led(node)`, `esp.display`, `esp.galvo` | `set_laser(channel, value)`; `setAll`, `setPattern`, `send_LEDMatrix_rings`; `set_galvo_scan` |
+| `esp.state` | `get_state`, `set_power`, `get_estop`, `register_emergency_callback` |
+| `esp.can`, `esp.canota` | the boards on the CAN bus and their firmware updates |
+| `esp.gpio`, `esp.digitalin`, `esp.digitalout`, `esp.camera_trigger`, `esp.message` | lines, triggers and what the gamepad sends |
+| `esp.temperature`, `esp.fan`, `esp.i2c`, `esp.ptz` | |
+
+`move`, `jog`, `home` and `scan` return a `Move`: `end` says how it ended (`reached`, `stopped`, `limit`,
+`replaced`, `timeout`, `error`; `None` while it runs), `wait()` waits for that.
 
 ### 6.3 Protocol
 
-Three JSON endpoints per device block, sent as newline-delimited JSON over serial:
-
-```
-/<device>_act   perform an action   (move, flash, trigger)
-/<device>_set   configure           (speed, pin mapping, limits)
-/<device>_get   query state         (position, temperature, status)
-```
-
-A motor move on the wire:
+One page in the firmware repository describes it: `DOCS/SERIAL_PROTOCOL.md`. In short, one JSON object
+per line:
 
 ```json
-{"task": "/motor_act",
- "motor": {"steppers": [{"stepperid": 1, "position": 1000, "speed": 15000,
-                         "isabs": 0, "isaccel": 1, "isen": 1, "accel": 40000}]}}
+{"task": "/motor_act", "qid": 5, "motor": {"steppers": [{"stepperid": 1, "position": 1000, "speed": 20000}]}}
+{"qid": 5, "ok": 1}
+{"qid": 5, "end": "reached", "steppers": [{"stepperid": 1, "position": 1000, "end": "reached"}]}
 ```
 
-Axis indexing at the firmware layer is `XYZT → 1,2,3,0` (`xyztTo1230`). Responses are JSON;
-blocking calls wait for `nResponses` messages or a QID-completion marker.
+- Every request gets one **reply** with its `qid`: `"ok": 1`, or `"ok": 0` with `error` (`busy`, `limit`,
+  `unreachable`, `estop`, `bad_request`, `unknown_task`) and a `message`. Then nothing was done.
+- Whatever takes time also gets one **end** when it is over.
+- What nobody asked for is an **event**, without a `qid`.
+- Axes are A 0, X 1, Y 2, Z 3. Positions are absolute steps.
 
-Raw access when you need it:
+In Python a refusal raises `Refused` (`.error` is the word), a missing answer `NoAnswer`. Raw access:
 
 ```python
-esp.serial.post_json("/motor_get", {"task": "/motor_get"}, getReturn=True, timeout=1)
+esp.post_json("/motor_get")             # returns the reply
 ```
 
-### 6.4 Units, direction, backlash
+`uc2` in the reply to `/state_get` is the number of the protocol, `uc2rest.PROTOCOL` the one this library
+speaks. Firmware, UC2-REST and ImSwitch change together: there is no layer for older ones.
 
-`uc2rest` operates in **steps**, not µm. `Motor` applies per-axis `stepSize`, direction sign,
-and backlash compensation on top (`move_stepper`), so wiring polarity stays hidden from
-callers. µm ↔ step conversion for the microscope lives in ImSwitch's `ESP32StageManager`, not
-here. When comparing an ImSwitch position with a `uc2rest` position, expect them to differ by
-the step size and the stage offset — that is not a bug.
+### 6.4 Units and direction
+
+`esp.motor` takes and returns **µm** once `setup_motor` has told it the step size of an axis, and steps
+before that. It applies the direction sign as well, so wiring polarity stays hidden from callers.
+`speed` and `acceleration` are in steps/s and steps/s². A move is the way that was asked for: no backlash is
+added. An ImSwitch position differs from the one of `uc2rest` by the stage offset (user frame, §4.1).
 
 ### 6.5 Working without hardware
 
-`uc2rest/MockSerial.py` provides a fake serial device. `uc2rest/TEST/` holds ~20 runnable
-scripts (`TEST_ESP32_LEDarray.py`, `TEST_HOME_XY.py`, `TEST_ESP32_Serial.py`, …) that double
-as usage examples. `DOCUMENTATION/` has notebooks (`DOC_UC2Client.ipynb`,
-`DOC_UC2Client-PinConfigurator.ipynb`) and protocol notes
-(`HARD_LIMITS_DOCUMENTATION.md`, `CAN_OTA_STREAMING_PROTOCOL.md`, `QID_TRACKING_DOCUMENTATION.md`).
+`UC2Client(serialport="mock")` talks to a simulated board (`uc2rest/simulated.py`): moves take time, end
+switches close, a Stop stops. In ImSwitch the same is `"serialport": "mock"` in the `rs232devices` entry of a setup.
+Tests set up a `SimulatedBoard` of their own and look into it: `tests/` in UC2-REST,
+`imcontrol/_test/unit/simulated_stage.py` here.
 
 ### 6.6 Do not mix ImSwitch and UC2-REST
 
 A serial port has one owner. If ImSwitch is running with an `ESP32Manager` / `ESP32StageManager`
-bound to `COM3`, a second `UC2Client(serialport="COM3")` will either fail to open or corrupt
-the command stream mid-move — a stage that is moving when its command stream breaks does not
-stop cleanly.
+bound to `COM3`, a second `UC2Client(serialport="COM3")` will either fail to open or take away
+replies that ImSwitch waits for, in the middle of a move.
 
 Before opening a `UC2Client`, either:
 
@@ -1226,12 +1214,14 @@ down.**
 - **Reads/writes:** `UC2-REST/uc2rest/`. Reads firmware docs.
 - **Stack:** Python, `pyserial`, `numpy`.
 - **Responsibilities:** wrap firmware endpoints in typed, documented Python; keep step/µm
-  conversion and direction handling in one place; never raise on missing firmware features —
-  degrade to a documented default (the encoder/axis helpers are the pattern to follow).
-- **Always:** verify against `MockSerial` or a bench board, never a mounted sample.
+  conversion and direction handling in one place. What the board refuses raises: never return a
+  default in its place.
+- **Always:** verify against `SimulatedBoard` or a bench board, never a mounted sample. A change of
+  the protocol changes the firmware, `uc2rest` and ImSwitch together, and the protocol number.
 - **Ask first:** any `esp.canota.*`, `esp.can.*` addressing change, `espRestart`, or
   `state.set_power`.
-- **Never:** open a serial port that ImSwitch may already hold.
+- **Never:** open a serial port that ImSwitch may already hold. Never push to `master` of UC2-REST:
+  every push there is released to PyPI at once.
 
 ---
 
@@ -1329,7 +1319,7 @@ sio.wait()
 | 404 on an endpoint you expect | The controller is not instantiated — its hardware group is missing from the loaded setup. Check `getAvailableControllers` |
 | `NameError: API method name "..." is already in use` at startup | Two controllers export the same method name. Exported names are global |
 | Server starts but no camera | Vendor SDK missing or camera claimed by another process. Check the log via `LogController/listLogFiles` |
-| `SerialException` on startup | Board not present, wrong port, or missing `dialout` membership |
+| No stage, laser or LED; endpoints answer 503 | No connection to the board. The log and the web app say why: wrong port in the setup, another program holds the port, missing `dialout` membership, or firmware that does not fit (`FirmwareMismatch`: update it) |
 | Stage reports a position that does not match reality | Stage offset (user frame vs device frame). Compare `getPositionerPositions` with `getDevicePositionAxis` |
 | Move returns immediately, hardware still moving | `isBlocking=False`. Pass `isBlocking=True` or poll |
 | Live view frozen during a long exposure | Expected — see `getLongExposureInfo` / `stopLiveViewForLongExposure` |

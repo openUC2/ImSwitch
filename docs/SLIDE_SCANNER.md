@@ -509,23 +509,31 @@ code without that check: not tried there.
 
 ## Performance mode
 
-The stage controller drives a whole area, switches the light and triggers the
-camera itself (`experiment_performance_mode.py`, firmware `stagescan`); ImSwitch
-only takes the pictures. What it does not do: autofocus, focus map (not measured
-then), shading correction, a height per area, an exposure per light. Each area is
-scanned as its full rectangle, at most 100 × 100 fields, and the live image
-stands still meanwhile.
+The stage controller scans an area on its own: it moves, switches the light and triggers the
+camera (`experiment_performance_mode.py`, firmware `stagescan`); ImSwitch only files the pictures.
+Each area is scanned as its full rectangle, all of it at one height (its own, or where Z stands),
+and the live image stands still meanwhile. Autofocus, focus map and shading correction are left out.
 
-- **Trigger.** By cable (TTL to the camera) or by software (the controller
-  reports each field, ImSwitch triggers). No picture for 20 s ends the run with
-  the reason. A run on the FRAME without a trigger at the camera (2026-12-22) used
-  to wait 300 s, report success, and then save live pictures as scan images while
-  the live view stayed blocked.
-- **Z stacks, time points, Stop.** A stack is relative to the focus, every time
-  point starts at the area's first field again, and Stop ends all areas and time
-  points. Pictures that are missing at the end are counted in the run's error.
-- Tested with a simulated camera and stage only; the FRAME needs a trigger cable
-  or the software trigger to try it.
+- **What the controller cannot do** runs in normal mode, and the web app says why: fields that do
+  not lie on a grid or are at different heights inside an area, planes at uneven distances, lights
+  with different exposures or gains, patterns of the LED matrix, a camera or a stage without triggers.
+- **Trigger.** By cable (TTL from the controller to the camera), or by the computer when the
+  controller asks for a picture. The stage then stands until the computer has done so: on the Pi
+  that takes 1 ms, but some 100 ms now and then while the SD card is busy.
+- **Time per picture**: the move, the settle time with the light on, and from the trigger on the set
+  time or what the camera needs for a picture (exposure and readout) plus 5 ms, whichever is longer.
+- **A slow disk** costs time, not pictures: a large area is scanned in parts whose pictures fit into
+  the free memory, and the next part begins when they are written.
+- **What ends a run**, with the reason: a move that does not arrive, a light that does not switch, a
+  trigger that brings no picture for 10 s, a picture that cannot be saved. Pictures that got lost on
+  the way leave their places empty and are counted.
+- **Z stacks, time points, Stop.** A stack is relative to the area's height, a time point goes
+  through all areas before the next one begins, and Stop ends all of it.
+- **Tested** 2026-12-28 with the FRAME's camera (3072 × 2048, colour, 14 ms) on a simulated
+  controller, trigger by the computer: every picture of runs of 120 arrived and was saved. The
+  camera was triggered 1 ms after the controller had asked (13 ms at most), at 72 ms per picture
+  with a settle time of 20 ms and at 156 ms with the default times. Not tried yet: the FRAME's own
+  controller, stage and light, and a trigger cable.
 
 ## Untested / open
 

@@ -303,16 +303,14 @@ job export but holds function *names* only and cannot be re-imported.
 
 #### 3.3.4 Performance mode and fast stage scan
 
-`EC/experiment_performance_mode.py` reduces each region to a bounding box and sends one firmware
-`stagescan` command (`ESP32StageManager.start_stage_scanning` → uc2rest `motor.py:1477`) with up to
-five laser channels, `tPre`/`tPost`, hardware or software camera trigger; frames are drained by
-`_writer_loop_ome` (`frame_saving.py:331`) and matched to `stage_scan_frame_table`. It has no
-progress signal, no pause, timelapse nested *inside* regions (since 2026-12-23 it can be stopped
-there and between regions), uniform Z only, one exposure for all channels, and the storage bug in §7
-(fixed in Phase 0). The standalone copy
-`EC/fast_stage_scan.py:startFastStageScanAcquisition` always sends `zstart=0` (117) and has an
-inverted timelapse wait (122-123). In Aufgaben this is one opaque task: `fast_stage_scan(region,
-channels, z, trigger)` producing a frame table, not something the tree walks into.
+`EC/experiment_performance_mode.py` reduces each region to a bounding box and sends a firmware
+`stagescan` command for it (`ESP32StageManager.start_stage_scanning` → uc2rest `Motor.scan`), with up
+to five laser channels and the camera triggered by cable or by the computer; the pictures are matched
+to `stage_scan_frame_table`. Rewritten 2026-12-28 (`SLIDE_SCANNER.md`, "Performance mode"): the
+endpoint `EC/fast_stage_scan.py:startFastStageScanAcquisition` and the job step run on the same code,
+time points go over all regions, and large regions in parts. Uniform Z only, one exposure for all
+channels, no pause. In Aufgaben this is one opaque task, not something the tree walks into:
+`fast_stage_scan(…, trigger="cable" | "computer")`.
 
 #### 3.3.5 useq MDA (`EC/mda_api.py`, `model/managers/MDASequenceManager.py`)
 
@@ -755,12 +753,14 @@ hardware.
 Phase 2: the virtual setup enables the stage map, so `stage_prescan` runs virtually; its pixel
 calibration now applies (the camera is mirrored in X and Y against the stage, like an uncalibrated
 real camera; before, its overlapping tiles did not match); the virtual stage declares that its
-stage scan sends no camera triggers, so `fast_stage_scan` is hidden there.
+stage scan sends no camera triggers, so `fast_stage_scan` is hidden there. An ESP32 stage on
+uc2rest's simulated board (port `mock`) does send them, and since 2026-12-28 the virtual camera takes
+a picture for each software trigger.
 
 Still missing (all in device managers, none in shared code):
 
 - `VirtualStageManager`: `moveForever`, and a stage-scan simulation with camera triggers (performance
-  mode and `fast_stage_scan` cannot run virtually).
+  mode and `fast_stage_scan` run virtually only on uc2rest's simulated board).
 - A virtual LED matrix: ring and DPC channels switch nothing in the virtual image.
 - The virtual sample is too sparse for Ashlar: it finds too few edges and keeps the stage positions.
 - Virtual pump and valve managers once Phase 4 defines the real ones.

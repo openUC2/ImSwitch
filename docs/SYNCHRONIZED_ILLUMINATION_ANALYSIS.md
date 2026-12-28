@@ -17,6 +17,9 @@ Paths: **FW** = `uc2-ESP` (branch `feature/strobed-sweep`), **UR** = `UC2-REST/u
 
 ### `stagescan` (`FW/main/src/motor/StageScan.cpp`)
 
+Since serial protocol 3 (2026-12-28) a CAN node confirms the light, one that does not switch ends the
+scan, and without a trigger cable the scan waits for the computer's trigger. As it was in October:
+
 The engine behind performance mode. Each frame runs `exposeFrame` (:284-291):
 
 1. Light on through DeviceRouter. A local channel is an LEDC write. A CAN-remote channel is an SDO
@@ -61,7 +64,7 @@ So it cannot cover a millisecond exposure.
 |---|---|---|---|---|
 | Normal wellplate (`experiment_normal_mode.py:661-718`) | Python `set_laser_power`: serial plus `sleep(0.04)` | software trigger (`snapSync`) or frame-number polling | ordering | `t_pre` sleep; **the light goes off only after `save_frame_ome`** (a post-step of the acquire, checked); `keepIlluminationOn="auto"` keeps one channel on through moves and autofocus |
 | Aufgaben (`engine.py` `_acquire`, `host.py`) | `setValue` + `setEnabled` over serial | software trigger for the whole run | ordering | relies on the serial ack, which arrives before a CAN slave applies the value; light stays on during channel Z-offset moves; off before saving |
-| Performance mode / fast scan | firmware stagescan | firmware TTL, camera on external trigger | camera frame id → metadata row; one missed trigger shifts every later frame | `tPre` (90 ms) with the light on; `tPost` (50 ms) unrelated to the exposure, which this mode never sets |
+| Performance mode / fast scan | firmware stagescan | firmware TTL, or a software trigger that the scan waits for | camera frame id → metadata row; a missed trigger is reported | `tPre` (90 ms) with the light on; `tPost` is at least what a picture takes (since 2026-12-28) |
 | StageMap strobed prescan | firmware timer flash (20 µs) | firmware TTL, exposure = `strobeWindowMs` (30 ms) | Hik trigger index or arrival time | flash placed late in the window so all rolling-shutter rows are open; delay, width and period calibrated empirically |
 | Virtual microscope | — | — | — | snaps came from a queue of up to 5 old frames, and one shared light value went dark when another source was switched off; **both fixed** (682f2941) |
 
@@ -144,15 +147,11 @@ A sensible order:
 4. `TriggerAcquisitionController.snap` returns the previous frame. `setSoftwareTrigger` sets a
    `buffer_size` that HikCamManager rejects.
 5. Tucsen maps "Internal trigger" to continuous.
-6. Performance mode:
-   - `tPost` defaults to 50 ms regardless of exposure, and per-channel exposures are ignored.
-   - It registers the camera-trigger callback on `UC2ConfigManager.ESP32` but unregisters it on
-     `mStage._rs232manager._esp32`.
-7. `startFastStageScanAcquisition` problems:
-   - It stops acquisition and never restarts it or sets the trigger source.
-   - Its timelapse wait exits at once.
-   - In an Aufgaben job the camera stays in software-trigger mode, while `fast_stage_scan` expects
-     TTL pulses (unverified).
+6. Performance mode, **fixed** 2026-12-28 (`SLIDE_SCANNER.md`): `tPost` was 50 ms regardless of the
+   exposure, and exposures were ignored; the camera-trigger callback was never unregistered.
+7. `startFastStageScanAcquisition`, **fixed** 2026-12-28: it never started the camera nor set its
+   trigger source, its timelapse did not wait, and in an Aufgaben job the camera stayed in
+   software-trigger mode.
 8. StrobeSweep refuses to start during a stagescan, but not the other way round; both drive
    `CAMERA_TRIGGER_PIN`.
 

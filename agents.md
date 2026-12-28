@@ -537,7 +537,9 @@ Capabilities and setup:
 
 Running:
 
-- `startWellplateExperiment(mExperiment: Experiment)` — the primary call. `Experiment` =
+- `startWellplateExperiment(mExperiment: Experiment)` — the primary call. Answers
+  `{"status": "running", "mode": "normal" | "performance", "note"}`; `note` says why a run with
+  `performanceMode` runs in normal mode after all. `Experiment` =
   `{name, parameterValue: {illumination, illuIntensities, timeLapsePeriod, numberOfImages,
   autoFocus, …}, pointList: [{name, x, y, z, iX, iY, wellId, …}], scanAreas?, scanMetadata?,
   focusMap?, timepoints}`
@@ -558,8 +560,10 @@ Running:
   work. `getExperimentStatus().writer`: frames queued, stitched images pending, the waits
 - `homeAllAxes()` — **ask first**
 - `startFastStageScanAcquisition(xstart, xstep, nx, ystart, ystep, ny, zstart, …)` /
-  `stopFastStageScanAcquisition` / `startFastStageScanAcquisitionFilePath` — firmware-timed,
-  fastest path
+  `stopFastStageScanAcquisition` — performance mode without an experiment: the stage controller
+  moves, switches the light and triggers the camera on its own (`docs/SLIDE_SCANNER.md`). A start
+  that is left out is where the stage stands. Returns the path of the OME-Zarr at once;
+  `getExperimentStatus` tells when it is over
 - `getLastScanAsOMEZARR()`; `getExperimentRuns(limit)` — recent runs with their images (paths
   below the data folder), tile count, flat-field and timing
 - Flat-field (shading) reference (`model/flatfield.py`, `docs/SLIDE_SCANNER.md`):
@@ -1276,7 +1280,7 @@ while True:
 ```
 
 `getExperimentStatus` returns `{"status": "idle" | "running" | "paused" | "stopping"}`; in
-performance mode it also carries `running`, `frames_received`, and `expected_frames`.
+performance mode it also carries `running`, `triggers`, `frames_received`, and `expected_frames`.
 
 Stop with `stopExperiment` (graceful) or `forceStopExperiment` (immediate).
 

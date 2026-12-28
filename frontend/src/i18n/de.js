@@ -3698,8 +3698,8 @@ const de = {
   "Performance mode": "Schnellmodus",
   "The stage controller moves, switches the light and triggers the camera on its own, without waiting for the computer. Faster for large areas. Not sure? Leave it off.":
     "Die Tischsteuerung fährt, schaltet das Licht und löst die Kamera selbst aus, ohne auf den Computer zu warten. Schneller bei großen Bereichen. Im Zweifel ausgeschaltet lassen.",
-  "Also called hardware triggering. The camera needs a cable to the controller for it. While such a scan runs, the live image stands still. Each area is scanned as its full rectangle, at the height and exposure set now.":
-    "Auch Hardware-Trigger genannt. Die Kamera braucht dafür ein Kabel zur Steuerung. Während eines solchen Scans steht das Livebild still. Jeder Bereich wird als volles Rechteck aufgenommen, in der jetzt eingestellten Höhe und mit der jetzigen Belichtung.",
+  "Also called hardware triggering. While such a scan runs, the live image stands still. Each area is scanned as its full rectangle, all of it at one height. Lights with different exposures, planes at uneven distances and patterns of the LED matrix need the computer: such a scan runs in the normal mode, and a message says so.":
+    "Auch Hardware-Trigger genannt. Während eines solchen Scans steht das Livebild still. Jeder Bereich wird als volles Rechteck aufgenommen, ganz in einer Höhe. Lichter mit verschiedenen Belichtungszeiten, Ebenen mit ungleichen Abständen und Muster der LED-Matrix brauchen den Computer: Ein solcher Scan läuft im normalen Modus, und eine Meldung sagt das.",
   "Not used in performance mode: {what}.": "Im Schnellmodus nicht verwendet: {what}.",
   "Camera trigger": "Auslösen der Kamera",
   "By cable from the controller": "Per Kabel von der Steuerung",
@@ -3707,8 +3707,8 @@ const de = {
   "By cable is the most exact. Without a cable the controller tells the computer at each field, and the computer triggers the camera: a little slower.":
     "Per Kabel ist es am genauesten. Ohne Kabel meldet die Steuerung jedes Bildfeld an den Computer, und der löst die Kamera aus: etwas langsamer.",
   "Time for each image": "Zeit je Bild",
-  "From the trigger until the stage moves on. At least as long as the exposure.":
-    "Vom Auslösen bis zur Weiterfahrt. Mindestens so lang wie die Belichtung.",
+  "From the trigger until the stage moves on. It waits longer when the camera needs longer.":
+    "Vom Auslösen bis zur Weiterfahrt. Braucht die Kamera länger, wartet der Tisch länger.",
 
   // TilingDimension.js: what becomes of the fields
   "The fields are saved one by one, not put together.":

@@ -176,7 +176,7 @@ export const computeSummary = ({
       exposuresMs,
       focusEvery: !fast && zOn && params.autoFocus ? params.autoFocusEveryNFovs || 1 : 0,
       fixedImageS: fast
-        ? ((params.performanceTPreMs || 90) + (params.performanceTPostMs || 50)) / 1000 : null,
+        ? ((params.performanceTPreMs || 90) + Math.max(params.performanceTPostMs || 50, ...exposuresMs.filter(Boolean))) / 1000 : null,
     }, pace);
     const seconds = burst
       ? burst.seconds

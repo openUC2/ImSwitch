@@ -135,6 +135,8 @@ describe("the duration", () => {
     const fast = { performanceMode: true, performanceTPreMs: 90, performanceTPostMs: 50 };
     expect(summary({ focusMap: manual, params: fast }))
       .toMatchObject({ focusPoints: 0, seconds: expect.closeTo(2 * (pace.moveS + 0.14), 6) });
+    // the stage waits for a long exposure
+    expect(summary({ params: { ...fast, exposureTimes: [200] } }).seconds).toBeCloseTo(2 * (pace.moveS + 0.29), 6);
     const pattern = { ...fast, channelEnabledForExperiment: [false, false, false, true] };
     expect(summary({ focusMap: manual, params: pattern }).focusPoints).toBe(2);
   });

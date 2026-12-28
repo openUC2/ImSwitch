@@ -256,7 +256,7 @@ const OutputDimension = () => {
         <Choice
           title={t("Performance mode")}
           text={t("The stage controller moves, switches the light and triggers the camera on its own, without waiting for the computer. Faster for large areas. Not sure? Leave it off.")}
-          info={t("Also called hardware triggering. The camera needs a cable to the controller for it. While such a scan runs, the live image stands still. Each area is scanned as its full rectangle, at the height and exposure set now.")}
+          info={t("Also called hardware triggering. While such a scan runs, the live image stands still. Each area is scanned as its full rectangle, all of it at one height. Lights with different exposures, planes at uneven distances and patterns of the LED matrix need the computer: such a scan runs in the normal mode, and a message says so.")}
           checked={params.performanceMode}
           onChange={set(experimentSlice.setPerformanceMode)}
         >
@@ -287,7 +287,7 @@ const OutputDimension = () => {
                 <NumberField
                   label={t("Time for each image")}
                   unit="ms"
-                        info={t("From the trigger until the stage moves on. At least as long as the exposure.")}
+                  info={t("From the trigger until the stage moves on. It waits longer when the camera needs longer.")}
                   value={params.performanceTPostMs || 50}
                   onChange={set(experimentSlice.setPerformanceTPostMs)}
                 />

@@ -122,7 +122,7 @@ hinges on them.
 
 - Controllers: [LaserController.py](imswitch/imcontrol/controller/controllers/LaserController.py) (9 endpoints)
 - Manager: [LasersManager.py](imswitch/imcontrol/model/managers/LasersManager.py)
-- Vendor backends in [lasers/](imswitch/imcontrol/model/managers/lasers/): `AAAOTFLaserManager`, `Cobolt0601LaserManager`, `CoboltLaserManager`, `CoolLEDLaserManager`, `ESP32LEDLaserManager` (UC2), `ESP32LightSheetManager`, `ImSwitchRESTLaserManager`, `LantzLaserManager`, `LumencorLaserManager`, `PyMicroscopeLaserManager`, `SQUIDLaserManager`, `SQUIDLedManager`, `VirtualLaserManager`
+- Vendor backends in [lasers/](imswitch/imcontrol/model/managers/lasers/): `AAAOTFLaserManager`, `Cobolt0601LaserManager`, `CoboltLaserManager`, `CoolLEDLaserManager`, `ESP32LEDLaserManager` (UC2), `ImSwitchRESTLaserManager`, `LantzLaserManager`, `LumencorLaserManager`, `PyMicroscopeLaserManager`, `SQUIDLaserManager`, `SQUIDLedManager`, `VirtualLaserManager`
 
 ### Frontend
 
@@ -643,7 +643,6 @@ sense. Each needs an explicit yes/no decision before the port.
 | Laser       | Cobolt generic                      | [CoboltLaserManager.py](imswitch/imcontrol/model/managers/lasers/CoboltLaserManager.py)           |
 | Laser       | CoolLED                             | [CoolLEDLaserManager.py](imswitch/imcontrol/model/managers/lasers/CoolLEDLaserManager.py)         |
 | Laser       | ESP32 LED-laser (UC2)               | [ESP32LEDLaserManager.py](imswitch/imcontrol/model/managers/lasers/ESP32LEDLaserManager.py)       |
-| Laser       | ESP32 lightsheet                    | [ESP32LightSheetManager.py](imswitch/imcontrol/model/managers/lasers/ESP32LightSheetManager.py)   |
 | Laser       | ImSwitch-REST remote laser          | [ImSwitchRESTLaserManager.py](imswitch/imcontrol/model/managers/lasers/ImSwitchRESTLaserManager.py) |
 | Laser       | Lantz framework wrapper             | [LantzLaserManager.py](imswitch/imcontrol/model/managers/lasers/LantzLaserManager.py)             |
 | Laser       | Lumencor                            | [LumencorLaserManager.py](imswitch/imcontrol/model/managers/lasers/LumencorLaserManager.py)       |

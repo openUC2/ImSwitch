@@ -117,6 +117,29 @@ def test_a_camera_without_a_callback_is_polled(tmp_path):
     assert status["written"] == 50 and status["lossless"] is False
 
 
+def test_a_polled_camera_that_still_shows_an_old_picture():
+    """In trigger mode the newest picture may be from before the burst: it is not the first of it."""
+    camera, taken = _Camera(tap=False), []
+    camera._running, camera.latest = True, (np.full((3, 4), 7, np.uint16), 7)
+    burst = BurstRecorder(camera, n_frames=2, on_frames=lambda frames, first: taken.extend(frames)).start()
+    for number in (8, 9):
+        time.sleep(0.05)
+        camera.latest = (np.full((3, 4), number, np.uint16), number)
+    assert burst.wait(60) and [int(frame[0, 0]) for frame in taken] == [8, 9]
+
+
+def test_after_lost_frames_the_next_ones_keep_their_place():
+    places, frames_seen = [], []
+
+    def take(frames, first):
+        places.extend(burst.place(i) for i in range(first, first + len(frames)))
+        frames_seen.extend(int(frame[0, 0]) for frame in frames)
+    burst = BurstRecorder(_Camera(skip=(3, 4, 10)), n_frames=20, on_frames=take)
+    burst.start()
+    assert burst.wait(60) and len(places) == 20
+    assert places == [number - frames_seen[0] for number in frames_seen]
+
+
 def test_recording_takes_every_camera_frame(tmp_path):
     """Live View's recording: no live stream runs here, the camera's frames are all there."""
     camera, service = _Camera(), RecordingService()

@@ -152,8 +152,10 @@ def test_flush_clears_the_trigger_indices_too(cam):
     assert len(frames) == len(ids) == len(trigs) == len(arrivals) == 0
 
 
-def test_getChunk_and_getLastChunk_are_unchanged(cam):
+def test_getChunk_loses_no_picture_on_its_way(cam):
+    """It used to empty the SDK's queue as well: a caller that takes every picture lost some."""
     mgr = manager(cam)
+    cam.camera.MV_CC_ClearImageBuffer = lambda: pytest.fail("pictures thrown away")
     push(cam, 5, frame_num=11, trigger_index=1)
     push(cam, 6, frame_num=12, trigger_index=2)
     chunk = mgr.getChunk()

@@ -30,6 +30,11 @@ from .background_finalizer import default_reserve_bytes
 MIN_FREE_DISK = 2 * 2 ** 30     # stop before the disk is full, or the file cannot be closed
 
 
+def queue_budget() -> int:
+    """RAM (bytes) for frames that wait for the disk: half of what is free."""
+    return max(64 * 2 ** 20, (psutil.virtual_memory().available - default_reserve_bytes()) // 2)
+
+
 class BurstRecorder:
     """Records one detector until ``n_frames``, ``duration_s`` (from the first frame) or stop().
 
@@ -42,7 +47,7 @@ class BurstRecorder:
         on_frames: Called as ``on_frames(frames, first_index)`` on the writer thread for every
             block: return fast (hand over to another thread) or the queue fills up.
         channel, pixel_size_um, exposure_ms, name, annotations: Image metadata.
-        queue_bytes: RAM for frames waiting for the disk; default half of what is free.
+        queue_bytes: RAM for frames waiting for the disk; default queue_budget().
     """
 
     BLOCK = 64            # most frames written at once
@@ -57,8 +62,7 @@ class BurstRecorder:
                  queue_bytes: Optional[int] = None):
         self.detector, self.path = detector, Path(path) if path else None
         self.n_frames, self.duration_s, self.on_frames = n_frames, duration_s, on_frames
-        free = psutil.virtual_memory().available - default_reserve_bytes()
-        self._queue_limit = queue_bytes or max(64 * 2 ** 20, free // 2)
+        self._queue_limit = queue_bytes or queue_budget()
         self._writer = None
         if self.path is not None:
             self._writer = StackWriter(self.path, ImageSpec(
@@ -102,7 +106,11 @@ class BurstRecorder:
         if not self.lossless:
             self._logger.warning(f"{getattr(detector, 'name', detector)} has no frame callback: "
                                  "polling it, frames may be missed")
-            self._poller = threading.Thread(target=self._poll_loop, name="BurstPoll", daemon=True)
+            try:
+                before = self._latest()     # from before the burst
+            except Exception:
+                before = None, None         # the loop meets it again, and says so
+            self._poller = threading.Thread(target=self._poll_loop, args=before, name="BurstPoll", daemon=True)
             self._poller.start()
         return self
 
@@ -143,6 +151,12 @@ class BurstRecorder:
             if self._shape else None,
             "lossless": self.lossless, "error": self.error,
         }
+
+    def place(self, index: int) -> int:
+        """Which of the camera's frames the frame ``index`` of ``on_frames`` is, counted from the
+        first one: more than ``index`` once frames were lost, if the camera numbers them."""
+        number, first = self._times[index][0], self._times[0][0]
+        return index if number is None or number < first else number - first
 
     # ------------------------------------------------------------------ camera side
     def _take(self, frame: np.ndarray, number=None, timestamp=None) -> None:
@@ -187,17 +201,21 @@ class BurstRecorder:
         self._last_number = number
         return number
 
-    def _poll_loop(self) -> None:
-        last_number, last_frame = None, None
+    def _latest(self) -> tuple:
+        """The newest frame and its number, None if the camera gives none."""
+        try:
+            result = self.detector.getLatestFrame(returnFrameNumber=True)
+        except TypeError:
+            result = self.detector.getLatestFrame()
+        return result if isinstance(result, tuple) else (result, None)
+
+    def _poll_loop(self, last_frame, last_number) -> None:
         while self._accepting:
             try:
-                result = self.detector.getLatestFrame(returnFrameNumber=True)
-            except TypeError:
-                result = self.detector.getLatestFrame()
+                frame, number = self._latest()
             except Exception as e:
                 self._finish(f"camera: {e}")
                 return
-            frame, number = result if isinstance(result, tuple) else (result, None)
             new = frame is not None and (number != last_number if number is not None
                                          else frame is not last_frame)
             if new:

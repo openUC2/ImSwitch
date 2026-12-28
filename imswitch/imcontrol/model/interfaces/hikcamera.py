@@ -1281,17 +1281,12 @@ class CameraHIK:
 
     def getLastChunk(self):
         """Return *and clear* the entire ring‑buffer as a numpy stack."""
-        frames = list(self.frame_buffer)
-        ids    = list(self.frameid_buffer)
-        self.flushBuffer()
-
-        self.lastFrameFromBuffer = frames[-1] if frames else None
-        return np.array(frames), np.array(ids)
+        return self.getLastChunkWithTriggerIndex()[:2]
 
     def getLastChunkWithTriggerIndex(self):
         """Return *and clear* the ring-buffer as (frames, frame_ids, trigger_indices, arrivals).
 
-        Like getLastChunk, but with the camera's ``nTriggerIndex`` of every
+        With the camera's ``nTriggerIndex`` of every
         frame, so a caller that counts the trigger pulses it sent can tell
         which pulse produced which frame even when frames were lost — and the
         host arrival time (seconds, time.time()) of each frame, which tells
@@ -1299,10 +1294,10 @@ class CameraHIK:
         trigger index.
 
         The three buffers are read and cleared in one step under the buffer
-        lock, so they stay paired even while the SDK delivers frames. Unlike
-        getLastChunk this leaves the SDK's own queue alone: it is meant to be
-        polled every few milliseconds while triggers arrive, and clearing
-        that queue would discard frames that are already on their way.
+        lock, so they stay paired even while the SDK delivers frames. The SDK's
+        own queue is left alone: this is polled every few milliseconds while
+        triggers arrive, and clearing that queue would discard frames that are
+        already on their way.
         """
         with self._bufferLock:
             frames = list(self.frame_buffer)
@@ -1313,7 +1308,7 @@ class CameraHIK:
             self.frameid_buffer.clear()
             self.triggerindex_buffer.clear()
             self.arrival_buffer.clear()
-        # Same fallback bookkeeping as getLastChunk (via flushBuffer).
+        # Same fallback bookkeeping as flushBuffer.
         self.lastFrameFromBuffer = frames[-1] if frames else None
         self.lastFrameId = -1
         return (np.array(frames), np.array(ids), np.array(trigs, dtype=np.int64),

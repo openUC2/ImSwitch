@@ -7,7 +7,6 @@ and normal mode experiment execution.
 
 import os
 import json
-import time
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Tuple
 import numpy as np
@@ -21,6 +20,8 @@ from imswitch.imcontrol.model.io import (
     is_omero_available,
 )
 from imswitch.imcontrol.model.io.ome_writers import write_plate_metadata_sidecar
+
+from .scan_plan import STAGE_SCAN_LASER_CHANNELS
 
 # DPC half-illumination sub-frames, in acquisition (= OME channel) order.
 DPC_SUB_DIRS = ("top", "bottom", "left", "right")
@@ -239,41 +240,29 @@ class ExperimentModeBase(ABC):
             upload_timeout=getattr(exp_manager, 'omeroUploadTimeout', 300),
         )
 
-    def prepare_illumination_parameters(self, illumination_intensities: List[float],
-                                        illumination_sources: Optional[List[str]] = None) -> List[float]:
-        """Intensities per ESP32 laser channel (``illumination[0..4]`` of the stagescan).
+    def _light_channels(self) -> Dict[int, str]:
+        """The lights that the stage controller switches during its scan, by its channel."""
+        channels = {getattr(light, "channel_index", None): light.name for light in self.controller.availableIlluminations}
+        return {channel: channels[channel] for channel in range(STAGE_SCAN_LASER_CHANNELS) if channel in channels}
 
-        ``illumination_intensities[i]`` belongs to ``illumination_sources[i]``
-        (the channel plan the frontend selected). Each source is looked up by
-        name among the controller's laser managers and lands on that manager's
-        ``channel_index``; without a source list the i-th laser manager is
-        assumed, which is only right when the frontend sends every laser in
-        config order. Sources that are not a laser (LED-matrix synthetic
-        channels) or channels outside 0..4 are skipped with a warning instead
-        of shifting the others.
-        """
-        n_channels = 5  # the ESP32 stagescan exposes illumination[0..4]
-        intensity_list = [0] * n_channels
-        managers = list(getattr(self.controller, "availableIlluminations", []) or [])
-        by_name = {getattr(m, "name", None): m for m in managers}
-
-        for i, intensity in enumerate(illumination_intensities or []):
+    def prepare_illumination_parameters(self, intensities: List[float], sources: List[str]) -> List[float]:
+        """The levels of the stage controller's five lights for its scan (``illumination`` of
+        start_stage_scanning) from the lights of a run, by their names. ValueError for one that
+        the controller does not switch."""
+        channels = {name: channel for channel, name in self._light_channels().items()}
+        levels = [0] * STAGE_SCAN_LASER_CHANNELS
+        for name, intensity in zip(sources, intensities):
             if intensity is None or intensity <= 0:
                 continue
-            source = illumination_sources[i] if illumination_sources and i < len(illumination_sources) else None
-            manager = by_name.get(source) if source is not None else (managers[i] if i < len(managers) else None)
-            if manager is None:
-                self._logger.warning(f"Performance mode: illumination '{source or i}' is not a laser channel; skipped")
-                continue
-            channel = getattr(manager, "channel_index", None)
-            if not isinstance(channel, int):
-                channel = managers.index(manager)
-            if not 0 <= channel < n_channels:
-                self._logger.warning(f"Performance mode: '{source or i}' has channel_index {channel}, "
-                                     f"outside the firmware's 0..{n_channels - 1}; skipped")
-                continue
-            intensity_list[channel] = intensity
-        return intensity_list
+            if name not in channels:
+                raise ValueError(f"the stage controller cannot switch {name} during its scan")
+            levels[channels[name]] = intensity
+        return levels
+
+    def light_names(self, levels: List[float]) -> List[str]:
+        """The names of the lights that are on in ``levels``, as the stage controller fires them."""
+        channels = self._light_channels()
+        return [channels.get(channel, f"illumination{channel}") for channel, level in enumerate(levels) if level > 0]
 
     def calculate_grid_parameters(self, tiles: List[Dict]) -> Tuple[Tuple[int, int], Tuple[float, float, float, float]]:
         """

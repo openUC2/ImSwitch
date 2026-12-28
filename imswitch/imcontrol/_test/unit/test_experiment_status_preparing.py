@@ -13,6 +13,7 @@ def _controller(starting, workflow="idle"):
     c = ExperimentController.__new__(ExperimentController)
     c.ExperimentParams = types.SimpleNamespace(performanceMode=False)
     c.workflow_manager = types.SimpleNamespace(get_status=lambda: {"status": workflow})
+    c.performance_mode = types.SimpleNamespace(is_scan_running=lambda: False)
     c._experiment_starting = starting
     c._af_successes = c._af_failures = 0
     c._experiment_af_offsets = {}

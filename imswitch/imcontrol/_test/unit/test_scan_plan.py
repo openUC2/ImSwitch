@@ -73,17 +73,6 @@ def test_single_position_scan_is_saved_with_only_the_stitched_tiff_chosen():
     assert grid["write_stitched_tiff"] and not grid["write_tiff"]
 
 
-def test_performance_mode_reads_the_plan_not_phantom_fields():
-    # zStackEnabled/zStackStart/illuExposures never existed on ParameterValue: perf
-    # mode scanned one plane at a 50 ms default until it was pointed at the plan.
-    from imswitch.imcontrol.controller.controllers.experiment_controller.experiment_performance_mode import (
-        ExperimentPerformanceMode)
-    perf = object.__new__(ExperimentPerformanceMode)
-    assert perf._extract_z_stack_parameters({"z_positions": [-10.0, 0.0, 10.0]}) == {"zstart": -10.0, "zstep": 10.0, "nz": 3}
-    assert perf._extract_z_stack_parameters({}) == {"zstart": 0.0, "zstep": 0.0, "nz": 1}
-    assert perf._exposures_ms({"exposures": [20, 0, None, 35.5]}) == [20.0, 35.5]
-
-
 def test_period_0_at_one_position_is_a_burst():
     def limits(tiles=([{}],), **kw):
         p = _p(**{"illumination": ["Laser"], "illuIntensities": [5], "numberOfImages": 500, **kw})

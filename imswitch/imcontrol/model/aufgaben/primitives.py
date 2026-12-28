@@ -195,6 +195,7 @@ def fast_stage_scan(x_min_um: float, x_max_um: float, y_min_um: float, y_max_um:
                     settle_ms: Annotated[float, Ge(0)] = 90.0,
                     overlap: Annotated[float, Ge(0), Lt(1)] = 0.1,
                     timeout_s: Annotated[float, Gt(0)] = 600.0,
+                    trigger: Literal["cable", "computer"] = "cable",
                     *, hw: Microscope) -> str:
     """Fast stage scan
 
@@ -209,10 +210,12 @@ def fast_stage_scan(x_min_um: float, x_max_um: float, y_min_um: float, y_max_um:
         y_max_um: Upper edge.
         sources: Lasers to fire at each tile, as named in the setup.
         intensities: One intensity per source.
-        exposure_ms: Exposure and light-on time per tile.
+        exposure_ms: Exposure per tile; the light stays on until the camera has read it out.
         settle_ms: Wait after each step before the trigger.
         overlap: Tile overlap as a fraction of the field of view.
         timeout_s: Give up when the frames have not all arrived by then.
+        trigger: What triggers the camera: a cable from the stage controller, or without one the
+            computer, a little slower.
     """
     if len(sources) != len(intensities) or not sources:
         raise ValueError("fast_stage_scan: give one intensity per source")
@@ -220,7 +223,7 @@ def fast_stage_scan(x_min_um: float, x_max_um: float, y_min_um: float, y_max_um:
     step_x, step_y = width * (1 - overlap), height * (1 - overlap)
     return hw.fast_stage_scan(x_min_um, y_min_um, _tiles(x_min_um, x_max_um, step_x),
                               _tiles(y_min_um, y_max_um, step_y), step_x, step_y, sources,
-                              intensities, exposure_ms, settle_ms, timeout_s)
+                              intensities, exposure_ms, settle_ms, timeout_s, trigger)
 
 
 @task(category="Stage scan", locks=STAGE_LOCK, effects="IRREVERSIBLE",

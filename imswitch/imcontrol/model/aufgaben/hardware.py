@@ -113,7 +113,8 @@ class Microscope(Protocol):
     # -- scans the firmware or the stage map run (optional) -------------------
     def fast_stage_scan(self, x0_um: float, y0_um: float, nx: int, ny: int, step_x_um: float,
                         step_y_um: float, sources: Sequence[str], intensities: Sequence[float],
-                        exposure_ms: float, settle_ms: float, timeout_s: float) -> str:
+                        exposure_ms: float, settle_ms: float, timeout_s: float,
+                        trigger: Literal["cable", "computer"] = "cable") -> str:
         """Firmware-timed raster (stage triggers camera and light); returns the data path."""
         ...
     def stage_prescan(self, x_min_um: float, x_max_um: float, y_min_um: float, y_max_um: float,

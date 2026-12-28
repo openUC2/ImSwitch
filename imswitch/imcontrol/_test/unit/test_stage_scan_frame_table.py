@@ -7,10 +7,10 @@ of the same contract is uc2-ESP/test/native/test_stage_scan_order.cpp.
 """
 import types
 
+import pytest
+
 from imswitch.imcontrol.controller.controllers.experiment_controller.scan_plan import (
     stage_scan_channel_sequence, stage_scan_frame_count, stage_scan_frame_table)
-from imswitch.imcontrol.controller.controllers.experiment_controller.experiment_mode_base import (
-    ExperimentModeBase)
 from imswitch.imcontrol.controller.controllers.experiment_controller.experiment_performance_mode import (
     ExperimentPerformanceMode)
 
@@ -71,41 +71,27 @@ def test_rows_carry_what_the_ome_writer_places_by():
     assert rows[1]["z"] == 11 and rows[3]["x"] == 6
 
 
-def test_performance_mode_delegates_to_the_shared_table():
-    stub = types.SimpleNamespace(_logger=types.SimpleNamespace(info=lambda *a, **k: None))
-    rows = ExperimentPerformanceMode._build_scan_metadata(stub, 2, 2, 1, 0, 0, 0, 1, 1, 0, [0, 5, 0, 0, 0], 0)
-    assert rows == stage_scan_frame_table(2, 2, 1, 0, 0, 0, 1, 1, 0, [0, 5, 0, 0, 0], 0)
-
-
-def _mapper(*managers):
-    logs = []
-    stub = types.SimpleNamespace(
-        controller=types.SimpleNamespace(availableIlluminations=list(managers)),
-        _logger=types.SimpleNamespace(warning=logs.append, debug=lambda *a, **k: None),
-    )
-    return (lambda intensities, sources=None:
-            ExperimentModeBase.prepare_illumination_parameters(stub, intensities, sources)), logs
+def _mode(**channels):
+    """Performance mode on a microscope with these lights, name=channel."""
+    lights = [types.SimpleNamespace(name=name, channel_index=channel) for name, channel in channels.items()]
+    lights.append(types.SimpleNamespace(name="NoChannel"))
+    return ExperimentPerformanceMode(types.SimpleNamespace(_logger=None, availableIlluminations=lights))
 
 
 def test_illumination_maps_by_source_name_onto_channel_index():
-    prep, logs = _mapper(types.SimpleNamespace(name="Laser488", channel_index=2),
-                         types.SimpleNamespace(name="LED", channel_index=0))
+    mode = _mode(Laser488=2, LED=0)
+    prep = mode.prepare_illumination_parameters
     # Frontend order differs from config order: names decide, not positions.
     assert prep([20, 10], ["LED", "Laser488"]) == [20, 0, 10, 0, 0]
     # A subset of the lasers must not land on the wrong channel either.
     assert prep([10], ["Laser488"]) == [0, 0, 10, 0, 0]
-    assert logs == []
+    assert prep([0, None], ["LED", "Laser488"]) == [0, 0, 0, 0, 0]
+    assert mode.light_names([20, 5, 10, 0, 0]) == ["LED", "illumination1", "Laser488"]
 
 
-def test_illumination_falls_back_to_config_order_without_names():
-    prep, _ = _mapper(types.SimpleNamespace(name="a", channel_index=3),
-                      types.SimpleNamespace(name="b"))            # no channel_index -> its position (1)
-    assert prep([1, 2]) == [0, 2, 0, 1, 0]
-
-
-def test_illumination_skips_synthetic_and_out_of_range_channels_with_a_warning():
-    prep, logs = _mapper(types.SimpleNamespace(name="Laser", channel_index=1),
-                         types.SimpleNamespace(name="Far", channel_index=7))
-    assert prep([5, 9, 3], ["Laser", "LED Matrix Ring", "Far"]) == [0, 5, 0, 0, 0]
-    assert len(logs) == 2 and "LED Matrix Ring" in logs[0] and "channel_index 7" in logs[1]
-    assert prep([0, 0], ["Laser", "Far"]) == [0, 0, 0, 0, 0]   # zero intensity is not an error
+@pytest.mark.parametrize("name", ["Far", "Matrix", "NoChannel", "DPC"])
+def test_a_light_that_the_controller_does_not_switch_is_an_error(name):
+    mode = _mode(Laser=1, Far=7, Matrix="LED")
+    with pytest.raises(ValueError, match=f"cannot switch {name} "):
+        mode.prepare_illumination_parameters([5, 9], ["Laser", name])
+    assert mode.prepare_illumination_parameters([5, 0], ["Laser", name]) == [0, 5, 0, 0, 0]

@@ -110,14 +110,6 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         # ensure all subfolders are generated:
         os.makedirs(self.save_dir, exist_ok=True)
 
-        # writer thread control -------------------------------------------------
-        self._writer_thread   = None
-        self._writer_thread_ome = None
-        self._current_ome_writer = None  # For normal mode OME writing
-        self._stop_writer_evt = threading.Event()
-
-        # fast stage scanning parameters ----------------------------------------
-        self.fastStageScanIsRunning = False
         self._runError = None               # why the last run ended early
 
         # OME writer configuration -----------------------------------------------
@@ -167,8 +159,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
     @APIExport(requestType="GET")
     def getExperimentStatus(self):
         """Get the current status of running experiments."""
-        # Check workflow manager status (normal mode)
-        if self.ExperimentParams.performanceMode:
+        if self.ExperimentParams.performanceMode or self.fastStageScanIsRunning:
             # Check performance mode status
             workflow_status = self.performance_mode.get_scan_status()
         else:
@@ -228,7 +219,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             self._experiment_starting = False
 
     def _start_wellplate_experiment(self, mExperiment: Experiment):
-        if self.workflow_manager.get_status()["status"] in ["running", "paused"]:
+        if self.workflow_manager.get_status()["status"] in ["running", "paused"] or self.fastStageScanIsRunning:
             raise HTTPException(status_code=400, detail="Another workflow is already running.")
         exp_name = mExperiment.name
         p = mExperiment.parameterValue
@@ -239,12 +230,15 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             self._logger.info(note)
         if not plan.passthrough:
             p.illuIntensities = plan.intensities  # model props (n_active_channels) count synthetic channels too
-        p.performanceMode = plan.performance_mode
-        self.ExperimentParams.performanceMode = plan.performance_mode
         snake_tiles, region_meta = build_scan_regions(mExperiment, self.mStage.getPosition, self._logger)
         self._last_scan_areas = regions_to_areas(snake_tiles, region_meta)
         self._runError = None
         z_positions = z_offsets(p)
+        why_not = plan.performance_mode and self.performance_mode.why_not(plan, snake_tiles, z_positions)
+        if why_not:
+            self._logger.warning(f"This scan runs in normal mode, not in performance mode: {why_not}")
+            plan.performance_mode = False
+        p.performanceMode = self.ExperimentParams.performanceMode = plan.performance_mode
         try:
             burst = burst_limits(p, snake_tiles, z_positions, plan)
         except ValueError as e:
@@ -265,8 +259,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         self._focus_map_settle_ms = 0
         self._focus_map_active = False  # a map left over from an earlier run is never re-applied
         focusMapConfig = mExperiment.focusMap
-        fast = plan.performance_mode and self.performance_mode.is_hardware_capable()
-        if fast:    # the firmware's scan stays at one height: measuring a map is time for nothing
+        if plan.performance_mode:   # the firmware's scan stays at one height: measuring a map is time for nothing
             focusMapConfig = None
         if focusMapConfig is not None and focusMapConfig.enabled:
             self._logger.info("Focus mapping enabled – computing Z surface per scan group")
@@ -299,9 +292,8 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         )
 
         # 3. Execute.
-        if fast:
-            self.performance_mode.execute_experiment(ctx=ctx)
-            return {"status": "running", "mode": "performance"}
+        if plan.performance_mode:
+            return self.performance_mode.execute_experiment(ctx)
         self._run_normal_mode(ctx)
         return {"status": "running"}
 
@@ -420,20 +412,17 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
                 except Exception as err:
                     self._logger.error(f"Post-workflow writer cleanup failed: {err}")
             self._export_step_timings_plot(ctx.dir_path, timings)
-            finished = getattr(self._commChannel, "sigExperimentFinished", None)
-            if finished is not None:  # e.g. the Arkitekt upload of the canvases
-                canvases = [url for url in (getattr(w, "get_zarr_url", lambda: None)()
-                                            for w in writers) if url]
-                finished.emit({"name": ctx.exp_name, "dir": ctx.dir_path, "canvases": canvases})
+            self._announceFinished(ctx, writers)
 
         threading.Thread(target=_cleanup, daemon=True, name="TriggeredAcqCleanup").start()
         # Ashlar is never started automatically; use runAshlarStitching().
 
-
-    def computeScanRanges(self, snake_tiles):
-        """Compute scan ranges - delegated to base class method."""
-        return self.performance_mode.compute_scan_ranges(snake_tiles)
-
+    def _announceFinished(self, ctx: ExecutionContext, writers) -> None:
+        """The run and its images are done: e.g. for the Arkitekt upload of the canvases."""
+        finished = getattr(self._commChannel, "sigExperimentFinished", None)
+        if finished is not None:
+            canvases = [url for url in (getattr(w, "get_zarr_url", lambda: None)() for w in writers) if url]
+            finished.emit({"name": ctx.exp_name, "dir": ctx.dir_path, "canvases": canvases})
 
     ########################################
     # Hardware-related functions
@@ -627,7 +616,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         else:
             return {"status": "error", "message": f"Cannot pause in current state: {workflow_status}"}
 
-    @APIExport(runInThreadpool=True)        # it waits for the stage
+    @APIExport()
     def resumeExperiment(self):
         """Resume the experiment. Only works in normal mode."""
         # Check workflow manager status (normal mode)
@@ -643,7 +632,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         else:
             return {"status": "error", "message": f"Cannot resume in current state: {workflow_status}"}
 
-    @APIExport()
+    @APIExport(runInThreadpool=True)        # it waits for the stage
     def stopExperiment(self):
         """Stop the experiment. Works for both normal and performance modes."""
         # Abort any in-progress focus map computation first so
@@ -766,16 +755,3 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             self.set_led_status("idle")
 
         return results
-
-
-    """Couples a 2‑D stage scan with external‑trigger camera acquisition.
-
-    • Puts the connected ``CameraHIK`` into *external* trigger mode
-      (one exposure per TTL rising edge on LINE0).
-    • Runs ``positioner.start_stage_scanning``.
-    • Pops every frame straight from the camera ring‑buffer and writes it to
-      disk as ``000123.tif`` (frame‑id used as filename).
-
-    Assumes the micro‑controller (or the positioner itself) raises a TTL pulse
-    **after** arriving at each grid co‑ordinate.
-    """

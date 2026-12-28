@@ -29,17 +29,6 @@ def test_get_ome_writer_config(api_server):
     print("✓ OME writer configuration retrieved successfully")
 
 
-def test_fast_stage_scan_acquisition_filepath(api_server):
-    """Test getting file path of last fast stage scan."""
-    response = api_server.get(f"{API}/ExperimentController/startFastStageScanAcquisitionFilePath")
-    # May return 200 with path or 404 if no scan exists yet
-    assert response.status_code in [200, 404]
-    if response.status_code == 200:
-        print(f"✓ Fast stage scan file path: {response.json()}")
-    else:
-        print("✓ No previous fast stage scan found (expected for new system)")
-
-
 def test_start_fast_stage_scan_acquisition(api_server):
     """Test starting fast stage scan acquisition with minimal parameters."""
     # Use minimal scan parameters to avoid long execution times
@@ -57,7 +46,7 @@ def test_start_fast_stage_scan_acquisition(api_server):
     }
 
     response = api_server.get(f"{API}/ExperimentController/startFastStageScanAcquisition", params=params)
-    assert response.status_code in [200, 422]  # May fail if hardware not available
+    assert response.status_code in [200, 409]  # 409: this microscope has no performance mode
 
     if response.status_code == 200:
         print("✓ Fast stage scan acquisition started successfully")

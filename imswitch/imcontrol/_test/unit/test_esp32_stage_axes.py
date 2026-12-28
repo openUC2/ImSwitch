@@ -388,6 +388,21 @@ def test_a_stage_scan():
     stage.unregister_stagescan_callback(ends.append)
 
 
+def test_a_scan_tells_of_every_picture():
+    stage, board = make_stage()
+    first, second = [], []
+    scan = {"xstep": 100, "nx": 3, "ystep": 50, "ny": 2, "tsettle": 5, "tExposure": 5, "speed": 1e9}
+    running = stage.start_stage_scanning(on_frame=first.append, **scan)
+    with pytest.raises(StageLimitError):        # busy, and the first one goes on hearing of its pictures
+        stage.start_stage_scanning(on_frame=second.append, **scan)
+    assert running.wait() == "reached" and running.result["frames"] == 6
+    wait_for(lambda: len(first) == 6)
+    assert second == []
+    stage.start_stage_scanning(on_frame=second.append, **scan)
+    wait_for(lambda: len(second) == 6)
+    assert first == second == [0, 1, 2, 3, 4, 5]
+
+
 def test_a_scan_makes_whole_motor_steps():
     stage, board = make_stage(stepsizeX=0.3125, limitXenabled=True, minX=0, maxX=9900)
     assert stage.scanStep("X", 100.1) == 100 and stage.scanStep("X", -100.3) == -100.3125

@@ -35,6 +35,7 @@ class UC2CANOpenStageManager(PositionerManager):
     analog sensor reads, despeckle) are kept as logged no-ops so controllers that
     call them keep working.
     """
+    scanTriggersFrames = False      # start_stage_scanning does nothing (no performance mode)
 
     def __init__(self, positionerInfo, name, **lowLevelManagers):
         super().__init__(positionerInfo, name,

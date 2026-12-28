@@ -779,12 +779,12 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                              ystart=None, ystep=1, ny=100,
                              zstart=None, zstep=0, nz=1,
                              tsettle=0.1, tExposure=50, illumination=None, led=None,
-                             speed=20000, acceleration=None, tTrig=None):
+                             speed=20000, acceleration=None, tTrig=None, on_frame=None):
         """
-        Start a stage scanning operation with the given parameters. Returns when the board has
-        accepted it; register_stagescan_callback tells of its end. StageLimitError when it must
-        not start: one scan at a time, and all of it within the travel limits and the lens
-        protection.
+        Start a stage scanning operation with the given parameters. Returns uc2rest's Move when the
+        board has accepted it: ``wait()`` tells how it ended, ``result["frames"]`` how many pictures
+        the board triggered. StageLimitError when it must not start: one scan at a time, and all of
+        it within the travel limits and the lens protection.
 
         :param xstart: Starting position in X direction (µm, like move()); None: where the axis stands.
         :param xstep: Step size in X direction.
@@ -802,6 +802,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         :param speed: Motor speed for scanning.
         :param acceleration: Motor acceleration (None = default).
         :param tTrig: Camera trigger pulse width (ms); None = firmware default.
+        :param on_frame: Called with the number of every picture, from 0, when the board triggers it.
         """
         asked = self.guardAsk()
         xstep, ystep, zstep = (self.scanStep(ax, step) for ax, step in (("X", xstep), ("Y", ystep), ("Z", zstep)))
@@ -817,10 +818,22 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             last = {ax: first[ax] + step * (n - 1) for ax, (_, step, n) in lines.items()}
             area = {ax: (min(first[ax], last[ax]), max(first[ax], last[ax])) for ax in lines}
             self.checkMove(area)
-            return self._send(area, asked, lambda unless: self._motor.scan(
-                xstart=first.get("X"), xstep=xstep, nx=nx, ystart=first.get("Y"), ystep=ystep, ny=ny,
-                zstart=first.get("Z"), zstep=zstep, nz=nz, tsettle=tsettle, tExposure=tExposure,
-                illumination=illumination or (), led=led or 0, speed=speed, on_end=self._scanEnded, unless=unless, **optional))
+            pictures, this = self._rs232manager._esp32.camera_trigger, object()
+
+            def over(motion=None):
+                pictures.unregister_callback(this)
+                if motion is not None:
+                    self._scanEnded(motion)
+            if on_frame is not None:
+                pictures.register_callback(this, lambda info: on_frame(info["frame"]))
+            try:
+                return self._send(area, asked, lambda unless: self._motor.scan(
+                    xstart=first.get("X"), xstep=xstep, nx=nx, ystart=first.get("Y"), ystep=ystep, ny=ny,
+                    zstart=first.get("Z"), zstep=zstep, nz=nz, tsettle=tsettle, tExposure=tExposure,
+                    illumination=illumination or (), led=led or 0, speed=speed, on_end=over, unless=unless, **optional))
+            except Exception:
+                over()
+                raise
 
     def scanStep(self, axis, step):
         """The step a scan makes when it is asked for ``step`` (µm): whole steps of the motor. Half a

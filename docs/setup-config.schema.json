@@ -1205,7 +1205,7 @@
         "guard": {
           "type": "object",
           "additionalProperties": {},
-          "description": "Lens protection (docs/OBJECTIVE_GUARD.md): enabled, parkedLens, turretClearanceUm, glassUm, surface, holder, firmwareLimits. Empty: off. Set on the Objective page."
+          "description": "Lens protection (docs/OBJECTIVE_GUARD.md): enabled, parkedLens, turretClearanceUm, glassUm, surface, holder. Empty: off. Set on the Objective page."
         },
         "homeDirection": {
           "type": "integer",

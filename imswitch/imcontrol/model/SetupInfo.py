@@ -336,7 +336,7 @@ class ObjectiveInfo:
     """ Allowed range past the stored focus per slot (µm), for the mode custom. """
     guard: Dict[str, Any] = field(default_factory=dict)
     """ Lens protection (docs/OBJECTIVE_GUARD.md): enabled, parkedLens, turretClearanceUm,
-    glassUm, surface, holder, firmwareLimits. Empty: off. Set on the Objective page. """
+    glassUm, surface, holder. Empty: off. Set on the Objective page. """
     homeDirection: int = -1
     homePolarity: int = 1
     homeSpeed: int = 20000

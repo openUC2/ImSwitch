@@ -184,20 +184,11 @@ test("the holder: a map from above and its edges", async () => {
   await waitFor(() => expect(api.apiTeachHolderEdge).toHaveBeenCalledWith("xMax"));
 });
 
-test("limits on the motor board cannot be switched on without the firmware", async () => {
+test("the lens beside the beam can be left out", async () => {
   await show(STATES.on);
   fireEvent.click(screen.getByText("More settings"));
-  expect(await screen.findByRole("checkbox", { name: "Limits on the motor board" })).toBeDisabled();
-  fireEvent.click(screen.getByRole("checkbox", { name: "The lens beside the beam counts too" }));
+  fireEvent.click(await screen.findByRole("checkbox", { name: "The lens beside the beam counts too" }));
   await waitFor(() => expect(api.apiSetObjectiveGuardSettings).toHaveBeenCalledWith({ parkedLens: false }));
-});
-
-test("with the firmware it can, and names the boards that still lack it", async () => {
-  await show({ ...STATES.on, firmware: { wanted: false, supported: true, active: false, lacking: ["Y"] } });
-  fireEvent.click(screen.getByText("More settings"));
-  expect(await screen.findByText(/motor boards of Y still need/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("checkbox", { name: "Limits on the motor board" }));
-  await waitFor(() => expect(api.apiSetObjectiveGuardSettings).toHaveBeenCalledWith({ firmwareLimits: true }));
 });
 
 test("the clearance: near, past and through the lens beside the beam", () => {

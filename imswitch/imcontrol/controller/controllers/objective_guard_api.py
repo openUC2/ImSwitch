@@ -43,7 +43,6 @@ class ObjectiveGuardSettings(BaseModel):
     parkedLens: Optional[bool] = Field(default=None, description="The lens beside the beam counts too")
     turretClearanceUm: Optional[float] = Field(default=None, ge=0, le=20000)
     zTowardSample: Optional[str] = Field(default=None, pattern="^(positive|negative)$")
-    firmwareLimits: Optional[bool] = None
     holder: Optional[HolderSettings] = None
 
 
@@ -70,7 +69,6 @@ class ObjectiveGuardApiMixin:
     _guard: Optional[ObjectiveGuard] = None
     _guardStage = None
     _arrivingSlot: Optional[int] = None         # the turret stands there, Z is still on its way
-    _guardLink = None                           # BoardLimits: the same on the motor boards
     _switchAsked = None                         # when the objective change under way was asked for (guardAsk)
 
     # ------------------------------------------------------------------ set up
@@ -85,10 +83,6 @@ class ObjectiveGuardApiMixin:
         self._refreshGuard()
         if self._guardStage is not None:
             self._guardStage.attachObjectiveGuard(self._guard, self._turretSlots())
-            self._guardLink = self._guardStage.protectOnBoard()
-            if self._guardLink is not None:
-                self._guardLink.onChange = self._emitGuard
-                self._guardLink.update()
         if self._guard.enabled:
             problem = self._guardProblem()
             if problem:
@@ -168,18 +162,10 @@ class ObjectiveGuardApiMixin:
         if save:
             config = {k: v for k, v in self._guard.toConfig().items() if k not in SAMPLE_KEYS}
             self._configManager.setGuardConfig(config)
-        self._pushGuardLimits()
-        self._emitGuard()
-
-    def _emitGuard(self):
         try:
             self.sigObjectiveGuardChanged.emit(self.getObjectiveGuard())
         except Exception as e:
             self._logger.debug(f"Lens protection state not sent: {e}")
-
-    def _pushGuardLimits(self):
-        if self._guardLink is not None:
-            self._guardLink.update()
 
     # --------------------------------------------------------------- the sample
 
@@ -384,8 +370,6 @@ class ObjectiveGuardApiMixin:
             "parkedLens": config["parkedLens"], "hasTurret": bool(self._hasMotor),
             "parkedDistance": stage.parkedDistance if stage is not None else 0.0,
             "turretClearanceUm": config["turretClearanceUm"],
-            "firmware": {"wanted": config["firmwareLimits"],
-                         **(self._guardLink.state() if self._guardLink is not None else {"supported": None})},
         }
 
     @APIExport(runOnUIThread=False, requestType="POST")
@@ -405,10 +389,10 @@ class ObjectiveGuardApiMixin:
     @APIExport(runOnUIThread=False, requestType="POST")
     def setObjectiveGuardSettings(self, request: ObjectiveGuardSettings) -> dict:
         """Change the protection's settings for the stand: the lens beside the beam, the
-        clearance for the turret, the Z direction, the sample holder, limits on the board."""
+        clearance for the turret, the Z direction, the sample holder."""
         self._needGuard()
         config = self._guard.toConfig()
-        for key in ("parkedLens", "turretClearanceUm", "firmwareLimits"):
+        for key in ("parkedLens", "turretClearanceUm"):
             value = getattr(request, key)
             if value is not None:
                 config[key] = value

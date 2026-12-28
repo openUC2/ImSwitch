@@ -74,16 +74,7 @@ middle where the optical axis is). It becomes a height map in 1 mm steps, kept i
 
 ## The gamepad
 
-The gamepad talks to the motor boards directly, past ImSwitch. "Limits on the motor board" (More
-settings) gives the boards the limits too. This needs uc2-esp32 firmware with soft limits
-(`motor/SoftLimit.h`) on the CAN master **and** on the motor boards; ImSwitch asks and shows whether
-they can. Without it, the gamepad is not limited.
-
-A board only knows a range per axis, so ImSwitch sends one in which every combination is safe: either
-the window with Z up to the lowest limit in it, or Z below the clear height and XY free. With the
-gamepad the way out of the window is therefore: Z back, to the edge of the window, wait two seconds,
-on. ImSwitch widens the range just before its own moves (`BoardLimits.prepare`) and takes the ranges
-back when it ends.
+The gamepad talks to the motor boards directly, past ImSwitch: it is not limited.
 
 ## What it cannot do
 
@@ -95,7 +86,7 @@ back when it ends.
   makes the limits stricter than shown, one that is set too small makes them unsafe: check the step
   size (move Z by 1000 µm and measure) before relying on it.
 * Homing Z ignores it (it leads away from the sample on a FRAME; where it does not, it is refused).
-* Moves of the board's own scripts and of other hosts are only covered by the limits on the board.
+* Moves of the gamepad, of the board's own scripts and of other hosts are not covered.
 
 ## API (`/api/ObjectiveController/…`)
 
@@ -103,9 +94,9 @@ Lengths in µm, user frame, unless named mm.
 
 | | |
 |---|---|
-| `getObjectiveGuard` | the whole state: on/works/why not, per lens focus, range, limit; the limit here and how far it is; surface; holder; board |
+| `getObjectiveGuard` | the whole state: on/works/why not, per lens focus, range, limit; the limit here and how far it is; surface; holder |
 | `setObjectiveGuardEnabled(enabled)` POST | 409 with `{reason, message}` while something is missing |
-| `setObjectiveGuardSettings` POST | `parkedLens`, `turretClearanceUm`, `zTowardSample`, `firmwareLimits`, `holder` |
+| `setObjectiveGuardSettings` POST | `parkedLens`, `turretClearanceUm`, `zTowardSample`, `holder` |
 | `setObjectiveParameters(objectiveSlot, …)` | `workingDistance` (mm), `noseDiameter` (mm), `limitMode` auto/custom/off, `limitMargin` |
 | `getObjectiveLibrary` | the lenses to choose from |
 | `addObjectiveGuardPoint` POST `{glassUm}` | the sample is in focus here |
@@ -124,7 +115,6 @@ Setup file: `objective.workingDistances`, `noseDiameters`, `limitModes`, `limitM
 ## Code
 
 `model/objective_guard.py` geometry · `managers/positioners/GuardedStage.py` checks before each move ·
-`managers/positioners/BoardLimits.py` limits on the motor boards ·
 `controllers/objective_guard_api.py` endpoints · `frontend/src/components/objective/` Objective page.
-Tests: `_test/unit/test_objective_guard.py`, `test_objective_guard_api.py`, `test_board_limits.py`,
+Tests: `_test/unit/test_objective_guard.py`, `test_objective_guard_api.py`,
 `test_objective_guard_board.py` (random commands from many threads against a simulated motor board).

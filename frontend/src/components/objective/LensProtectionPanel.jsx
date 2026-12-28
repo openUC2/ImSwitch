@@ -281,32 +281,6 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
                     />
                   </Box>
                 )}
-                <Box>
-                  <FormControlLabel
-                    control={
-                      <Switch
-                        checked={Boolean(guard.firmware?.wanted)}
-                        disabled={busy || (!guard.firmware?.wanted && !guard.firmware?.supported)}
-                        onChange={(e) => settings({ firmwareLimits: e.target.checked })}
-                      />
-                    }
-                    label={t("Limits on the motor board")}
-                  />
-                  <Typography variant="body2" sx={{ color: "text.secondary" }}>
-                    {guard.firmware?.supported
-                      ? t("The motor boards refuse to pass the limit themselves, so the gamepad is covered too.")
-                      : guard.firmware?.supported == null && guard.firmware?.lacking
-                      ? t("Asking the motor boards whether they can do this…")
-                      : t("Also stops the gamepad. Needs motor firmware with soft limits; the one on this microscope does not have them.")}
-                  </Typography>
-                  {guard.firmware?.supported && guard.firmware.lacking?.length > 0 && (
-                    <Typography variant="body2" sx={{ color: "warning.main" }}>
-                      {t("The motor boards of {axes} still need the new firmware: the gamepad is not stopped there.", {
-                        axes: guard.firmware.lacking.join(", "),
-                      })}
-                    </Typography>
-                  )}
-                </Box>
               </Box>
             </Fold>
           </Box>

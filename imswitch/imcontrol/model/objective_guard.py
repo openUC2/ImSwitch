@@ -60,7 +60,6 @@ GUARD_DEFAULTS = {
     "glassUm": None,        # glass between lens and sample; None: not known
     "surface": [],          # [{"x", "y": device µm, "dz": in-focus Z minus the stored focus, "slot"}]
     "holder": HOLDER_DEFAULTS,
-    "firmwareLimits": False,
 }
 
 # What the lens picker offers: typical values, not checked against data sheets. The nose is the

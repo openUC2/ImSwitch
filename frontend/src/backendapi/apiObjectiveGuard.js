@@ -16,7 +16,7 @@ export const apiGetObjectiveGuardMap = (params) => get("getObjectiveGuardMap", p
 
 export const apiSetObjectiveGuardEnabled = (enabled) =>
   post("setObjectiveGuardEnabled", null, { enabled });
-// {parkedLens, turretClearanceUm, zTowardSample, firmwareLimits, holder: {...}}: only what changes
+// {parkedLens, turretClearanceUm, zTowardSample, holder: {...}}: only what changes
 export const apiSetObjectiveGuardSettings = (settings) => post("setObjectiveGuardSettings", settings);
 // glassUm: glass between lens and sample, null = not known
 export const apiAddObjectiveGuardPoint = (glassUm) => post("addObjectiveGuardPoint", { glassUm });

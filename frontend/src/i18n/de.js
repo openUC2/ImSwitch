@@ -3932,14 +3932,6 @@ const de = {
   "Free height for the turret": "Freie Höhe für den Wechsler",
   "The lens goes this far below the sample before the turret turns":
     "So weit geht das Objektiv unter die Probe, bevor der Wechsler fährt",
-  "Limits on the motor board": "Grenzen auf der Motorplatine",
-  "The motor boards refuse to pass the limit themselves, so the gamepad is covered too.":
-    "Die Motorplatinen fahren von sich aus nicht über die Grenze, damit ist auch das Gamepad abgedeckt.",
-  "Asking the motor boards whether they can do this…": "Die Motorplatinen werden gefragt, ob sie das können …",
-  "The motor boards of {axes} still need the new firmware: the gamepad is not stopped there.":
-    "Die Motorplatinen von {axes} brauchen noch die neue Firmware: Das Gamepad wird dort nicht gestoppt.",
-  "Also stops the gamepad. Needs motor firmware with soft limits; the one on this microscope does not have them.":
-    "Hält auch das Gamepad an. Braucht Motor-Firmware mit Softwaregrenzen; die auf diesem Mikroskop hat keine.",
   "− moves towards the sample": "− bewegt zur Probe",
   // before a FRAME calibration
   "The working distance of {names} is not set. The focus search cannot stop before the lens reaches the glass: set it first.":

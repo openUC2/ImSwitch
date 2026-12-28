@@ -1,5 +1,4 @@
 from imswitch.imcommon.model import initLogger
-from .BoardLimits import BoardLimits
 from .GuardedStage import ARRIVED_UM, GUARD_REASON, JOG_REACH_UM, GuardedStageMixin
 from .PositionerManager import PositionerManager, StageLimitError
 import time
@@ -642,8 +641,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         the cached user position becomes value - offset."""
         self._motor.set_position(self.axisIds[axis], value)
         self.setPosition(value - self.stageOffsetPositions.get(axis, 0), axis)
-        if self.boardLimits is not None:
-            self.boardLimits.forget(axis)
 
     def setPositionFromDevice(self, positionArray: np.array):
         """uc2rest position callback (serial thread, or the thread of a move that re-read a
@@ -666,16 +663,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
 
     def closeEvent(self):
         pass
-
-    def finalize(self):
-        if self.boardLimits is not None:
-            self.boardLimits.close()
-
-    def protectOnBoard(self):
-        """The lens protection's limits on the motor boards (they cover the gamepad)."""
-        if self.boardLimits is None:
-            self.boardLimits = BoardLimits(self, self.__logger)
-        return self.boardLimits
 
     def _readDevicePositions(self):
         """Device positions as an array indexed by stepperid, NaN where the reply did not

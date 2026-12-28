@@ -75,7 +75,6 @@ class GuardedStageMixin:
     supportsObjectiveGuard = True
     objectiveGuard: Optional[ObjectiveGuard] = None
     turretPositions = None      # [A of slot 0, A of slot 1] (user µm), None: no turret motor
-    boardLimits = None          # BoardLimits: the protection on the motor boards themselves
 
     def __new__(cls, *args, **kwargs):      # not __init__: the managers' constructors move already
         self = super().__new__(cls)
@@ -94,10 +93,6 @@ class GuardedStageMixin:
         """Protect this stage with ``guard``; ``turretPositions``: the slots' A (user µm)."""
         self.turretPositions = list(turretPositions) if turretPositions else None
         self.objectiveGuard, self._guardActs = guard, False
-
-    def protectOnBoard(self):
-        """The link that gives the motor boards the limits too, None: there is none."""
-        return None
 
     # ------------------------------------------------------------------ state
 
@@ -443,9 +438,6 @@ class GuardedStageMixin:
         if self.objectiveGuard is None:
             return way
         try:
-            if self.boardLimits is not None:
-                way = self._guardAgain(way, move, fromHere)
-                self.boardLimits.prepare()      # the motor boards let the axes go there; may take a while
             with self._guardMutex:
                 way = self._guardAgain(way, move, fromHere)
                 axes, now = self._guarded(way), time.monotonic()
@@ -485,8 +477,6 @@ class GuardedStageMixin:
                 del self._spans[ax]
                 self._lastSent.pop((ax, True), None)
                 self._lastSent.pop((ax, False), None)
-        if self.boardLimits is not None:
-            self.boardLimits.update()
         return True
 
     def _guardOver(self, which):

@@ -419,6 +419,8 @@ but `frame_calibration` pass. 2 and 7 are done by hand.
 To try it on the Pi, ImSwitch's environment needs the new UC2-REST:
 `uv pip install --python .venv --no-deps -e /home/pi/UC2-REST`. With the old one ImSwitch does not start (an
 `ImportError` from `uc2rest`); with the old firmware it starts without a stage and offers the update.
+Build the web app from this branch as well: `frontend/build` is not in git, and an older page asks for
+endpoints that are gone.
 The branch `feat/slide-scanner` is the state before, for old boards with the old UC2-REST.
 
 **Order of the release**, once the checks have passed:

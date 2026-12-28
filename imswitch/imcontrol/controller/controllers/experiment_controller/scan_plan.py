@@ -24,7 +24,7 @@ class ChannelPlan:
     exposures: List[float]
     passthrough: bool                 # no channel active: acquire without touching the device
     keep_illumination_on: bool
-    performance_mode: bool            # request flag, forced off when LED-matrix channels are in
+    performance_mode: bool            # as asked for; ExperimentPerformanceMode.why_not() can rule it out
     notes: List[str] = field(default_factory=list)  # human-readable decisions, for the log
 
 
@@ -65,11 +65,6 @@ def resolve_channels(p: ParameterValue) -> ChannelPlan:
     passthrough = n_active == 0
     keep_on = {"on": True, "off": False}.get(p.keepIlluminationOn, n_active == 1)
 
-    performance_mode = bool(p.performanceMode)
-    if performance_mode and any(k in ("ring", "dpc") for k in kinds):
-        performance_mode = False
-        notes.append("LED-matrix channel selected: performance mode off (patterns need per-frame software control)")
-
     if passthrough:
         # One sentinel channel so the loop runs once per position; gain<0 and
         # exposure<=0 make set_exposure_time_gain a no-op, keep_on suppresses
@@ -80,7 +75,7 @@ def resolve_channels(p: ParameterValue) -> ChannelPlan:
     notes.append(f"Illumination: setting={p.keepIlluminationOn}, activeChannels={n_active}, keepOn={keep_on}")
 
     return ChannelPlan(sources, kinds, intensities, params, gains, exposures,
-                       passthrough, keep_on, performance_mode, notes)
+                       passthrough, keep_on, bool(p.performanceMode), notes)
 
 
 def z_offsets(p: ParameterValue) -> List[float]:

@@ -22,7 +22,7 @@ from imswitch.imcontrol.controller.controllers.aufgaben.host import ImSwitchMicr
 from imswitch.imcontrol.controller.controllers.experiment_controller import experiment_performance_mode as performance
 from imswitch.imcontrol.controller.controllers.experiment_controller.experiment_normal_mode import ExperimentNormalMode
 from imswitch.imcontrol.controller.controllers.experiment_controller.models import (
-    Experiment, FocusMapConfig, NeighborPoint, ParameterValue, Point)
+    Experiment, FocusMapConfig, NeighborPoint, ParameterValue, Point, SyntheticChannel)
 from imswitch.imcontrol.model.io.background_finalizer import BackgroundFinalizer
 from imswitch.imcontrol.model.io.frame_save_worker import FrameSaveWorker
 
@@ -410,6 +410,7 @@ def test_a_picture_that_cannot_be_saved_ends_the_scan(scope, monkeypatch):
 
 @pytest.mark.parametrize("asked, why", [
     ({"lights": ("lamp", "matrix")}, "cannot switch matrix"),
+    ({"syntheticChannels": [SyntheticChannel(name="ring", kind="ring", enabled=True, intensityR=9)]}, "cannot switch ring"),
     ({"lights": ("lamp", "red"), "exposureTimes": [1, 2]}, "different exposures"),
     ({"zStack": True, "zStackMode": "individual", "zStackOffsets": [0, 1, 5]}, "not evenly spaced"),
     ({"heights": [[1, 2, 1, 1, 1, 1]]}, "different heights"),
@@ -421,9 +422,10 @@ def test_what_the_controller_cannot_do_runs_in_normal_mode(scope, asked, why):
         c.mStage.scanTriggersFrames = False
     if asked.pop("camera", None):
         c.mDetector.parameters.clear()
-    assert c.run(**asked) == {"status": "running"} and c.finished == ["normal mode"]
+    started = c.run(**asked)
+    assert (started["status"], started["mode"]) == ("running", "normal") and c.finished == ["normal mode"]
     assert not c.ExperimentParams.performanceMode and not _scans(c)
-    assert any(level == "warning" and why in line for level, line in c._logger.lines)
+    assert why in started["note"] and ("warning", started["note"]) in c._logger.lines
 
 
 def test_the_grid_of_an_area():

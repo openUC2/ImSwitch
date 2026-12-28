@@ -18,14 +18,12 @@ def test_synthetic_channels_append_in_lockstep():
     plan = resolve_channels(_p(
         illumination=["LED", "Laser"], illuIntensities=[100, 0], exposureTimes=[10, 20], gains=[1, 2],
         syntheticChannels=[SyntheticChannel(name="ring", kind="ring", enabled=True, intensityR=200, radius=3),
-                           SyntheticChannel(name="dpc", kind="dpc", enabled=False, intensityG=50)],
-        performanceMode=True))
+                           SyntheticChannel(name="dpc", kind="dpc", enabled=False, intensityG=50)]))
     assert plan.sources == ["LED", "Laser", "ring"]
     assert plan.kinds == ["default", "default", "ring"]
     assert plan.intensities == [100, 0, 200]
     assert len(plan.gains) == len(plan.exposures) == 3
     assert plan.params["ring"]["radius"] == 3 and plan.params["ring"]["intensityR"] == 200
-    assert plan.performance_mode is False          # LED-matrix channel forces normal mode
     assert plan.keep_illumination_on is False      # auto + 2 active channels
     assert not plan.passthrough
 

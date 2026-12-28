@@ -235,8 +235,9 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         self._runError = None
         z_positions = z_offsets(p)
         why_not = plan.performance_mode and self.performance_mode.why_not(plan, snake_tiles, z_positions)
-        if why_not:
-            self._logger.warning(f"This scan runs in normal mode, not in performance mode: {why_not}")
+        note = f"This scan runs in normal mode, not in performance mode: {why_not}." if why_not else None
+        if note:
+            self._logger.warning(note)
             plan.performance_mode = False
         p.performanceMode = self.ExperimentParams.performanceMode = plan.performance_mode
         try:
@@ -295,7 +296,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         if plan.performance_mode:
             return self.performance_mode.execute_experiment(ctx)
         self._run_normal_mode(ctx)
-        return {"status": "running"}
+        return {"status": "running", "mode": "normal", "note": note}
 
     def _apply_run_settings(self, p: ParameterValue) -> None:
         """Per-run stage/exposure knobs from the request; <= 0 means the __init__ default."""

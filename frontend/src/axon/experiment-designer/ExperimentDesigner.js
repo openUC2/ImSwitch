@@ -441,8 +441,12 @@ const ExperimentDesigner = () => {
     // The last run's step would show until the first one of this run is reported.
     dispatch(experimentStateSlice.setWorkflow({ stepId: 0, stepName: "", totalSteps: 0 }));
     apiExperimentControllerStartWellplateExperiment(experimentRequest)
-      // RunNotifier says "Imaging started." on this change
-      .then(() => dispatch(experimentStatusSlice.setStatus(Status.RUNNING)))
+      .then((started) => {
+        // RunNotifier says "Imaging started." on this change
+        dispatch(experimentStatusSlice.setStatus(Status.RUNNING));
+        // performance mode was chosen, and the stage controller cannot do this scan alone
+        if (started?.note) dispatch(setNotification({ message: started.note, type: "warning", persist: true }));
+      })
       .catch((e) => {
         const reason = e?.response?.data?.detail;
         infoPopupRef.current?.showMessage(

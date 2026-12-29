@@ -75,7 +75,8 @@ UC2-REST and uc2-esp32 were only read. The checkouts on the Mac are old; take bo
 ## 4. First: what is on this rig
 
 Nothing in this section moves or flashes anything. Write the answers into the table and keep it in
-this file: every later step refers to it. Read on the Pi on 2026-12-28, before any change.
+this file: every later step refers to it. Read on the Pi on 2026-12-28, before any change; what the
+boards run since then is in section 7, "State".
 
 | Fact | How to read it | Value |
 |---|---|---|
@@ -131,9 +132,9 @@ undo (5.4).
 
 ### 5.2 A build on the Pi
 
-Not tried: whether PlatformIO's ESP32 toolchains for these platform versions install on the Pi's
-64-bit ARM is the first thing to find out. If they do not, build in CI instead (push the branch, open
-a draft pull request, take the `firmware-image-server` container with the tag `sha-<7 characters>`).
+**It works** (2026-12-28): `tools/build_frame_images.sh` builds all images on the Pi, in about 7 minutes once
+the toolchains are there. How to set it up is in `references/build-flash-test.md` of the firmware
+repository. Below is the plan it came from.
 
 ```bash
 sudo apt install -y ccache git python3-venv
@@ -211,7 +212,7 @@ master can still update an old motor board. Check exactly that on one node befor
 | The new image has a good checksum but does not start, or is the image of another role | **the board is gone from the bus.** There is no rollback (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is not set), and nothing compares the image with the node | USB-C cable on that board: bootloader at `0x0`, partitions at `0x8000`, `boot_app0` at `0xd000`, app at `0x10000`; if esptool does not connect, hold BOOT and tap RESET |
 | A merged image is written at `0x0` | the board's stored values are gone: its CAN node id, its position, its end-switch lock | use the app-only images for updates; a merged one only for a new or dead board, and set the node id afterwards |
 | The master's flash is interrupted | the master needs a USB reflash | never interrupt it; ImSwitch's cancel does not |
-| A motor board restarts | its position is kept, "homed" is not | home before relying on Z |
+| A motor board restarts | its position is kept, "homed" is not. Firmware before uc2-esp32 `a9cd18e9` came back with 0 | home before relying on Z |
 
 To make it reliable, in work package 1:
 
@@ -399,17 +400,50 @@ After each package: `AGENTS.md` section 4 and the documents it names say what is
 ### State 2026-12-29
 
 On the branches `feat/protocol-3` of all three repositories, pushed. Everything that needs no hardware is
-done. **None of the new code has run on the FRAME yet**, and no board was flashed.
+done. The master and the nodes 10, 11, 12, 13, 30 and 60 of the FRAME run the new firmware
+(`v2026.01.19-4-26-g47c9955`, built on the Pi). **ImSwitch of this branch has not run with them yet, and no
+motor has moved with them.**
+
+- Nodes 31 (LED strip) and 32 (LED panel) are on the bus again, still with the old protocol. Until they are
+  flashed, ImSwitch of this branch has no stage; it flashes them itself 20 s after its start.
+- All axes say 0 and "not homed", while the stage stands at about X 79.5 mm, Y 42.4 mm, Z 9.8 mm. Home
+  before any absolute move.
+- The container `imswitch-server-1` took the serial port after every boot. A systemd drop-in stops it now
+  as soon as Forklift has started it: `/etc/systemd/system/forklift-apply.service.d/50-no-imswitch-container.conf`.
 
 | # | Done | Open |
 |---|---|---|
 | 0 | the table of section 4; check 1 with the old firmware and the old code (below) | |
-| 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md` | check 2, and a wrong image that must be refused |
-| 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32 | checks 3 to 8 |
+| 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md`; check 2 on seven boards; a wrong image was refused | `firmware_server` of check 2; nodes 31 and 32 |
+| 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32; check 7, and check 3 at rest | check 3 during a move, checks 4, 5, 6 and 8 |
 | 3 | ImSwitch; its unit tests, and its rig tests against the simulated board | the rig tests against the baseline |
 | 4 | limits, lens records, focus points, SiLA | checks 9 to 11 |
 | 5 | performance mode | check 12 |
 | 6 | the pages, as drawn; `docs/OBJECTIVE_GUARD.md` says what is where | the user sees it on the FRAME |
+
+**Measured on the FRAME** (2026-12-29, nothing moved):
+
+| What | Result |
+|---|---|
+| Flashing, each board twice | master 15 s over USB; a node 49 to 55 s over CAN, always at the first attempt. Once with `tools/flash_frame.py`, once with ImSwitch's updater (node 30 by hand, first of all) |
+| An old node behind the new master | takes the new image |
+| The GPIO image sent to node 30 | refused after the first 4 KB with `wrong_image`; the node stays as it is |
+| Check 7 | old master: `FirmwareMismatch` 0.7 s after opening the port. Old nodes behind the new master: named in `outdated_nodes`, without a position. ImSwitch's dialog was only seen with simulated boards |
+| Check 3 at rest, 500 × `motor.state()` | never moving, all four axes in every answer, always fresh; median 37 ms, longest 51 ms |
+| Connecting, with the bus scan | 1.1 to 1.2 s. Opening the port does not restart the master |
+| Stop at rest | one axis 51 ms, four axes 96 to 140 ms |
+| CAN bus errors | only while a board starts; none in 49 s of rest, queries, scans and Stops |
+| A light whose node is absent | an error after 76 ms |
+
+**Faults this showed.** Fixed since, but the fixes are **not on the boards yet** (uc2-esp32 `69c0197f` to
+`a9cd18e9`):
+
+- One bus error, as every starting board causes, stopped all commands to the nodes for a second.
+- A Stop waited until a bus scan was over, up to a second.
+- The main loop paused once per module instead of once per pass: 31 ms until an answer.
+- A motor board came back from every restart with position 0: the CAN bus asked for the position before
+  the stored one was loaded. An old fault; found and checked in Espressif's simulator, not on a board.
+- UC2-REST gave a restarted master 3.0 s to answer; it needs 3.1 s (now 5 s).
 
 **The baseline** (check 1, 2026-12-28, master v2026.1.0-beta.0-17-g4809683-dirty, nodes v2026.0.0-beta.5): 12
 passed, 2 skipped, 1 failed. X, Y, Z and the turret went 10 µm and came back; both cameras gave pictures.
@@ -536,13 +570,9 @@ axis just does not move. With the protocol of section 6 that is a reply `ok: 0`,
 
 ## 10. Not verified
 
-- Whether PlatformIO builds these environments on the Pi.
-- Whether the `firmware-image-server` container can be pulled on the Pi, and whether the Caddy line of
-  5.3 gives the listing ImSwitch expects.
-- How long an OTA to one node takes with today's firmware (measured once on a bench in September:
-  41 to 48 s for 880 KB).
-- Which firmware the FRAME's boards run, and whether all motor boards have the fix of 2026-12-19 for
-  positions of another axis.
+- Everything that moves, homes or switches a light with the new firmware.
+- Whether the Caddy line of 5.3 gives the listing ImSwitch expects: the images were served by a small
+  script instead.
 - Everything about performance mode on hardware.
 - The line numbers: they are of the commits in the table at the top. Read the code again before
   relying on one.

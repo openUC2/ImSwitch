@@ -231,8 +231,9 @@ and selects it.
 4. **Flashes the USB master last** with esptool at 0x10000 (app image). ImSwitch reconnects and
    re-reads the master's version, which must match.
 5. **Stops at the first failed step**; later steps become `skipped`.
-6. **Motor nodes restart.** They keep their position, but no longer know that they were homed. After a
-   motor update `homing_required` is set, and PositionerController's homing recommendation is re-armed.
+6. **Motor nodes restart.** They keep their position (firmware before 2026-12-29 came back with 0), but no
+   longer know that they were homed. After a motor update `homing_required` is set, and
+   PositionerController's homing recommendation is re-armed.
 
 Cancel stops between boards and aborts a CAN transfer in progress; the node then keeps its old
 firmware. A USB flash of the master is never interrupted, because a half-written master needs a manual

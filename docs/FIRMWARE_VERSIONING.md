@@ -23,7 +23,7 @@ changes when ImSwitch, UC2-REST and the firmware can only be changed together, s
 | Build | Example |
 |---|---|
 | Tagged commit | `v2026.1.0` |
-| Untagged commit | `v2026.0.0-beta.4-6-g2108590-t20260930092622` (`git describe` + author time, UTC) |
+| Untagged commit | `v2026.0.0-beta.4-6-g2108590-t20260930092622` (`git describe` + commit time, UTC) |
 | Pull request | `…-t20260930092622-pr123` |
 | Local build with uncommitted changes | `…-t20260930092622-dirty` |
 

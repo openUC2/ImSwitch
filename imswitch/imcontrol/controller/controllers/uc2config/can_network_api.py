@@ -11,7 +11,9 @@ import tempfile
 import threading
 from pathlib import Path
 
-from imswitch.imcommon.model import APIExport
+from uc2rest import PROTOCOL
+
+from imswitch.imcommon.model import APIExport, ostools
 from imswitch.imcontrol.controller.busy import busy_reasons
 from imswitch.imcontrol.model.canbus import CanNetwork, UpdateHooks, device_mapping
 from imswitch.imcontrol.model.canbus.firmware_server import DEFAULT_GITHUB_REPO
@@ -20,7 +22,7 @@ from imswitch.imcontrol.model.canbus.firmware_server import DEFAULT_GITHUB_REPO
 from imswitch.imcontrol.model.SetupInfo import UC2ConfigInfo
 
 DEFAULT_FIRMWARE_URL = "http://host.docker.internal/firmware"
-# Seconds after startup before the opt-in firmware check: lets the serial
+# Seconds after startup before the firmware check: lets the serial
 # link, the CAN nodes' boot-up and the HTTP server settle.
 STARTUP_CHECK_DELAY_S = 20
 
@@ -60,10 +62,14 @@ class CanNetworkApiMixin:
                               before_update=self._lasers_off, motor_restarted=self._rearm_homing),
             emit_ota=self.sigOTAStatusUpdate.emit, emit_usb=self.sigUSBFlashStatusUpdate.emit,
             logger=self._logger, firmware_release=getattr(uc2, "firmwareRelease", None),
-            github_repo=getattr(uc2, "firmwareGithubRepo", None))
+            github_repo=getattr(uc2, "firmwareGithubRepo", None), protocol=PROTOCOL)
         self._fw_prompt = None  # result of the check after connect
-        if self._check_firmware_on_connect():
-            timer = threading.Timer(STARTUP_CHECK_DELAY_S, self._startup_firmware_check)
+        self._fw_automatic = None  # the update that starts by itself: getFirmwareUpdatePrompt
+        check = self._startup_firmware_check if self._check_firmware_on_connect() else None
+        if (manager.problem() or {}).get("solution") == "update" and getattr(uc2, "autoUpdateFirmware", True):
+            self._fw_automatic, check = {"state": "waiting"}, self._update_misfits
+        if check:
+            timer = threading.Timer(STARTUP_CHECK_DELAY_S, check)
             timer.daemon = True
             timer.start()
 
@@ -303,13 +309,15 @@ class CanNetworkApiMixin:
         {status, firmware_server, server_version, server_commit_time,
         updates_available, devices: [{canId, deviceTypeStr, connection
         ("usb"|"can"), installed_version, build, mac, filename, image_source,
-        available_version, update_status}]}. update_status: up_to_date |
-        update_available | device_newer | unknown | no_firmware | unreachable."""
+        available_version, protocol, update_status}]}. update_status: up_to_date |
+        update_available | device_newer | unknown | no_firmware | unreachable |
+        misfit (its firmware does not fit this ImSwitch)."""
         return self._can_network.updater.check(timeout=timeout, probe_range=probe_range)
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def startFirmwareUpdate(self, can_ids: list[int] = None, include_master: bool = False) -> dict:
-        """Update boards to the server's version, unattended (background).
+        """Update boards to the server's version, unattended (background). Nothing
+        is flashed when an image speaks another protocol than this ImSwitch.
 
         Refused ({"status": "refused", "reasons"}) while an experiment,
         recording, workflow or timelapse runs, a stage or the objective moves,
@@ -321,7 +329,7 @@ class CanNetworkApiMixin:
         boards must then be listed explicitly and are not verified.
 
         :param can_ids: nodes to update (body: JSON array; default: every
-                        node whose status is update_available)
+                        node whose status is update_available or misfit)
         :param include_master: also flash the USB-connected master, last
         """
         return self._can_network.updater.start(can_ids=can_ids, include_master=include_master)
@@ -419,6 +427,33 @@ class CanNetworkApiMixin:
         except Exception as e:
             self._logger.warning(f"Firmware check after connect failed: {e}")
 
+    def _update_misfits(self):
+        """Boards whose firmware does not fit this ImSwitch get one that does without anybody asking
+        for it (uc2Config.autoUpdateFirmware): until then there is no stage, laser or LED. One try per
+        start. ImSwitch restarts afterwards, to find them."""
+        updater = self._can_network.updater
+        try:
+            started = updater.start(only_misfits=True)
+            if started["status"] == "refused":
+                raise RuntimeError(" ".join(started["reasons"]))
+            self._tell_automatic("running")
+            updater.thread.join()
+            if updater.state["state"] != "success":
+                raise RuntimeError(" ".join([updater.state["message"], *(
+                    step["message"] for step in updater.state["steps"] if step["status"] == "failed")]))
+            self._tell_automatic("done")
+            problem = self._master.UC2ConfigManager.problem() or {}
+            if problem.get("solution") == "restart" and not updater.blockers():
+                self._logger.warning("The firmware of every board fits now. ImSwitch restarts")
+                ostools.restartSoftware()
+        except Exception as e:
+            self._logger.error(f"The firmware does not fit, and the update did not work: {e}")
+            self._tell_automatic("failed", str(e))
+
+    def _tell_automatic(self, state, message=""):
+        self._fw_automatic = {"state": state, "message": message}
+        self.sigFirmwareUpdatesAvailable.emit(self.getFirmwareUpdatePrompt())
+
     @APIExport(runOnUIThread=False)
     def getFirmwareUpdatePrompt(self) -> dict:
         """Result of the check after connect when it found updates, else
@@ -427,10 +462,12 @@ class CanNetworkApiMixin:
 
         "problem" is there while the stage, lasers and LEDs of the board are
         missing: {"message", "solution": "update" its firmware, "restart"
-        ImSwitch because the board fits by now, or None}."""
+        ImSwitch because the board fits by now, or None, "automatic": {"state":
+        waiting|running|done|failed, "message"} of the update that ImSwitch
+        starts by itself, or None}."""
         prompt = self._fw_prompt or {"updates_available": 0}
         problem = self._master.UC2ConfigManager.problem()
-        return {**prompt, "problem": problem} if problem else prompt
+        return {**prompt, "problem": {**problem, "automatic": self._fw_automatic}} if problem else prompt
 
     @APIExport(runOnUIThread=False)
     def getFirmwareCheckOnConnect(self) -> dict:

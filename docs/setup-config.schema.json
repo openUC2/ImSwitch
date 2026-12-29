@@ -966,8 +966,13 @@
       "properties": {
         "checkFirmwareOnConnect": {
           "type": "boolean",
-          "description": "Compare the boards' firmware with the firmware server once after startup and offer an update (never flashes on its own).",
+          "description": "Compare the boards' firmware with the firmware server once after startup and offer an update.",
           "default": false
+        },
+        "autoUpdateFirmware": {
+          "type": "boolean",
+          "description": "Boards whose firmware speaks an older protocol than this ImSwitch get the one of the firmware source after startup, without asking; until then there is no stage, laser or LED. False = the web app asks.",
+          "default": true
         },
         "firmwareServerUrl": {
           "anyOf": [

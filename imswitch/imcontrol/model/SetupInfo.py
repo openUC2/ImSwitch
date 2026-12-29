@@ -211,7 +211,12 @@ class SLMInfo:
 class UC2ConfigInfo:
     checkFirmwareOnConnect: bool = False
     """ Compare the boards' firmware with the firmware server once after
-    startup and offer an update (never flashes on its own). """
+    startup and offer an update. """
+
+    autoUpdateFirmware: bool = True
+    """ Boards whose firmware speaks an older protocol than this ImSwitch get
+    the one of the firmware source after startup, without asking; until then
+    there is no stage, laser or LED. False = the web app asks. """
 
     firmwareServerUrl: Optional[str] = None
     """ Firmware server (serves the images + version.json). None = the

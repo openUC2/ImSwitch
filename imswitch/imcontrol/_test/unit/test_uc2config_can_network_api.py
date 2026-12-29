@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from imswitch.imcontrol.controller.controllers.UC2ConfigController import UC2ConfigController
+from imswitch.imcontrol.controller.controllers.uc2config import can_network_api
 from imswitch.imcontrol.model.SetupInfo import UC2ConfigInfo
 
 
@@ -34,12 +35,12 @@ class Lasers:
         return SimpleNamespace(setEnabled=lambda on: self.enabled.__setitem__(name, on))
 
 
-def make_controller(controllers=None, positioners=None, scan=None):
+def make_controller(controllers=None, positioners=None, scan=None, problem=None, **uc2Config):
     c = object.__new__(UC2ConfigController)
     c._logger = c._UC2ConfigController__logger = logging.getLogger("test")
     can = SimpleNamespace(scan=lambda timeout=5, probe_range=False: scan or {})
     manager = SimpleNamespace(ESP32=SimpleNamespace(can=can), isConnected=lambda: True,
-                              serialport="/dev/ttyUSB0", problem=lambda: None)
+                              serialport="/dev/ttyUSB0", problem=lambda: problem)
     registry = controllers or {}
     positioner_map = positioners or {}
     c.lasers = Lasers()
@@ -48,7 +49,7 @@ def make_controller(controllers=None, positioners=None, scan=None):
         positionersManager=type("PM", (), {
             "getAllDeviceNames": lambda self: list(positioner_map),
             "__getitem__": lambda self, k: positioner_map[k]})())
-    c._setupInfo = SimpleNamespace(uc2Config=UC2ConfigInfo(firmwareServerUrl="http://fw/firmware"))
+    c._setupInfo = SimpleNamespace(uc2Config=UC2ConfigInfo(firmwareServerUrl="http://fw/firmware", **uc2Config))
     c.sigOTAStatusUpdate, c.sigUSBFlashStatusUpdate = Signal(), Signal()
     c.sigFirmwareUpdatesAvailable = Signal()
     c.getFirmwareInfo = lambda: {"connected": True, "pindef": "UC2_canopen_master",
@@ -140,7 +141,50 @@ def test_prompt_says_why_there_is_no_stage():
     c = make_controller()
     problem = {"message": "The firmware of this board does not fit.", "solution": "update"}
     c._master.UC2ConfigManager.problem = lambda: problem
-    assert c.getFirmwareUpdatePrompt() == {"updates_available": 0, "problem": problem}
+    assert c.getFirmwareUpdatePrompt() == {"updates_available": 0, "problem": {**problem, "automatic": None}}
+
+
+@pytest.fixture
+def misfit(monkeypatch):
+    """(c, updater, restarts): a controller whose board does not fit, just started."""
+    timers, restarts = [], []
+    monkeypatch.setattr(threading.Timer, "start", lambda self: timers.append(self))
+    monkeypatch.setattr(can_network_api.ostools, "restartSoftware", lambda: restarts.append(1))
+    c = make_controller(problem={"message": "It does not fit.", "solution": "update"})
+    assert [timer.function for timer in timers] == [c._update_misfits]
+    assert c.getFirmwareUpdatePrompt()["problem"]["automatic"] == {"state": "waiting"}
+    updater = c._can_network.updater
+    updater.thread = SimpleNamespace(join=lambda: None)
+    return c, updater, restarts
+
+
+def test_boards_that_do_not_fit_are_updated_after_the_start(misfit):
+    c, updater, restarts = misfit
+    updater.state = {"state": "success", "message": "", "steps": []}
+    updater.start = lambda only_misfits: c._master.UC2ConfigManager.__dict__.update(
+        problem=lambda: {"message": "It fits now.", "solution": "restart"}) or {"status": "started"}
+    c._update_misfits()
+    assert restarts == [1]
+    assert [p["problem"]["automatic"]["state"] for p in c.sigFirmwareUpdatesAvailable.emitted] == ["running", "done"]
+
+
+def test_an_update_that_does_not_work_is_told_and_does_not_restart(misfit):
+    c, updater, restarts = misfit
+    updater.start = lambda only_misfits: {"status": "refused", "reasons": ["The firmware server is not reachable."]}
+    c._update_misfits()
+    assert c.getFirmwareUpdatePrompt()["problem"]["automatic"] == {
+        "state": "failed", "message": "The firmware server is not reachable."}
+    updater.start = lambda only_misfits: {"status": "started"}
+    updater.state = {"state": "failed", "message": "Stopped.", "steps": [{"status": "failed", "message": "No answer."}]}
+    c._update_misfits()
+    assert c.getFirmwareUpdatePrompt()["problem"]["automatic"]["message"] == "Stopped. No answer."
+    assert restarts == []
+
+
+def test_the_automatic_update_can_be_switched_off(monkeypatch):
+    monkeypatch.setattr(threading.Timer, "start", lambda self: pytest.fail("it would flash"))
+    c = make_controller(problem={"message": "It does not fit.", "solution": "update"}, autoUpdateFirmware=False)
+    assert c.getFirmwareUpdatePrompt()["problem"]["automatic"] is None
 
 
 def test_link_for_flashing():

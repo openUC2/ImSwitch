@@ -2,6 +2,7 @@
 // The two turret slots as plain objects, derived from ObjectiveSlice. Slots
 // are 0-based (ObjectiveController.moveToObjective); the UI shows them 1-based.
 
+const orNull = (v) => (v === undefined ? null : v);
 const num = (v) => (v === null || v === undefined || v === "" ? NaN : Number(v));
 
 export const getSlots = (obj) =>
@@ -15,6 +16,12 @@ export const getSlots = (obj) =>
     configured: obj.slotConfigured?.[i] !== false,
     turretPosition: num(i === 0 ? obj.posX0 : obj.posX1), // A axis, µm
     focusPosition: num(i === 0 ? obj.posZ0 : obj.posZ1), // Z axis, µm
+    // what the camera was last used with, when its pixel size was measured, and how far the
+    // picture is shifted against slot 0 (µm); null: not known
+    exposureMs: orNull(obj.slotRecords?.exposures?.[i]),
+    gain: orNull(obj.slotRecords?.gains?.[i]),
+    calibrated: orNull(obj.slotRecords?.calibrated?.[i]),
+    xyOffset: obj.slotRecords?.xyOffsets?.[i] || [0, 0],
   }));
 
 export const fmt = (v, digits = 1) =>

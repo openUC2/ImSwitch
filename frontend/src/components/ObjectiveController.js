@@ -4,9 +4,9 @@
 //   Turret        side view of the revolver + the two "put in beam" buttons
 //   Live & jog    camera stream with turret (A) / focus (Z) step controls,
 //                 so a stored position can be set while looking at the sample
-//   Protection    how close each lens may get to the sample (LensProtectionPanel)
-//   Slot cards    per-slot optics and stored positions (A, par-focal Z)
-//   Maintenance   homing, switch speed, calibration wizard
+//   Z limit       where Z stops and which lens says so, one card per lens with all its
+//                 values, the sample and its holder, homing and switch speed
+//                 (LensProtectionPanel)
 //
 // All backend calls go through useObjectiveActions (shared with the compact
 // ObjectiveSwitcher in the Live View). Anything that moves hardware or
@@ -21,19 +21,17 @@ import {
   CircularProgress,
   Collapse,
   Paper,
-  TextField,
   Typography,
 } from "@mui/material";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import AutoFixHighRoundedIcon from "@mui/icons-material/AutoFixHighRounded";
 import HomeRoundedIcon from "@mui/icons-material/HomeRounded";
-import SpeedRoundedIcon from "@mui/icons-material/SpeedRounded";
 import HelpOutlineRoundedIcon from "@mui/icons-material/HelpOutlineRounded";
 import LiveViewControlWrapper from "../axon/LiveViewControlWrapper";
 import ObjectiveCalibrationWizard from "./ObjectiveCalibrationWizard";
 import ObjectiveTurretView from "./ObjectiveTurretView";
 import ObjectiveSlotButtons from "./objective/ObjectiveSlotButtons.jsx";
-import ObjectiveSlotCard from "./objective/ObjectiveSlotCard.jsx";
+import NumberSetting from "./objective/NumberSetting.jsx";
 import ObjectiveJogPanel from "./objective/ObjectiveJogPanel.jsx";
 import LensProtectionPanel from "./objective/LensProtectionPanel.jsx";
 import useObjectiveActions from "./objective/useObjectiveActions.js";
@@ -70,7 +68,6 @@ const ObjectiveController = () => {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
   const [confirm, setConfirm] = useState(null);
-  const [speedDraft, setSpeedDraft] = useState("");
 
   useEffect(() => {
     refresh();
@@ -128,19 +125,6 @@ const ObjectiveController = () => {
       onConfirm: actions.home,
     });
 
-  const speedValue = Number(speedDraft);
-  const speedValid = speedDraft !== "" && Number.isFinite(speedValue) && speedValue > 0;
-  const askSpeed = () =>
-    setConfirm({
-      title: t("Change the switch speed?"),
-      text: t("The turret will move at {speedValue} steps/s when switching objectives (currently {moveSpeed}).", { speedValue: fmt(speedValue, 0), moveSpeed: fmt(moveSpeed, 0) }),
-      confirmLabel: t("Set speed"),
-      onConfirm: async () => {
-        await actions.saveMoveSpeed(speedValue);
-        setSpeedDraft("");
-      },
-    });
-
   const currentSlot = current !== null ? slots[current] : null;
   const status = isSwitching ? (
     <Chip
@@ -172,7 +156,7 @@ const ObjectiveController = () => {
       {/* header */}
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
         <Typography variant="h5" sx={{ fontWeight: 700, mr: 1 }}>
-          {t("Objective turret")}
+          {t("Objectives")}
         </Typography>
         {status}
         <Box sx={{ flex: 1 }} />
@@ -194,7 +178,8 @@ const ObjectiveController = () => {
 
       <Collapse in={showHelp} unmountOnExit>
         <Alert severity="info" onClose={() => setShowHelp(false)}>
-          {t("Two objectives sit on a motorised revolver. Switching slides the revolver along its A axis to the slot's stored turret position; with Z leveling on, the focus also moves by the difference between the two stored par-focal Z values, so the sample stays in focus. To set them: switch to a slot, centre it with the turret controls, focus on the sample, then press “Use current” for A and Z on that slot's card — or let the calibration wizard walk you through it.")}
+          {t("Two objectives sit on a motorised revolver. Switching slides the revolver along its A axis to the slot's stored turret position; with Z leveling on, the focus also moves by the difference between the two stored par-focal Z values, so the sample stays in focus. To set them: switch to a slot, centre it with the turret controls, focus on the sample, then press “Use current” for A and Z on that slot's card — or let the calibration wizard walk you through it.")}{" "}
+          {t("The Z limit stops every move of the stage before a lens reaches the sample: by hand, while focusing, when the lens changes and in scans. The gamepad reaches the motors directly and is not stopped.")}
         </Alert>
       </Collapse>
 
@@ -242,79 +227,33 @@ const ObjectiveController = () => {
       </Box>
 
       <LensProtectionPanel
-        onUseFocus={(slot) => askUseCurrent(slot, "z")}
+        slots={slots}
+        hasMotor={hasMotor}
+        onStorePosition={(slot, kind, value) => actions.storePosition(`${kind === "a" ? "x" : "z"}${slot}`, value)}
+        onUseCurrent={askUseCurrent}
         onOpticsChanged={refresh}
         notify={actions.notify}
-      />
-
-      {/* per-slot configuration */}
-      <Box
-        sx={{
-          display: "grid",
-          gap: 2,
-          gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "repeat(2, minmax(0, 1fr))" },
-        }}
       >
-        {slots.map((slot) => (
-          <ObjectiveSlotCard
-            key={slot.index}
-            slot={slot}
-            inBeam={current === slot.index && !isSwitching}
-            hasMotor={hasMotor}
-            onSaveOptics={(optics) => actions.saveOptics(slot.index, optics)}
-            onStorePosition={(kind, value) =>
-              actions.storePosition(`${kind === "a" ? "x" : "z"}${slot.index}`, value)
-            }
-            onUseCurrent={(kind) => askUseCurrent(slot.index, kind)}
-          />
-        ))}
-      </Box>
-
-      {/* maintenance */}
-      <Section title={t("Maintenance")}>
-        <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap", alignItems: "flex-start" }}>
-          {hasMotor && (
-            <Box sx={{ flex: "1 1 260px" }}>
-              <Typography variant="body2" sx={{ color: "text.secondary", mb: 1 }}>
-                {t("Re-reference the revolver against its endstop, e.g. after a power cycle or a stall.")}
-              </Typography>
-              <Button variant="outlined" startIcon={<HomeRoundedIcon />} onClick={askHome}>
-                {t("Home turret")}
-              </Button>
-            </Box>
-          )}
-          <Box sx={{ flex: "1 1 320px" }}>
-            <Typography variant="body2" sx={{ color: "text.secondary", mb: 1 }}>
-              {t("Switch speed — currently {speed} steps/s.", { speed: fmt(moveSpeed, 0) })}
+        <NumberSetting
+          label={t("Switch speed")}
+          value={moveSpeed}
+          unit={t("steps/s")}
+          min={1}
+          presets="5000,10000,20000,40000"
+          onSave={actions.saveMoveSpeed}
+          sx={{ maxWidth: 340 }}
+        />
+        {hasMotor && (
+          <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", flexWrap: "wrap" }}>
+            <Button variant="outlined" startIcon={<HomeRoundedIcon />} onClick={askHome} sx={{ minHeight: 40 }}>
+              {t("Home turret")}
+            </Button>
+            <Typography variant="body2" sx={{ color: "text.secondary", flex: "1 1 260px" }}>
+              {t("Re-reference the revolver against its endstop, e.g. after a power cycle or a stall.")}
             </Typography>
-            <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
-              <TextField
-                label={t("New speed")}
-                type="number"
-                size="small"
-                value={speedDraft}
-                placeholder={String(moveSpeed)}
-                onChange={(e) => setSpeedDraft(e.target.value)}
-                inputProps={{
-                  min: 1,
-                  step: 1000,
-                  "data-keypad-presets": "5000,10000,20000,40000",
-                }}
-                InputProps={{ endAdornment: <Typography variant="caption">{t("steps/s")}</Typography> }}
-                sx={{ width: 200 }}
-              />
-              <Button
-                variant="contained"
-                startIcon={<SpeedRoundedIcon />}
-                onClick={askSpeed}
-                disabled={!speedValid}
-              >
-                {t("Apply")}
-              </Button>
-            </Box>
           </Box>
-        </Box>
-      </Section>
+        )}
+      </LensProtectionPanel>
 
       <ConfirmDialog
         open={Boolean(confirm)}

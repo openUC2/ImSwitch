@@ -60,7 +60,7 @@ export const problemText = (guard, t) => {
   if (!guard.supported) return t("The stage of this microscope cannot be protected: its driver does not check moves.");
   const code = guard.problem?.code;
   if (!code) return "";
-  if (code === "direction") return t("Set which way Z moves the lens towards the sample (under “More settings”).");
+  if (code === "direction") return t("Set which way Z moves the lens towards the sample (under “More”).");
   if (code === "holder") return t("Set the window of the sample holder, or switch “Keep clear of the holder” off.");
   if (code === "focus") {
     const names = guard.lenses.filter((l) => l.focus === null).map((l) => l.name).join(` ${t("and")} `);

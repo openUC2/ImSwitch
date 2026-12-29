@@ -1109,8 +1109,6 @@ const de = {
   "Move {axis} failed: {e}": "Fahrt von {axis} fehlgeschlagen: {e}",
   "Position stored": "Position gespeichert",
   "Could not store the position: {e}": "Die Position konnte nicht gespeichert werden: {e}",
-  "Slot {slot} optics saved": "Optik von Platz {slot} gespeichert",
-  "Could not save the optics: {e}": "Die Optik konnte nicht gespeichert werden: {e}",
   "Turret homing started": "Referenzfahrt des Objektivwechslers gestartet",
   "Homing failed: {e}": "Referenzfahrt fehlgeschlagen: {e}",
   "Switch speed set to {speed}": "Wechselgeschwindigkeit: {speed}",
@@ -3274,24 +3272,16 @@ const de = {
   "The revolver (A axis) drives to its endstop and re-references its position. Make sure nothing obstructs the turret.":
     "Der Objektivwechsler (Achse A) fährt an seinen Endschalter und setzt seine Position neu. Sicherstellen, dass nichts im Weg ist.",
   "Home turret": "Referenzfahrt des Wechslers",
-  "Change the switch speed?": "Umschaltgeschwindigkeit ändern?",
-  "The turret will move at {speedValue} steps/s when switching objectives (currently {moveSpeed}).":
-    "Der Objektivwechsler fährt dann mit {speedValue} Schritten/s (jetzt {moveSpeed}).",
-  "Set speed": "Geschwindigkeit setzen",
   "Switching to slot {pendingSlot}…": "Wechselt auf Platz {pendingSlot} …",
   "{label} in beam · {currentSlot}": "{label} im Strahl · {currentSlot}",
   "Objective unknown": "Objektiv unbekannt",
-  "Objective turret": "Objektivwechsler",
   "Calibration wizard": "Kalibrierassistent",
   "Two objectives sit on a motorised revolver. Switching slides the revolver along its A axis to the slot's stored turret position; with Z leveling on, the focus also moves by the difference between the two stored par-focal Z values, so the sample stays in focus. To set them: switch to a slot, centre it with the turret controls, focus on the sample, then press “Use current” for A and Z on that slot's card — or let the calibration wizard walk you through it.":
     "Zwei Objektive sitzen auf einem motorischen Wechsler. Beim Umschalten fährt er entlang seiner Achse A an die gespeicherte Position des Platzes; mit Z-Ausgleich fährt auch der Fokus um den Unterschied der beiden gespeicherten Z-Werte, und die Probe bleibt scharf. So werden sie gesetzt: auf einen Platz umschalten, mit der Steuerung des Wechslers zentrieren, auf die Probe scharfstellen und auf der Karte dieses Platzes bei A und Z „Aktuellen Wert“ drücken. Oder den Kalibrierassistenten verwenden, der Schritt für Schritt hindurchführt.",
   Turret: "Objektivwechsler",
   "Live view": "Livebild",
-  Maintenance: "Wartung",
   "Re-reference the revolver against its endstop, e.g. after a power cycle or a stall.":
     "Den Objektivwechsler am Endschalter neu referenzieren, z. B. nach dem Einschalten oder wenn er stecken geblieben ist.",
-  "Switch speed — currently {speed} steps/s.": "Umschaltgeschwindigkeit: derzeit {speed} Schritte/s.",
-  "New speed": "Neue Geschwindigkeit",
   "steps/s": "Schritte/s",
 
   // src/components/ObjectiveCalibrationWizard.js
@@ -3326,19 +3316,14 @@ const de = {
   "Save {label}": "{label} speichern",
   "Use current": "Aktuellen Wert",
   "Edit {label}": "{label} bearbeiten",
-  Optics: "Optik",
   Edit: "Bearbeiten",
-  "Set up": "Einrichten",
   Magnification: "Vergrößerung",
   NA: "NA",
   "The pixel size drives stitching, tiling and click-to-move — keep it in sync with the mounted objective.":
     "Mit der Pixelgröße rechnen Zusammensetzen, Kacheln und Klick-Fahrten: Sie muss zum eingesetzten Objektiv passen.",
-  "Save optics": "Optik speichern",
   "Stored positions": "Gespeicherte Positionen",
-  "Turret position (A)": "Position des Wechslers (A)",
   "Revolver A position that puts this objective under the optical axis.":
     "Stellung der Achse A, die dieses Objektiv auf die optische Achse bringt.",
-  "Par-focal focus (Z)": "Gespeicherter Fokus (Z)",
   "Z at which this objective is in focus. With Z leveling on, switching moves Z by the difference between the two stored foci.":
     "Z, bei dem dieses Objektiv scharf ist. Mit Z-Ausgleich fährt Z beim Umschalten um den Unterschied der beiden gespeicherten Fokuswerte.",
 
@@ -3601,8 +3586,6 @@ const de = {
   nominal: "Sollwert",
 
   // App.jsx: buttons in messages
-  "Objective page": "Seite „Objektive“",
-  "Travel range": "Verfahrbereich",
   "See the result": "Ergebnis ansehen",
   "Show the files": "Dateien zeigen",
 
@@ -3760,23 +3743,68 @@ const de = {
   field: "Bildfeld",
 
   // Lens protection: src/components/objective/, FRAMESettings/FrameHomingTab.js
+  // the page: ObjectiveController, LensProtectionPanel, LensCard, ZScale
+  Objectives: "Objektive",
+  "The Z limit stops every move of the stage before a lens reaches the sample: by hand, while focusing, when the lens changes and in scans. The gamepad reaches the motors directly and is not stopped.":
+    "Die Z-Grenze hält jede Tischbewegung an, bevor ein Objektiv die Probe erreicht: von Hand, beim Fokussieren, beim Objektivwechsel und in Scans. Das Gamepad spricht direkt mit den Motoren und wird nicht angehalten.",
+  "Z limit": "Z-Grenze",
+  "Nothing stops a lens before it touches the sample. Only the travel ranges count.":
+    "Nichts hält ein Objektiv an, bevor es die Probe berührt. Nur die Verfahrbereiche zählen.",
+  "Z was not homed since its motor board started, so nobody knows how close the lenses are. Until then Z only moves away from the sample and the turret does not turn.":
+    "Z wurde seit dem Start seiner Motorplatine nicht referenziert, niemand weiß also, wie nah die Objektive sind. Bis dahin fährt Z nur von der Probe weg, und der Objektivwechsler dreht nicht.",
+  "Home Z?": "Z referenzieren?",
+  "Z drives to its home switch and counts from there again. Look that nothing is in its way.":
+    "Z fährt zu seinem Referenzschalter und zählt von dort neu. Achte darauf, dass nichts im Weg ist.",
+  "Z drives to its home switch": "Z fährt zu seinem Referenzschalter",
+  "Set which way Z moves the lens towards the sample (under “More”).":
+    "Angeben, in welche Richtung Z das Objektiv zur Probe bewegt (unter „Mehr“).",
+  "Z stops at {z} µm. There the {name} is {past} past its focus, half its working distance.":
+    "Z hält bei {z} µm. Dort ist {name} {past} über seinen Fokus hinaus, den halben Arbeitsabstand.",
+  "Z stops at {z} µm. There the {name} is {past} past its focus.":
+    "Z hält bei {z} µm. Dort ist {name} {past} über seinen Fokus hinaus.",
+  "Z stops at {z} µm. There the {name} is {past} past its focus. Its working distance is not set, so that is all it gets.":
+    "Z hält bei {z} µm. Dort ist {name} {past} über seinen Fokus hinaus. Mehr gibt es nicht, solange sein Arbeitsabstand nicht gesetzt ist.",
+  "It would touch the sample first, so it sets the limit for both lenses.":
+    "Es würde die Probe zuerst berühren und setzt daher die Grenze für beide Objektive.",
+  "Z stops at {z} µm here, because of the {name} beside the beam: there the sample lies closer to it. The limit follows the stage.":
+    "Z hält hier bei {z} µm, wegen {name} neben dem Strahlengang: dort liegt die Probe näher an diesem Objektiv. Die Grenze folgt dem Tisch.",
+  "Z stops at {z} µm here: the sample holder hangs {depth} below the sample, and the {name} stays clear of it.":
+    "Z hält hier bei {z} µm: der Probenhalter reicht {depth} unter die Probe, und {name} bleibt davon weg.",
+  "Z stops at {z} µm here: the sample holder hangs below the sample, and the {name} stays clear of it.":
+    "Z hält hier bei {z} µm: der Probenhalter reicht unter die Probe, und {name} bleibt davon weg.",
+  "Z is at {now} and stops at {limit}": "Z steht bei {now} und hält bei {limit}",
+  "now {z}": "jetzt {z}",
+  "the turret may turn": "der Wechsler darf drehen",
+  retracted: "zurückgezogen",
+  "Z stops here": "Z hält hier",
+  "Sets the Z limit": "Setzt die Z-Grenze",
+  "Choose from the lens list…": "Aus der Objektivliste wählen…",
+  "In the beam at A": "Im Strahlengang bei A",
+  "Picture shifted against slot 1": "Bild versetzt gegen Platz 1",
+  "The stage goes this far when the lens changes, so that the same spot stays in the picture. The FRAME calibration measures it.":
+    "So weit fährt der Tisch beim Objektivwechsel, damit dieselbe Stelle im Bild bleibt. Die FRAME-Kalibrierung misst es.",
+  "measured on {day}": "gemessen am {day}",
+  "Measure again": "Neu messen",
+  Measure: "Messen",
+  "not used yet": "noch nicht benutzt",
+  "{ms} ms, gain {gain}": "{ms} ms, Verstärkung {gain}",
+  "as last used with this lens": "wie zuletzt mit diesem Objektiv",
+  "{mm} mm free height for the turret": "{mm} mm freie Höhe für den Wechsler",
+  "home the turret": "Wechsler referenzieren",
+  "switch speed": "Wechselgeschwindigkeit",
+  "Switch speed": "Wechselgeschwindigkeit",
+  // the toast of a refused move
+  "Objective page": "Seite „Objektive“",
+  "Travel range": "Verfahrbereich",
   "Lens protection": "Objektivschutz",
-  "Lens protection:": "Objektivschutz:",
   "Protect the lenses": "Objektive schützen",
-  "On, but not working": "Ein, aber ohne Wirkung",
-  "Stops every stage move before an objective reaches the sample: by hand, while focusing, when switching lenses and in scans. The gamepad reaches the motors directly and is not stopped.":
-    "Hält jede Tischbewegung an, bevor ein Objektiv die Probe erreicht: von Hand, beim Fokussieren, beim Objektivwechsel und in Scans. Das Gamepad spricht direkt mit den Motoren und wird nicht angehalten.",
   "The protection is switched on but cannot work:": "Der Schutz ist eingeschaltet, kann aber nicht arbeiten:",
   "The stage of this microscope cannot be protected: its driver does not check moves.":
     "Der Tisch dieses Mikroskops kann nicht geschützt werden: sein Treiber prüft Bewegungen nicht.",
-  "Set which way Z moves the lens towards the sample (under “More settings”).":
-    "Angeben, in welche Richtung Z das Objektiv zur Probe bewegt (unter „Weitere Einstellungen“).",
   "Set the window of the sample holder, or switch “Keep clear of the holder” off.":
     "Das Fenster des Probenhalters angeben oder „Halter freihalten“ ausschalten.",
   "Nothing keeps {names} away from the sample while no focus is stored. Focus with it and press “Use current”.":
     "Nichts hält {names} von der Probe fern, solange kein Fokus gespeichert ist. Damit fokussieren und „Aktuellen Wert“ drücken.",
-  "Z was not homed since the motor board started, so the height of the lens is not known. Home Z before you focus or change the lens.":
-    "Seit dem Start der Motorplatine gab es keine Referenzfahrt von Z, die Höhe des Objektivs ist also nicht bekannt. Z referenzieren, bevor du fokussierst oder das Objektiv wechselst.",
   "Lens protection is on": "Objektivschutz ist eingeschaltet",
   "Lens protection is off": "Objektivschutz ist ausgeschaltet",
   "Switch the lens protection off?": "Objektivschutz ausschalten?",
@@ -3793,13 +3821,11 @@ const de = {
   "{distance} left towards the sample": "Noch {distance} bis zur Grenze vor der Probe",
   "Too close by {distance}: Z only moves away from the sample":
     "Um {distance} zu nah: Z fährt nur noch von der Probe weg",
-  "Z stops at {z} µm": "Z hält bei {z} µm",
   "the sample holder is in the way here": "hier ist der Probenhalter im Weg",
   "the lens in the beam is not known, so both count":
     "das Objektiv im Strahlengang ist nicht bekannt, daher zählen beide",
   "because of {name} beside the beam": "wegen {name} neben dem Strahlengang",
   // one lens
-  "Choose lens…": "Objektiv auswählen…",
   "Working distance": "Arbeitsabstand",
   "Width of the front": "Breite der Front",
   "“WD” on the lens": "„WD“ auf dem Objektiv",
@@ -3892,7 +3918,6 @@ const de = {
   "Upside down": "Auf dem Kopf",
   "Choose STL file…": "STL-Datei auswählen…",
   // more settings
-  "More settings": "Weitere Einstellungen",
   "Direction of Z": "Richtung von Z",
   "direction of Z not set": "Richtung von Z nicht gesetzt",
   "larger Z is closer": "größeres Z ist näher",

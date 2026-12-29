@@ -1,7 +1,7 @@
 // src/components/objective/LensProtectionPanel.jsx
-// "Lens protection" on the objective page (docs/OBJECTIVE_GUARD.md): switch it on and off, set
-// the working distance of each lens, tell it where the sample lies and what the holder looks
-// like. The stage driver refuses every move that would bring a lens closer than set here.
+// The Z limit on the objective page (docs/OBJECTIVE_GUARD.md): where Z stops and which lens says
+// so, one card per lens, where the sample lies and what its holder looks like. The stage driver
+// refuses every move that would bring a lens closer than set here.
 import React, { useState } from "react";
 import {
   Accordion,
@@ -9,7 +9,7 @@ import {
   AccordionSummary,
   Alert,
   Box,
-  Chip,
+  Button,
   FormControlLabel,
   Paper,
   Switch,
@@ -18,20 +18,22 @@ import {
   Typography,
 } from "@mui/material";
 import ExpandMoreRoundedIcon from "@mui/icons-material/ExpandMoreRounded";
-import ShieldRoundedIcon from "@mui/icons-material/ShieldRounded";
-import GppMaybeRoundedIcon from "@mui/icons-material/GppMaybeRounded";
+import HomeRoundedIcon from "@mui/icons-material/HomeRounded";
 import ConfirmDialog from "../../mobile/components/ConfirmDialog.jsx";
+import LensCard from "./LensCard.jsx";
 import LensClearance from "./LensClearance.jsx";
 import LensPickerDialog from "./LensPickerDialog.jsx";
-import LensProtectionCard from "./LensProtectionCard.jsx";
 import SampleSurfacePanel from "./SampleSurfacePanel.jsx";
 import HolderPanel from "./HolderPanel.jsx";
 import NumberSetting from "./NumberSetting.jsx";
+import ZScale from "./ZScale.jsx";
 import useObjectiveGuard from "./useObjectiveGuard.js";
 import { fmt } from "./objectiveSlots";
 import { problemText, sameOptics } from "./lensProtection";
 import apiObjectiveControllerSetObjectiveParameters from "../../backendapi/apiObjectiveControllerSetObjectiveParameters.js";
+import apiPositionerControllerHomeAxis from "../../backendapi/apiPositionerControllerHomeAxis.js";
 import * as api from "../../backendapi/apiObjectiveGuard.js";
+import { openApp } from "../../utils/openApp.js";
 import { useT } from "../../i18n";
 
 function Fold({ title, summary, children }) {
@@ -71,7 +73,8 @@ function ZDirection({ guard, busy, onSettings }) {
   );
 }
 
-export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notify }) {
+/** `slots`: the stored values of each lens (getSlots); `children`: more settings of the turret. */
+export default function LensProtectionPanel({ slots, hasMotor, onStorePosition, onUseCurrent, onOpticsChanged, notify, children }) {
   const t = useT();
   const { guard, z, position, change, refresh } = useObjectiveGuard();
   const [busy, setBusy] = useState(false);
@@ -129,22 +132,27 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
       onConfirm: () => run(api.apiRetractObjective()),
     });
 
-  const chip = guard.active ? (
-    <Chip size="small" color="success" icon={<ShieldRoundedIcon />} label={t("On")} />
-  ) : paused ? (
-    <Chip size="small" color="warning" icon={<GppMaybeRoundedIcon />} label={t("On, but not working")} />
-  ) : (
-    <Chip size="small" variant="outlined" label={t("Off")} />
-  );
+  const askHomeZ = () =>
+    setConfirm({
+      title: t("Home Z?"),
+      text: t("Z drives to its home switch and counts from there again. Look that nothing is in its way."),
+      confirmLabel: t("Home Z"),
+      onConfirm: () => run(apiPositionerControllerHomeAxis("Z"), t("Z drives to its home switch")),
+    });
+
+  // a value of a lens was changed on its card: what the limit makes of it comes with the next state
+  const andRefresh = (action) => async (...args) => {
+    await action?.(...args);
+    refresh();
+  };
   const { surface, holder } = guard;
 
   return (
-    <Paper variant="outlined" component="section" aria-label={t("Lens protection")} sx={{ p: 2, borderRadius: 2, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
+    <>
+    <Paper variant="outlined" component="section" aria-label={t("Z limit")} sx={{ p: 2, borderRadius: 2, minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
       <Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-          <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{t("Lens protection")}</Typography>
-          {chip}
-          <Box sx={{ flex: 1 }} />
+          <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 700, flex: 1 }}>{t("Z limit")}</Typography>
           <FormControlLabel
             labelPlacement="start"
             control={
@@ -157,9 +165,11 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
             label={t("Protect the lenses")}
           />
         </Box>
-        <Typography variant="body2" sx={{ color: "text.secondary" }}>
-          {t("Stops every stage move before an objective reaches the sample: by hand, while focusing, when switching lenses and in scans. The gamepad reaches the motors directly and is not stopped.")}
-        </Typography>
+        {!guard.enabled && (
+          <Typography variant="body2" sx={{ color: "warning.main" }}>
+            {t("Nothing stops a lens before it touches the sample. Only the travel ranges count.")}
+          </Typography>
+        )}
       </Box>
 
       {problem && (
@@ -173,33 +183,46 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
         </Alert>
       )}
       {guard.enabled && guard.zHomed === false && (
-        <Alert severity="warning">
-          {t("Z was not homed since the motor board started, so the height of the lens is not known. Home Z before you focus or change the lens.")}
+        <Alert
+          severity="warning"
+          action={
+            <Button color="inherit" size="small" startIcon={<HomeRoundedIcon />} onClick={askHomeZ} disabled={busy}>
+              {t("Home Z")}
+            </Button>
+          }
+        >
+          {t("Z was not homed since its motor board started, so nobody knows how close the lenses are. Until then Z only moves away from the sample and the turret does not turn.")}
         </Alert>
       )}
 
       <LensClearance guard={guard} z={z} onRetract={askRetract} busy={busy} />
+      {guard.active && <ZScale guard={guard} z={z} />}
+    </Paper>
 
-      {guard.supported && (
-        <>
-          <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))" } }}>
-            {guard.lenses.map((lens) => (
-              <LensProtectionCard
-                key={lens.slot}
-                guard={guard}
-                lens={lens}
-                z={z}
-                onChange={(values) => setLens(lens.slot, values)}
-                onPick={() => setPicking(lens)}
-                onUseFocus={async () => {
-                  await onUseFocus?.(lens.slot);
-                  refresh();
-                }}
-              />
-            ))}
-          </Box>
+    <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "minmax(0, 1fr)", lg: "repeat(2, minmax(0, 1fr))" } }}>
+      {slots.map((slot) => {
+        const lens = guard.lenses.find((l) => l.slot === slot.index);
+        return (
+          <LensCard
+            key={slot.index}
+            slot={slot}
+            lens={lens}
+            guard={guard}
+            z={z}
+            hasMotor={hasMotor}
+            onChange={(values) => setLens(slot.index, values)}
+            onPick={() => setPicking(lens)}
+            onStorePosition={andRefresh((kind, value) => onStorePosition(slot.index, kind, value))}
+            onUseCurrent={andRefresh((kind) => onUseCurrent(slot.index, kind))}
+            onMeasure={() => openApp("frameSettings")}
+          />
+        );
+      })}
+    </Box>
 
-          <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+        {guard.supported && (
+          <>
             <Fold
               title={t("The sample")}
               summary={
@@ -239,29 +262,35 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
                 onClearModel={() => run(api.apiClearHolderModel())}
               />
             </Fold>
-            <Fold
-              title={t("More settings")}
-              summary={guard.zTowardSample === null ? t("direction of Z not set") : guard.zTowardSample === "positive" ? t("larger Z is closer") : t("smaller Z is closer")}
-            >
-              <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                <ZDirection guard={guard} busy={busy} onSettings={settings} />
-                {guard.hasTurret && (
-                  <NumberSetting
-                    label={t("Free height for the turret")}
-                    value={guard.turretClearanceUm / 1000}
-                    unit="mm"
-                    min={0}
-                    max={20}
-                    helper={t("The lens goes this far below the sample before the turret turns")}
-                    onSave={(v) => settings({ turretClearanceUm: v * 1000 })}
-                    sx={{ maxWidth: 340 }}
-                  />
-                )}
-              </Box>
-            </Fold>
+          </>
+        )}
+        <Fold
+          title={t("More")}
+          summary={[
+            guard.supported && (guard.zTowardSample === null ? t("direction of Z not set") : guard.zTowardSample === "positive" ? t("larger Z is closer") : t("smaller Z is closer")),
+            guard.hasTurret && t("{mm} mm free height for the turret", { mm: fmt(guard.turretClearanceUm / 1000, 1) }),
+            hasMotor && t("home the turret"),
+            t("switch speed"),
+          ].filter(Boolean).join(" · ")}
+        >
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            {guard.supported && <ZDirection guard={guard} busy={busy} onSettings={settings} />}
+            {guard.supported && guard.hasTurret && (
+              <NumberSetting
+                label={t("Free height for the turret")}
+                value={guard.turretClearanceUm / 1000}
+                unit="mm"
+                min={0}
+                max={20}
+                helper={t("The lens goes this far below the sample before the turret turns")}
+                onSave={(v) => settings({ turretClearanceUm: v * 1000 })}
+                sx={{ maxWidth: 340 }}
+              />
+            )}
+            {children}
           </Box>
-        </>
-      )}
+        </Fold>
+      </Box>
 
       <LensPickerDialog open={Boolean(picking)} lens={picking} onClose={() => setPicking(null)} onPick={pick} />
       <ConfirmDialog
@@ -277,6 +306,6 @@ export default function LensProtectionPanel({ onUseFocus, onOpticsChanged, notif
           action?.();
         }}
       />
-    </Paper>
+    </>
   );
 }

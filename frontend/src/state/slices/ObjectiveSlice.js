@@ -23,6 +23,7 @@ const initialObjectiveState = {
   availableObjectiveNAs: [0, 0],
   availableObjectivePixelSizes: [0, 0],
   slotConfigured: [true, true],
+  slotRecords: {}, // per slot: exposures, gains, calibrated (when), xyOffsets
   hasMotor: null, // false: no A axis, switching is software-only
   guard: null, // lens protection, as getObjectiveGuard answers; null: the backend has none
 
@@ -139,6 +140,9 @@ const objectiveSlice = createSlice({
     setSlotConfigured: (state, action) => {
       state.slotConfigured = action.payload;
     },
+    setSlotRecords: (state, action) => {
+      state.slotRecords = action.payload;
+    },
     setHasMotor: (state, action) => {
       state.hasMotor = action.payload;
     },
@@ -182,6 +186,7 @@ export const {
   setAvailableObjectiveNAs,
   setAvailableObjectivePixelSizes,
   setSlotConfigured,
+  setSlotRecords,
   setHasMotor,
   setGuard,
   resetState,

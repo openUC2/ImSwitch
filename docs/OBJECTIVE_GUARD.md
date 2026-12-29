@@ -13,10 +13,17 @@ It is on unless someone switched it off on the **Objective** page. It needs two 
 work: a stored focus, and the Z direction that leads to the sample. While one is missing there is no Z
 limit, and the Objective page says what is missing.
 
+The page shows the limit at the present place, the lens that sets it and why, and one card per lens with
+everything stored about it: name, magnification, NA, working distance, width of the front, focus, turret
+position, the shift of its picture, the pixel size and when it was measured, and the exposure and gain it
+was last used with. Motor Settings has the motors and their travel ranges only; the SiLA settings show the
+limit without a way to change it. A refused move gives the same message everywhere, with a button to the page
+that has the limit: the Objective page, or the travel range of the axis.
+
 ## Setting it up
 
-1. Objective page: set the working distance (WD) and the width of the front of both lenses. "Choose
-   lens…" fills in typical values; compare them with the engraving on the lens. A lens without a working
+1. Objective page: set the working distance (WD) and the width of the front of both lenses. "Choose from
+   the lens list…" fills in typical values; compare them with the engraving on the lens. A lens without a working
    distance may pass its focus by only 300 µm, and that stops the other lens too: the 4x can then keep
    the 20x from its focus.
 2. Run the FRAME calibration. It finds the Z direction to the sample and the focus of both lenses.
@@ -59,7 +66,7 @@ safe, ImSwitch goes back first and then sideways. A jog ends at the limit.
 - **Homing X or Y:** Z back to the retract height first. Homing all: Z first, and it stays at its end
   switch until X and Y are done, where that is the end away from the sample.
 - **After a power cycle** the board counts from 0, wherever the axes stand. Z has to be homed before it
-  may approach the sample or the turret may turn; X, Y and the turret count as being anywhere until they
+  may approach the sample or the turret may turn ("Home Z" on the Objective page); X, Y and the turret count as being anywhere until they
   are homed. When ImSwitch starts it homes a turret that was not homed, and for that Z first.
 - **Transport position:** on a FRAME it lies past the focus. It is refused unless the sample is out.
 - **Stop** calls off everything that was still to come: the way sideways, the turret, Z back up.

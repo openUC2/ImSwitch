@@ -1,7 +1,7 @@
 // src/components/objective/useObjectiveActions.js
 // Everything the objective UIs do to the backend, in one place: switching
 // slots (with the per-objective illumination presets), jogging the turret and
-// focus, storing positions / optics, homing and the switch speed.
+// focus, storing positions, homing and the switch speed.
 //
 // Used by the full ObjectiveController page and the compact ObjectiveSwitcher
 // in the Live View, which previously each carried their own copy of the
@@ -17,7 +17,6 @@ import { getConnectionSettingsState } from "../../state/slices/ConnectionSetting
 import apiObjectiveControllerMoveToObjective from "../../backendapi/apiObjectiveControllerMoveToObjective.js";
 import apiObjectiveControllerSetPositions from "../../backendapi/apiObjectiveControllerSetPositions.js";
 import apiObjectiveControllerCalibrateObjective from "../../backendapi/apiObjectiveControllerCalibrateObjective.js";
-import apiObjectiveControllerSetObjectiveParameters from "../../backendapi/apiObjectiveControllerSetObjectiveParameters.js";
 import apiObjectiveControllerSetMoveSpeed from "../../backendapi/apiObjectiveControllerSetMoveSpeed.js";
 import apiPositionerControllerMovePositioner from "../../backendapi/apiPositionerControllerMovePositioner.js";
 import apiPositionerControllerGetPositions from "../../backendapi/apiPositionerControllerGetPositions.js";
@@ -173,29 +172,6 @@ export default function useObjectiveActions() {
     [notify, refresh, t],
   );
 
-  /** optics: { name, magnification, NA, pixelsize } — empty fields are skipped. */
-  const saveOptics = useCallback(
-    async (slot, optics) => {
-      const params = { objectiveSlot: slot };
-      if (optics.name) params.objectiveName = optics.name;
-      if (optics.magnification !== "" && optics.magnification != null)
-        params.magnification = parseInt(optics.magnification, 10);
-      if (optics.NA !== "" && optics.NA != null) params.NA = parseFloat(optics.NA);
-      if (optics.pixelsize !== "" && optics.pixelsize != null)
-        params.pixelsize = parseFloat(optics.pixelsize);
-      try {
-        await apiObjectiveControllerSetObjectiveParameters(params);
-        refresh();
-        notify(t("Slot {slot} optics saved", { slot: slot + 1 }), "success");
-        return true;
-      } catch (e) {
-        notify(t("Could not save the optics: {e}", { e: errorText(e) }), "error");
-        return false;
-      }
-    },
-    [notify, refresh, t],
-  );
-
   /** Home the turret (A) against its endstop. */
   const home = useCallback(async () => {
     try {
@@ -228,7 +204,6 @@ export default function useObjectiveActions() {
     jog,
     readCurrentAZ,
     storePosition,
-    saveOptics,
     home,
     saveMoveSpeed,
     refresh,

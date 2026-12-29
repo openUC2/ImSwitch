@@ -28,6 +28,12 @@ const fetchObjectiveControllerGetStatus = (dispatch) => {
       dispatch(objectiveSlice.setAvailableObjectiveMagnifications(config.availableObjectiveMagnifications || [0, 0]));
       dispatch(objectiveSlice.setAvailableObjectiveNAs(config.availableObjectiveNAs || [0, 0]));
       dispatch(objectiveSlice.setAvailableObjectivePixelSizes(config.availableObjectivePixelSizes || [0, 0]));
+      dispatch(objectiveSlice.setSlotRecords({
+        exposures: config.availableObjectiveExposures,
+        gains: config.availableObjectiveGains,
+        calibrated: config.availableObjectiveCalibrated,
+        xyOffsets: config.availableObjectiveXYOffsets,
+      }));
       if (config.slotConfigured) dispatch(objectiveSlice.setSlotConfigured(config.slotConfigured));
 
       if (config.moveSpeed != null) dispatch(objectiveSlice.setMoveSpeed(config.moveSpeed));

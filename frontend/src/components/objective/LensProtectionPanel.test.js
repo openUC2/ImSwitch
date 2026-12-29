@@ -6,15 +6,19 @@ import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 import LensProtectionPanel from "./LensProtectionPanel.jsx";
 import LensClearance from "./LensClearance.jsx";
+import { spread } from "./ZScale.jsx";
+import { getSlots } from "./objectiveSlots";
 import { closeness, distanceLeft, length, problemText, ringColor } from "./lensProtection";
 import objectiveReducer from "../../state/slices/ObjectiveSlice";
 import positionReducer, { setPosition } from "../../state/slices/PositionSlice";
 import notificationReducer from "../../state/slices/NotificationSlice";
 import * as api from "../../backendapi/apiObjectiveGuard.js";
+import homeAxis from "../../backendapi/apiPositionerControllerHomeAxis.js";
 import setParameters from "../../backendapi/apiObjectiveControllerSetObjectiveParameters.js";
 import STATES from "../../__tests__/fixtures/objectiveGuard.json";
 
 jest.mock("../../backendapi/apiObjectiveControllerSetObjectiveParameters.js", () => ({ __esModule: true, default: jest.fn() }));
+jest.mock("../../backendapi/apiPositionerControllerHomeAxis.js", () => ({ __esModule: true, default: jest.fn() }));
 jest.mock("../../backendapi/apiObjectiveGuard.js", () => ({
   __esModule: true,
   ...jest.requireActual("../../backendapi/apiObjectiveGuard.js"),
@@ -35,6 +39,12 @@ const LIBRARY = [
   { id: "c", name: "Long 20x/0.45", magnification: 20, NA: 0.45, workingDistanceMm: 6.6, noseDiameterMm: 22 },
 ];
 
+const SLOTS = getSlots({
+  availableObjectivesNames: ["4x", "20x"], availableObjectiveMagnifications: [4, 20], availableObjectiveNAs: [0.1, 0.75],
+  availableObjectivePixelSizes: [0.596, 0.121], slotConfigured: [true, true], posX0: 29000, posX1: 0, posZ0: 4156, posZ1: 7166,
+  slotRecords: { exposures: [3, null], gains: [0, null], calibrated: ["2026-12-22T09:26:41", null], xyOffsets: [[0, 0], [715, 6866]] },
+});
+
 const newStore = () =>
   configureStore({ reducer: { objectiveState: objectiveReducer, position: positionReducer, notification: notificationReducer } });
 
@@ -44,10 +54,10 @@ const show = async (state, { z, props } = {}) => {
   const store = newStore();
   const view = render(
     <Provider store={store}>
-      <LensProtectionPanel {...props} />
+      <LensProtectionPanel slots={SLOTS} hasMotor {...props} />
     </Provider>,
   );
-  await screen.findByRole("region", { name: "Lens protection" });
+  await screen.findByRole("region", { name: "Z limit" });
   return { store, ...view };
 };
 const mainSwitch = () => screen.getByRole("checkbox", { name: "Protect the lenses" });
@@ -61,12 +71,13 @@ beforeEach(() => {
     api.apiClearObjectiveGuardSurface, api.apiTeachHolderEdge]
     .forEach((f) => f.mockResolvedValue(STATES.on));
   setParameters.mockResolvedValue({});
+  homeAxis.mockResolvedValue({});
 });
 
 test("nothing is shown for a backend without the protection", async () => {
   api.apiGetObjectiveGuard.mockRejectedValue({ response: { status: 404 } });
   const store = newStore();
-  const { container } = render(<Provider store={store}><LensProtectionPanel /></Provider>);
+  const { container } = render(<Provider store={store}><LensProtectionPanel slots={SLOTS} /></Provider>);
   await waitFor(() => expect(api.apiGetObjectiveGuard).toHaveBeenCalled());
   expect(container).toBeEmptyDOMElement();
 });
@@ -81,7 +92,7 @@ test("a move seen meanwhile counts more than the state that was on its way", asy
   let answer;
   api.apiGetObjectiveGuard.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
   const store = newStore();
-  render(<Provider store={store}><LensProtectionPanel /></Provider>);
+  render(<Provider store={store}><LensProtectionPanel slots={SLOTS} /></Provider>);
   act(() => { store.dispatch(setPosition({ z: 7650 })); });
   await act(async () => answer({ ...STATES.on, position: { x: 0, y: 0, z: 5000 } }));
   expect(await screen.findByText("16 µm left towards the sample")).toBeInTheDocument();
@@ -91,6 +102,7 @@ test("a move seen meanwhile counts more than the state that was on its way", asy
 test("it names a lens that nothing keeps away, and what a lens may do before its working distance is set", async () => {
   await show(STATES.fresh);
   expect(mainSwitch()).toBeChecked();
+  expect(within(card("20x")).getByText("not set")).toBeInTheDocument(); // the status says 0 for a focus nobody stored
   expect(screen.getByRole("alert")).toHaveTextContent(/^Nothing keeps 20x away from the sample while no focus is stored/);
   expect(within(card("4x")).getByText(/^May go 300 µm past its focus, half the working distance once that is set/)).toBeInTheDocument();
   expect(within(card("20x")).queryByText(/^May go/)).toBeNull();
@@ -121,7 +133,7 @@ test("a working distance is stored when the field is left, a wrong one is not", 
 test("a lens picked from the drawings brings its values; the mounted magnification comes first", async () => {
   const notify = jest.fn();
   await show(STATES.fresh, { props: { notify } });
-  fireEvent.click(within(card("20x")).getByRole("button", { name: "Choose lens…" }));
+  fireEvent.click(within(card("20x")).getByRole("button", { name: "Choose from the lens list…" }));
   const dialog = await screen.findByRole("dialog");
   await within(dialog).findByText("Nikon 20x/0.75");
   expect(within(dialog).queryByText("Plan 4x/0.10")).toBeNull();
@@ -132,7 +144,7 @@ test("a lens picked from the drawings brings its values; the mounted magnificati
 
 test("the list marks the lens that is set", async () => {
   await show(STATES.on);
-  fireEvent.click(within(card("20x")).getByRole("button", { name: "Choose lens…" }));
+  fireEvent.click(within(card("20x")).getByRole("button", { name: "Choose from the lens list…" }));
   const marked = await screen.findByRole("button", { current: true }); // throws if there are two
   expect(marked).toHaveTextContent(/Nikon 20x\/0\.75.*Set now/);
 });
@@ -140,7 +152,7 @@ test("the list marks the lens that is set", async () => {
 test("another lens than the one stored also changes the optics, and says what is left to do", async () => {
   const notify = jest.fn();
   await show(STATES.fresh, { props: { notify } });
-  fireEvent.click(within(card("20x")).getByRole("button", { name: "Choose lens…" }));
+  fireEvent.click(within(card("20x")).getByRole("button", { name: "Choose from the lens list…" }));
   fireEvent.click(await screen.findByText("Long 20x/0.45"));
   await waitFor(() => expect(notify).toHaveBeenCalled());
   expect(setParameters).toHaveBeenCalledWith({
@@ -153,7 +165,11 @@ test("on: the room left follows the stage; off needs a confirmation", async () =
   await show(STATES.on);
   expect(mainSwitch()).toBeChecked();
   expect(screen.getByText(/^2 mm left towards the sample$/)).toBeInTheDocument();
-  expect(screen.getByText("Z stops at 7,666 µm")).toBeInTheDocument();
+  expect(screen.getByText("Z stops at 7,666 µm. There the 20x is 500 µm past its focus, half its working distance. "
+    + "It would touch the sample first, so it sets the limit for both lenses.")).toBeInTheDocument();
+  expect(screen.getByRole("img", { name: "Z is at 5,666 µm and stops at 7,666 µm" })).toBeInTheDocument();
+  expect(within(card("20x")).getByText("Sets the Z limit")).toBeInTheDocument();
+  expect(within(card("4x")).queryByText("Sets the Z limit")).toBeNull();
   fireEvent.click(mainSwitch());
   expect(api.apiSetObjectiveGuardEnabled).not.toHaveBeenCalled();
   fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Switch off" }));
@@ -170,6 +186,47 @@ test("switching it on needs no second question", async () => {
 test("each lens says how far it may go past its focus", async () => {
   await show(STATES.on);
   expect(within(card("20x")).getByText(/^May go 500 µm past its focus. 500 µm stay free to the glass/)).toBeInTheDocument();
+});
+
+test("a card has everything stored about its lens, and stores what is typed in", async () => {
+  const onStorePosition = jest.fn();
+  await show(STATES.on, { props: { onStorePosition } });
+  const four = within(card("4x"));
+  expect(four.getByText("0.596 µm")).toHaveTextContent(/measured on .*2026/);
+  expect(four.getByText("3 ms, gain 0")).toHaveTextContent("as last used with this lens");
+  expect(four.queryByText("Picture shifted against slot 1")).toBeNull();
+  const twenty = within(card("20x"));
+  expect(twenty.getByText("X 715, Y 6,866 µm")).toBeInTheDocument();
+  expect(twenty.getByText("not used yet")).toBeInTheDocument();
+  expect(twenty.getByRole("button", { name: "Measure" })).toBeInTheDocument(); // nobody knows since when
+
+  fireEvent.change(four.getByLabelText("Name"), { target: { value: " Plan 4x " } });
+  fireEvent.blur(four.getByLabelText("Name"));
+  await waitFor(() => expect(setParameters).toHaveBeenCalledWith({ objectiveSlot: 0, objectiveName: "Plan 4x" }));
+  fireEvent.click(four.getByRole("button", { name: "Edit In the beam at A" }));
+  fireEvent.change(four.getByLabelText("In the beam at A"), { target: { value: "29010" } });
+  fireEvent.click(four.getByRole("button", { name: "Save In the beam at A" }));
+  expect(onStorePosition).toHaveBeenCalledWith(0, "a", 29010);
+});
+
+test("after a power cycle it offers to home Z, after a question", async () => {
+  await show({ ...STATES.on, zHomed: false });
+  fireEvent.click(within(screen.getByRole("alert")).getByRole("button", { name: "Home Z" }));
+  expect(homeAxis).not.toHaveBeenCalled();
+  fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Home Z" }));
+  await waitFor(() => expect(homeAxis).toHaveBeenCalledWith("Z"));
+});
+
+test("the limit says why it is lower here", async () => {
+  await show({ ...STATES.holder, limit: { ...STATES.holder.limit, z: 4366, why: "holder" } });
+  expect(screen.getByText(/^Z stops at [\d,]+ µm here: the sample holder hangs 2.8 mm below the sample/)).toBeInTheDocument();
+});
+
+test("labels of foci that lie close together do not cover each other", () => {
+  const places = spread([50, 51, 94]);
+  expect(places[1] - places[0]).toBeGreaterThanOrEqual(15);
+  expect(places[2] - places[1]).toBeGreaterThanOrEqual(15);
+  expect(places[2]).toBeLessThanOrEqual(92.5);
 });
 
 test("the sample: which side it is on goes along with the place", async () => {

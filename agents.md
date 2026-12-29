@@ -503,7 +503,9 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
   blocking `ZA` move where the stage has it (ESP32 stage), else Z then A; a refused Z still
   switches the turret and shows in `getstatus` → `lastFocusError`. `saveCurrentZPosition(slot)`
   stores the current Z as that objective's focus (Live View: "Store focus")
-- `calibrateObjective(homeDirection, homePolarity)` — **ask first**
+- `calibrateObjective(homeDirection, homePolarity)` — **ask first**. ImSwitch does the same by itself at its start
+  when the turret was not homed since its motor board started (power, reset, flash): it homes Z, homes
+  the turret and turns it to slot 0. So **ask first** before such a start as well
 - `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`; for the
   Z limit `workingDistance` (mm) and `noseDiameter` (mm). When the pixel size of a lens was measured:
   `getstatus` → `availableObjectiveCalibrated` (None: typed in, or not known)

@@ -67,7 +67,8 @@ safe, ImSwitch goes back first and then sideways. A jog ends at the limit.
   switch until X and Y are done, where that is the end away from the sample.
 - **After a power cycle** the board counts from 0, wherever the axes stand. Z has to be homed before it
   may approach the sample or the turret may turn ("Home Z" on the Objective page); X, Y and the turret count as being anywhere until they
-  are homed. When ImSwitch starts it homes a turret that was not homed, and for that Z first.
+  are homed. When ImSwitch starts it homes a turret that was not homed, and for that Z first;
+  then the turret turns to the first lens.
 - **Transport position:** on a FRAME it lies past the focus. It is refused unless the sample is out.
 - **Stop** calls off everything that was still to come: the way sideways, the turret, Z back up.
 - **FRAME calibration:** the turret turns with Z at its end switch; its focus searches end at the limit.

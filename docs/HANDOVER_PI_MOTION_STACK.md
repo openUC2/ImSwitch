@@ -418,7 +418,8 @@ The failure is `firmware_server`: the setup names `host.docker.internal`, which 
 **Boards that do not fit are flashed by ImSwitch itself** (added on the user's wish): 20 s after its start,
 the master first, then the nodes, then ImSwitch restarts. Every image carries its protocol number now and
 is read before the first board is touched, so a firmware server with old images changes nothing on the
-boards. `docs/FIRMWARE_VERSIONING.md`, "A new protocol number". So a first start of this branch on a FRAME
+boards. Tried with simulated old boards and the real images: seven boards in order, restart, the page loads
+itself again; with old images nothing is flashed and the page says why. `docs/FIRMWARE_VERSIONING.md`, "A new protocol number". So a first start of this branch on a FRAME
 with old boards flashes them as soon as its firmware source has the new images.
 
 The checks as rig tests (`imswitch/imcontrol/_test/hil/`): 3 and 5 `motor_state`, 4 `motor_ends`,

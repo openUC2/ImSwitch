@@ -8,7 +8,7 @@ What was built and why: `HANDOVER_PI_MOTION_STACK.md`. Every message between com
 
 | Repository | Branch | At least | Pull request |
 |---|---|---|---|
-| openUC2/ImSwitch | `feat/protocol-3` | `00dd2c50` | #350 |
+| openUC2/ImSwitch | `feat/protocol-3` | `2c4deeb8` | #350 |
 | openUC2/UC2-REST | `feat/protocol-3` | `d0e0b1a` | #160 |
 | youseetoo/uc2-esp32 | `feat/protocol-3` | `7a2b3b78` | #142 |
 
@@ -40,23 +40,21 @@ git fetch && git switch feat/protocol-3 && git pull --ff-only && git submodule u
 ```bash
 cd ../ImSwitch
 uv sync --frozen --extra dev                # dev = pytest, for the tests of section 6
-uv pip install --no-deps -e ../UC2-REST     # UC2-REST 0.3 is not on PyPI yet
 .venv/bin/python -c "from uc2rest.protocol import PROTOCOL; print(PROTOCOL)"        # has to say 3
 
 npm --prefix ./frontend install
 npm --prefix ./frontend run build           # the web app is not in git
 ```
 
-`uv sync` and a plain `uv run` put the old UC2-REST back, and ImSwitch then stops at its start with an
-`ImportError` from `uc2rest`. Repeat the second line after every `uv sync`, and start ImSwitch as in
-section 5.
+UC2-REST 0.3 is not on PyPI yet, so `uv sync` takes it from its branch, at the commit in `uv.lock`. To change
+UC2-REST yourself, put your folder in its place with `uv pip install --no-deps -e ../UC2-REST`; the next
+`uv sync` or `uv run` undoes that.
 
 With the Hik camera on Apple Silicon, use the Intel environment of the README instead, and `.venv-x86` for
 `.venv` in everything below:
 
 ```bash
 UV_PROJECT_ENVIRONMENT=.venv-x86 uv sync --frozen --extra dev --python cpython-3.13-macos-x86_64
-uv pip install --python .venv-x86 --no-deps -e ../UC2-REST
 ```
 
 ## 3. Put the firmware on the boards
@@ -219,7 +217,7 @@ updates the others over the CAN bus.
 
 | What you see | Why | What to do |
 |---|---|---|
-| `ImportError` from `uc2rest` at the start | the old UC2-REST is installed | the second line of section 2 |
+| `ImportError` from `uc2rest` at the start | the old UC2-REST is installed | the first `uv sync` of section 2, on the branch `feat/protocol-3` |
 | "Its firmware does not fit this ImSwitch" | a board with the old firmware | wait for the automatic update, or section 3 |
 | The update says that the images do not fit | the firmware source is an old release | `firmwareServerUrl` as in section 3 |
 | No board is found, but its port exists | another program has the port open, or the power of the board is off | close serial monitors and a second ImSwitch, `lsof /dev/cu.usbserial*` names them |

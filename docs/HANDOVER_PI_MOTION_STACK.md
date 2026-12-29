@@ -524,8 +524,8 @@ but `frame_calibration` pass. 2 and 7 are done by hand.
 **On a Mac**: `HANDOVER_MAC_PROTOCOL_3.md` has the commands from the first `git fetch` to the last test, and the
 way back.
 
-To try it on the Pi, ImSwitch's environment needs the new UC2-REST:
-`uv pip install --python .venv --no-deps -e /home/pi/UC2-REST`. With the old one ImSwitch does not start (an
+To try it on the Pi, ImSwitch's environment needs the new UC2-REST: `uv sync --frozen` brings it from its branch,
+`uv pip install --python .venv --no-deps -e /home/pi/UC2-REST` takes the folder on the Pi. With the old one ImSwitch does not start (an
 `ImportError` from `uc2rest`); with the old firmware it starts without a stage and updates the boards.
 Build the web app from this branch as well: `frontend/build` is not in git, and an older page asks for
 endpoints that are gone.
@@ -536,9 +536,9 @@ The branch `feat/slide-scanner` is the state before, for old boards with the old
 1. Firmware: merge, and release the images of every board.
 2. UC2-REST: push the tag `v0.3.0.0`, then merge to `master`. The workflow counts up from the highest tag,
    so 0.3.0.1 goes to PyPI. Without that tag it would be 0.2.0.56, which every older ImSwitch takes.
-3. ImSwitch: `uv lock --upgrade-package uc2-rest`, commit `uv.lock`, merge. Until then `uv sync --locked`
-   and the CI fail: 0.3.0 is not on PyPI. An older ImSwitch that stays in use needs `uc2-rest<0.3`.
-   The branch conflicts with `master` in `ESP32StageManager.py`: merge `master` into it first.
+3. ImSwitch: write `"uc2-rest>=0.3.0"` into `pyproject.toml` in place of the git URL, `uv lock --upgrade-package
+   uc2-rest`, commit both files, merge. Until then ImSwitch, its CI and its container take UC2-REST from the
+   branch `feat/protocol-3`. An older ImSwitch that stays in use needs `uc2-rest<0.3`.
 4. `youseetoo/uc2-flasher` (the web flasher and its container): it carries UC2-REST 0.2.0.48 and speaks the old
    protocol in its Test and Configure CAN tabs. Flashing itself works with every firmware.
 5. os-rpi: raise the versions of the firmware, ImSwitch and uc2-flasher containers in **one** commit

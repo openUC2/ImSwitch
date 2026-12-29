@@ -17,8 +17,8 @@
                     "image_height": 1000
                 },
                 "whiteBalance": {
-                    "red": 1.0,
-                    "blue": 1.0
+                    "red": 1.4561,
+                    "blue": 2.332
                 }
             },
             "forAcquisition": true,
@@ -283,12 +283,12 @@
         ],
         "immersions": [],
         "zPositions": [
-            4155.9375,
-            7166.25
+            7021.25,
+            9746.25
         ],
         "exposures": [
-            5.0,
-            8.0
+            3.0,
+            14.0
         ],
         "gains": [
             0.0,
@@ -304,6 +304,17 @@
                 0
             ]
         ],
+        "workingDistances": [
+            16.0,
+            1.0
+        ],
+        "noseDiameters": [
+            null,
+            10.0
+        ],
+        "limitModes": [],
+        "limitMargins": [],
+        "guard": {},
         "homeDirection": 1,
         "homePolarity": 0,
         "homeSpeed": 20000,
@@ -455,7 +466,7 @@
             "value": 255
         },
         "scanSpeedXY": 80000.0,
-        "plateMapRotationDeg": 0.0,
+        "plateMapRotationDeg": 180.0,
         "platePlacements": {
             "corning_384_wellplate_112ul_flat": {
                 "a1": [
@@ -1113,8 +1124,7 @@
         "StageCenterCalibration",
         "SiLa2",
         "Deconvolution",
-        "LedPanel",
-        "SLM"
+        "LedPanel"
     ],
     "hypha": null,
     "HistoScan": null,

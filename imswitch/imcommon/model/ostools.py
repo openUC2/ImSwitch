@@ -63,7 +63,7 @@ def restartSoftware(module="imswitch", forceConfigFile=False):
         args.extend(["--ext-data-folder", ext_data_folder])
 
     if config.data_folder:
-        args.extend(["--ext-data-folder", config.data_folder])
+        args.extend(["--data-folder", config.data_folder])
 
     # execute script with new arguments
     os.execv(sys.executable, args)

@@ -132,13 +132,14 @@ RUN \
 # The import check fails the build when the SiLA 2 server (SiLa2Controller) could not start: it
 # switches itself off at runtime when unitelabs-cdk does not import, e.g. when a uv.lock entry
 # misses one of its dependencies (structlog was missing until 2026-12).
+# The extra "dev" is pytest: os-rpi runs the hardware tests (imcontrol/_test/hil) inside this image.
 COPY . /opt/imswitch
 RUN \
   --mount=type=cache,sharing=locked,target=/var/cache/apt \
   --mount=type=cache,sharing=locked,target=/var/lib/apt \
   --mount=type=cache,target=/root/.cache/uv \
-  uv sync --frozen --inexact && \
-  .venv/bin/python -c "from unitelabs.cdk import Connector"
+  uv sync --frozen --inexact --extra dev && \
+  .venv/bin/python -c "from unitelabs.cdk import Connector; import pytest, pypdf, reportlab"
 
 # Place executables in the environment at the front of the path
 ENV PATH="/opt/imswitch/.venv/bin:$PATH"

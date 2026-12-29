@@ -97,6 +97,36 @@ def test_it_is_switched_off_to_store_a_focus():
     assert s["active"] and c._configManager.info.protect and s["limit"]["z"] == F20 + 600 + 500
 
 
+def test_the_stored_focus_goes_along_in_steps_and_the_limit_with_it():
+    c, stage, _ = make(z=F20 + 500)         # at the limit, and the picture is not sharp yet
+    with pytest.raises(StageLimitError):
+        stage.move(10, "Z")
+    assert c.stepStoredFocus(100) == {"z": F20 + 600, "focus": F20 + 100, "end": "reached"}
+    s = c.states[-1]
+    assert s["active"] and s["limit"]["z"] == F20 + 600 and s["limit"]["distance"] == 0
+    with pytest.raises(StageLimitError):    # the limit is that much further, not away
+        stage.move(10, "Z")
+    assert c.stepStoredFocus(-10)["focus"] == c._lenses[1].focusZ == F20 + 90
+    assert stage.getPosition()["Z"] == F20 + 590
+    for too_far in (0, 101, -101):
+        with pytest.raises(HTTPException) as e:
+            c.stepStoredFocus(too_far)
+        assert e.value.status_code == 422
+
+
+@pytest.mark.parametrize("setup, message", [
+    ({"z": F20 - 500}, "500 µm before the stored focus"),       # nobody can see there what the step does
+    ({"slot": 0, "z": F20 + 500}, "20x"),                       # not this lens, the one beside it is at its limit
+])
+def test_a_step_that_must_not_be_changes_nothing(setup, message):
+    c, stage, board = make(**setup)
+    foci = [lens.focusZ for lens in c._lenses]
+    with pytest.raises(HTTPException, match=message) as e:
+        c.stepStoredFocus(100)
+    assert e.value.status_code == 409 and [lens.focusZ for lens in c._lenses] == foci
+    assert not board.sent("motor")
+
+
 def test_a_lens_without_a_working_distance_gets_a_fixed_range():
     c, stage, _ = make(wd=(17.3, None))
     s = c.getObjectiveGuard()

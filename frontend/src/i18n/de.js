@@ -3311,6 +3311,10 @@ const de = {
   "Focus (Z)": "Fokus (Z)",
   "+ moves towards the sample": "+ fährt zur Probe hin",
   "Move focus by {um} µm": "Fokus um {um} µm bewegen",
+  "Stored focus": "Gespeicherter Fokus",
+  "moves with Z, and the Z limit with it": "geht mit Z mit, und die Z-Grenze auch",
+  "first go to Z {z} µm": "zuerst auf Z {z} µm fahren",
+  "Move stored focus by {um} µm": "Gespeicherten Fokus um {um} µm verschieben",
 
   // src/components/objective/ObjectiveSlotCard.jsx
   "Save {label}": "{label} speichern",

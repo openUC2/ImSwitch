@@ -26,6 +26,8 @@ export const apiTeachHolderEdge = (edge) => post("teachHolderEdge", null, { edge
 export const apiSetHolderModel = (model) => post("setHolderModel", model);
 export const apiClearHolderModel = () => post("clearHolderModel");
 export const apiRetractObjective = () => post("retractObjective");
+// the lens in the beam and its stored focus, by up to 100 µm either way; the Z limit goes along
+export const apiStepStoredFocus = (distance) => post("stepStoredFocus", null, { distance });
 
 /** The reason a request was refused: the backend's own sentence where it gave one. */
 export const refusalText = (e) => {

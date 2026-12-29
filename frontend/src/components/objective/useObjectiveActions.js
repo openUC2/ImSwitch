@@ -26,7 +26,7 @@ import {
   rememberObjectiveIllumination,
   restoreObjectiveIllumination,
 } from "../../middleware/objectiveIlluminationPresets.js";
-import { refusalText as errorText } from "../../backendapi/apiObjectiveGuard.js";
+import { apiStepStoredFocus, refusalText as errorText } from "../../backendapi/apiObjectiveGuard.js";
 import { useT } from "../../i18n";
 
 // moveToObjective only acknowledges the request; the turret moves on a backend
@@ -147,6 +147,15 @@ export default function useObjectiveActions() {
     [notify, t],
   );
 
+  /** The lens in the beam, its stored focus and the Z limit go by `distance` µm. */
+  const stepFocus = useCallback(
+    (distance) =>
+      apiStepStoredFocus(distance)
+        .then(refresh)
+        .catch((e) => notify(t("Move {axis} failed: {e}", { axis: "Z", e: errorText(e) }), "error")),
+    [notify, refresh, t],
+  );
+
   /** Fresh A/Z from the backend (the socket only pushes while moving). */
   const readCurrentAZ = useCallback(async () => {
     const data = await apiPositionerControllerGetPositions();
@@ -202,6 +211,7 @@ export default function useObjectiveActions() {
     isSwitching: pendingSlot !== null,
     switchTo,
     jog,
+    stepFocus,
     readCurrentAZ,
     storePosition,
     home,

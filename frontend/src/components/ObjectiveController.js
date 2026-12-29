@@ -222,7 +222,13 @@ const ObjectiveController = () => {
           >
             <LiveViewControlWrapper fill />
           </Box>
-          <ObjectiveJogPanel position={position} hasMotor={hasMotor} onJog={actions.jog} />
+          <ObjectiveJogPanel
+            position={position}
+            hasMotor={hasMotor}
+            onJog={actions.jog}
+            onStepFocus={actions.stepFocus}
+            onUseCurrentFocus={() => askUseCurrent(obj.guard.slot, "z")}
+          />
         </Section>
       </Box>
 

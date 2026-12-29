@@ -20,6 +20,7 @@ from imswitch.imcontrol.model.stage_limits import (LENS_LIBRARY, NOSE_MM, Above,
                                                    depth_of_field_um, suggest_lens)
 
 MAX_SURFACE_UM = 4000.0         # further from the stored focus it is not the same setup
+FOCUS_STEP_UM = 100.0           # so far a stored focus goes in one step (stepStoredFocus)
 HOLDER_DEFAULTS = {
     "enabled": False,
     # openings [x0, y0, x1, y1]: stage positions (device frame) at which the optical axis
@@ -482,6 +483,38 @@ class ObjectiveGuardApiMixin:
         except StageLimitError as e:
             raise HTTPException(409, {"reason": e.reason, "message": str(e)})
         return {"moved": moved, "z": float(self._guardStage.getPosition()["Z"])}
+
+    @APIExport(runOnUIThread=False, requestType="POST")
+    def stepStoredFocus(self, distance: float) -> dict:
+        """Moves the lens in the beam and its stored focus by the same ``distance`` (µm, up to 100 either
+        way), and the Z limit goes along: so a lens that the limit stops before the picture is sharp gets
+        on, step by step with the live picture in view, while the protection stays on. Refused (409) away
+        from the stored focus, and where another lens or the holder would come too close."""
+        self._needGuard()
+        if not 0 < abs(distance) <= FOCUS_STEP_UM:
+            raise HTTPException(422, f"A step is up to {FOCUS_STEP_UM:.0f} µm.")
+        stage = self._guardStage
+        z, slot = float(stage.getPosition()["Z"]), stage.guardSlot()        # asks the board
+        focus = None if slot is None else self._lenses[slot].focusZ
+        problem = ("Which objective is in the beam is not known: switch to one first." if slot is None else
+                   "Z was not homed since the motor board started: home it first." if not stage.limits.homed else
+                   f"No focus is stored for {self._lenses[slot].name}: focus with it and store it." if focus is None
+                   else "")
+        if not problem:
+            here = next(lens["focusHere"] for lens in self.getObjectiveGuard()["lenses"] if lens["slot"] == slot)
+            before = stage.limits.towards * (here - z)
+            if before > FOCUS_STEP_UM:
+                problem = f"Z is {before:.0f} µm before the stored focus: go to Z {here:.1f} µm first."
+        if problem:
+            raise HTTPException(409, problem)
+        self._configManager.update(slot, focusZ=focus + distance)
+        try:
+            end = stage.move(value=distance, axis="Z", is_absolute=False, is_blocking=True)
+        except StageLimitError as e:
+            self._configManager.update(slot, focusZ=focus)
+            raise HTTPException(409, {"reason": e.reason, "message": str(e)})
+        self._guardChanged(save=False)
+        return {"z": float(stage.getPosition()["Z"]), "focus": focus + distance, "end": end}
 
 
 __all__ = ["ObjectiveGuardApiMixin"]

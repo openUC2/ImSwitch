@@ -513,7 +513,8 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
   `getObjectiveGuardMap(slot, nx, ny)`, `getObjectiveLibrary()`; **ask first**:
   `setObjectiveGuardEnabled(enabled)`, `setObjectiveGuardSettings`, `addObjectiveGuardPoint`,
   `clearObjectiveGuardSurface`, `teachHolderEdge(edge)`, `setHolderModel`, `clearHolderModel`.
-  `retractObjective()` only moves Z away from the sample
+  `stepStoredFocus(distance)` (moves the lens **and its limit** up to 100 µm towards the sample: only
+  with somebody watching). `retractObjective()` only moves Z away from the sample
 - `setPositions(x0, x1, z0, z1, isBlocking)`, `setObjectivePosition(slot, position)`,
   `saveCurrentZPosition(slot)`, `setMoveSpeed(speed)`
 

@@ -43,8 +43,13 @@ rises above the highest place measured: on a tilted slide, measure its far end t
 forgotten when the sample is taken out (transport position) or "Another sample is in" is pressed.
 
 **Another lens or another holder.** The stored foci are then wrong, and the limit with them. The FRAME
-calibration finds the new focus as long as it lies before the old limit. If it is refused, switch the
-protection off, focus by hand while looking at the lens, store the focus, and switch it on again.
+calibration finds the new focus as long as it lies before the old limit.
+
+**The limit stops the lens before the picture is sharp.** Go on with **"Stored focus"** under the live
+picture of the Objective page, 10 or 100 µm a step: the lens, its stored focus and the Z limit go along
+together, and the protection stays on. Watch the picture, and the lens. Press "Use current" when it is
+sharp. The steps start within 100 µm of the stored focus, and end where another lens or the holder would
+come too close.
 
 ## What is allowed
 

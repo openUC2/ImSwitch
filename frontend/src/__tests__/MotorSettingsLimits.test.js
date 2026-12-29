@@ -6,6 +6,9 @@ import { configureStore } from "@reduxjs/toolkit";
 import notificationReducer, { setNotification } from "../state/slices/NotificationSlice";
 import MotorSettingsController from "../components/MotorSettingsController";
 
+jest.mock("../components/objective/useObjectiveGuard.js", () => () => ({
+  guard: { active: true, limit: { z: 10246.25, name: "20x Nikon" } },
+}));
 const mockApi = { get: jest.fn(), post: jest.fn() };
 jest.mock("../backendapi/createAxiosInstance", () => () => mockApi);
 
@@ -36,4 +39,7 @@ test("a refused move carries its axis to the toast", () => {
 test.each([["Z", "Z"], [undefined, "X"]])("asked for the limits of %s it opens at %s", async (limitsAxis, shown) => {
   show({ limitsAxis });
   expect(await screen.findByRole("tab", { name: shown })).toHaveAttribute("aria-selected", "true");
+  const note = screen.queryByText(/^Towards the sample Z stops at 10,246 µm. The 20x Nikon sets that/);
+  if (shown === "Z") expect(note).toBeInTheDocument();
+  else expect(note).toBeNull();
 });

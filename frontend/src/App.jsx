@@ -151,7 +151,7 @@ function ReduxNotificationBridge({ offerSettings = false }) {
         anchorOrigin: { vertical: "top", horizontal: "center" },
         action: (snackbarKey) => (
           <>
-            {offerSettings && item.limitAxis && (
+            {offerSettings && ["objectiveGuard", "travelLimit"].includes(item.limitReason) && (
               <Button
                 size="small"
                 color="inherit"
@@ -161,7 +161,7 @@ function ReduxNotificationBridge({ offerSettings = false }) {
                   closeSnackbar(snackbarKey);
                 }}
               >
-                {item.limitReason === "objectiveGuard" ? t("Lens protection") : t("Change limit")}
+                {item.limitReason === "objectiveGuard" ? t("Objective page") : t("Travel range")}
               </Button>
             )}
             {item.image && (
@@ -591,7 +591,7 @@ function App() {
     return () => window.removeEventListener(OPEN_APP_EVENT, onOpen);
   }, []);
 
-  // "Change limit" in the toast of a refused move
+  // "Travel range" in the toast of a refused move
   useEffect(() => {
     const onOpen = (e) => {
       setMotorLimitsAxis(e.detail?.axis || null);

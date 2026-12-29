@@ -27,7 +27,7 @@ beforeEach(() => {
   api.apiSiLa2GetSettings.mockResolvedValue(SETTINGS);
   api.apiSiLa2GetStatus.mockResolvedValue({
     running: true, state: "not ready", handover: "idle", locked: false,
-    focusGuard: { zTowardSample: "positive", measured: false, zLimit: null },
+    focusGuard: { zTowardSample: "positive", measured: true, zLimit: 10246.25, lens: "20x Nikon", retracted: 8746.25 },
     readiness: [{ Code: "focus guard not set", Message: "run the FRAME calibration" }],
   });
   api.apiSiLa2SetSettings.mockImplementation(async (body) => ({
@@ -41,6 +41,8 @@ test("shows the settings and the status, and saves only what changed", async () 
   const name = await screen.findByLabelText(/Server name/);
   expect(name).toHaveValue("FRAME 12");
   expect(await screen.findByText(/192.168.1.42:50052/)).toBeInTheDocument();
+  expect(screen.getByText(/^10,246 µm at the present place, set by the 20x Nikon. Read only/)).toBeInTheDocument();
+  expect(screen.getByText(/^8,746 µm. Clients see it as SafeFocusPosition/)).toBeInTheDocument();
   expect(await screen.findByText(/focus guard not set: run the FRAME calibration/)).toBeInTheDocument();
 
   fireEvent.change(name, { target: { value: "FRAME 13" } });

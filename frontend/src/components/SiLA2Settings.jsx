@@ -58,8 +58,11 @@ function StatusTable({ status, settings }) {
   }
   if (status.focusGuard) {
     const g = status.focusGuard;
-    rows.push(["Focus guard", `towards the sample ${g.zTowardSample === "negative" ? "-Z" : "+Z"}`
-      + `${g.measured ? "" : " (not measured)"}; ${g.zLimit == null ? "no Z limit" : `Z limit here ${Math.round(g.zLimit)} µm`}`]);
+    const um = (z) => `${Math.round(z).toLocaleString()} µm`;
+    rows.push(["Z limit", g.zLimit == null ? "none" : `${um(g.zLimit)} at the present place, set by the ${g.lens}. `
+      + "Read only: clients see it as FocusCeiling, and only the Objective page can change it."]);
+    if (g.retracted != null) rows.push(["Retracted lens", `${um(g.retracted)}. Clients see it as SafeFocusPosition.`]);
+    rows.push(["Towards the sample", `${g.zTowardSample === "negative" ? "-Z" : "+Z"}${g.measured ? "" : " (not measured)"}`]);
   }
   (status.cloud || []).forEach((c) => rows.push([`Cloud ${c.name}`, `${c.target} - ${c.connected ? "connected" : "not connected"}`]));
   if (status.constraintRevision != null) rows.push(["Constraint revision", String(status.constraintRevision)]);

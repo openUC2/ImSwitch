@@ -63,6 +63,8 @@ import apiUC2ConfigControllerGetJoystickDirection from "../backendapi/apiUC2Conf
 import apiUC2ConfigControllerSetJoystickDirection from "../backendapi/apiUC2ConfigControllerSetJoystickDirection";
 import apiUC2ConfigControllerGetSpeedMultiplier from "../backendapi/apiUC2ConfigControllerGetSpeedMultiplier";
 import apiUC2ConfigControllerSetSpeedMultiplier from "../backendapi/apiUC2ConfigControllerSetSpeedMultiplier";
+import useObjectiveGuard from "./objective/useObjectiveGuard.js";
+import { openApp } from "../utils/openApp.js";
 
 // Tab panel component
 const TabPanel = ({ children, value, index, ...other }) => (
@@ -76,6 +78,19 @@ const TabPanel = ({ children, value, index, ...other }) => (
     {value === index && <Box sx={{ pt: 2 }}>{children}</Box>}
   </div>
 );
+
+/** What else stops Z, and where that is set. */
+const ZLimitNote = () => {
+  const { guard } = useObjectiveGuard();
+  if (!guard?.active || !guard.limit) return null;
+  return (
+    <Grid item xs={12}>
+      <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => openApp("objective")}>Objective page</Button>}>
+        Towards the sample Z stops at {Math.round(guard.limit.z).toLocaleString()} µm. The {guard.limit.name} sets that, not this page.
+      </Alert>
+    </Grid>
+  );
+};
 
 // Axis configuration panel component
 const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL, showLimits }) => {
@@ -172,40 +187,6 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
                 onChange={(e) =>
                   handleChange("motion", "acceleration", parseInt(e.target.value))
                 }
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Min Position"
-                type="number"
-                size="small"
-                value={motion.minPos ?? ""}
-                onChange={(e) =>
-                  handleChange(
-                    "motion",
-                    "minPos",
-                    e.target.value ? parseFloat(e.target.value) : null
-                  )
-                }
-                helperText="Device frame µm (stage offset not applied); empty = no limit"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Max Position"
-                type="number"
-                size="small"
-                value={motion.maxPos ?? ""}
-                onChange={(e) =>
-                  handleChange(
-                    "motion",
-                    "maxPos",
-                    e.target.value ? parseFloat(e.target.value) : null
-                  )
-                }
-                helperText="Device frame µm; measured by the FRAME calibration"
               />
             </Grid>
           </Grid>
@@ -335,7 +316,7 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
         </AccordionDetails>
       </Accordion>
 
-      {/* Limit Settings */}
+      {/* Travel range */}
       <Accordion
         defaultExpanded={showLimits}
         ref={limitsRef}
@@ -343,7 +324,7 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
         <AccordionSummary expandIcon={<ExpandMore />}>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <Warning color="primary" />
-            <Typography variant="subtitle1">Limit Settings</Typography>
+            <Typography variant="subtitle1">Travel range</Typography>
             {(limits.enabled || limits.hardLimitsEnabled) && (
               <Chip label="Active" color="success" size="small" />
             )}
@@ -351,6 +332,40 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
         </AccordionSummary>
         <AccordionDetails>
           <Grid container spacing={2}>
+            <Grid item xs={12} sm={6} md={4}>
+              <TextField
+                fullWidth
+                label="Min Position"
+                type="number"
+                size="small"
+                value={motion.minPos ?? ""}
+                onChange={(e) =>
+                  handleChange(
+                    "motion",
+                    "minPos",
+                    e.target.value ? parseFloat(e.target.value) : null
+                  )
+                }
+                helperText="Device frame µm (stage offset not applied); empty = open on this side"
+              />
+            </Grid>
+            <Grid item xs={12} sm={6} md={4}>
+              <TextField
+                fullWidth
+                label="Max Position"
+                type="number"
+                size="small"
+                value={motion.maxPos ?? ""}
+                onChange={(e) =>
+                  handleChange(
+                    "motion",
+                    "maxPos",
+                    e.target.value ? parseFloat(e.target.value) : null
+                  )
+                }
+                helperText="Device frame µm; measured by the FRAME calibration; empty = open on this side"
+              />
+            </Grid>
             <Grid item xs={12}>
               <FormControlLabel
                 control={
@@ -359,9 +374,10 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
                     onChange={(e) => handleChange("limits", "enabled", e.target.checked)}
                   />
                 }
-                label="Refuse moves and stop jogs outside Min/Max Position (travel range)"
+                label="Refuse moves and stop jogs outside this range"
               />
             </Grid>
+            {axis === "Z" && <ZLimitNote />}
             <Grid item xs={12}>
               <Divider sx={{ my: 1 }} />
               <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>

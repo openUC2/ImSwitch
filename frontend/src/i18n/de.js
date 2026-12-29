@@ -3601,7 +3601,8 @@ const de = {
   nominal: "Sollwert",
 
   // App.jsx: buttons in messages
-  "Change limit": "Grenze ändern",
+  "Objective page": "Seite „Objektive“",
+  "Travel range": "Verfahrbereich",
   "See the result": "Ergebnis ansehen",
   "Show the files": "Dateien zeigen",
 

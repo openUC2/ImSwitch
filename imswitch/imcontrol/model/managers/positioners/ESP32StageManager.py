@@ -455,7 +455,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         for before, leg in zip(legs, legs[1:]):
             if self._ended(motion, timeout) != "reached" or self.guardCalledOff(asked, targets):
                 raise self._limitBlocked(f"{'/'.join(leg)} not moved: {'/'.join(before)} had to go first and was "
-                                         "stopped. Lens protection, Objective page.", reason=GUARD_REASON, axis="Z")
+                                         "stopped.", reason=GUARD_REASON, axis="Z")
             with self._guardMutex:      # something else may have moved meanwhile
                 self.checkMove(leg, travel=limited)
                 motion = self._startMove(leg, speed, acceleration, asked)

@@ -238,6 +238,7 @@ class SiLa2Controller(ImConWidgetController):
         ctx = self._ctx
         if ctx is not None:
             lab, stage = ctx.handover.labware or {}, ctx.micro.stage
+            limit = stage.manager.zLimit() if stage.has_stage() else None
             out.update({"state": ctx.state(), "handover": ctx.handover.state,
                         "labwareOnStage": [lab.get("LabwareType", ""),
                                            lab.get("LabwareUniqueId", "")],
@@ -247,7 +248,8 @@ class SiLa2Controller(ImConWidgetController):
                         "lockRemainingS": ctx.lock.remaining(),
                         "focusGuard": {"zTowardSample": ctx.policy.z_toward_sample,
                                        "measured": ctx.policy.direction_measured,
-                                       "zLimit": stage.z_limit() if stage.has_stage() else None},
+                                       "zLimit": limit and limit.z, "lens": limit and limit.lens.name,
+                                       "retracted": stage.safe_z() if limit else None},
                         "calibratedPlates": self._calibratedPlates()})
         return out
 

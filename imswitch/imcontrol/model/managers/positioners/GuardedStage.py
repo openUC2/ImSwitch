@@ -207,7 +207,7 @@ class GuardedStageMixin:
             if nearer > 0 and not any(p.sure for p in self.sample.points):
                 why += (f" An autofocus found the sample {nearer:.0f} µm nearer than the stored focus: if that was "
                         "wrong, tell the Objective page that another sample is in.")
-        return self._limitBlocked(why + " Lens protection, Objective page.", reason=GUARD_REASON, axis="Z")
+        return self._limitBlocked(why, reason=GUARD_REASON, axis="Z")
 
     def guardAsk(self) -> Dict[str, object]:
         """Something is to be moved. From now on a Stop calls it off."""
@@ -293,6 +293,6 @@ class GuardedStageMixin:
         kwargs = {} if speed is None else {"speed": speed}
         self.move(value=back - self._guardOffset("Z"), axis="Z", is_absolute=True, is_blocking=True, **kwargs)
         if sign * (max(self._guardRange("Z"), key=lambda z: sign * z) - back) > ARRIVED_UM:
-            raise self._limitBlocked("The lens was stopped on its way back from the sample. Nothing else was moved. "
-                                     "Lens protection, Objective page.", reason=GUARD_REASON, axis="Z")
+            raise self._limitBlocked("The lens was stopped on its way back from the sample. Nothing else was moved.",
+                                     reason=GUARD_REASON, axis="Z")
         return True

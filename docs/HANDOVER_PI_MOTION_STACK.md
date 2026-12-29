@@ -487,6 +487,8 @@ FRAME's boards only the master needs it; until then it refuses the first two wit
 - `/tmc_get` restarted every board that has no motor driver of its own, the master of the FRAME among them.
 - A fault that a motor board reported named axis 1, whichever axis it was. A strobe on a laser board that is not
   there was answered with `bad_request` instead of `unreachable`. `/route_get` had lost the names of its fields.
+- `tools/flash_frame.py` takes the folders of GitHub's build, too (`gh run download RUN -p 'firmware-images-*'`,
+  then the script with all of them). It found the image of every board of the FRAME in a trial without a board.
 - The boards without a CAN bus did not compile any more. All 18 images build now. A UC2 v4 also moved each axis by
   two steps at every start, and as a hybrid it listed a laser 0 that it does not have.
 
@@ -499,7 +501,9 @@ want of the part: v4 in 29 s, v4 with CAN in 58 s, the HAT with two motor boards
 **In ImSwitch since then**: positions ten times a second instead of five; "Stored focus" on the Objective page (the
 focus, its stored value and the Z limit go along in steps of 10 or 100 µm); "Search all ports" when the board is
 not found, and a port name that this computer does not have counts as "auto"; the light no longer stays off after
-a lens change to a lens that was left in the dark.
+a lens change to a lens that was left in the dark. A turret that is homed or moved with the stage's own buttons
+brings the right lens name and pixel size with it. The page "Board & firmware" begins with the version of every
+board.
 
 **The baseline** (check 1, 2026-12-28, master v2026.1.0-beta.0-17-g4809683-dirty, nodes v2026.0.0-beta.5): 12
 passed, 2 skipped, 1 failed. X, Y, Z and the turret went 10 µm and came back; both cameras gave pictures.

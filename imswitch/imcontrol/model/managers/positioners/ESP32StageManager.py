@@ -670,6 +670,7 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             if hp["endposrelease"]:
                 self._go({axis: -side * abs(hp["endposrelease"])}, speed, asked, is_absolute=False)
             self._motor.set_position(self.axisIds[axis], 0)
+            self._sync()
             ended = "reached"
         else:
             hard = hp["hard"] if hardHome is None else hardHome

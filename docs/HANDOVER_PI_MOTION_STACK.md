@@ -522,7 +522,7 @@ The checks as rig tests (`imswitch/imcontrol/_test/hil/`): 3 and 5 `motor_state`
 but `frame_calibration` pass. 2 and 7 are done by hand.
 
 **On a Mac**: `HANDOVER_MAC_PROTOCOL_3.md` has the commands from the first `git fetch` to the last test, and the
-way back.
+way back. **What is different for people, setup files and scripts**: `PROTOCOL_3_CHANGES.md`.
 
 To try it on the Pi, ImSwitch's environment needs the new UC2-REST: `uv sync --frozen` brings it from its branch,
 `uv pip install --python .venv --no-deps -e /home/pi/UC2-REST` takes the folder on the Pi. With the old one ImSwitch does not start (an

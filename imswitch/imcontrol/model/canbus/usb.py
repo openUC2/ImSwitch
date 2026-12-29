@@ -35,12 +35,12 @@ _FLASH_SIZES = {0x0: "1MB", 0x1: "2MB", 0x2: "4MB", 0x3: "8MB", 0x4: "16MB"}
 
 
 def board_identity(info: dict) -> dict:
-    """{fwVersion, fwImage, pindef, isMaster, canId, mac} from what a board says it is (uc2rest
-    Serial.info or FirmwareMismatch.info)."""
+    """{fwVersion, fwImage, pindef, isMaster, canId, mac, protocol} from what a board says it is
+    (uc2rest Serial.info or FirmwareMismatch.info). protocol 1: older than the number itself."""
     board = str(info.get("board") or "")
     return {"fwVersion": info.get("firmware"), "fwImage": info.get("image"), "pindef": board,
             "isMaster": info.get("role") == "master" or "master" in board.lower(),
-            "canId": info.get("node") or None, "mac": info.get("mac")}
+            "canId": info.get("node") or None, "mac": info.get("mac"), "protocol": info.get("uc2") or 1}
 
 
 class UsbFlasher:

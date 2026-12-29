@@ -24,6 +24,7 @@ from imswitch.imcontrol.model.canbus import (CanNetwork, FirmwareServer, UpdateH
                                              recommend_image, update_status)
 from imswitch.imcontrol.model.canbus import bus as bus_module
 from imswitch.imcontrol.model.canbus import firmware_server as server_module
+from imswitch.imcontrol.model.canbus.images import image_protocol
 
 OLD = "UC2-ESP v2.0"
 NEW = "v2026.0.0-beta.4-7-gbd08544-t20260930125929"
@@ -268,9 +269,10 @@ def test_board_identity():
     motor = board_identity({"uc2": 3, "firmware": NEW, "image": MOTOR_Y, "role": "node", "node": 12,
                             "board": "UC2_canopen_slave_motor", "mac": "aa:bb"})
     assert motor == {"fwVersion": NEW, "fwImage": MOTOR_Y, "pindef": "UC2_canopen_slave_motor",
-                     "isMaster": False, "canId": 12, "mac": "aa:bb"}
+                     "isMaster": False, "canId": 12, "mac": "aa:bb", "protocol": 3}
     # the firmware before this protocol does not tell its role
-    assert board_identity({"board": "UC2_canopen_master", "firmware": OLD, "node": 1})["isMaster"]
+    old = board_identity({"board": "UC2_canopen_master", "firmware": OLD, "node": 1})
+    assert old["isMaster"] and old["protocol"] == 1
     assert board_identity({"board": "UC2_3", "role": "standalone", "node": 0})["canId"] is None
 
 
@@ -558,6 +560,77 @@ def test_master_counts_as_done_only_with_the_new_version(server, tmp_path, monke
     monkeypatch.setattr(net.usb, "run", lambda **kw: {"status": "success"})
     _, state = run(net, can_ids=[], include_master=True)
     assert state["state"] == "failed" and "reports" in state["steps"][0]["message"]
+
+
+def image(name, protocol):
+    """An app image as uc2-esp32 builds it: its name and its protocol at 0x120."""
+    return bytes(0x120) + name.encode().ljust(63, b"\0") + bytes([protocol]) + bytes(500)
+
+
+def test_image_protocol():
+    assert image_protocol(image(MASTER, 3)) == 3
+    assert image_protocol(image(MASTER, 0)) is None     # built before this byte
+    assert image_protocol(IMAGE) is None and image_protocol(bytes(1000)) is None
+
+
+@pytest.fixture
+def old_stand(server, tmp_path, monkeypatch):
+    """(net, usb, bus, flashed): a master and two nodes with an old firmware, a third that fits, and a
+    server whose images fit. The bus can only be scanned once the master fits."""
+    server.__init__({name: image(name, 3) for name in (MASTER, MOTOR_Y, LED)})
+    usb = {"connected": False, "pindef": "UC2_canopen_master", "isMaster": True, "fwVersion": OLD,
+           "canId": 1, "serialport": "/dev/ttyUSB0", "protocol": 1}
+    bus = {12: dict(node(12, "motor"), uc2=1), 30: dict(node(30, "led"), uc2=1), 14: dict(node(14, "motor"), uc2=3),
+           20: dict(node(20, "laser", reachable=False), uc2=0)}
+    net = CanNetwork(lambda: SimpleNamespace(can=can if usb["protocol"] == 3 else None), URL, tmp_path, Link(),
+                     UpdateHooks(usb_info=lambda: usb), logger=logging.getLogger("test"), protocol=3)
+    can = SimpleNamespace(scan=lambda timeout, probe_range=False: scan_result(*bus.values()))
+    flashed = []
+
+    def usb_run(**kw):
+        flashed.append(kw["firmware_filename"])
+        usb.update(fwVersion=NEW, protocol=3)
+        return {"status": "success"}
+
+    def upload(can_id, filename, expected_version, cancel):
+        flashed.append(can_id)
+        bus[can_id].update(fwVersion=NEW, uc2=3)
+        return {"status": "success", "message": "ok"}
+    monkeypatch.setattr(net.usb, "run", usb_run)
+    monkeypatch.setattr(net.ota, "upload", upload)
+    return net, usb, bus, flashed
+
+
+def test_boards_that_do_not_fit_are_updated_the_master_first(old_stand):
+    net, usb, bus, flashed = old_stand
+    [master] = net.updater.check()["devices"]
+    assert master["update_status"] == "misfit"
+    _, state = run(net, only_misfits=True)
+    assert state["state"] == "success", state
+    assert flashed == [MASTER, 12, 30]          # node 14 fits, although its version is old; 20 is not there
+    assert [step["status"] for step in state["steps"]] == ["done"] * 3 and state["homing_required"]
+    assert net.updater.start(only_misfits=True)["reasons"] == ["Nothing to update."]
+    bus[30]["uc2"] = 1                          # one board exchanged for an old one
+    assert run(net)[1]["state"] == "success" and flashed[3:] == [30]    # also when somebody starts it by hand
+
+
+def test_images_that_do_not_fit_are_not_flashed(old_stand, server):
+    net, usb, _, flashed = old_stand
+    server.__init__({name: image(name, 0) for name in (MASTER, MOTOR_Y, LED)})
+    for how in ({"only_misfits": True}, {"include_master": True}):
+        _, state = run(net, **how)
+        assert state["state"] == "failed" and "does not fit" in state["message"], state
+        assert URL in state["message"] and state["steps"][0]["status"] == "skipped"
+    server.files.pop(MASTER), server.manifest["files"].pop(MASTER)
+    assert "No image" in net.updater.start(only_misfits=True)["reasons"][0]
+    assert flashed == [] and not net.guard.can.locked()
+
+
+def test_a_board_newer_than_the_program_is_left_alone(old_stand):
+    net, usb, _, flashed = old_stand
+    usb["protocol"] = 4
+    assert "Update the program" in net.updater.start(only_misfits=True)["reasons"][0]
+    assert flashed == []
 
 
 def test_bus_module_has_no_imswitch_dependency():

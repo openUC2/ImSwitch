@@ -4,7 +4,8 @@ check(): read-only — version.json, the USB board's identity and a bus scan.
 start(): an unattended run in a background thread — refuses while the host
 says it is busy, then before_update (e.g. lasers off), each CAN node one at a
 time, the USB master last, and stops at the first failure. A board counts as
-done only when it reports the new version afterwards.
+done only when it reports the new version afterwards. With only_misfits it
+updates the boards that speak an older protocol than the host, the USB board first.
 """
 import datetime
 import logging
@@ -13,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .images import choose_image, legacy_image, update_status
+from .images import choose_image, image_protocol, legacy_image, update_status
 
 
 @dataclass
@@ -31,9 +32,9 @@ class UpdateHooks:
 
 
 class FirmwareUpdater:
-    def __init__(self, server, bus, ota, usb, guard, hooks: UpdateHooks, logger=None):
+    def __init__(self, server, bus, ota, usb, guard, hooks: UpdateHooks, logger=None, protocol=None):
         self.server, self.bus, self.ota, self.usb, self.guard = server, bus, ota, usb, guard
-        self.hooks = hooks
+        self.hooks, self.protocol = hooks, protocol
         self._log = logger or logging.getLogger(__name__)
         self.state = {"state": "idle", "steps": []}
         self.cancel_event = threading.Event()
@@ -47,7 +48,8 @@ class FirmwareUpdater:
         firmware falls back to the pindef (USB) or its CAN id ("mapping").
         update_status: up_to_date | update_available | device_newer | unknown
         (image on the server, but no version.json to compare with) |
-        no_firmware (no image on the server) | unreachable.
+        no_firmware (no image on the server) | unreachable | misfit (it speaks
+        another protocol than the host, "protocol").
         server_reachable is False when the server answered neither with
         version.json nor with a file listing."""
         manifest = self.server.manifest()
@@ -61,6 +63,8 @@ class FirmwareUpdater:
                 status = "unreachable"
             elif on_server and filename not in on_server:
                 status = "no_firmware"
+            elif self._misfit(fields):
+                status = "misfit"
             else:
                 status = update_status(installed, available)
             return {**fields, "installed_version": installed or None, "filename": filename,
@@ -79,20 +83,25 @@ class FirmwareUpdater:
             devices.append(entry(usb.get("fwVersion") or master.get("fwVersion"), image, source,
                                  canId=master.get("canId"), deviceTypeStr=pindef or "usb",
                                  connection="usb", build=master.get("build"),
-                                 mac=usb.get("mac") or master.get("mac")))
+                                 mac=usb.get("mac") or master.get("mac"), protocol=usb.get("protocol")))
         for node in scan.get("scan", []):
             devices.append(entry(node.get("fwVersion"),
                                  node.get("fwImage") or legacy_image(node.get("canId")),
                                  "reported" if node.get("fwImage") else "mapping",
                                  reachable=node.get("statusStr") != "unreachable",
                                  canId=node.get("canId"), deviceTypeStr=node.get("deviceTypeStr"),
-                                 connection="can", build=node.get("build"), mac=node.get("mac")))
+                                 connection="can", build=node.get("build"), mac=node.get("mac"),
+                                 protocol=node.get("uc2")))
         return {"status": "success", "firmware_server": self.server.location,
                 "server_reachable": bool(on_server),
                 "server_version": manifest.get("version"),
                 "server_commit_time": manifest.get("commit_time"),
-                "updates_available": sum(d["update_status"] == "update_available" for d in devices),
+                "updates_available": sum(d["update_status"] in _OUTDATED for d in devices),
                 "devices": devices}
+
+    def _misfit(self, device) -> bool:
+        """The board speaks another protocol than the host (0 and None: it did not say)."""
+        return bool(self.protocol and device["protocol"] and device["protocol"] != self.protocol)
 
     def _listed_images(self) -> set:
         try:
@@ -106,12 +115,15 @@ class FirmwareUpdater:
     def blockers(self) -> list:
         return self.guard.busy_reasons() + list(self.hooks.blockers())
 
-    def start(self, can_ids=None, include_master=False) -> dict:
+    def start(self, can_ids=None, include_master=False, only_misfits=False) -> dict:
         """{"status": "started", "steps"} or {"status": "refused", "reasons"}.
-        *can_ids* default: every node whose status is update_available;
+        *can_ids* default: every node whose status is update_available or misfit;
         explicitly listed nodes are updated whatever their status. Without
         version.json on the server nothing is update_available, so boards must
-        be listed explicitly and are reported as flashed but not verified."""
+        be listed explicitly and are reported as flashed but not verified.
+        *only_misfits*: the boards that speak an older protocol than the host, and
+        no others. The USB board goes first when it is one: the nodes behind it can
+        only be asked afterwards, and join the run then."""
         if self.state.get("state") == "running":
             return {"status": "refused", "reasons": ["A firmware update is already running."]}
         reasons = self.blockers()
@@ -121,6 +133,11 @@ class FirmwareUpdater:
         if not check.get("server_reachable"):
             return {"status": "refused", "reasons": [
                 f"The firmware server {self.server.location} is not reachable."]}
+        if only_misfits:
+            can_ids, include_master, newer = self._misfits(check)
+            if newer:
+                return {"status": "refused", "reasons": [
+                    f"{', '.join(newer)}: the firmware is newer than this program. Update the program."]}
         steps, problems = self._plan(check, can_ids, include_master)
         if problems or not steps:
             return {"status": "refused", "reasons": problems or ["Nothing to update."]}
@@ -131,7 +148,7 @@ class FirmwareUpdater:
         self.state = {"state": "running", "server_version": check["server_version"], "steps": steps,
                       "current": None, "homing_required": False, "message": "Starting…",
                       "started": _now(), "finished": None}
-        self.thread = threading.Thread(target=self._run, name="FirmwareUpdate", daemon=True)
+        self.thread = threading.Thread(target=self._run, args=(only_misfits,), name="FirmwareUpdate", daemon=True)
         self.thread.start()
         return {"status": "started", "steps": steps}
 
@@ -146,11 +163,33 @@ class FirmwareUpdater:
         self.state["message"] = "Cancelling after the current board…"
         return {"status": "cancelling"}
 
+    def _misfits(self, check):
+        """(CAN ids, is the USB board one, labels of those newer than the host)."""
+        found = [d for d in check["devices"] if self._misfit(d)]
+        usb = any(d["connection"] == "usb" for d in found)
+        return ([] if usb else [d["canId"] for d in found], usb,
+                [_label(d) for d in found if d["protocol"] > self.protocol])
+
+    def _get_images(self, steps):
+        """Every image is here and fits the host before the first board is touched."""
+        manifest = self.server.manifest()
+        for step in steps if self.protocol else ():
+            name = step["filename"]
+            path = self.server.download(name, manifest)
+            if path is None:
+                raise RuntimeError(f"{name} could not be downloaded from {self.server.location}.")
+            number = image_protocol(path.read_bytes())
+            if number != self.protocol:
+                raise RuntimeError(
+                    f"The firmware on {self.server.location} ({manifest.get('version') or 'no version'}) does not fit "
+                    f"this program: {name} speaks {f'protocol {number}' if number else 'an older protocol'}, "
+                    f"{self.protocol} is needed. Choose another firmware source.")
+
     @staticmethod
     def _plan(check, can_ids, include_master):
         by_id = {d.get("canId"): d for d in check["devices"] if d["connection"] == "can"}
         wanted = can_ids if can_ids is not None else [
-            cid for cid, d in by_id.items() if d["update_status"] == "update_available"]
+            cid for cid, d in by_id.items() if d["update_status"] in _OUTDATED]
         steps, problems = [], []
         for cid in wanted:
             d = by_id.get(cid)
@@ -168,10 +207,12 @@ class FirmwareUpdater:
                 steps.append(_step(usb))
         return steps, problems
 
-    def _run(self):
+    def _run(self, only_misfits):
         """Background thread; holds guard.can (taken by start) throughout."""
         state = self.state
         try:
+            state["message"] = "Downloading the firmware…"
+            self._get_images(state["steps"])
             state["message"] = "Preparing (lasers off)…"
             self.hooks.before_update()
             for index, step in enumerate(state["steps"]):
@@ -187,9 +228,13 @@ class FirmwareUpdater:
                     self.hooks.motor_restarted()
                 if not ok:
                     break
-            for step in state["steps"]:
-                if step["status"] == "pending":
-                    step["status"] = "skipped"
+                if only_misfits and step["connection"] == "usb":
+                    check = self.check()
+                    more, problems = self._plan(check, self._misfits(check)[0], False)
+                    if problems:
+                        raise RuntimeError(" ".join(problems))
+                    self._get_images(more)
+                    state["steps"] += more      # this loop goes on with them
             failed = any(s["status"] == "failed" for s in state["steps"])
             if failed:
                 final = "failed"
@@ -203,6 +248,9 @@ class FirmwareUpdater:
             final, message = "failed", f"Aborted: {e}"
         finally:
             self.guard.can.release()
+        for step in state["steps"]:
+            if step["status"] == "pending":
+                step["status"] = "skipped"
         state.update(state=final, message=message, current=None, finished=_now())
         self._log.info(f"Firmware update finished: {final} — {message}")
 
@@ -235,6 +283,9 @@ class FirmwareUpdater:
         if installed != step["to_version"]:
             return False, f"Flashed, but the master reports {installed!r}."
         return True, f"Running {installed}"
+
+
+_OUTDATED = ("update_available", "misfit")
 
 
 def _step(device):

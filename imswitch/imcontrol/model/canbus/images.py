@@ -84,6 +84,13 @@ def choose_image(fw_image, pindef, can_id, on_server) -> tuple:
     return image, "mapping"
 
 
+def image_protocol(data: bytes):
+    """The number of the protocol an app image speaks, None when it does not say (built before protocol 3).
+    It stands behind the image's name, 63 bytes, at a fixed place of the file (uc2-esp32 OtaImage.h)."""
+    tag = data[0x120:0x160]
+    return (tag[63] or None) if len(tag) == 64 and tag.startswith(b"esp32_") else None
+
+
 def merged_name(image: str) -> str:
     """esp32_X.bin -> esp32_X_merged.bin (bootloader + partitions, flashed at 0x0)."""
     return image[:-len(".bin")] + "_merged.bin" if image.endswith(".bin") else image

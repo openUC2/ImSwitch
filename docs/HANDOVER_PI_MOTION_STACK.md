@@ -400,43 +400,47 @@ After each package: `AGENTS.md` section 4 and the documents it names say what is
 ### State 2026-12-29
 
 On the branches `feat/protocol-3` of all three repositories, pushed. Everything that needs no hardware is
-done. The master and the nodes 10, 11, 12, 13, 30 and 60 of the FRAME run the new firmware
-(`v2026.01.19-4-26-g47c9955`, built on the Pi). **ImSwitch of this branch has not run with them yet, and no
-motor has moved with them.**
+done. All nine boards of the FRAME, the master and the nodes 10, 11, 12, 13, 30, 31, 32 and 60, run the
+newest firmware (`v2026.01.19-4-36-g8e4a561`, built on the Pi), and ImSwitch of this branch has run with
+them. What has moved so far: Z and the turret homed when it started, and every axis went 10 µm and came
+back. **Not yet: homing X and Y, a long move, a lens change, any light, a scan.**
 
-- Nodes 31 (LED strip) and 32 (LED panel) are on the bus again, still with the old protocol. Until they are
-  flashed, ImSwitch of this branch has no stage; it flashes them itself 20 s after its start. The machine
-  name on the panel, which node 32 has in a debug build, is in this branch as well (`9c02b5e0`).
-- The newest firmware (`v2026.01.19-4-36-g8e4a561`, with the fixes below) is built in `build/fw-images` of
-  uc2-esp32 on the Pi and passed the checks in the simulator. It is not on any board yet.
-- All axes say 0 and "not homed", while the stage stands at about X 79.5 mm, Y 42.4 mm, Z 9.8 mm. Home
-  before any absolute move.
+- When ImSwitch starts after the motor boards restarted (power, reset, flash), it homes Z, then the turret,
+  and turns the turret to the first lens. On the FRAME that is the 4x at A 29000, so that start is a lens
+  change. On 2026-12-29 it ran with a copy of the setup that has the 20x in the first slot, and the turret
+  stayed where it was.
+- X and Y say 0 and "not homed", while the stage stands at about X 79.5 mm, Y 42.4 mm. Home them before
+  any absolute move.
 - The container `imswitch-server-1` took the serial port after every boot. A systemd drop-in stops it now
   as soon as Forklift has started it: `/etc/systemd/system/forklift-apply.service.d/50-no-imswitch-container.conf`.
 
 | # | Done | Open |
 |---|---|---|
 | 0 | the table of section 4; check 1 with the old firmware and the old code (below) | |
-| 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md`; check 2 on seven boards; a wrong image was refused | `firmware_server` of check 2; nodes 31 and 32 |
+| 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md`; check 2 (nodes 31 and 32 were flashed once, the others three times); a wrong image was refused | |
 | 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32; check 7, and check 3 at rest | check 3 during a move, checks 4, 5, 6 and 8 |
-| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator | the rig tests on the FRAME, against the baseline |
+| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator; on the FRAME the four of the baseline: 15 passed, none failed or skipped | the rig tests that move further than 10 µm |
 | 4 | limits, lens records, focus points, SiLA | checks 9 to 11 |
 | 5 | performance mode | check 12 |
 | 6 | the pages, as drawn; `docs/OBJECTIVE_GUARD.md` says what is where | the user sees it on the FRAME |
 
-**Measured on the FRAME** (2026-12-29, nothing moved):
+**Measured on the FRAME** (2026-12-29, with the newest firmware):
 
 | What | Result |
 |---|---|
-| Flashing, each board twice | master 15 s over USB; a node 49 to 55 s over CAN, always at the first attempt. Once with `tools/flash_frame.py`, once with ImSwitch's updater (node 30 by hand, first of all) |
+| Flashing | master 15 s over USB, three times; a node 47 to 55 s over CAN, 20 times, always at the first attempt. With `tools/flash_frame.py`, once with ImSwitch's updater |
 | An old node behind the new master | takes the new image |
 | The GPIO image sent to node 30 | refused after the first 4 KB with `wrong_image`; the node stays as it is |
 | Check 7 | old master: `FirmwareMismatch` 0.7 s after opening the port. Old nodes behind the new master: named in `outdated_nodes`, without a position. ImSwitch's dialog was only seen with simulated boards |
-| Check 3 at rest, 500 × `motor.state()` | never moving, all four axes in every answer, always fresh; median 37 ms, longest 51 ms |
-| Connecting, with the bus scan | 1.1 to 1.2 s. Opening the port does not restart the master |
-| Stop at rest | one axis 51 ms, four axes 96 to 140 ms |
-| CAN bus errors | only while a board starts; none in 49 s of rest, queries, scans and Stops |
-| A light whose node is absent | an error after 76 ms |
+| Check 3 at rest, 500 × `motor.state()` | never moving, all four axes in every answer, always fresh; median 13 ms, longest 43 ms (before the fixes below 37 and 51 ms) |
+| Connecting, with the bus scan | 1.2 s. Opening the port does not restart the master |
+| Stop at rest | one axis 22 to 55 ms, four axes 76 to 106 ms; through ImSwitch over HTTP 33 and 84 ms (median) |
+| Stop during a bus scan | 93 ms (median), longest 133 ms (before the fixes 1.0 s) |
+| CAN bus errors | only while a board starts; none in 33 s of rest, queries, scans and Stops |
+| A light whose node is absent | an error after 42 ms |
+| Start of ImSwitch | answers after 17 s; Z homed from 9.8 mm in 5.1 s, the turret, which stood at its end, in 1.5 s |
+| 10 µm and back, each axis | `reached`, and back at the old position |
+| Both cameras | pictures with the full size of the sensor |
 
 **Tried in a simulator** (2026-12-29): the master and four motor boards with the firmware of this branch, in
 Espressif's QEMU on a virtual CAN bus, with UC2-REST and ImSwitch on top. The motor boards make their steps in
@@ -452,8 +456,8 @@ software there and have an end switch at both ends of the travel. The LED boards
 | An update of a motor board over CAN | complete after 75 s; the board comes back with the new image and its position. The image of another role is refused after 1 s |
 | An old motor board on the bus (v2026.0.0-beta.5 or v2026.1.0-beta.0) | alone on the bus it took the new image in 7 of 8 trials. ImSwitch's automatic update found it, began by itself 20 s after the start and said why it gave up; it did not get to its end, because the simulated boards lose many CAN frames when the Pi is busy with four of them. None was lost on the FRAME |
 
-**Faults this showed.** Fixed since, but the fixes of the firmware are **not on the boards yet** (uc2-esp32
-`69c0197f` to `8e4a5615`):
+**Faults this showed**, all fixed; the fixes of the firmware are on the boards (uc2-esp32 `69c0197f` to
+`8e4a5615`):
 
 - One bus error, as every starting board causes, stopped all commands to the nodes for a second.
 - A Stop waited until a bus scan was over, up to a second.
@@ -464,8 +468,8 @@ software there and have an end switch at both ends of the travel. The LED boards
 - `/motor_get` said `moving: 0` until the motor board had reported a new command. A host that asked in that
   moment took the move for over: an objective change never ended. Found in the simulator.
 - One lost CAN frame made a whole update over CAN fail shortly before its end (`sdo_chunk_failed`); the board
-  kept its old image. The CANopen library counted the bytes that it sent again twice. None was lost in the 12
-  updates over CAN on the FRAME. Found in the simulator, where every update broke off.
+  kept its old image. The CANopen library counted the bytes that it sent again twice. None was lost in the first
+  12 updates over CAN on the FRAME. Found in the simulator, where every update broke off.
 - Homing X from the far end of its travel ended with `timeout`: the way takes 20.2 s, and `homeTimeoutX` of the
   FRAME is 20 s. ImSwitch allows the time that the travel range needs now.
 
@@ -594,7 +598,8 @@ axis just does not move. With the protocol of section 6 that is a reply `ok: 0`,
 
 ## 10. Not verified
 
-- Everything that moves, homes or switches a light with the new firmware.
+- On the FRAME with the new firmware: homing X and Y, every move of more than 10 µm, lens changes, lights,
+  scans.
 - Whether the Caddy line of 5.3 gives the listing ImSwitch expects: the images were served by a small
   script instead.
 - Everything about performance mode on hardware.

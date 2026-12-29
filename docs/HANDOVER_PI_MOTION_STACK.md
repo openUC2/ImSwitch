@@ -531,6 +531,13 @@ Build the web app from this branch as well: `frontend/build` is not in git, and 
 endpoints that are gone.
 The branch `feat/slide-scanner` is the state before, for old boards with the old UC2-REST.
 
+**A microscope can try the whole way before anything is released.** GitHub builds both containers from the branches:
+`ghcr.io/openuc2/imswitch:pr-350`, with UC2-REST from its branch, and `ghcr.io/youseetoo/firmware-image-server:pr-142`.
+Write them into `deployments/imswitch.pkg/deployment.compose.yml` and `deployments/firmware.pkg/deployment.compose.yml`
+on a branch of os-rpi, then on one FRAME `forklift plt switch github.com/openUC2/os-rpi@BRANCH`, `forklift plt stage`,
+and reboot. ImSwitch updates the boards by itself then. Not tried yet; on this Pi remove the drop-in that stops the
+ImSwitch container first.
+
 **Order of the release**, once the checks have passed:
 
 1. Firmware: merge, and release the images of every board.

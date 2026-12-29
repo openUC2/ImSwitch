@@ -404,17 +404,21 @@ After each package: `AGENTS.md` section 4 and the documents it names say what is
 ### State 2026-12-29
 
 On the branches `feat/protocol-3` of all three repositories, pushed. Everything that needs no hardware is
-done. All nine boards of the FRAME, the master and the nodes 10, 11, 12, 13, 30, 31, 32 and 60, run the
-newest firmware (`v2026.01.19-4-36-g8e4a561`, built on the Pi), and ImSwitch of this branch has run with
-them. What has moved so far: Z and the turret homed when it started, and every axis went 10 µm and came
-back. **Not yet: homing X and Y, a long move, a lens change, any light, a scan.**
+done. All nine boards of the FRAME, the master and the nodes 10, 11, 12, 13, 30, 31, 32 and 60, run
+firmware of this branch (`v2026.01.19-4-36-g8e4a561`, built on the Pi). It has changed since
+(`v2026.01.19-4-46`, built by GitHub): the lock of the gamepad and the pause of a scan need the new image on
+the master.
+
+What has moved so far: Z and the turret homed when ImSwitch started, every axis went 10 µm and came back,
+and the user worked with it for 20 minutes (below): homing of Z, X and Y, long moves, lens changes, the LED.
+**Not yet: a Stop during a move, a scan, performance mode, the calibration.**
 
 - When ImSwitch starts after the motor boards restarted (power, reset, flash), it homes Z, then the turret,
   and turns the turret to the first lens. On the FRAME that is the 4x at A 29000, so that start is a lens
   change. On 2026-12-29 it ran with a copy of the setup that has the 20x in the first slot, and the turret
   stayed where it was.
-- X and Y say 0 and "not homed", while the stage stands at about X 79.5 mm, Y 42.4 mm. Home them before
-  any absolute move.
+- All four axes are homed. At 13:46 UTC the stage stood at X 99.9 mm, Y 53.6 mm, Z 9742.8 µm, with the turret
+  at the 20x (A 0). The 20x itself has been taken out, and the sample is still in.
 - The container `imswitch-server-1` took the serial port after every boot. A systemd drop-in stops it now
   as soon as Forklift has started it: `/etc/systemd/system/forklift-apply.service.d/50-no-imswitch-container.conf`.
 
@@ -422,11 +426,11 @@ back. **Not yet: homing X and Y, a long move, a lens change, any light, a scan.*
 |---|---|---|
 | 0 | the table of section 4; check 1 with the old firmware and the old code (below) | |
 | 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md`; check 2 (nodes 31 and 32 were flashed once, the others three times); a wrong image was refused | |
-| 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32; check 7, and check 3 at rest | check 3 during a move, checks 4, 5, 6 and 8 |
+| 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32; checks 3 and 7 | checks 4, 5, 6 and 8 |
 | 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator; on the FRAME the four of the baseline: 15 passed, none failed or skipped | the rig tests that move further than 10 µm |
-| 4 | limits, lens records, focus points, SiLA | checks 9 to 11 |
+| 4 | limits, lens records, focus points, SiLA; check 9 with the 20x, check 10 | check 9 with the 4x, check 11 |
 | 5 | performance mode | check 12 |
-| 6 | the pages, as drawn; `docs/OBJECTIVE_GUARD.md` says what is where | the user sees it on the FRAME |
+| 6 | the pages, as drawn; `docs/OBJECTIVE_GUARD.md` says what is where; the user has worked with them on the FRAME, and what they missed is in | the user sees the newest pages: focus in steps of 10 and 100 µm, search for the port |
 
 **Measured on the FRAME** (2026-12-29, with the newest firmware):
 
@@ -445,6 +449,19 @@ back. **Not yet: homing X and Y, a long move, a lens change, any light, a scan.*
 | Start of ImSwitch | answers after 17 s; Z homed from 9.8 mm in 5.1 s, the turret, which stood at its end, in 1.5 s |
 | 10 µm and back, each axis | `reached`, and back at the old position |
 | Both cameras | pictures with the full size of the sensor |
+
+**The user's own work on the FRAME** (2026-12-29, from the log of their ImSwitch; the motions 13:28 to 13:42 UTC,
+the program ran on):
+
+| What | Result |
+|---|---|
+| 1,302 requests to the board in 3 h 50 min | each answered, none refused; the master did not restart |
+| 189 motions and homings | each with exactly one end: 183 reached, 3 at an end switch, 3 replaced by the next move. What was reached stood exactly at its target |
+| Check 3 | 431 positions read during motions and 2,895 at rest: `moving` always right, during a move always between start and target, never the position of another axis |
+| Homing | Z 5 s, Y 5 s, X 18 s from 103 mm |
+| Z into its end switch at 25 mm/s | stops 0.25 and 0.32 mm behind it, on the side away from the sample |
+| Check 9, 20x | Z came up to 10242.8 µm, which is the limit, and no further: 16 moves refused, each naming the 20x |
+| Check 10 | six lens changes. From the focus of the 20x Z went back to 8742.8 µm, then the turret turned, then Z came to the focus of the 4x. The other way Z was low enough, and came up after the turret |
 
 **Tried in a simulator** (2026-12-29): the master and four motor boards with the firmware of this branch, in
 Espressif's QEMU on a virtual CAN bus, with UC2-REST and ImSwitch on top. The motor boards make their steps in

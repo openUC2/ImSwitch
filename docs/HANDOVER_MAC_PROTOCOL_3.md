@@ -179,8 +179,9 @@ Go down this list, and stop at the first failure:
 | 7 | `frame_calibration` | everything; it writes the setup file | the calibration slides in the holder |
 | 8 | `focus_map --sample-in` | the turret, X and Y over 3 mm, Z around the focus, with light | a slide that is in focus at the stored positions |
 
-On the FRAME of the Pi only step 1 has run with protocol 3: 15 of 15 passed. Steps 2 to 6 and 8 passed with
-simulated boards, so without real motors and light. Step 7 has not run with protocol 3 at all.
+On the FRAME of the Pi only step 1 has run with protocol 3: 15 of 15 passed. By hand, all axes were homed and
+moved there and the lens was changed six times, and every move ended where it should. Steps 2 to 6 and 8
+passed with simulated boards, so without real motors and light. Step 7 has not run with protocol 3 at all.
 
 By hand, because no test covers it:
 

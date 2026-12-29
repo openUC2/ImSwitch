@@ -213,11 +213,13 @@ class PixelCalibrationController(LiveUpdatedController):
         """Keeps a calibration in the setup (None: removes it) and applies it to the camera when that
         objective is in place."""
         cameras = {k: v for k, v in self._cameras(detectorName, objectiveId).items() if k != detectorName}
+        lens = self._lens(detectorName, objectiveId)
         if matrix is not None:
             cameras[detectorName] = matrix
-        lens = self._lens(detectorName, objectiveId)
         if lens:
-            self._master.objectiveManager.update(lens.slot, cameras=cameras)
+            days = {**lens.calibrated, detectorName: time.strftime("%Y-%m-%dT%H:%M:%S") if matrix is not None else None}
+            self._master.objectiveManager.update(lens.slot, cameras=cameras,
+                                                 calibrated={k: v for k, v in days.items() if v})
         else:
             self._setupInfo.PixelCalibration = PixelCalibrationInfo(cameras)
             try:

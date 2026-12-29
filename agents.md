@@ -498,14 +498,15 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
 - `moveToObjective(slot, skipZ=False)` — **ask first**; the turret sweeps across the sample.
   Without skipZ it moves Z by the difference of the stored foci (`z0`/`z1`): measure both on
   the same spot first, a stale difference drives the high magnification into the slide. The
-  turret keeps each objective's camera exposure and gain (`objective.exposures`/`gains`,
+  turret keeps each objective's camera exposure and gain (`exposureMs`/`gain` of its record,
   `getstatus` → `availableObjectiveExposures`) and sets them on arrival. Turret and Z go in one
   blocking `ZA` move where the stage has it (ESP32 stage), else Z then A; a refused Z still
   switches the turret and shows in `getstatus` → `lastFocusError`. `saveCurrentZPosition(slot)`
   stores the current Z as that objective's focus (Live View: "Store focus")
 - `calibrateObjective(homeDirection, homePolarity)` — **ask first**
 - `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`; for the
-  Z limit `workingDistance` (mm) and `noseDiameter` (mm)
+  Z limit `workingDistance` (mm) and `noseDiameter` (mm). When the pixel size of a lens was measured:
+  `getstatus` → `availableObjectiveCalibrated` (None: typed in, or not known)
 - Lens protection: `getObjectiveGuard()` (state, the Z limit here and the distance to it),
   `getObjectiveGuardMap(slot, nx, ny)`, `getObjectiveLibrary()`; **ask first**:
   `setObjectiveGuardEnabled(enabled)`, `setObjectiveGuardSettings`, `addObjectiveGuardPoint`,

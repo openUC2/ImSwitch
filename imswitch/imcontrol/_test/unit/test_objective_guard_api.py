@@ -102,7 +102,8 @@ def test_a_lens_without_a_working_distance_gets_a_fixed_range():
     s = c.getObjectiveGuard()
     assert s["active"] and s["problem"] is None and s["lenses"][1]["missing"] == ["workingDistance"]
     assert s["limit"]["z"] == F20 + 300 and s["lenses"][1]["suggestion"]["workingDistanceMm"] == 1.0
-    s = c.setObjectiveParameters(1, workingDistance=1.0, noseDiameter=24)
+    s = c.setObjectiveParameters(1, workingDistance=1.0, noseDiameter=24, pixelsize=0.12)
+    assert c._lenses[1].cameras == {"Cam": 0.12} and c._lenses[1].calibrated == {}
     assert c._lenses[1].workingDistanceMm == 1.0 and c.getObjectiveGuard()["limit"]["z"] == F20 + 500
 
 

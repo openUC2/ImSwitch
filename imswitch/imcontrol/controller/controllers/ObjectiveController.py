@@ -811,7 +811,7 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         self._configManager.update(objectiveSlot, **_given(
             NA=NA, magnification=magnification, name=objectiveName, turretA=position,
             workingDistanceMm=workingDistance, noseDiameterMm=noseDiameter,
-            cameras=lens.withPixelSize(self.detector.name, pixelsize) if pixelsize else None))
+            **(lens.withPixelSize(self.detector.name, pixelsize) if pixelsize else {})))
         self._guardChanged(save=False)
 
         return {"objectiveSlot": objectiveSlot, "pixelsize": lens.pixelSizeUm(self.detector.name),
@@ -866,6 +866,10 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
             "availableObjectiveMagnifications": [lens.magnification for lens in lenses],
             "availableObjectiveNAs": [lens.NA for lens in lenses],
             "availableObjectivePixelSizes": [lens.pixelSizeUm(self.detector.name) for lens in lenses],
+            # when it was measured; None: typed in, or not known when
+            "availableObjectiveCalibrated": [lens.calibrated.get(self.detector.name) for lens in lenses],
+            # how far the picture is shifted against slot 0 (µm)
+            "availableObjectiveXYOffsets": [lens.xyOffset for lens in lenses],
 
             # Legacy API aliases for x0, x1, z0, z1 (for frontend compatibility)
             "x0": lenses[0].turretA,

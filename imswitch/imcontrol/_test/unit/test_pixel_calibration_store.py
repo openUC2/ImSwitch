@@ -65,7 +65,7 @@ def test_a_calibration_is_kept_with_its_lens(rig):
     status = c.getAvailableDetectors()
     assert status["detectors"][0] == {"detectorName": "Wide", "calibratedObjectives": ["0", "1"]}
     assert "disagree on the image flip" in status["flipWarnings"][0]
-    assert c.deleteCalibration("Wide")["success"] and lenses[0].cameras == {}
+    assert c.deleteCalibration("Wide")["success"] and lenses[0].cameras == {} == lenses[0].calibrated
     assert cameras["Wide"].flip == (False, False) and cameras["Wide"].pixelSize == 1.0
     assert not c.deleteCalibration("Wide")["success"]
 
@@ -87,4 +87,6 @@ def test_a_corrected_pixel_size_keeps_the_directions(rig):
     assert lenses[0].pixelSizeUm("Wide") == pytest.approx(0.3)
     assert lenses[0].cameras["Wide"][0][1] == pytest.approx(0.005, abs=1e-5)
     assert cameras["Wide"].flip == (True, False)
-    assert lenses[0].withPixelSize("Wide", 0.6)["Wide"][1][1] == pytest.approx(-0.6, abs=1e-3)      # typed in
+    assert lenses[0].calibrated["Wide"].startswith("20")
+    typed = lenses[0].withPixelSize("Wide", 0.6)
+    assert typed["cameras"]["Wide"][1][1] == pytest.approx(-0.6, abs=1e-3) and typed["calibrated"] == {}

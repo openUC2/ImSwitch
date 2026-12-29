@@ -47,6 +47,7 @@ def test_a_calibration_goes_to_the_lens_it_was_made_with():
     four, twenty = setup["objective"]["slots"]
     assert twenty["cameras"] == {"Wide": AFFINE}        # measured: the pixel size of the list is not needed
     assert four["cameras"] == {"Wide": 1}               # not measured: only the pixel size is known
+    assert twenty["calibrated"] == {"Wide": "2026-12-01"} and "calibrated" not in four
     assert setup["PixelCalibration"] == {"cameras": {"ObservationCamera": [[9, 0, 0], [0, 9, 0]]}}
 
 

@@ -55,6 +55,7 @@ class Objective:
     cameras: Dict[str, Any] = field(default_factory=dict)
     """ {detector: 2x3 affine from pixels to stage µm} as measured by a calibration, or only the pixel
     size (µm) while nothing was measured: then rotation and flip are not known. """
+    calibrated: Dict[str, str] = field(default_factory=dict)    # {detector: when that was measured, ISO}
 
     @property
     def configured(self) -> bool:
@@ -73,12 +74,13 @@ class Objective:
         return (math.hypot(a[0][0], a[1][0]) + math.hypot(a[0][1], a[1][1])) / 2
 
     def withPixelSize(self, detector: str, um: float) -> dict:
-        """``cameras`` with a pixel size that was typed in; rotation and flip stay as measured."""
+        """The changes for a pixel size that was typed in; rotation and flip stay as measured."""
         a = self.cameras.get(detector)
         if isinstance(a, list):
             f = um / self.pixelSizeUm(detector)
             um = [[row[0] * f, row[1] * f, row[2]] for row in a]
-        return {**self.cameras, detector: um}
+        return {"cameras": {**self.cameras, detector: um},
+                "calibrated": {k: v for k, v in self.calibrated.items() if k != detector}}
 
     def missing(self) -> List[str]:
         """What a calibration still has to find before this lens is fully known."""

@@ -2651,6 +2651,12 @@
           "type": "object",
           "additionalProperties": {},
           "description": "{detector: 2x3 affine from pixels to stage \u00b5m} as measured by a calibration, or only the pixel size (\u00b5m) while nothing was measured: then rotation and flip are not known."
+        },
+        "calibrated": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     }

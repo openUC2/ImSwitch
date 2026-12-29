@@ -71,6 +71,8 @@ def _convertCalibrations(setup: dict, objective: dict):
             continue
         if slot.isdigit() and int(slot) < len(slots) and camera != overview:
             slots[int(slot)].setdefault("cameras", {})[camera] = matrix
+            if entry.get("timestamp"):
+                slots[int(slot)].setdefault("calibrated", {})[camera] = entry["timestamp"]
         else:
             others[camera] = matrix
     setup["PixelCalibration"] = {"cameras": others}

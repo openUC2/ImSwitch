@@ -192,7 +192,8 @@ Objective page has to show it.
      "turretA": 0, "focusZ": 5000, "xyOffset": [0, 0],
      "workingDistanceMm": 20.0, "noseDiameterMm": 26,
      "exposureMs": 12, "gain": 0,
-     "cameras": {"WidefieldCamera": [[0.86, 0, 0], [0, -0.86, 0]]}},
+     "cameras": {"WidefieldCamera": [[0.86, 0, 0], [0, -0.86, 0]]},
+     "calibrated": {"WidefieldCamera": "2026-12-22T09:26:41"}},
     {"name": "20x", "...": "..."}
   ],
   "protect": true, "retractUm": 2000, "glassUm": null, "holder": null
@@ -203,6 +204,7 @@ Objective page has to show it.
 the flip come out of it, so they are not stored a second time. Cameras that do not look through an
 objective (the overview camera) stay in `PixelCalibration`. While a camera was not calibrated with a lens
 `cameras` may hold a plain pixel size (µm) that somebody typed in; rotation and flip are then not known.
+`calibrated` says when an affine was measured; a pixel size typed in later removes the date.
 
 The setup file is converted once, when it is loaded (`model/setup_conversion.py`): the 14 lists and the
 entries of `PixelCalibration` become records, and the old keys are not written again. A copy of the file

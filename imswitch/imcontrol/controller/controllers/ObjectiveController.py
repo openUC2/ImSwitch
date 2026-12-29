@@ -106,6 +106,8 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         self._updatePixelSize()
         # every image file records the objective it was taken with
         storage.current_objective = self.objectiveMetadata
+        if self._hasMotor and self._guardStage is not None:
+            self._commChannel.sigUpdateMotorPosition.connect(self._onStageMoved)
 
     def _slotAtStart(self) -> int:
         """The slot the turret sits at when ImSwitch starts; else it is homed and goes to slot 0.
@@ -537,6 +539,17 @@ class ObjectiveController(ObjectiveGuardApiMixin, LiveUpdatedController):
         self._updatePixelSize()
         if moved:
             self._applyCameraSettings(slot)
+
+    def _onStageMoved(self, _positions):
+        """The turret may also be homed or moved with the stage's own buttons, or by the gamepad: the lens
+        that it brings into the beam counts from then on, with its pixel size and camera settings."""
+        if self._currentObjective is None or self._isMovingObjective or self._slotAssumed:
+            return
+        slot = self._guardStage.guardSlot()
+        if slot not in (None, self._currentObjective):
+            self._logger.info(f"The turret was moved to objective slot {slot} ({self._lenses[slot].name})")
+            self._rememberCameraSettings(self._currentObjective)
+            self._arriveAt(slot)
 
     def _cameraSettings(self):
         """Exposure (ms) and gain of the objective's camera; None where unknown."""

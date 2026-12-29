@@ -310,6 +310,28 @@ def test_a_turret_that_was_stopped_on_its_way_is_at_no_slot():
     assert board.moves()[-1] == {"A": 0} and c._currentObjective == 1
 
 
+def test_a_turret_that_is_moved_past_the_controller_brings_another_lens():
+    c, stage, board = make(slot=0, z=F4, enabled=False)
+    remembered, applied = [], []
+    c._rememberCameraSettings, c._applyCameraSettings = remembered.append, applied.append
+
+    def turret_to(a):               # the stage's own buttons, or homing
+        stage.move(value=a, axis="A", is_absolute=True, is_blocking=True)
+        c._onStageMoved({})
+
+    turret_to(28500)                # centred a little: still the 4x
+    turret_to(12000)                # between the two
+    assert c._currentObjective == 0 and applied == []
+    turret_to(0)
+    assert c._currentObjective == 1 and remembered == [0] and applied == [1]
+    c._isMovingObjective = True     # a lens change says so itself when it has arrived
+    turret_to(29000)
+    assert c._currentObjective == 1
+    c._isMovingObjective, c._currentObjective = False, None         # homed on purpose: the next change moves it
+    c._onStageMoved({})
+    assert c._currentObjective is None
+
+
 def test_a_turret_that_was_not_homed_does_not_move():
     c, stage, board = make(slot=0, z=F4, enabled=False, homeSpeedA=1000, homeTimeoutA=100)
     assert c._homeToFirstSlot() == 0 and not c._isHomed     # no end switch: slot 0 is only assumed

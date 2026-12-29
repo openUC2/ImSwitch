@@ -396,20 +396,30 @@ In this order. Each ends with its checks of section 8 passing on the FRAME.
 
 After each package: `AGENTS.md` section 4 and the documents it names say what is true now.
 
-### State 2026-12-28
+### State 2026-12-29
 
-On the branches `feat/protocol-3` of all three repositories, not pushed. Everything that needs no
-hardware is done. **None of it has run on the FRAME yet**, and no board was flashed.
+On the branches `feat/protocol-3` of all three repositories, pushed. Everything that needs no hardware is
+done. **None of the new code has run on the FRAME yet**, and no board was flashed.
 
 | # | Done | Open |
 |---|---|---|
-| 0 | the table of section 4 | check 1, with the old code |
+| 0 | the table of section 4; check 1 with the old firmware and the old code (below) | |
 | 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md` | check 2, and a wrong image that must be refused |
 | 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32 | checks 3 to 8 |
 | 3 | ImSwitch; its unit tests, and its rig tests against the simulated board | the rig tests against the baseline |
 | 4 | limits, lens records, focus points, SiLA | checks 9 to 11 |
 | 5 | performance mode | check 12 |
-| 6 | a drawing of the pages, for the user to look at | their answer, then building it |
+| 6 | the pages, as drawn; `docs/OBJECTIVE_GUARD.md` says what is where | the user sees it on the FRAME |
+
+**The baseline** (check 1, 2026-12-28, master v2026.1.0-beta.0-17-g4809683-dirty, nodes v2026.0.0-beta.5): 12
+passed, 2 skipped, 1 failed. X, Y, Z and the turret went 10 µm and came back; both cameras gave pictures.
+The failure is `firmware_server`: the setup names `host.docker.internal`, which only a container knows.
+
+**Boards that do not fit are flashed by ImSwitch itself** (added on the user's wish): 20 s after its start,
+the master first, then the nodes, then ImSwitch restarts. Every image carries its protocol number now and
+is read before the first board is touched, so a firmware server with old images changes nothing on the
+boards. `docs/FIRMWARE_VERSIONING.md`, "A new protocol number". So a first start of this branch on a FRAME
+with old boards flashes them as soon as its firmware source has the new images.
 
 The checks as rig tests (`imswitch/imcontrol/_test/hil/`): 3 and 5 `motor_state`, 4 `motor_ends`,
 6 `motor_stop`, 8 `stage_scan`, 9 `z_limit` and 10 `lens_change` (both `--sample-out`), 11 `frame_calibration`
@@ -418,7 +428,7 @@ but `frame_calibration` pass. 2 and 7 are done by hand.
 
 To try it on the Pi, ImSwitch's environment needs the new UC2-REST:
 `uv pip install --python .venv --no-deps -e /home/pi/UC2-REST`. With the old one ImSwitch does not start (an
-`ImportError` from `uc2rest`); with the old firmware it starts without a stage and offers the update.
+`ImportError` from `uc2rest`); with the old firmware it starts without a stage and updates the boards.
 Build the web app from this branch as well: `frontend/build` is not in git, and an older page asks for
 endpoints that are gone.
 The branch `feat/slide-scanner` is the state before, for old boards with the old UC2-REST.
@@ -463,9 +473,10 @@ Known from the code, all of it fixed on that branch (the places are of the old c
 
 ### Package 6: the web app
 
-Today limits and lens values are spread over Motor Settings (travel, focus ceiling), the Objective
+**Built 2026-12-29 as proposed here**, with a "Home Z" button for the time after a power cycle. Before that
+limits and lens values were spread over Motor Settings (travel, focus ceiling), the Objective
 page (lens protection, holder), FRAME Settings (homing, pixel calibration), the SiLA settings (focus
-ceiling) and notes in the live view. Proposed, and to be shown to the user before it is built:
+ceiling) and notes in the live view. Proposed:
 
 - **Objective page**, the one place for lenses and the Z limit: one card per lens with every value of
   its record (focus, working distance, pixel size and when it was calibrated, camera settings); the

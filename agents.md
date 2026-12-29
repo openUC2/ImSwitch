@@ -354,7 +354,9 @@ print drives the stage, the HTTP move endpoints (`busy.MANUAL_MOTION`: moves, jo
 offsets, `StageMapController/gotoStagePosition`, `ObjectiveController/moveToObjective`) return **409**
 `{reason: "busy"}` with a `sigStageLimit` toast. Stops, jog stops and reads stay open; a paused run or one
 waiting for the user (FRAME "focus with the Z buttons") lets moves through. `getStageMotionLock()` says
-whether and why. The run's own moves are in-process calls and pass.
+whether and why. The run's own moves are in-process calls and pass. The gamepad, which goes to the board
+and not through ImSwitch, is locked for the same time (`busy.lock_gamepad`); outside a run the board keeps
+it off an axis as long as ImSwitch moves that axis.
 
 ### 4.2 Cameras and detectors — `SettingsController`
 

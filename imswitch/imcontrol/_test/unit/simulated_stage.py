@@ -47,9 +47,9 @@ class Board(SimulatedBoard):
         return self.axes[NAMES.index(axis)].now()
 
     def put(self, **places):
-        """The gamepad has moved these axes there, put(Z=5000)."""
+        """Somebody else on the bus has moved these axes there, put(Z=5000)."""
         for axis, place in places.items():
-            self.drive(NAMES.index(axis), place)
+            self.drive(NAMES.index(axis), place, bridge=True)
 
 
 def make_stage(axes=("X", "Y", "Z", "A"), name="ESP32Stage", board=None, offsets=None, **props):

@@ -10,7 +10,7 @@ from typing import Optional
 from imswitch.imcontrol.model import configfiletools
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import (PositionerManager,
                                                                              StageLimitError, mustArrive)
-from ..busy import guard_manual_motion, stage_busy_reasons
+from ..busy import guard_manual_motion, lock_gamepad, stage_busy_reasons
 
 
 class PositionerMoveResult(BaseModel):
@@ -84,6 +84,7 @@ class PositionerController(ImConWidgetController):
 
         # Manual moves over HTTP are refused while a run drives the stage (busy.py, 409)
         guard_manual_motion(self._master, self._onManualMoveRefused)
+        lock_gamepad(self._master)      # the gamepad does not ask us
 
     def _onManualMoveRefused(self, detail):
         """Toast for a manual move refused while a run drives the stage (or a homing while it

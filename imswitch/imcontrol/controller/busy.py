@@ -9,8 +9,11 @@ logged and does not block.
 
 ``stage_busy_reasons`` / ``manual_motion_refusal``: the narrower check of what drives the
 stage, which refuses manual stage moves over HTTP (409). The same check refuses homing while
-it is locked (SLM/DMD active, PositionersManager.allowHoming).
+it is locked (SLM/DMD active, PositionersManager.allowHoming), and keeps the gamepad off
+the stage (lock_gamepad).
 """
+import threading
+
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import PositionerManager
 
 BUSY_STATES = ("running", "paused", "stopping")
@@ -182,6 +185,25 @@ def stage_busy_reasons(master, logger=None) -> list:
     """Why manual stage moves are refused now (lower case, e.g. ["an experiment drives the
     stage"]): runs that drive the stage and stage procedures. Empty: the user may move it."""
     return _reasons(master, STAGE_CHECKS, logger) + _stage_procedures(master, logger)
+
+
+def lock_gamepad(master, every=0.5) -> threading.Event:
+    """The gamepad, which goes to the board and not through ImSwitch, moves nothing as long as
+    manual moves are refused. Looks every ``every`` s, until the returned event is set."""
+    over = threading.Event()
+    stages = [stage for _, stage in master.positionersManager if hasattr(stage, "lockJoystick")]
+
+    def follow():
+        locked = None
+        while True:
+            busy = bool(stage_busy_reasons(master))
+            if busy != locked and all([stage.lockJoystick(busy) for stage in stages]):
+                locked = busy
+            if over.wait(every):
+                return
+    if stages:
+        threading.Thread(target=follow, name="GamepadLock", daemon=True).start()
+    return over
 
 
 def guard_manual_motion(master, on_refusal=None) -> None:

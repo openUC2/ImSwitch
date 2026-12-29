@@ -1,12 +1,14 @@
 """Manual stage moves over HTTP are refused (409) while a run drives the stage; the run's own
 moves (in-process calls), stops and reads pass. controller/busy.py + ImSwitchServer middleware."""
 import asyncio
+import time
 import types
 
 import httpx
 import pytest
 from fastapi import FastAPI
 
+from imswitch.imcontrol._test.unit.simulated_stage import make_stage, wait_for
 from imswitch.imcontrol.controller import busy
 from imswitch.imcontrol.controller.server.ImSwitchServer import _stage_motion_guard
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import PositionerManager
@@ -99,6 +101,37 @@ def test_nothing_is_refused_when_idle_or_without_a_guard(guard):
     assert busy.manual_motion_refusal(path) is None              # no PositionerController
     guard(_master(Experiment=_experiment("idle")))
     assert busy.manual_motion_refusal(path) is None
+
+
+def test_the_gamepad_is_locked_while_a_run_drives():
+    stage, board = make_stage()
+    run = {"status": "running"}
+    master = _master([("ESP32Stage", stage), ("Another", types.SimpleNamespace())],
+                     Experiment=types.SimpleNamespace(getExperimentStatus=lambda: run))
+    locks = lambda: [r["joysticklock"] for r in list(board.requests) if "joysticklock" in r]
+    over = busy.lock_gamepad(master, every=0.02)
+    wait_for(lambda: locks() == [1])
+    board.drive(1, 500)                                         # the gamepad moves X, and nothing happens
+    time.sleep(0.1)
+    assert locks() == [1] and board.at("X") == 0                # it is told only what changes
+    run["status"] = "paused"
+    wait_for(lambda: locks() == [1, 0])
+    board.drive(1, 500)
+    assert board.at("X") == 500
+    board.silent, run["status"] = True, "running"               # no answer: it is told again
+    wait_for(lambda: locks().count(1) > 2, 10)
+    board.silent = False
+    over.set()
+
+
+def test_a_board_that_cannot_lock_the_gamepad_is_told_once():
+    stage, board = make_stage()
+    board.answers["/motor_act"] = lambda request: (
+        {"ok": 0, "error": "bad_request", "message": "no such key"} if "joysticklock" in request else {})
+    over = busy.lock_gamepad(_master([("ESP32Stage", stage)]), every=0.02)
+    time.sleep(0.3)
+    over.set()
+    assert sum("joysticklock" in request for request in list(board.requests)) == 1
 
 
 def test_nothing_is_homed_while_homing_is_locked(guard, monkeypatch):

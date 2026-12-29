@@ -1460,6 +1460,17 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             self.__logger.error(f"setJoystickDirectionSettings failed for axis {axis}: {e}")
         return result
 
+    def lockJoystick(self, locked) -> bool:
+        """The gamepad moves nothing while it is locked. Without that the board only keeps it off
+        the axes that we move. False when the board did not answer: ask again."""
+        try:
+            self._motor.lock_joystick(locked)
+        except Refused as e:
+            self.__logger.warning(f"The board cannot lock the gamepad, update its firmware: {e}")
+        except UC2Error:
+            return False
+        return True
+
     def getSpeedMultiplierSettings(self) -> dict:
         """Return the in-memory joystick-jog speed-multiplier cache: {axis: number}.
 

@@ -9,6 +9,7 @@ setup-JSON options and the optional check after connect.
 """
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from uc2rest import PROTOCOL
@@ -25,6 +26,7 @@ DEFAULT_FIRMWARE_URL = "http://host.docker.internal/firmware"
 # Seconds after startup before the firmware check: lets the serial
 # link, the CAN nodes' boot-up and the HTTP server settle.
 STARTUP_CHECK_DELAY_S = 20
+RESTART_NOTICE_S = 3  # the web app asks every 2 s how far the automatic update is
 
 
 class _ManagerLink:
@@ -446,7 +448,8 @@ class CanNetworkApiMixin:
                 return self._tell_automatic("done")
             self._logger.warning("The firmware of every board fits now. ImSwitch restarts")
             self._tell_automatic("restarting")
-            ostools.restartSoftware()
+            time.sleep(RESTART_NOTICE_S)
+            ostools.restartSoftware(forceConfigFile=True)  # the same setup: the start homes axes
         except Exception as e:
             self._logger.error(f"The firmware does not fit, and the update did not work: {e}")
             self._tell_automatic("failed", str(e))

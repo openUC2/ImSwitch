@@ -266,14 +266,14 @@ class PositionerController(ImConWidgetController):
     def getHomingStatus(self):
         """Whether anything was homed since ImSwitch started, ``homed``: per axis of the first
         positioner what its board says (None = it does not), and ``homingLocked``: why homing is
-        refused now ("" = it is not; setHomingAllowed)."""
+        refused now ("" = it is not; setHomingAllowed, or there is no stage)."""
         manager = self._master.positionersManager
         names = manager.getAllDeviceNames()
         asks = getattr(manager[names[0]], "isAxisHomed", None) if names else None
         return {
             "hasHomedSinceStartup": self._hasHomedSinceStartup,
             "homingRecommendationDismissed": self._homingRecommendationDismissed,
-            "homingLocked": PositionerManager.homingLock,
+            "homingLocked": PositionerManager.homingLock if names else "There is no stage.",
             "homed": {axis: asks(axis) for axis in manager[names[0]].axes} if asks else {},
         }
 

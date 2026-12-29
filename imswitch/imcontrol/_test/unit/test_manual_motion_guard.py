@@ -134,6 +134,8 @@ def test_the_user_can_allow_homing_until_the_next_print(monkeypatch):
     assert manager.allowHoming(False) and c.getHomingStatus()["homingLocked"]   # a print starts
     PositionersManager({}, None)                                 # a setup without a DMD
     assert not c.getHomingStatus()["homingLocked"]
+    manager._subManagers.clear()                                 # a board whose firmware does not fit
+    assert c.getHomingStatus()["homingLocked"] == "There is no stage."
 
 
 def _call(path):

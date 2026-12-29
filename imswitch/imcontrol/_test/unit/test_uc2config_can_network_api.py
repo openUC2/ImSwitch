@@ -149,7 +149,8 @@ def misfit(monkeypatch):
     """(c, updater, restarts): a controller whose board does not fit, just started."""
     timers, restarts = [], []
     monkeypatch.setattr(threading.Timer, "start", lambda self: timers.append(self))
-    monkeypatch.setattr(can_network_api.ostools, "restartSoftware", lambda: restarts.append(1))
+    monkeypatch.setattr(can_network_api.ostools, "restartSoftware", lambda forceConfigFile: restarts.append(1))
+    monkeypatch.setattr(can_network_api, "RESTART_NOTICE_S", 0)
     c = make_controller(problem={"message": "It does not fit.", "solution": "update"})
     assert [timer.function for timer in timers] == [c._update_misfits]
     assert c.getFirmwareUpdatePrompt()["problem"]["automatic"] == {"state": "waiting"}

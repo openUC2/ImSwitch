@@ -315,7 +315,7 @@ before trusting this column**, since "gates" here means "the key must be in
 | `Lepmon` | `LepmonInfo?` | `null` | `Lepmon` | Bucket (c): content-agnostic manager. `appRegistry.js` has a `lepmon` entry but no `requiredControllers`. | Marker-only class. |
 | `PixelCalibration` | `PixelCalibrationInfo?` | `null` | *always constructed* | n/a | Per-detector affine calibration; single source of truth for pixel size + flip. |
 | `experiment` | `ExperimentInfo?` | `null` | `Experiment` |  | Also holds OMERO upload settings. |
-| `uc2Config` | `UC2ConfigInfo?` | `null` | — | n/a | Marker-only class; UC2Manager is always constructed regardless. |
+| `uc2Config` | `UC2ConfigInfo?` | `null` | — | n/a | Where the boards' firmware comes from and whether ImSwitch updates it by itself (§3.4). UC2Manager is always constructed regardless. |
 | `ism` | `ISMInfo?` | `null` | — | Same bucket-(b) pattern as `sim`; not in `MasterController`'s gate list, no `appRegistry.js` entry. |  |
 | `focusLock` | `FocusLockInfo?` | `null` | — (not in `MasterController`'s availableWidgets gate list) | Bucket (b): controller does a plain `return` on `None`, still counts as "available." No `appRegistry.js` `requiredControllers` — nav button always visible. | ⚠ several required fields commonly omitted — see §5. |
 | `arkitekt` | `ArkitektInfo?` | `null` | `Arkitekt` | Also requires `hasattr(masterController, "arkitektManager")` guard in `ImConMainController.py:80-86` (skips gracefully if the `arkitekt_next` package isn't installed). |  |
@@ -413,9 +413,14 @@ Grouped by theme; field lists are exhaustive per the dataclass, required fields
 - `ArkitektInfo`: `enabled`, `appName`, `redeemToken`, `url`, `syncInAsync`,
   `deconvolveActionHash`.
 - `SiLA2Info`: `enabled`, `serverName/Description/Host/Port/Version`, `vendorUrl`.
+- `UC2ConfigInfo`: `autoUpdateFirmware` (default `true`: boards with an older protocol than this
+  ImSwitch get the firmware of the firmware source after the start, without asking),
+  `checkFirmwareOnConnect`, `firmwareServerUrl`, `firmwareRelease`, `firmwareGithubRepo`
+  ([FIRMWARE_VERSIONING.md](FIRMWARE_VERSIONING.md)), `axisNodes` (CAN node of each axis for the
+  encoder endpoints), `collisionAutoStopOnStart`.
 - `WebRTCInfo` / `MockXXInfo` / `JetsonNanoInfo` / `LightsheetInfo` /
-  `ROIScanInfo` / `StresstestInfo` / `WorkflowInfo` / `FlowStopInfo` / `LepmonInfo` /
-  `UC2ConfigInfo`: marker-only classes today (no fields) — their entire purpose in
+  `ROIScanInfo` / `StresstestInfo` / `WorkflowInfo` / `FlowStopInfo` / `LepmonInfo`:
+  marker-only classes today (no fields) — their entire purpose in
   the JSON is the *key's presence* (or `availableWidgets` membership), not any
   field inside them. An empty `{}` is the normal/expected value.
 

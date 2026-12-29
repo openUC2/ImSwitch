@@ -13,6 +13,7 @@ import {
 import apiUC2ConfigControllerGetFirmwareUpdatePrompt from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdatePrompt";
 import apiUC2ConfigControllerGetFirmwareUpdateStatus from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdateStatus";
 import apiUC2ConfigControllerRestartImSwitch from "../backendapi/apiUC2ConfigControllerRestartImSwitch";
+import apiUC2ConfigControllerSetSerialConfig from "../backendapi/apiUC2ConfigControllerSetSerialConfig";
 import { getFirmwareUpdateState, setFirmwarePrompt } from "../state/slices/FirmwareUpdateSlice";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 import FirmwareUpdateDialog from "./FirmwareUpdateDialog";
@@ -79,6 +80,7 @@ const FirmwareUpdatePrompt = () => {
   const [seen, setSeen] = useState(null); // what the user has closed: a problem's message, or "updating"
   const broken = Boolean(prompt?.problem);
   const wasBroken = useRef(false);
+  const [search, setSearch] = useState({ running: false, failed: "" });
 
   useEffect(() => {
     let cancelled = false;
@@ -108,6 +110,14 @@ const FirmwareUpdatePrompt = () => {
   const topic = updating ? "updating" : problem?.message;
   const show = topic !== seen ? (updating && "updating") || problem?.solution || "none" : null;
   const closeProblem = () => setSeen(topic);
+
+  // For a setup that names the port of another computer, or a cable that came later. The setup
+  // keeps "auto", so ImSwitch finds the board after the restart, too. The poll sees that it is there.
+  const searchPorts = async () => {
+    setSearch({ running: true, failed: "" });
+    const answer = await apiUC2ConfigControllerSetSerialConfig("auto").catch((e) => ({ message: e.message }));
+    setSearch({ running: false, failed: answer.connected ? "" : answer.message });
+  };
 
   const outdated = (prompt?.devices || []).filter(isOutdated);
   const offer =
@@ -186,13 +196,19 @@ const FirmwareUpdatePrompt = () => {
             <Typography variant="body2">{problem.message}</Typography>
             {problem.solution !== "restart" && (
               <Typography variant="body2" sx={{ mt: 1.5 }}>
-                There is no stage, laser or LED until it is. Check its USB cable and its power. The serial
-                port is set in System, Board &amp; firmware.
+                There is no stage, laser or LED until it is. Check its USB cable and its power, then search
+                all serial ports for it.
               </Typography>
             )}
+            {search.failed && <Alert severity="warning" sx={{ mt: 1.5 }}>{search.failed}</Alert>}
           </DialogContent>
           <DialogActions>
             <Button onClick={closeProblem}>Not now</Button>
+            {problem.solution !== "restart" && (
+              <Button variant="contained" onClick={searchPorts} disabled={search.running}>
+                {search.running ? "Searching…" : "Search all ports"}
+              </Button>
+            )}
             {problem.solution === "restart" && (
               <Button
                 variant="contained"

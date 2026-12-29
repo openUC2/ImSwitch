@@ -1226,19 +1226,18 @@ class UC2ConfigController(CanNetworkApiMixin, DisplayApiMixin, CollisionApiMixin
 
 
     @APIExport(runOnUIThread=False, requestType="POST")
-    def setSerialConfig(self, port: str = "", baudrate: int = 115200, persist: bool = True):
+    def setSerialConfig(self, port: str = "", baudrate: int = 0, persist: bool = True):
         """Apply (and optionally persist) the serial port / baudrate used to talk to the ESP32.
 
         Parameters:
-          port: serial port device path (e.g. "/dev/ttyACM0"). Empty/"auto" keeps current.
-          baudrate: serial baudrate (default 115200). Pass 0/None to keep current.
+          port: serial port device path (e.g. "/dev/ttyACM0"); "auto": the first port with a UC2 board,
+            now and at every start. Empty keeps the current one.
+          baudrate: serial baudrate. 0 keeps the current one.
           persist: when True, write the change back to the setup JSON.
-        :return: {status, message, connected, port, baudrate, persisted}
+        :return: {status, message, connected, port (where the board is), baudrate, persisted}
         """
         # Normalize optional inputs coming from query params
-        port_arg = port.strip() if isinstance(port, str) else port
-        if not port_arg or str(port_arg).lower() == "auto":
-            port_arg = None
+        port_arg = (port or "").strip() or None
         baud_arg = int(baudrate) if baudrate not in (None, 0, "", "null") else None
 
         try:

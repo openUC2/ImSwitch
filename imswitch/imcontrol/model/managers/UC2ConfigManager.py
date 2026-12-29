@@ -79,7 +79,7 @@ class UC2ConfigManager(SignalInterface):
         self._board.connect(port, baudrate)
 
     def setSerialConfig(self, port=None, baudrate=None, persist=True):
-        """Apply (and optionally persist) a new serial port / baudrate.
+        """Apply (and optionally persist) a new serial port ("auto": the first with a UC2 board) / baudrate.
 
         - Reconnects the running serial link via ``initSerial``.
         - When ``persist`` is True, writes the new values into
@@ -122,7 +122,7 @@ class UC2ConfigManager(SignalInterface):
 
         return {
             "connected": connected,
-            "port": port,
+            "port": self.serialport,
             "baudrate": baudrate,
         }
 

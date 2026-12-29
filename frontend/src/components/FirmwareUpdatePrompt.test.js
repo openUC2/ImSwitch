@@ -7,10 +7,12 @@ import firmwareUpdate from "../state/slices/FirmwareUpdateSlice";
 import apiPrompt from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdatePrompt";
 import apiStatus from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdateStatus";
 import apiRestart from "../backendapi/apiUC2ConfigControllerRestartImSwitch";
+import apiSerial from "../backendapi/apiUC2ConfigControllerSetSerialConfig";
 
 jest.mock("../backendapi/apiUC2ConfigControllerGetFirmwareUpdatePrompt");
 jest.mock("../backendapi/apiUC2ConfigControllerGetFirmwareUpdateStatus");
 jest.mock("../backendapi/apiUC2ConfigControllerRestartImSwitch");
+jest.mock("../backendapi/apiUC2ConfigControllerSetSerialConfig");
 jest.mock("./FirmwareUpdateDialog", () => ({ message, onClose }) => (
   <div>
     update dialog: {message}
@@ -107,4 +109,20 @@ test("says that no board is there", async () => {
   show(problem(null, "No board on /dev/ttyUSB7."));
   expect(await screen.findByText("No board on /dev/ttyUSB7.")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Restart ImSwitch" })).toBeNull();
+});
+
+test("searches all ports for the board, keeps that in the setup and then asks for a restart", async () => {
+  show(problem(null, "This computer has no serial port COM7, which the setup names."));
+  const search = await screen.findByRole("button", { name: "Search all ports" });
+  apiSerial.mockResolvedValueOnce({ connected: false, message: "No UC2 board found." });
+  fireEvent.click(search);
+  expect(await screen.findByText("No UC2 board found.")).toBeInTheDocument();
+
+  apiSerial.mockResolvedValueOnce({ connected: true, message: "" });
+  fireEvent.click(screen.getByRole("button", { name: "Search all ports" }));
+  await waitFor(() => expect(screen.queryByText("No UC2 board found.")).toBeNull());
+  expect(apiSerial.mock.calls).toEqual([["auto"], ["auto"]]);
+  apiPrompt.mockResolvedValue(problem("restart", "Connected now."));
+  await nextPoll();
+  expect(await screen.findByRole("button", { name: "Restart ImSwitch" })).toBeInTheDocument();
 });

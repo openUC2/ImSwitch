@@ -110,7 +110,7 @@ const SystemUpdateController = () => {
   // --- USB serial override state (lives inside UC2 Hardware Control card) ---
   const [serialPorts, setSerialPorts] = useState([]);
   const [overridePort, setOverridePort] = useState("");
-  const [overrideBaudrate, setOverrideBaudrate] = useState(115200);
+  const [overrideBaudrate, setOverrideBaudrate] = useState("");
   const [isLoadingPorts, setIsLoadingPorts] = useState(false);
   const [isApplyingSerial, setIsApplyingSerial] = useState(false);
 
@@ -153,7 +153,7 @@ const SystemUpdateController = () => {
       dispatch(
         setNotification({
           message: ok
-            ? `ESP32 ${persist ? "saved & " : ""}reconnected (${result?.port || "auto-detected port"} @ ${result?.baudrate || "default"} baud)`
+            ? `Connected to the board on ${result.port}${persist ? ", and saved in the setup" : ""}`
             : `Not connected: ${result?.message}`,
           type: ok ? "success" : "warning",
         }),
@@ -640,10 +640,10 @@ const SystemUpdateController = () => {
           </Box>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             Override the serial port and/or baudrate the backend uses to talk
-            to the ESP32. Leave the port empty to keep the value from the
-            setup JSON. <strong>Reconnect &amp; Save</strong> persists the
-            change; <strong>Reconnect (session only)</strong> applies it
-            without writing to disk.
+            to the ESP32. What is left empty stays as it is.{" "}
+            <strong>Reconnect &amp; Save</strong> persists the change;{" "}
+            <strong>Reconnect (session only)</strong> applies it without
+            writing to disk.
           </Typography>
 
           <Box
@@ -670,6 +670,7 @@ const SystemUpdateController = () => {
               fullWidth
             >
               <MenuItem value="">(keep current)</MenuItem>
+              <MenuItem value="auto">Search all ports, now and at every start</MenuItem>
               {serialPorts.map((p) => (
                 <MenuItem key={p.device} value={p.device}>
                   {p.device}
@@ -683,13 +684,12 @@ const SystemUpdateController = () => {
               size="small"
               label="Baudrate"
               value={overrideBaudrate}
-              onChange={(e) =>
-                setOverrideBaudrate(Number(e.target.value) || 115200)
-              }
+              onChange={(e) => setOverrideBaudrate(e.target.value)}
               disabled={!enableHardwareControl || !isBackendConnected}
               fullWidth
             >
-              <MenuItem value={115200}>115200 (default)</MenuItem>
+              <MenuItem value="">(keep current)</MenuItem>
+              <MenuItem value={115200}>115200</MenuItem>
               <MenuItem value={230400}>230400</MenuItem>
               <MenuItem value={460800}>460800</MenuItem>
               <MenuItem value={921600}>921600</MenuItem>

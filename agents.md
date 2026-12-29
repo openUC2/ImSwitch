@@ -826,7 +826,9 @@ Confirm before calling:
   `setAxisEncoderMode(axis, mode)` (0 OPEN_LOOP, 1 MONITOR, 2 CORRECT, 3 SERVO; 2 and 3 move the
   axis on their own: **ask first**), `resetAxisEncoder(axis, policy)`, `calibrateAxisEncoder(axis)`
   (**moves the axis**). CAN node per axis A=10, X=11, Y=12, Z=13 or `uc2Config.axisNodes`
-- Transport: `reconnect(port, baudrate)`, `setSerialConfig(port, baudrate, persist)`,
+- Transport: `reconnect(port, baudrate)`, `setSerialConfig(port, baudrate, persist)` (`port="auto"`
+  searches all ports, now and at every start; a port in the setup that this computer does not have is
+  searched for as well),
   `writeSerial(payload)` (one JSON command, returns the board's reply, also a refusal), `probeDeviceState`
 - Triggers/GPIO: `setDigitalOut`, `setTrigger(...)`, `sendTrigger`, `resetTriggerTable`, `getDigitalIn`
 - Lifecycle: `espRestart`, `restartCANDevice`, `stopImSwitch`, `restartImSwitch`,

@@ -3,6 +3,7 @@ import types
 
 import pytest
 import uc2rest
+from serial.tools import list_ports
 from uc2rest.simulated import SimulatedBoard
 
 from imswitch.imcontrol.model.managers.InstrumentMetadataManager import InstrumentMetadataManager
@@ -46,6 +47,25 @@ def test_no_board(start):
     assert not hasattr(config, "ESP32") and not config.isConnected() and not config.ping()
     assert config.getFirmwareInfo() == {} and config.serialport is None
     assert config.getEstop() == {} and config.getBusPower() is None
+
+
+def test_a_setup_from_another_computer(start, monkeypatch):
+    """Its port does not exist here: the board is looked for on the ports that do."""
+    hardware = SimulatedBoard()
+
+    def open_port(port, *args, **kwargs):
+        if port != "/dev/ttyUSB7":
+            raise OSError(port)
+        return hardware
+
+    monkeypatch.setattr(list_ports, "comports", lambda: [types.SimpleNamespace(
+        device=name, description="CP2102 USB to UART", serial_number=None) for name in ("/dev/ttyUSB6", "/dev/ttyUSB7")])
+    monkeypatch.setattr("uc2rest.mserial.serial.Serial", open_port)
+    board, config = start("/dev/cu.usbserial-0001")
+    assert board._esp32 is board.client and board.problem() is None
+
+    board, config = start("/dev/ttyUSB6")       # this one is here: it is not replaced by another
+    assert "/dev/ttyUSB6" in board.problem()["message"] and not config.isConnected()
 
 
 def test_a_board_with_another_firmware(start):

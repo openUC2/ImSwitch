@@ -1,4 +1,7 @@
+import os
+
 import uc2rest  # pip install UC2-REST
+from serial.tools import list_ports
 
 from imswitch.imcommon.model import initLogger
 
@@ -6,7 +9,8 @@ from imswitch.imcommon.model import initLogger
 class ESP32Manager:
     """One UC2 board on a USB port, and the boards behind it on its CAN bus.
 
-    managerProperties: ``serialport`` (its name; "auto" or none: the first UC2 board found),
+    managerProperties: ``serialport`` (its name; "auto", none or one that this computer does not have,
+    as in a setup from another one: the first UC2 board found),
     ``deviceID`` (only the board with this USB serial number, or a part of it), ``requireMaster``
     (only a CAN master), ``baudrate``, ``debug`` (every line to and from the board goes to the log).
 
@@ -26,6 +30,7 @@ class ESP32Manager:
             "DEBUG": bool(properties.get("debug", False))}
         self.client = None
         self._error = None
+        self._missing = None        # the port of the setup, when this computer has none of that name
         self._incomplete = False
         try:
             self.connect()
@@ -38,19 +43,31 @@ class ESP32Manager:
 
     def connect(self, port=None, baudrate=None):
         """Connects, or connects again; without arguments as before. Raises uc2rest.UC2Error."""
+        self._missing = None
         if port:
             self._settings["serialport"] = port
         if baudrate:
             self._settings["baudrate"] = baudrate
+        port = port or self._port()
         try:
             if self.client is None:
-                self.client = uc2rest.UC2Client(**self._settings)
+                self.client = uc2rest.UC2Client(**{**self._settings, "serialport": port})
             else:
                 self.client.connect(port, baudrate)
         except uc2rest.UC2Error as e:
             self._error = e
             raise
         self._error = None
+
+    def _port(self):
+        """The port to connect to: that of the setup, or "auto" when this computer has none of that name."""
+        port = self._settings["serialport"]
+        if (not isinstance(port, str) or port in ("auto", "mock") or os.path.exists(port)
+                or port in [p.device for p in list_ports.comports()]):
+            return port
+        self.__logger.warning(f"This computer has no serial port {port}: looking for the board on all ports")
+        self._missing = port
+        return "auto"
 
     @property
     def _esp32(self):
@@ -72,7 +89,8 @@ class ESP32Manager:
         solution: "update" its firmware, "restart" ImSwitch (the board fits by now), or None."""
         if self._error is not None:
             update = isinstance(self._error, uc2rest.FirmwareMismatch)
-            return {"message": str(self._error), "solution": "update" if update else None}
+            where = f"This computer has no serial port {self._missing}, which the setup names. " if self._missing else ""
+            return {"message": f"{where}{self._error}", "solution": "update" if update else None}
         if self.client.outdated_nodes:
             boards = ", ".join(f"{node.get('deviceTypeStr') or 'node'} {node['canId']}"
                                for node in self.client.outdated_nodes)

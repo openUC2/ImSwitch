@@ -25,6 +25,7 @@ from imswitch.imcontrol.controller.controllers.experiment_controller.models impo
     Experiment, FocusMapConfig, NeighborPoint, ParameterValue, Point, SyntheticChannel)
 from imswitch.imcontrol.model.io.background_finalizer import BackgroundFinalizer
 from imswitch.imcontrol.model.io.frame_save_worker import FrameSaveWorker
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 
 STEP = 4            # µm between fields: the width of a picture, its pixels are 1 µm
 FOCUS = 5000
@@ -375,6 +376,48 @@ def test_a_stop_reaches_all_that_would_come(scope, tmp_path, more, by):
     assert c._runError == (None if by == "scan" else performance.STOPPED)
     taken = [shows for shows in _pictures(_images(tmp_path)[0], 20, 20).values() if shows]
     assert 10 < len(taken) < 400 and len(taken) == c.performance_mode.get_scan_status()["frames_received"]
+
+
+@pytest.mark.parametrize("trigger", ["hardware", "software"])
+def test_a_paused_scan_waits_and_misses_no_picture(scope, tmp_path, trigger):
+    c = scope(cable=trigger == "hardware")
+    assert c.pauseWorkflow()["status"] == "error"               # nothing runs
+    c.run(nx=10, ny=4, trigger=trigger)
+    wait_for(lambda: c.performance_mode._pictures > 5)
+    assert c.pauseWorkflow() == {"status": "paused"} and c.getExperimentStatus()["status"] == "paused"
+    time.sleep(0.1)
+    here, taken = [c.board.at(axis) for axis in "XY"], c.performance_mode._triggers
+    time.sleep(2 * performance.PICTURE_TIMEOUT_S)               # no picture comes, and that is no fault
+    assert [c.board.at(axis) for axis in "XY"] == here and c.performance_mode._triggers == taken < 40
+    assert c.resumeExperiment() == {"status": "resumed"} and c.getExperimentStatus()["status"] == "running"
+    _over(c)
+    assert c._runError is None and len(_scans(c)) == 1
+    assert all(shows[:2] == [STEP * i, STEP * j] for (_, _, j, i), shows in _pictures(_images(tmp_path)[0], 10, 4).items())
+
+
+def test_no_time_point_begins_during_a_pause(scope, tmp_path):
+    c = scope()
+    c.run(nx=2, ny=1, numberOfImages=3, timeLapsePeriod=0.3)
+    wait_for(lambda: c.performance_mode._pictures == 2)
+    assert c.pauseWorkflow() == {"status": "paused"}
+    time.sleep(0.5)
+    assert len(_scans(c)) == 1
+    assert c.performance_mode.stop_scan()["status"] == "stopped" and c.performance_mode._go.is_set()
+    _over(c)
+    assert len(_scans(c)) == 1 and c._runError is None
+
+
+def test_a_board_that_cannot_pause_scans_on(scope):
+    c = scope()
+    c.board.answers["/motor_act"] = lambda request: (
+        {"ok": 0, "error": "bad_request", "message": "no such key"} if "paused" in request.get("stagescan", {})
+        else c.board._motor(request))
+    c.run(nx=10, ny=4)
+    with pytest.raises(StageLimitError, match="was not paused: .*no such key"):
+        c.pauseWorkflow()
+    assert c.getExperimentStatus()["status"] == "running"
+    _over(c)
+    assert c._runError is None and c.performance_mode._pictures == 40
 
 
 def test_a_stop_on_the_way_to_the_height_of_an_area(scope):

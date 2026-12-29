@@ -69,6 +69,7 @@ import apiExperimentControllerResumeExperiment from "../../backendapi/apiExperim
 import apiExperimentControllerInterruptFocusMap from "../../backendapi/apiExperimentControllerInterruptFocusMap";
 import apiExperimentControllerRunAshlarStitching from "../../backendapi/apiExperimentControllerRunAshlarStitching";
 import apiExperimentControllerGetOverviewAsyncStatus from "../../backendapi/apiExperimentControllerGetOverviewAsyncStatus";
+import { refusalText } from "../../backendapi/apiObjectiveGuard";
 import fetchGetExperimentStatus from "../../middleware/fetchExperimentControllerGetExperimentStatus";
 import WriterStatusLine from "./WriterStatusLine";
 import RecordingStatusLine from "../../components/RecordingStatusLine";
@@ -464,8 +465,8 @@ const ExperimentDesigner = () => {
         dispatch(experimentStatusSlice.setStatus(Status.PAUSED));
         infoPopupRef.current?.showMessage(t("Experiment paused"));
       })
-      .catch(() => {
-        infoPopupRef.current?.showMessage(t("Pause Experiment failed"));
+      .catch((e) => {
+        infoPopupRef.current?.showMessage(`${t("Pause Experiment failed")}: ${refusalText(e)}`);
       });
   };
 
@@ -475,8 +476,8 @@ const ExperimentDesigner = () => {
         dispatch(experimentStatusSlice.setStatus(Status.RUNNING));
         infoPopupRef.current?.showMessage(t("Experiment resumed"));
       })
-      .catch(() => {
-        infoPopupRef.current?.showMessage(t("Resume Experiment failed"));
+      .catch((e) => {
+        infoPopupRef.current?.showMessage(`${t("Resume Experiment failed")}: ${refusalText(e)}`);
       });
   };
 

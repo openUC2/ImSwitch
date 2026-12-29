@@ -598,16 +598,16 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
             # Small delay to prevent issues
             time.sleep(0.01)
 
-    @APIExport()
+    @APIExport(runInThreadpool=True)        # in performance mode it asks the board
     def pauseWorkflow(self):
-        """Pause the workflow. Only works in normal mode."""
+        """Pause the experiment: it ends the step it is at, in performance mode the picture."""
         # Check workflow manager status (normal mode)
         workflow_status = self.workflow_manager.get_status()["status"]
 
         # Check if performance mode is running
         performance_status = self.performance_mode.get_scan_status()
         if performance_status["running"]:
-            return {"status": "error", "message": "Cannot pause experiment in performance mode"}
+            return self.performance_mode.pause_scan()
         burst = getattr(self, "_burst", None)
         if burst is not None and burst.status()["running"]:
             return {"status": "error", "message": "A burst cannot be paused, only stopped"}
@@ -617,16 +617,16 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         else:
             return {"status": "error", "message": f"Cannot pause in current state: {workflow_status}"}
 
-    @APIExport()
+    @APIExport(runInThreadpool=True)
     def resumeExperiment(self):
-        """Resume the experiment. Only works in normal mode."""
+        """Resume the experiment."""
         # Check workflow manager status (normal mode)
         workflow_status = self.workflow_manager.get_status()["status"]
 
         # Check if performance mode is running
         performance_status = self.performance_mode.get_scan_status()
         if performance_status["running"]:
-            return {"status": "error", "message": "Cannot resume experiment in performance mode"}
+            return self.performance_mode.pause_scan(False)
 
         if workflow_status == "paused":
             return self.workflow_manager.resume_workflow()

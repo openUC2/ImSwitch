@@ -74,6 +74,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         self._idle = threading.Event()
         self._idle.set()
         self._stop = threading.Event()
+        self._go = threading.Event()        # cleared while the scan is paused
         self._by_software = False
         self._triggers = self._pictures = self._expected = 0
         self._unanswered = None     # since when a trigger waits for its picture
@@ -181,6 +182,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             streams, focus = getattr(c.mDetector, "_running", False), c.mStage.getPosition().get("Z", 0)
             url = self._show(grids[0].path(0))
             self._stop.clear()
+            self._go.set()
             self._idle.clear()
         c._runError = None
         self._by_software, self._triggers, self._pictures, self._unclear = by_software, 0, 0, False
@@ -200,7 +202,8 @@ class ExperimentPerformanceMode(ExperimentModeBase):
     def get_scan_status(self) -> Dict[str, Any]:
         running = self.is_scan_running()
         return {
-            "status": "idle" if not running else "stopping" if self._stop.is_set() else "running",
+            "status": "idle" if not running else "stopping" if self._stop.is_set()
+                      else "running" if self._go.is_set() else "paused",
             "running": running,
             "mode": "performance",
             "triggers": self._triggers,             # pictures that the controller has asked for
@@ -209,11 +212,32 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             "software_trigger_mode": self._by_software,
         }
 
+    def pause_scan(self, paused: bool = True) -> Dict[str, Any]:
+        """The stage waits before its next field, with the lights off; False: it goes on."""
+        stage = self.controller.mStage
+        if not self.is_scan_running() or self._stop.is_set():
+            return {"status": "error", "message": "No performance mode scan is running"}
+        if not hasattr(stage, "pause_stage_scanning"):
+            return {"status": "error", "message": "This stage cannot pause a scan, only stop it"}
+        went = self._go.is_set()
+        if paused:
+            self._go.clear()                        # no further area or time point
+        try:
+            stage.pause_stage_scanning(paused)
+        except Exception:                           # it goes on, or waits, as before
+            if went:
+                self._go.set()
+            raise
+        if not paused:
+            self._go.set()
+        return {"status": "paused" if paused else "resumed"}
+
     def stop_scan(self) -> Dict[str, Any]:
         """Stop the stage at once, and the scan when the pictures taken so far are written."""
         if not self.is_scan_running():
             return {"status": "not_running", "message": "No performance mode scan is running"}
         self._stop.set()                            # no further area or time point
+        self._go.set()
         self._try(self.controller.mStage.stopAll)
         if self._idle.wait(5.0):
             return {"status": "stopped", "message": "Performance mode scan stopped"}
@@ -251,6 +275,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
                     self._logger.warning(f"Time point {t} begins {-early:.0f} s late: a scan takes longer than the period")
                 self._stop.wait(max(0.0, early))
                 for grid in grids:
+                    self._go.wait()
                     if not self._stop.is_set():
                         self._area(grid, t, focus, writers)
             missing = self._expected - self._pictures
@@ -426,6 +451,8 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         try:
             scanning = stage.start_stage_scanning(**scan, speed=min(speeds), acceleration=c.ACCELERATION,
                                                   on_frame=triggered, host_trigger=self._by_software)
+            if not self._go.is_set():               # paused while it was about to start
+                stage.pause_stage_scanning()
             self._follow(scanning, pictures, failed, len(rows), PICTURE_TIMEOUT_S + scan["tExposure"] / 1000)
         finally:
             if scanning is not None and scanning.end is None:

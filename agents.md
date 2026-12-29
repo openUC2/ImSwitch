@@ -559,7 +559,8 @@ Running:
   (until `stopExperiment`); the last two are refused for any other run. It cannot be paused.
   `getExperimentStatus().burst`: frames, fps, lost frames
 - `getExperimentStatus()` (`running` with `phase: "preparing"` while the focus map and the
-  shading reference are measured), `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
+  shading reference are measured), `pauseWorkflow()`, `resumeExperiment()` (in performance mode the
+  stage waits before its next field, lights off; a burst refuses), `stopExperiment()`,
   `forceStopExperiment()`; signal `sigExperimentTileAcquired` {x, y, w, h (stage µm), t, run}
   once per taken tile
 - Each scan area's stitched image (OME-TIFF export, pyramid, OMERO) is written in the background

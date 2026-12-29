@@ -855,6 +855,13 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         size = abs(self.stepSizes.get(axis, 0)) or 1
         return round(step / size) * size
 
+    def pause_stage_scanning(self, paused=True):
+        """The scan waits before its next place, with the lights off; False: it goes on."""
+        try:
+            self._motor.pause_scan(paused)
+        except UC2Error as e:
+            raise self._refused("The stage scan was not paused" if paused else "The stage scan does not go on", e) from e
+
     def stop_stage_scanning(self):
         """
         Stop the current stage scanning operation, and its axes.

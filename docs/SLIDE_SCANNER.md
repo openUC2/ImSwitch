@@ -527,8 +527,9 @@ and the live image stands still meanwhile. Autofocus, focus map and shading corr
 - **What ends a run**, with the reason: a move that does not arrive, a light that does not switch, a
   trigger that brings no picture for 10 s, a picture that cannot be saved. Pictures that got lost on
   the way leave their places empty and are counted.
-- **Z stacks, time points, Stop.** A stack is relative to the area's height, a time point goes
-  through all areas before the next one begins, and Stop ends all of it.
+- **Z stacks, time points, Pause, Stop.** A stack is relative to the area's height, and a time point
+  goes through all areas before the next one begins. Pause lets the stage wait before its next field
+  with the light off; a time point that comes due meanwhile begins late. Stop ends all of it.
 - **Tested** 2026-12-28 with the FRAME's camera (3072 × 2048, colour, 14 ms) on a simulated
   controller, trigger by the computer: every picture of runs of 120 arrived and was saved. The
   camera was triggered 1 ms after the controller had asked (13 ms at most), at 72 ms per picture

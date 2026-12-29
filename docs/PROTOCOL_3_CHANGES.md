@@ -74,7 +74,8 @@ Old files are converted when they are read. The first save keeps the old one bes
 - `moveToTransportPosition` switches the end switches of Z off. They stay off until ImSwitch restarts, or until they
   are switched on in Motor Settings.
 - When every point of a focus map fails, the log says so, and the scan goes on at the height where it started.
-- The autofocus works with the upper 8 of 16 bits of a picture. Dim pictures lose detail there.
+- The autofocus keeps the upper 8 of 16 bits of a picture. Of a mono camera with 12 bits that leaves 16 grey levels,
+  too few for a dim picture. A colour camera with 8 bits loses nothing.
 - `PositionerController/setPositioner` and `enalbeMotors` do nothing with an ESP32 stage. Use `movePositioner` and
   `setMotorsEnabled`.
 - A UC2 v4 with the CAN bus cannot update the boards behind it. Each of them is flashed over its own USB port.

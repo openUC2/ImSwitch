@@ -14,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable
 
-from .images import choose_image, image_protocol, legacy_image, update_status
+from .images import choose_image, image_protocol, update_status
 
 
 @dataclass
@@ -85,9 +85,8 @@ class FirmwareUpdater:
                                  connection="usb", build=master.get("build"),
                                  mac=usb.get("mac") or master.get("mac"), protocol=usb.get("protocol")))
         for node in scan.get("scan", []):
-            devices.append(entry(node.get("fwVersion"),
-                                 node.get("fwImage") or legacy_image(node.get("canId")),
-                                 "reported" if node.get("fwImage") else "mapping",
+            image, source = choose_image(node.get("fwImage"), None, node.get("canId"), on_server)
+            devices.append(entry(node.get("fwVersion"), image, source,
                                  reachable=node.get("statusStr") != "unreachable",
                                  canId=node.get("canId"), deviceTypeStr=node.get("deviceTypeStr"),
                                  connection="can", build=node.get("build"), mac=node.get("mac"),

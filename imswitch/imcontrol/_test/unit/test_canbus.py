@@ -614,6 +614,14 @@ def test_boards_that_do_not_fit_are_updated_the_master_first(old_stand):
     assert run(net)[1]["state"] == "success" and flashed[3:] == [30]    # also when somebody starts it by hand
 
 
+def test_a_board_with_a_debug_image_gets_the_release_image(old_stand):
+    net, _, bus, flashed = old_stand
+    bus[30]["fwImage"] = LED.replace("_release", "_debug")
+    _, state = run(net, only_misfits=True)
+    assert state["state"] == "success" and flashed == [MASTER, 12, 30], state
+    assert state["steps"][2]["filename"] == LED
+
+
 def test_images_that_do_not_fit_are_not_flashed(old_stand, server):
     net, usb, _, flashed = old_stand
     server.__init__({name: image(name, 0) for name in (MASTER, MOTOR_Y, LED)})

@@ -49,7 +49,8 @@ PINDEF_ENVS = {
 def image_candidates(fw_image=None, pindef=None, can_id=None) -> list:
     """[(image, source)] that fit a board, best first.
 
-    source: "reported" (the board says it was built as this image), "can_id"
+    source: "reported" (the board says it was built as this image, or as the
+    debug image of the same role, which no server has), "can_id"
     (its fixed CAN role) or "pindef" (the env named after its pin definition).
     A slave's role outranks its pindef: all motor axes share one pindef. The
     master role comes last: several boards act as master (CAN HAT, UC2_4_CAN,
@@ -57,7 +58,7 @@ def image_candidates(fw_image=None, pindef=None, can_id=None) -> list:
     """
     candidates = []
     if fw_image:
-        candidates.append((fw_image, "reported"))
+        candidates += [(fw_image, "reported"), (fw_image.replace("_debug.bin", "_release.bin"), "reported")]
     role = CAN_NODES.get(can_id)
     if role and role[0] != "master":
         candidates.append((role[2], "can_id"))
@@ -75,13 +76,13 @@ def image_candidates(fw_image=None, pindef=None, can_id=None) -> list:
 
 
 def choose_image(fw_image, pindef, can_id, on_server) -> tuple:
-    """(image, image_source) for the update check: the reported image as is,
-    else the first candidate on the server (else the first candidate)."""
-    if fw_image:
-        return fw_image, "reported"
-    names = [name for name, _ in image_candidates(None, pindef, can_id)]
+    """(image, image_source) for the update check: the first candidate on the server
+    (else the first candidate), of a board that reports its image only that one."""
+    source = "reported" if fw_image else "mapping"
+    names = [name for name, why in image_candidates(fw_image, pindef, can_id)
+             if (why == "reported") == bool(fw_image)]
     image = next((n for n in names if n in on_server), names[0] if names else None)
-    return image, "mapping"
+    return image, source
 
 
 def image_protocol(data: bytes):

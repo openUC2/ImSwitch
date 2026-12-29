@@ -276,6 +276,14 @@ def test_homing_says_how_it_ended():
     assert stage.doHome("X") is None and stage.doHome("Q") is None
 
 
+def test_homing_has_the_time_for_the_whole_travel_range():
+    stage, board = make_stage(minX=0, maxX=126466.9, stepsizeX=0.3125, homeSpeedX=20000, homeTimeoutX=20000,
+                              homeTimeoutY=20000, **HOMING)
+    assert [stage.home_x(isBlocking=True), stage.home_y(isBlocking=True)] == ["reached", "reached"]
+    x, y = (request[0]["timeout"] / 1000 for request in board.sent("home"))
+    assert x > 1.15 * 126466.9 / 0.3125 / 20000 and y == 20      # the travel range of Y is not known here
+
+
 def test_a_release_that_points_into_the_switch_is_left_out():
     """Setups of FRAMEs have homeEndposReleaseZ -10000 with a switch on the minus side. The old
     firmware ignored it, the new one refuses it."""

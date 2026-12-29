@@ -683,11 +683,18 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
                 if axis == "Z":
                     way = (here - JOG_REACH_UM, there) if side < 0 else (there, here + JOG_REACH_UM)
                 motion = self._send({axis: way}, asked, lambda unless: self._motor.home(
-                    self.axisIds[axis], speed=speed, direction=hp["direction"], timeout=(hp["timeout"] or 20000) / 1000,
+                    self.axisIds[axis], speed=speed, direction=hp["direction"], timeout=self._homeTime(axis),
                     polarity=hp["endstoppolarity"], offset=release, hard=bool(hard), wait=False,
                     on_end=self._homingEnded, unless=unless))
             ended = self._ended(motion) if isBlocking else None
         return ended
+
+    def _homeTime(self, axis):
+        """Seconds homing ``axis`` may take: homeTimeout, but no less than its whole travel range needs,
+        and a fifth more. X of a FRAME takes 20.2 s from its far end, and its setup allows 20 s."""
+        hp = self.homeParams[axis]
+        way = (self.maxPos[axis] - self.minPos[axis]) / abs(self.stepSizes[axis] * hp["speed"])
+        return max((hp["timeout"] or 20000) / 1000, 1.2 * way if way < float("inf") else 0)
 
     def _homeRelease(self, axis):
         """Where ``axis`` stops after homing, in motor steps from its end switch."""

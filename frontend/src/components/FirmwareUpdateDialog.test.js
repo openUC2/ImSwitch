@@ -38,7 +38,7 @@ const CHECK = {
   updates_available: 2,
   devices: [
     device(1, "usb", "UC2_canopen_master", "UC2-ESP v2.0", "update_available"),
-    device(12, "can", "motor", "UC2-ESP v2.0", "update_available"),
+    device(12, "can", "motor", "UC2-ESP v2.0", "misfit"),
     device(30, "can", "led", NEW, "up_to_date"),
     device(20, "can", "laser", null, "unreachable"),
   ],

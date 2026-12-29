@@ -1,18 +1,23 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
+  Alert,
   Button,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
+  Snackbar,
   Typography,
 } from "@mui/material";
 import apiUC2ConfigControllerGetFirmwareUpdatePrompt from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdatePrompt";
+import apiUC2ConfigControllerGetFirmwareUpdateStatus from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdateStatus";
 import apiUC2ConfigControllerRestartImSwitch from "../backendapi/apiUC2ConfigControllerRestartImSwitch";
 import { getFirmwareUpdateState, setFirmwarePrompt } from "../state/slices/FirmwareUpdateSlice";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 import FirmwareUpdateDialog from "./FirmwareUpdateDialog";
+import FirmwareUpdateRun from "./FirmwareUpdateRun";
+import { isOutdated } from "./firmwareStatus";
 
 // Per browser: the server version the user chose to skip.
 const SKIP_KEY = "uc2.firmwareUpdate.skippedVersion";
@@ -24,40 +29,88 @@ const readSkipped = () => {
   }
 };
 
+const POLL_MS = 2000;
+const UPDATING = ["waiting", "running", "restarting"]; // prompt.problem.automatic.state
+
+// The update that ImSwitch starts by itself: nothing to decide, only to wait for.
+const AutomaticUpdate = ({ state, onHide }) => {
+  const [run, setRun] = useState(null);
+
+  useEffect(() => {
+    const ask = () => apiUC2ConfigControllerGetFirmwareUpdateStatus().then(setRun).catch(() => {});
+    ask();
+    const id = setInterval(ask, POLL_MS);
+    return () => clearInterval(id);
+  }, []);
+
+  return (
+    <Dialog open maxWidth="md" fullWidth>
+      <DialogTitle>The microscope gets a new firmware</DialogTitle>
+      <DialogContent dividers>
+        <Typography variant="body2" sx={{ mb: 2 }}>
+          Its firmware does not fit this ImSwitch, so there is no stage, laser or LED. The update
+          starts by itself and takes about a minute per board. Keep power and USB connected.
+          Then ImSwitch restarts. As after switching the microscope on, it may home the focus and
+          the lens changer by itself: keep the stage clear.
+        </Typography>
+        {state === "waiting" && <Typography variant="body2">Starting in a few seconds…</Typography>}
+        {state === "restarting" && <Typography variant="body2">Done. ImSwitch restarts…</Typography>}
+        {state === "running" && run && <FirmwareUpdateRun run={run} />}
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={onHide}>Hide (keeps running)</Button>
+      </DialogActions>
+    </Dialog>
+  );
+};
+
 // Asks once when the backend's opt-in check after startup found outdated
 // boards (uc2Config.checkFirmwareOnConnect). The result is pulled on connect —
 // the push signal is lost if no browser was open when the check ran.
-// And says why there is no stage, laser or LED (prompt.problem): the update
-// opens by itself when a firmware does not fit this ImSwitch.
+// And says why there is no stage, laser or LED (prompt.problem), until it is
+// gone: a firmware that does not fit is updated by ImSwitch itself, or here
+// when that did not work.
 const FirmwareUpdatePrompt = () => {
   const dispatch = useDispatch();
   const { prompt } = useSelector(getFirmwareUpdateState);
   const { ip, apiPort } = useSelector(getConnectionSettingsState);
   const [closed, setClosed] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [seen, setSeen] = useState(null); // the message of the problem the user has closed
-  const [asked, setAsked] = useState(0);
+  const [seen, setSeen] = useState(null); // what the user has closed: a problem's message, or "updating"
+  const broken = Boolean(prompt?.problem);
+  const wasBroken = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
-    apiUC2ConfigControllerGetFirmwareUpdatePrompt()
-      .then((result) => {
-        if (!cancelled && result) dispatch(setFirmwarePrompt(result));
-      })
-      .catch(() => {}); // no UC2 board / older backend: nothing to offer
+    const ask = () =>
+      apiUC2ConfigControllerGetFirmwareUpdatePrompt()
+        .then((result) => {
+          if (!cancelled && result) dispatch(setFirmwarePrompt(result));
+        })
+        .catch(() => {}); // no UC2 board / older backend: nothing to offer
+    ask();
+    const id = broken && setInterval(ask, POLL_MS);
     return () => {
       cancelled = true;
+      clearInterval(id);
     };
-  }, [ip, apiPort, asked, dispatch]);
+  }, [ip, apiPort, broken, dispatch]);
 
-  const problem = prompt?.problem?.message !== seen ? prompt?.problem : null;
-  const closeProblem = () => {
-    setSeen(problem.message);
-    setAsked((n) => n + 1); // after an update there may be something else to say
-  };
+  // The problem goes with a restart of ImSwitch. The page does not know the stage it has now.
+  useEffect(() => {
+    if (!broken && wasBroken.current) window.location.reload();
+    wasBroken.current = broken;
+  }, [broken]);
 
-  const outdated = (prompt?.devices || []).filter((d) => d.update_status === "update_available");
-  const show =
+  const problem = prompt?.problem;
+  const automatic = problem?.automatic;
+  const updating = UPDATING.includes(automatic?.state);
+  const topic = updating ? "updating" : problem?.message;
+  const show = topic !== seen ? (updating && "updating") || problem?.solution || "none" : null;
+  const closeProblem = () => setSeen(topic);
+
+  const outdated = (prompt?.devices || []).filter(isOutdated);
+  const offer =
     !closed && !prompt?.problem && outdated.length > 0 && prompt.server_version !== readSkipped();
 
   const skipVersion = () => {
@@ -71,7 +124,7 @@ const FirmwareUpdatePrompt = () => {
 
   return (
     <>
-      <Dialog open={show} onClose={() => setClosed(true)} maxWidth="xs" fullWidth>
+      <Dialog open={offer} onClose={() => setClosed(true)} maxWidth="xs" fullWidth>
         <DialogTitle>Firmware update available</DialogTitle>
         <DialogContent>
           <Typography variant="body2" gutterBottom>
@@ -105,10 +158,26 @@ const FirmwareUpdatePrompt = () => {
       {reviewOpen && (
         <FirmwareUpdateDialog open initialMethod="can" onClose={() => setReviewOpen(false)} />
       )}
-      {problem?.solution === "update" && (
-        <FirmwareUpdateDialog open initialMethod="can" message={problem.message} onClose={closeProblem} />
+      {problem && !show && (
+        <Snackbar open anchorOrigin={{ vertical: "bottom", horizontal: "center" }}>
+          <Alert
+            severity="warning"
+            action={<Button color="inherit" size="small" onClick={() => setSeen(null)}>Show</Button>}
+          >
+            {updating ? "The microscope gets a new firmware. Keep power and USB connected." : problem.message}
+          </Alert>
+        </Snackbar>
       )}
-      {problem && problem.solution !== "update" && (
+      {problem && show === "updating" && <AutomaticUpdate state={automatic.state} onHide={closeProblem} />}
+      {problem && show === "update" && (
+        <FirmwareUpdateDialog
+          open
+          initialMethod="can"
+          message={[problem.message, automatic?.message].filter(Boolean).join(" ")}
+          onClose={closeProblem}
+        />
+      )}
+      {problem && ["restart", "none"].includes(show) && (
         <Dialog open onClose={closeProblem} maxWidth="xs" fullWidth>
           <DialogTitle>
             {problem.solution === "restart" ? "Restart ImSwitch" : "The microscope is not connected"}
@@ -129,7 +198,7 @@ const FirmwareUpdatePrompt = () => {
                 variant="contained"
                 onClick={() => {
                   apiUC2ConfigControllerRestartImSwitch().catch(() => {}); // the connection drops by design
-                  setSeen(problem.message);
+                  closeProblem();
                 }}
               >
                 Restart ImSwitch

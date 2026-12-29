@@ -323,6 +323,11 @@ locks this direction), `unreachable` (the motor board does not answer), `estop` 
 pressed). Any other endpoint that asks the board returns **503** with the reason when the board refuses or
 does not answer. Without stage, lasers and LEDs `getFirmwareUpdatePrompt()` says what is wrong and what helps.
 
+**ImSwitch flashes boards by itself** in one case: at its start it finds UC2 boards whose firmware speaks an
+older protocol than it does. 20 s later it updates them from the firmware source, the master first, and
+restarts. Never start a newer ImSwitch on somebody's microscope without telling them so;
+`uc2Config.autoUpdateFirmware: false` switches it off (`docs/FIRMWARE_VERSIONING.md`).
+
 **Travel limits.** `min<ax>` / `max<ax>` / `limit<ax>enabled` (setup managerProperties, measured for X/Y by
 the FRAME calibration step `travel`) are in the **device frame**, like the loading and the transport position. A move outside them returns **409** with the
 reason and a `sigStageLimit` toast; a jog stops at the limit. Homing and the moves to the transport and the
@@ -1321,7 +1326,7 @@ sio.wait()
 | 404 on an endpoint you expect | The controller is not instantiated — its hardware group is missing from the loaded setup. Check `getAvailableControllers` |
 | `NameError: API method name "..." is already in use` at startup | Two controllers export the same method name. Exported names are global |
 | Server starts but no camera | Vendor SDK missing or camera claimed by another process. Check the log via `LogController/listLogFiles` |
-| No stage, laser or LED; endpoints answer 503 | No connection to the board. The log and the web app say why: wrong port in the setup, another program holds the port, missing `dialout` membership, or firmware that does not fit (`FirmwareMismatch`: update it) |
+| No stage, laser or LED; endpoints answer 503 | No connection to the board. The log and the web app say why: wrong port in the setup, another program holds the port, missing `dialout` membership, or firmware that does not fit (`FirmwareMismatch`: ImSwitch updates it after the start, or says why it could not) |
 | Stage reports a position that does not match reality | Stage offset (user frame vs device frame). Compare `getPositionerPositions` with `getDevicePositionAxis` |
 | Move returns immediately, hardware still moving | `isBlocking=False`. Pass `isBlocking=True` or poll |
 | Live view frozen during a long exposure | Expected — see `getLongExposureInfo` / `stopLiveViewForLongExposure` |

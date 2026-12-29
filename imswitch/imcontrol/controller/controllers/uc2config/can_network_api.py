@@ -441,11 +441,12 @@ class CanNetworkApiMixin:
             if updater.state["state"] != "success":
                 raise RuntimeError(" ".join([updater.state["message"], *(
                     step["message"] for step in updater.state["steps"] if step["status"] == "failed")]))
-            self._tell_automatic("done")
             problem = self._master.UC2ConfigManager.problem() or {}
-            if problem.get("solution") == "restart" and not updater.blockers():
-                self._logger.warning("The firmware of every board fits now. ImSwitch restarts")
-                ostools.restartSoftware()
+            if problem.get("solution") != "restart" or updater.blockers():
+                return self._tell_automatic("done")
+            self._logger.warning("The firmware of every board fits now. ImSwitch restarts")
+            self._tell_automatic("restarting")
+            ostools.restartSoftware()
         except Exception as e:
             self._logger.error(f"The firmware does not fit, and the update did not work: {e}")
             self._tell_automatic("failed", str(e))
@@ -463,8 +464,8 @@ class CanNetworkApiMixin:
         "problem" is there while the stage, lasers and LEDs of the board are
         missing: {"message", "solution": "update" its firmware, "restart"
         ImSwitch because the board fits by now, or None, "automatic": {"state":
-        waiting|running|done|failed, "message"} of the update that ImSwitch
-        starts by itself, or None}."""
+        waiting|running|restarting|done|failed, "message"} of the update that
+        ImSwitch starts by itself, or None}."""
         prompt = self._fw_prompt or {"updates_available": 0}
         problem = self._master.UC2ConfigManager.problem()
         return {**prompt, "problem": {**problem, "automatic": self._fw_automatic}} if problem else prompt

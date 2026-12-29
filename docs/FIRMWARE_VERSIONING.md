@@ -3,7 +3,8 @@
 Every uc2-esp32 image carries the release it was built from and the image name it is published as.
 The firmware server publishes the same release in `version.json`. ImSwitch compares the two for each
 connected board. On request it updates the outdated boards in one run and counts a board as done only
-when it reports the new version afterwards. Nothing is ever flashed without an explicit user action.
+when it reports the new version afterwards. One update starts without a request: that of boards whose
+[protocol number](#a-new-protocol-number) is older than ImSwitch's, because nothing works with them.
 
 Besides the version there is the **protocol number** (`uc2` in `/state_get` and in the bus scan, now 3). It
 changes when ImSwitch, UC2-REST and the firmware can only be changed together, see
@@ -14,7 +15,8 @@ changes when ImSwitch, UC2-REST and the firmware can only be changed together, s
 | Macro | Example | Reported as |
 |---|---|---|
 | `UC2_FW_VERSION` | `v2026.0.0-beta.4-6-g2108590-t20260930092622` | `/state_get` `firmware`, OD `0x2500`, scan `fwVersion` |
-| `UC2_FW_IMAGE` | `esp32_UC2_canopen_slave_motor_release_motY.bin` | `/state_get` `image`, OD `0x2501`, scan `fwImage`, and at a fixed place in the image itself |
+| `UC2_FW_IMAGE` | `esp32_UC2_canopen_slave_motor_release_motY.bin` | `/state_get` `image`, OD `0x2501`, scan `fwImage`, and at `0x120` of the `.bin` file itself |
+| `UC2_PROTOCOL` | `3` | `/state_get` `uc2`, OD `0x250B`, scan `uc2`, and in the file behind the name, at `0x15F` |
 
 `UC2_FW_VERSION` forms:
 
@@ -51,11 +53,23 @@ older ones.
 
 | What does not fit | What happens | What to do |
 |---|---|---|
-| the board on USB | no stage, laser or LED; the web app opens the update dialog with the reason | flash the master over USB (*Over a USB cable*). It works in any state of the board |
-| a CAN node behind a master that fits | the same, and the master does not move that node's motor | update the nodes over CAN; their update does not depend on the number |
+| the board on USB | no stage, laser or LED | nothing, or *Over a USB cable*, which works in any state of the board |
+| a CAN node behind a master that fits | the same, and the master does not move that node's motor | nothing, or *Over the CAN bus*; the update of a node does not depend on the number |
 
-So the order is the reverse of a normal update: **the master first, then the nodes**. ImSwitch restarts
-afterwards, and the web app offers that.
+**ImSwitch updates them by itself**, 20 s after its start (`_update_misfits`,
+`FirmwareUpdater.start(only_misfits=True)`), and the web app shows it:
+
+1. It downloads the images it needs from the firmware source and reads the protocol in each. When one
+   does not fit, or the source has none for a board, nothing is flashed and the web app says so:
+   choose another source there.
+2. **The master first, then the nodes**, the reverse of a normal update: the nodes can only be asked
+   through a master that fits. Lasers off, one board at a time, and the end at the first failure, as in
+   every update.
+3. ImSwitch restarts, to find the boards. This is a start like after switching the microscope on: it
+   homes by itself what the setup says.
+
+There is one try per start. A board that is **newer** than ImSwitch is never put back: update ImSwitch.
+`uc2Config.autoUpdateFirmware: false` switches all this off; the web app then opens the update dialog.
 
 Without ImSwitch, `tools/flash_frame.py` of uc2-esp32 does the same in one go: master over USB, each node
 through it, then a bus scan that compares the versions. Stop ImSwitch before, the port has one owner:
@@ -102,8 +116,8 @@ access. `FirmwareServer` builds the same `version.json` from the GitHub API:
   `<id>-manifest.json`, such as `can-hat-master-v2.bin`) are left out. They are merged images without
   the `_merged` suffix, so ImSwitch would flash them at the app offset, and their names match no
   board.
-  - A release whose firmware has another protocol number than this ImSwitch does not fit. Nothing checks
-    that before the update.
+  - A release whose firmware has another protocol number than this ImSwitch does not fit. The update
+    reads the number in the images and refuses before the first board is touched.
   - Releases before `v2026.0.0-alpha.8` (including `v2026.01.19-3`) have only web-flasher images.
     They are listed with `image_count: 0` and refused.
 - **`latest`.** The newest non-draft release that has images, pre-releases included. GitHub's own
@@ -149,7 +163,7 @@ lasers off, the homing prompt, and the setup-JSON options.
 | `startFirmwareUpdate(can_ids, include_master)` (POST, body = JSON array) | Returns `{"status": "started"}` and runs in the background, or `{"status": "refused", "reasons": [...]}` |
 | `getFirmwareUpdateStatus()` | `{state, message, steps: [{canId, connection, from_version, to_version, status, message}], homing_required}` |
 | `cancelFirmwareUpdate()` (POST) | Stops after the current board |
-| `getFirmwareUpdatePrompt()` | Result of the check after connect, if it found updates. `problem`: why there is no stage, laser or LED, and what helps (`update`, `restart`) |
+| `getFirmwareUpdatePrompt()` | Result of the check after connect, if it found updates. `problem`: why there is no stage, laser or LED, what helps (`update`, `restart`), and how far the update that ImSwitch started by itself is (`automatic`) |
 | `getFirmwareCheckOnConnect()` / `setFirmwareCheckOnConnect(enabled)` | Opt-in for the check after connect; persisted in the setup JSON |
 | `listAllFirmwareFiles()` / `listAvailableFirmware()` | Also return `server_version`, plus `version` and `sha256` per file |
 | `getFirmwareInfo()` | `fwVersion`, `fwImage`, `pindef`, `mac`, `isMaster` and `canId` of the board on USB |
@@ -160,6 +174,7 @@ lasers off, the homing prompt, and the setup-JSON options.
 |---|---|
 | `up_to_date` | installed == server |
 | `update_available` | differs (includes firmware too old to report a version) |
+| `misfit` | the board has another protocol number than ImSwitch |
 | `device_newer` | both carry `-t<timestamp>` and the board's is later, e.g. a developer build; not preselected |
 | `unknown` | the image is on the server, but there is no `version.json` to compare with |
 | `no_firmware` | no image for this board on the server |
@@ -202,12 +217,12 @@ and selects it.
    - the firmware server is not reachable;
    - a requested node is off the bus or has no image.
 
-   It updates what you pass: by default every node whose status is `update_available`. Explicitly
+   It updates what you pass: by default every node whose status is `update_available` or `misfit`. Explicitly
    listed nodes are updated even when `up_to_date` or `device_newer` (re-flash or downgrade).
-2. **Switches all lasers off** through LaserController, so the UI stays in sync.
+2. **Downloads every image** and compares size and sha256 with `version.json` (a mismatch deletes the
+   file). An image that is missing or has another protocol number than ImSwitch ends the update here.
+   Then it **switches all lasers off** through LaserController, so the UI stays in sync.
 3. **Updates each CAN node, one at a time:**
-   - downloads the image and compares size and sha256 with `version.json` (a mismatch deletes the file
-     and fails the step);
    - streams it over CAN (up to 3 attempts);
    - re-scans the bus until the rebooted node reports the new version (up to ~45 s).
 
@@ -238,10 +253,12 @@ verification.
 ### Setup JSON options (`uc2Config`)
 
 ```json
-"uc2Config": {"checkFirmwareOnConnect": true, "firmwareServerUrl": "http://host.docker.internal/firmware",
+"uc2Config": {"autoUpdateFirmware": true, "checkFirmwareOnConnect": true, "firmwareServerUrl": "http://host.docker.internal/firmware",
               "firmwareRelease": null, "firmwareGithubRepo": null}
 ```
 
+- **`autoUpdateFirmware`** (default `true`): boards with an older protocol number are updated after
+  startup, see [A new protocol number](#a-new-protocol-number).
 - **`checkFirmwareOnConnect`** (default `false`): 20 s after startup, if the board is connected and
   nothing is busy, runs `checkFirmwareUpdates` once. If boards are outdated, it emits
   `sigFirmwareUpdatesAvailable` and keeps the result for `getFirmwareUpdatePrompt`. It is read-only.
@@ -271,7 +288,9 @@ Entry points:
 - **System Update → Firmware**: *Update firmware…*, which starts at the method choice.
 - `FirmwareVersionsPanel.jsx`: *Update outdated boards…*, which opens the CAN path with its check.
   The panel also has the *check when ImSwitch starts* option.
-- `FirmwareUpdatePrompt.jsx` (App level): *Review…*, which opens the CAN path.
+- `FirmwareUpdatePrompt.jsx` (App level): *Review…*, which opens the CAN path. For boards that do not fit
+  it follows the update that ImSwitch started, or opens the CAN path when that failed. Closed, it leaves a
+  note until the boards fit; then it loads the page again.
 
 A server without `version.json` (older firmware-image-server images) still works:
 - Its file listing shows which images exist.

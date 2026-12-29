@@ -165,7 +165,12 @@ def test_boards_that_do_not_fit_are_updated_after_the_start(misfit):
         problem=lambda: {"message": "It fits now.", "solution": "restart"}) or {"status": "started"}
     c._update_misfits()
     assert restarts == [1]
-    assert [p["problem"]["automatic"]["state"] for p in c.sigFirmwareUpdatesAvailable.emitted] == ["running", "done"]
+    assert [p["problem"]["automatic"]["state"] for p in c.sigFirmwareUpdatesAvailable.emitted] == ["running", "restarting"]
+
+    c._hardware_busy_reasons = lambda: ["An experiment is running."]     # somebody has started one meanwhile
+    updater.hooks.blockers = c._hardware_busy_reasons
+    c._update_misfits()
+    assert restarts == [1] and c.getFirmwareUpdatePrompt()["problem"]["automatic"]["state"] == "done"
 
 
 def test_an_update_that_does_not_work_is_told_and_does_not_restart(misfit):

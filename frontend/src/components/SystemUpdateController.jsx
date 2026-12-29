@@ -26,7 +26,6 @@ import {
   Alert,
   List,
   ListItem,
-  ListItemIcon,
   ListItemText,
   Chip,
   Paper,
@@ -51,8 +50,6 @@ import {
 } from "@mui/material";
 import {
   Memory,
-  Warning,
-  CheckCircle,
   Refresh,
   Build,
   Usb as UsbIcon,
@@ -480,12 +477,6 @@ const SystemUpdateController = () => {
   // Wizard state
   const [showFirmwareUpdate, setShowFirmwareUpdate] = React.useState(false);
 
-  // Mock firmware flash (future API integration)
-  const handleFirmwareFlash = async () => {
-    window.open("https://youseetoo.github.io", "_blank");
-    console.log("Flashing firmware...");
-  };
-
   return (
     <Box sx={{ p: 3, maxWidth: 800, mx: "auto" }}>
       {/* Header */}
@@ -505,67 +496,31 @@ const SystemUpdateController = () => {
         </Alert>
       )}
 
-      {/* Firmware Update Card */}
+      {/* Firmware: versions of all boards + one "Update firmware" (CAN bus or USB cable) */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
           <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 2 }}>
-            <Memory color="secondary" />
-            <Typography variant="h6">Device Firmware</Typography>
+            <Build color="primary" />
+            <Typography variant="h6">Firmware</Typography>
           </Box>
 
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Flash new firmware to connected microscopy devices.
-          </Typography>
+          <FirmwareVersionsPanel disabled={!uc2Connected} />
 
-          {/* Firmware Status */}
-          <Paper sx={{ p: 2, bgcolor: "background.default", mb: 2 }}>
-            <List dense>
-              <ListItem>
-                <ListItemIcon>
-                  <Memory fontSize="small" />
-                </ListItemIcon>
-                <ListItemText
-                  primary="Device Firmware"
-                  secondary="UC2 ESP32 - Version detection pending"
-                />
-              </ListItem>
-              <ListItem>
-                <ListItemIcon>
-                  {isBackendConnected ? (
-                    <CheckCircle fontSize="small" color="success" />
-                  ) : (
-                    <Warning fontSize="small" color="warning" />
-                  )}
-                </ListItemIcon>
-                <ListItemText
-                  primary="Connection Status"
-                  secondary={
-                    isBackendConnected
-                      ? "Ready for firmware operations"
-                      : "Backend connection required"
-                  }
-                />
-              </ListItem>
-            </List>
-          </Paper>
-        </CardContent>
-
-        <CardActions>
           <Button
-            startIcon={<Memory />}
-            onClick={handleFirmwareFlash}
-            disabled={!isBackendConnected}
+            variant="contained"
+            onClick={() => setShowFirmwareUpdate(true)}
+            startIcon={<Build />}
+            size="large"
+            fullWidth
           >
-            Flash New Firmware
+            Update firmware…
           </Button>
-          <Tooltip title="Coming soon: Automatic firmware detection">
-            <span>
-              <Button startIcon={<Refresh />} disabled={true}>
-                Detect Firmware
-              </Button>
-            </span>
-          </Tooltip>
-        </CardActions>
+          {!uc2Connected && (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              No board connected: only updating over a USB cable is available.
+            </Typography>
+          )}
+        </CardContent>
       </Card>
 
       {/* UC2 Hardware Control Card */}
@@ -1058,33 +1013,6 @@ const SystemUpdateController = () => {
               {isSettingLed ? "Setting..." : "Apply"}
             </Button>
           </Box>
-        </CardContent>
-      </Card>
-
-      {/* Firmware: versions of all boards + one "Update firmware" (CAN bus or USB cable) */}
-      <Card sx={{ mt: 3 }}>
-        <CardContent>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 2 }}>
-            <Build color="primary" />
-            <Typography variant="h6">Firmware</Typography>
-          </Box>
-
-          <FirmwareVersionsPanel disabled={!uc2Connected} />
-
-          <Button
-            variant="contained"
-            onClick={() => setShowFirmwareUpdate(true)}
-            startIcon={<Build />}
-            size="large"
-            fullWidth
-          >
-            Update firmware…
-          </Button>
-          {!uc2Connected && (
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-              No board connected: only updating over a USB cable is available.
-            </Typography>
-          )}
         </CardContent>
       </Card>
 

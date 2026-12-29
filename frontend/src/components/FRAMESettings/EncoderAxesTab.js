@@ -217,17 +217,15 @@ export default function EncoderAxesTab() {
                 <TableCell>{t("Axis / node")}</TableCell>
                 <TableCell>{t("Fault")}</TableCell>
                 <TableCell align="right">{t("Error (steps)")}</TableCell>
-                <TableCell align="right">{t("Move (qid)")}</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {[...events].reverse().slice(0, 20).map((e, i) => (
                 <TableRow key={`${e.time}-${i}`}>
                   <TableCell>{e.time ? new Date(e.time * 1000).toLocaleTimeString() : "—"}</TableCell>
-                  <TableCell>{e.stepperid ?? e.axis}{e.node != null ? ` / ${e.node}` : ""}</TableCell>
+                  <TableCell>{Object.keys(status).find((a) => status[a].node === e.node) ?? e.axis}{e.node != null ? ` / ${e.node}` : ""}</TableCell>
                   <TableCell>{e.fault}</TableCell>
                   <TableCell align="right">{e.posErrSteps}</TableCell>
-                  <TableCell align="right">{e.qid ?? "—"}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

@@ -12,8 +12,8 @@ Modes 2 and 3 move the axis on their own; set them only on an axis whose
 encoder is calibrated. Homing pauses the feedback on the slave in every mode
 and re-anchors the encoder at the new zero (uc2-esp32 2026-11-30), so the
 watchdog no longer fights the end stop. Faults (STALL, LOST_STEPS,
-DIVERGENCE, ...) arrive as {"axisEvent": ...}, with the qid of the stopped
-move; the latest are kept here and forwarded as sigAxisEncoderEvent.
+DIVERGENCE, ...) arrive as {"event": "axis", ...}; the latest are kept here
+and forwarded as sigAxisEncoderEvent. The move that a fault stops ends with "error".
 
 The axis is addressed by its CAN node: A=10, X=11, Y=12, Z=13 (firmware
 defaults), or uc2Config.axisNodes in the setup.
@@ -123,6 +123,6 @@ class EncoderApiMixin:
 
     @APIExport(runOnUIThread=False)
     def getAxisEncoderEvents(self) -> list:
-        """The latest axis fault events, oldest first: {axis, fault, posErrSteps,
-        commandedSteps, measuredSteps, node, stepperid, qid, time}."""
+        """The latest axis fault events, oldest first: {axis (0 A, 1 X, 2 Y, 3 Z), node,
+        fault, posErrSteps, time}, from a board without CAN also commandedSteps, measuredSteps."""
         return list(self._axisEvents)

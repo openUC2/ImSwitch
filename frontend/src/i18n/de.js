@@ -2699,7 +2699,6 @@ const de = {
   "None since ImSwitch started.": "Keine seit dem Start von ImSwitch.",
   "Axis / node": "Achse / Knoten",
   Fault: "Fehler",
-  "Move (qid)": "Fahrt (qid)",
   "Calibrate the {axis} encoder?": "Den Encoder von {axis} kalibrieren?",
   "Set {axis} to {name}?": "{axis} auf {name} stellen?",
   "The axis moves back and forth (several mm) to measure counts per step and backlash. Make sure it is free to move.":

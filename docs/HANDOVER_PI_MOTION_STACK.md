@@ -181,6 +181,10 @@ Then `UC2ConfigController/setOTAFirmwareServer?server_url=http://<host>:8090`, a
 `firmware-image-server`, putting the folder behind it is the same thing; write into section 4 which
 one is used.
 
+Without a build of your own: `docker run --rm -p 8090:80 ghcr.io/youseetoo/firmware-image-server:pr-142` serves
+what GitHub has built for the pull request, under `/firmware`. ImSwitch's updater read its 44 images and their
+version on the Pi (2026-12-29).
+
 ### 5.4 Flashing
 
 **While firmware and UC2-REST speak the same protocol:** ImSwitch's update, or the rig tests with
@@ -513,6 +517,9 @@ The checks as rig tests (`imswitch/imcontrol/_test/hil/`): 3 and 5 `motor_state`
 (with its target) and `focus_map` (`--sample-in`), 12 `performance_mode`. Against the simulated board all
 but `frame_calibration` pass. 2 and 7 are done by hand.
 
+**On a Mac**: `HANDOVER_MAC_PROTOCOL_3.md` has the commands from the first `git fetch` to the last test, and the
+way back.
+
 To try it on the Pi, ImSwitch's environment needs the new UC2-REST:
 `uv pip install --python .venv --no-deps -e /home/pi/UC2-REST`. With the old one ImSwitch does not start (an
 `ImportError` from `uc2rest`); with the old firmware it starts without a stage and updates the boards.
@@ -637,8 +644,6 @@ axis just does not move. With the protocol of section 6 that is a reply `ok: 0`,
 
 - On the FRAME with the new firmware: homing X and Y, every move of more than 10 µm, lens changes, lights,
   scans.
-- Whether the Caddy line of 5.3 gives the listing ImSwitch expects: the images were served by a small
-  script instead.
 - Everything about performance mode on hardware.
 - The line numbers: they are of the commits in the table at the top. Read the code again before
   relying on one.

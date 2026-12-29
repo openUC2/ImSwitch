@@ -64,6 +64,7 @@ import AppManagerPage from "./components/AppManagerPage.jsx";
 import OnboardingTour from "./components/OnboardingTour.jsx";
 import HomingPrompt from "./components/HomingPrompt.jsx";
 import FirmwareUpdatePrompt from "./components/FirmwareUpdatePrompt";
+import { getFirmwareUpdateState } from "./state/slices/FirmwareUpdateSlice";
 import EmergencyStopBar from "./components/EmergencyStopBar.jsx";
 
 //axon
@@ -309,6 +310,7 @@ function App() {
   const [motorLimitsAxis, setMotorLimitsAxis] = useState(null); // Motor Settings opens at its limits
   const [homingDialogOpen, setHomingDialogOpen] = useState(false);
   const [homingAsked, setHomingAsked] = useState(false); // whether to ask is known
+  const noBoard = Boolean(useSelector(getFirmwareUpdateState).prompt?.problem); // FirmwareUpdatePrompt says why
   const [homingDialogBusy, setHomingDialogBusy] = useState(false);
   const [napariCommandDialog, setNapariCommandDialog] = useState({ open: false, command: "" });
 
@@ -736,8 +738,8 @@ function App() {
           <WebSocketHandler />
           <RunNotifier quiet={selectedPlugin === "SlideScanner"} />
           <TouchKeypadHost />
-          {/* one question at a time: the guide waits for the homing prompt */}
-          <OnboardingTour selectedPlugin={selectedPlugin} hold={!homingAsked || homingDialogOpen} />
+          {/* one thing at a time: the guide waits for the homing prompt, and while there is no board */}
+          <OnboardingTour selectedPlugin={selectedPlugin} hold={!homingAsked || homingDialogOpen || noBoard} />
           <FirmwareUpdatePrompt />
           <EmergencyStopBar />
           <CssBaseline />

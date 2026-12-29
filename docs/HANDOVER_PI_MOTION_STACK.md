@@ -405,7 +405,8 @@ done. The master and the nodes 10, 11, 12, 13, 30 and 60 of the FRAME run the ne
 motor has moved with them.**
 
 - Nodes 31 (LED strip) and 32 (LED panel) are on the bus again, still with the old protocol. Until they are
-  flashed, ImSwitch of this branch has no stage; it flashes them itself 20 s after its start.
+  flashed, ImSwitch of this branch has no stage; it flashes them itself 20 s after its start. The machine
+  name on the panel, which node 32 has in a debug build, is in this branch as well (`9c02b5e0`).
 - All axes say 0 and "not homed", while the stage stands at about X 79.5 mm, Y 42.4 mm, Z 9.8 mm. Home
   before any absolute move.
 - The container `imswitch-server-1` took the serial port after every boot. A systemd drop-in stops it now
@@ -416,7 +417,7 @@ motor has moved with them.**
 | 0 | the table of section 4; check 1 with the old firmware and the old code (below) | |
 | 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md`; check 2 on seven boards; a wrong image was refused | `firmware_server` of check 2; nodes 31 and 32 |
 | 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32; check 7, and check 3 at rest | check 3 during a move, checks 4, 5, 6 and 8 |
-| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board | the rig tests against the baseline |
+| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator | the rig tests on the FRAME, against the baseline |
 | 4 | limits, lens records, focus points, SiLA | checks 9 to 11 |
 | 5 | performance mode | check 12 |
 | 6 | the pages, as drawn; `docs/OBJECTIVE_GUARD.md` says what is where | the user sees it on the FRAME |
@@ -435,8 +436,20 @@ motor has moved with them.**
 | CAN bus errors | only while a board starts; none in 49 s of rest, queries, scans and Stops |
 | A light whose node is absent | an error after 76 ms |
 
-**Faults this showed.** Fixed since, but the fixes are **not on the boards yet** (uc2-esp32 `69c0197f` to
-`a9cd18e9`):
+**Tried in a simulator** (2026-12-29): the master and four motor boards with the firmware of this branch, in
+Espressif's QEMU on a virtual CAN bus, with UC2-REST and ImSwitch on top. The motor boards make their steps in
+software there and have an end switch at both ends of the travel. The LED boards do not run in it.
+
+| What | Result |
+|---|---|
+| Checks 3 to 6 and 8 | pass |
+| The rig tests `board_link`, `motor_axis_move`, `motor_state`, `motor_stop`, `stage_scan`, `motor_ends`, `stage_homing`, `z_limit`, `lens_change` | 19 pass |
+| Performance mode, 3 × 3 fields, trigger by the computer, no light | three runs, each 9 fields triggered, received and saved in the right places |
+| A motor board loses its power | a move of it ends with `error` after 2 to 4 s; back again it knows its position. Z counts as not homed, and ImSwitch refuses to bring the lens closer until it is homed |
+| The master loses its power | ImSwitch refuses moves and says why; "Reconnect" under System Update brings the positions and the homed axes back |
+
+**Faults this showed.** Fixed since, but the fixes of the firmware are **not on the boards yet** (uc2-esp32
+`69c0197f` to `98d6864b`):
 
 - One bus error, as every starting board causes, stopped all commands to the nodes for a second.
 - A Stop waited until a bus scan was over, up to a second.
@@ -444,6 +457,10 @@ motor has moved with them.**
 - A motor board came back from every restart with position 0: the CAN bus asked for the position before
   the stored one was loaded. An old fault; found and checked in Espressif's simulator, not on a board.
 - UC2-REST gave a restarted master 3.0 s to answer; it needs 3.1 s (now 5 s).
+- `/motor_get` said `moving: 0` until the motor board had reported a new command. A host that asked in that
+  moment took the move for over: an objective change never ended. Found in the simulator.
+- Homing X from the far end of its travel ended with `timeout`: the way takes 20.2 s, and `homeTimeoutX` of the
+  FRAME is 20 s. ImSwitch allows the time that the travel range needs now.
 
 **The baseline** (check 1, 2026-12-28, master v2026.1.0-beta.0-17-g4809683-dirty, nodes v2026.0.0-beta.5): 12
 passed, 2 skipped, 1 failed. X, Y, Z and the turret went 10 µm and came back; both cameras gave pictures.

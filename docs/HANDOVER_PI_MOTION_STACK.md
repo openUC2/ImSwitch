@@ -407,6 +407,8 @@ motor has moved with them.**
 - Nodes 31 (LED strip) and 32 (LED panel) are on the bus again, still with the old protocol. Until they are
   flashed, ImSwitch of this branch has no stage; it flashes them itself 20 s after its start. The machine
   name on the panel, which node 32 has in a debug build, is in this branch as well (`9c02b5e0`).
+- The newest firmware (`v2026.01.19-4-36-g8e4a561`, with the fixes below) is built in `build/fw-images` of
+  uc2-esp32 on the Pi and passed the checks in the simulator. It is not on any board yet.
 - All axes say 0 and "not homed", while the stage stands at about X 79.5 mm, Y 42.4 mm, Z 9.8 mm. Home
   before any absolute move.
 - The container `imswitch-server-1` took the serial port after every boot. A systemd drop-in stops it now
@@ -447,9 +449,10 @@ software there and have an end switch at both ends of the travel. The LED boards
 | Performance mode, 3 × 3 fields, trigger by the computer, no light | three runs, each 9 fields triggered, received and saved in the right places |
 | A motor board loses its power | a move of it ends with `error` after 2 to 4 s; back again it knows its position. Z counts as not homed, and ImSwitch refuses to bring the lens closer until it is homed |
 | The master loses its power | ImSwitch refuses moves and says why; "Reconnect" under System Update brings the positions and the homed axes back |
+| An update of a motor board over CAN | complete after 75 s; the board comes back with the new image and its position. The image of another role is refused after 1 s |
 
 **Faults this showed.** Fixed since, but the fixes of the firmware are **not on the boards yet** (uc2-esp32
-`69c0197f` to `98d6864b`):
+`69c0197f` to `8e4a5615`):
 
 - One bus error, as every starting board causes, stopped all commands to the nodes for a second.
 - A Stop waited until a bus scan was over, up to a second.
@@ -459,6 +462,9 @@ software there and have an end switch at both ends of the travel. The LED boards
 - UC2-REST gave a restarted master 3.0 s to answer; it needs 3.1 s (now 5 s).
 - `/motor_get` said `moving: 0` until the motor board had reported a new command. A host that asked in that
   moment took the move for over: an objective change never ended. Found in the simulator.
+- One lost CAN frame made a whole update over CAN fail shortly before its end (`sdo_chunk_failed`); the board
+  kept its old image. The CANopen library counted the bytes that it sent again twice. None was lost in the 12
+  updates over CAN on the FRAME. Found in the simulator, where every update broke off.
 - Homing X from the far end of its travel ended with `timeout`: the way takes 20.2 s, and `homeTimeoutX` of the
   FRAME is 20 s. ImSwitch allows the time that the travel range needs now.
 

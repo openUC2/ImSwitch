@@ -86,9 +86,13 @@ def test_only_the_new_form_is_written_and_it_reads_the_same_again():
 @pytest.mark.parametrize("path", sorted(SETUPS.glob("*.json")), ids=lambda p: p.stem)
 def test_the_bundled_setups(path):
     old = json.loads(path.read_text())
-    setup = ViewSetupInfo.from_dict(convertSetup(copy.deepcopy(old)), infer_missing=True)
+    converted = convertSetup(copy.deepcopy(old))
+    setup = ViewSetupInfo.from_dict(converted, infer_missing=True)
     if not old.get("objective"):
         assert setup.objective is None
+        return
+    if "slots" in old["objective"]:         # an ImSwitch of today has saved it
+        assert converted == old
         return
     for slot, lens in enumerate(setup.objective.slots):
         assert lens.name == old["objective"]["objectiveNames"][slot]

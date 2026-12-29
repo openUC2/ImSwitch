@@ -450,6 +450,7 @@ software there and have an end switch at both ends of the travel. The LED boards
 | A motor board loses its power | a move of it ends with `error` after 2 to 4 s; back again it knows its position. Z counts as not homed, and ImSwitch refuses to bring the lens closer until it is homed |
 | The master loses its power | ImSwitch refuses moves and says why; "Reconnect" under System Update brings the positions and the homed axes back |
 | An update of a motor board over CAN | complete after 75 s; the board comes back with the new image and its position. The image of another role is refused after 1 s |
+| An old motor board on the bus (v2026.0.0-beta.5 or v2026.1.0-beta.0) | alone on the bus it took the new image in 7 of 8 trials. ImSwitch's automatic update found it, began by itself 20 s after the start and said why it gave up; it did not get to its end, because the simulated boards lose many CAN frames when the Pi is busy with four of them. None was lost on the FRAME |
 
 **Faults this showed.** Fixed since, but the fixes of the firmware are **not on the boards yet** (uc2-esp32
 `69c0197f` to `8e4a5615`):

@@ -2,7 +2,7 @@ import React from "react";
 import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import HomingPrompt from "./HomingPrompt";
+import HomingPrompt, { homingNeeded } from "./HomingPrompt";
 import homing, { setHomingState } from "../state/slices/HomingSlice";
 import language from "../state/slices/LanguageSlice";
 import apiStart from "../backendapi/apiPositionerControllerStartFrameHoming";
@@ -63,4 +63,12 @@ test("a stage that cannot home says so, and the user can go on", async () => {
   await screen.findByText("Frame homing not supported");
   fireEvent.click(screen.getByRole("button", { name: "Continue without homing" }));
   expect(handlers.onDismiss).toHaveBeenCalled();
+});
+
+test("asks after a start, but not when the board says that every axis was homed", () => {
+  expect(homingNeeded({ homed: {} })).toBe(true);
+  expect(homingNeeded({ homed: { X: true, Y: true, Z: false } })).toBe(true);
+  expect(homingNeeded({ homed: { X: true, Y: true, Z: null } })).toBe(true); // the board does not say
+  expect(homingNeeded({ homed: { X: true, Y: true, Z: true } })).toBe(false);
+  expect(homingNeeded({ homed: { Z: false }, homingRecommendationDismissed: true })).toBe(false);
 });

@@ -62,7 +62,7 @@ import MobileApp from "./mobile/MobileApp";
 import { useMobileRoute } from "./mobile/mobileRoutes";
 import AppManagerPage from "./components/AppManagerPage.jsx";
 import OnboardingTour from "./components/OnboardingTour.jsx";
-import HomingPrompt from "./components/HomingPrompt.jsx";
+import HomingPrompt, { homingNeeded } from "./components/HomingPrompt.jsx";
 import FirmwareUpdatePrompt from "./components/FirmwareUpdatePrompt";
 import { getFirmwareUpdateState } from "./state/slices/FirmwareUpdateSlice";
 import EmergencyStopBar from "./components/EmergencyStopBar.jsx";
@@ -342,14 +342,7 @@ function App() {
     const checkHomingStatus = async () => {
       try {
         const homingStatus = await apiPositionerControllerGetHomingStatus();
-        if (
-          !cancelled &&
-          !homingStatus?.hasHomedSinceStartup &&
-          !homingStatus?.homingRecommendationDismissed &&
-          !homingStatus?.homingLocked // SLM/DMD active: a vat may be in the way
-        ) {
-          setHomingDialogOpen(true);
-        }
+        if (!cancelled && homingNeeded(homingStatus)) setHomingDialogOpen(true);
       } catch (error) {
         console.warn("Failed to fetch homing status on connect", error);
       }

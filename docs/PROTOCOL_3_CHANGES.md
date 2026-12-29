@@ -20,6 +20,8 @@ Programs that talk to a board without ImSwitch: `docs/dev/sw/interface/how-to/mo
 - **The gamepad is locked while a run drives the stage**, and it cannot take an axis that ImSwitch moves (*). The
   triangle button only sends a message; before, it also freed an axis from its end switch and set its position to
   0. Switching a laser with the gamepad leaves the others alone.
+- **ImSwitch asks for a homing only when one is needed.** The boards keep the positions and know which axis was
+  homed. After a restart of ImSwitch alone there is nothing to ask.
 - **Performance mode** saves every picture at its place or says what is missing, and can be paused (*). When a scan
   runs in normal mode instead, the page says why ([SLIDE_SCANNER.md](SLIDE_SCANNER.md)).
 - **Backlash is measured, but no move adds it any more.** Before, the position was wrong by the backlash after an

@@ -18,6 +18,18 @@ import { getHomingState, resetHomingState, setHomingState } from "../state/slice
 import { useT } from "../i18n";
 import { errorText } from "./slidescanner/slideScanner";
 
+/** Whether to ask, from getHomingStatus. Not when the board says that every axis was homed: it keeps
+ * that and the positions while ImSwitch restarts. */
+export const homingNeeded = (status) => {
+  const homed = Object.values(status?.homed ?? {});
+  return (
+    !(homed.length && homed.every((axis) => axis === true)) &&
+    !status?.hasHomedSinceStartup &&
+    !status?.homingRecommendationDismissed &&
+    !status?.homingLocked // SLM/DMD active: a vat may be in the way
+  );
+};
+
 /**
  * @param {boolean} open
  * @param {boolean} busy - "Continue without homing" is being stored

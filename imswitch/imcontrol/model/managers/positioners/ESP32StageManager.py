@@ -18,7 +18,7 @@ from .GuardedStage import _Way, ARRIVED_UM, GUARD_REASON, JOG_REACH_UM, GuardedS
 from .PositionerManager import PositionerManager, StageLimitError, mustArrive
 
 MAX_ACCEL = 1000000
-FOLLOW_S = 0.2      # how often the board is asked where an axis is that moves
+FOLLOW_S = 0.1      # how often the board is asked where an axis is that moves
 # How far (µm) Z goes away from its end switch before X and Y are homed, unless the switch is
 # known to be the end away from the sample.
 MIN_SAFE_Z_LIFT_HOMING = 3000

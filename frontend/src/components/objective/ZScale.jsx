@@ -41,11 +41,11 @@ export default function ZScale({ guard, z }) {
   const nowAt = at(now);
 
   return (
-    <Box sx={{ overflowX: "auto" }}>
+    <Box sx={{ overflowX: "auto", overflowY: "hidden" }}>
       <Box
         role="img"
         aria-label={t("Z is at {now} and stops at {limit}", { now: um(now), limit: um(guard.limit.z) })}
-        sx={{ position: "relative", minWidth: 560, height: 118, "& > *": { position: "absolute" } }}
+        sx={{ position: "relative", minWidth: 560, height: 126, "& > *": { position: "absolute" } }}
       >
         <Box sx={{ left: `clamp(48px, ${nowAt}%, calc(100% - 48px))`, top: 0, transform: "translateX(-50%)" }}>
           <Typography variant="body2" sx={{ fontWeight: 700, whiteSpace: "nowrap" }}>{t("now {z}", { z: um(now) })}</Typography>

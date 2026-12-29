@@ -61,7 +61,8 @@ older ones.
 
 1. It downloads the images it needs from the firmware source and reads the protocol in each. When one
    does not fit, or the source has none for a board, nothing is flashed and the web app says so:
-   choose another source there.
+   choose another source there. A board that runs a debug image gets the release image of its role: no
+   source has the debug ones.
 2. **The master first, then the nodes**, the reverse of a normal update: the nodes can only be asked
    through a master that fits. Lasers off, one board at a time, and the end at the first failure, as in
    every update.

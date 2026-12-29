@@ -245,8 +245,8 @@ verification.
 ### What the boards check themselves
 
 - **Role.** The master looks at the first block of an image before it sends anything: an image that was built
-  for another board or another motor axis than the node reports is refused (`wrong_image`). An image from
-  before that check carries no name and goes through.
+  for another board or another motor axis than the node reports is refused (`wrong_image`), and so is an
+  image without a name, from before that check.
 - **Probation.** A node keeps a new image only when it has been on the CAN bus with it for 10 s. If it is not
   there 30 s after a start, or has started more than three times without it, it goes back to the image it had
   before. Only an image built with this check does that.

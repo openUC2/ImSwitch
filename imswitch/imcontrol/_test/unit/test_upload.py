@@ -1,6 +1,7 @@
 """Copies of recordings on a NAS (folder, WebDAV) and in Dropbox, against small local servers."""
 import base64
 import json
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -67,7 +68,8 @@ class Server(BaseHTTPRequestHandler):
     def do_PUT(self):
         if self.server.hang_ups:
             self.server.hang_ups -= 1
-            self.connection.close()
+            self.connection.shutdown(socket.SHUT_RDWR)      # close() waits for rfile, and the file would be the next request
+            self.close_connection = True
             return
         data = self.body()
         if self.allowed():
@@ -146,7 +148,7 @@ def finish(storage, state="done"):
         assert time.monotonic() < end
         time.sleep(0.01)
     status = storage.getUploadStatus()
-    assert status["state"] == state, status
+    assert status["state"] == state, status["error"] or status
     return status
 
 

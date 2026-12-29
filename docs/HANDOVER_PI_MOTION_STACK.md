@@ -473,6 +473,30 @@ software there and have an end switch at both ends of the travel. The LED boards
 - Homing X from the far end of its travel ended with `timeout`: the way takes 20.2 s, and `homeTimeoutX` of the
   FRAME is 20 s. ImSwitch allows the time that the travel range needs now.
 
+**Added in the afternoon of 2026-12-29, not on the boards yet** (uc2-esp32 `6208e8b9` to `29c30d99`). Of the
+FRAME's boards only the master needs it; until then it refuses the first two with `bad_request`:
+
+- The gamepad cannot take an axis that the host moves, and ImSwitch locks it completely while a run drives the
+  stage (`/joystick_act {"joysticklock":1}`).
+- A scan that the master runs can be paused between two fields (`/motor_act {"stagescan":{"paused":1}}`): the
+  Pause button works in performance mode, too. A single move has no pause: Stop, then the same move again.
+- `/tmc_get` restarted every board that has no motor driver of its own, the master of the FRAME among them.
+- A fault that a motor board reported named axis 1, whichever axis it was. A strobe on a laser board that is not
+  there was answered with `bad_request` instead of `unreachable`. `/route_get` had lost the names of its fields.
+- The boards without a CAN bus did not compile any more. All 18 images build now. A UC2 v4 also moved each axis by
+  two steps at every start, and as a hybrid it listed a laser 0 that it does not have.
+
+**A test for any board that is plugged in**: `python -m unittest -v uc2rest.boardtest`, in UC2-REST. It finds the
+board, sees by itself whether it is the HAT, a v4 or a v4 with the CAN bus, and compares every answer with the
+expected one; `UC2_FLASH=image.bin` writes a firmware first. It moves each axis by 32 steps and back, switches the
+LEDs, and restarts the board. In the simulator with the real firmware all of its 22 tests pass or are skipped for
+want of the part: v4 in 29 s, v4 with CAN in 58 s, the HAT with two motor boards in 17 s. Not yet run on a board.
+
+**In ImSwitch since then**: positions ten times a second instead of five; "Stored focus" on the Objective page (the
+focus, its stored value and the Z limit go along in steps of 10 or 100 µm); "Search all ports" when the board is
+not found, and a port name that this computer does not have counts as "auto"; the light no longer stays off after
+a lens change to a lens that was left in the dark.
+
 **The baseline** (check 1, 2026-12-28, master v2026.1.0-beta.0-17-g4809683-dirty, nodes v2026.0.0-beta.5): 12
 passed, 2 skipped, 1 failed. X, Y, Z and the turret went 10 µm and came back; both cameras gave pictures.
 The failure is `firmware_server`: the setup names `host.docker.internal`, which only a container knows.
@@ -503,6 +527,19 @@ The branch `feat/slide-scanner` is the state before, for old boards with the old
    so 0.3.0.1 goes to PyPI. Without that tag it would be 0.2.0.56, which every older ImSwitch takes.
 3. ImSwitch: `uv lock --upgrade-package uc2-rest`, commit `uv.lock`, merge. Until then `uv sync --locked`
    and the CI fail: 0.3.0 is not on PyPI. An older ImSwitch that stays in use needs `uc2-rest<0.3`.
+   The branch conflicts with `master` in `ESP32StageManager.py`: merge `master` into it first.
+4. `youseetoo/uc2-flasher` (the web flasher and its container): it carries UC2-REST 0.2.0.48 and speaks the old
+   protocol in its Test and Configure CAN tabs. Flashing itself works with every firmware.
+5. os-rpi: raise the versions of the firmware, ImSwitch and uc2-flasher containers in **one** commit
+   (`deployments/{firmware,imswitch,uc2-flasher}.pkg/deployment.compose.yml`), and try the pallet on one FRAME.
+   On this one remove the drop-in that stops the ImSwitch container first. Then set its tags.
+6. The documentation (`openUC2/docs`, `feat/protocol-3`): every push to its `master` is online at once, so it is
+   merged when the pallet is out.
+
+What a microscope does then: ImSwitch shows that a new pallet is there, and somebody presses the button; after
+the restart ImSwitch finds the old firmware and updates all boards from the firmware container next to it. A
+microscope that nobody upgrades keeps its ImSwitch and its firmware. From step 1 to step 5 the public web flasher
+and "GitHub release: latest" of an older ImSwitch already offer firmware that an older ImSwitch cannot talk to.
 
 ### Package 5: is the performance mode working?
 

@@ -63,7 +63,7 @@ GitHub has built the images of every board, so the Mac needs no toolchain. Choos
 
 | Hardware | What it needs |
 |---|---|
-| The FRAME on the Pi (berry-muscle) | All nine boards have protocol 3 since 2026-12-29. For the gamepad lock and the pause of a scan, the main board needs the newer image; for the test `firmware_server` all boards need the same one |
+| The FRAME on the Pi (berry-muscle) | All nine boards have protocol 3 since 2026-12-29, the main board the newest image. For the test `firmware_server` all boards need the same one |
 | Any other microscope | All boards. The main board takes 15 s over USB, every other one about 50 s over the CAN bus |
 | A board on the bench | One image, see section 4 |
 
@@ -127,8 +127,8 @@ The first is the v4 without the CAN bus, the second the one with it. On the benc
 motors turn once, so that one sees them. `UC2_HOME=XY` homes these axes, `UC2_LASER=50` switches the lasers
 on. All settings are described at the top of `uc2rest/boardtest.py`.
 
-**This test has never run on a board**, only on the real firmware in a simulator, where its 22 tests pass or
-are skipped for want of the part. The first run on each of the three boards is worth more than any other.
+On a HAT this test has passed (2026-12-29, 26 s). **On a v4 it has never run**, neither with nor without the CAN
+bus, only on the real firmware in a simulator. The first run on each of the two is worth more than any other.
 
 ## 5. Start ImSwitch
 

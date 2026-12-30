@@ -405,9 +405,9 @@ After each package: `AGENTS.md` section 4 and the documents it names say what is
 
 On the branches `feat/protocol-3` of all three repositories, pushed. Everything that needs no hardware is
 done. All nine boards of the FRAME, the master and the nodes 10, 11, 12, 13, 30, 31, 32 and 60, run
-firmware of this branch (`v2026.01.19-4-36-g8e4a561`, built on the Pi). It has changed since
-(`v2026.01.19-4-46`, built by GitHub): the lock of the gamepad and the pause of a scan need the new image on
-the master.
+firmware of this branch: the master `v2026.01.19-4-47-g7a2b3b7` from GitHub since 23:50 UTC, the others
+`v2026.01.19-4-36-g8e4a561`, built on the Pi. Both speak protocol 3, and the board test has passed with this
+pair. What has changed between them is mostly in the master's part: gamepad, scan, routes.
 
 What has moved so far: Z and the turret homed when ImSwitch started, every axis went 10 µm and came back,
 and the user worked with it for 20 minutes (below): homing of Z, X and Y, long moves, lens changes, the LED.
@@ -449,6 +449,16 @@ and the user worked with it for 20 minutes (below): homing of Z, X and Y, long m
 | Start of ImSwitch | answers after 17 s; Z homed from 9.8 mm in 5.1 s, the turret, which stood at its end, in 1.5 s |
 | 10 µm and back, each axis | `reached`, and back at the old position |
 | Both cameras | pictures with the full size of the sensor |
+
+**The board test on the FRAME's HAT** (2026-12-29, 23:16 UTC, `python -m unittest uc2rest.boardtest`): 22 tests in
+26 s, 14 passed, 8 skipped (two are for the v4 board, four for lasers of node 20, which is not there, one for
+homing, which was not asked for, one for a missing axis). It moved every axis by 10 µm and back, scanned 2 × 2
+fields with a pause, stopped a jog, locked the gamepad, switched the LEDs and restarted the master; all
+positions were the same afterwards. With this image `motor.state()` takes 21 ms (median, 500 times) instead of
+13 ms; why, nobody has looked into. It is far below the 100 ms at which ImSwitch asks.
+
+**The pallet on the FRAME** (2026-12-29, 23:47 to 23:57 UTC, openUC2/os-rpi#382): see "A microscope can try the
+whole way" below.
 
 **The user's own work on the FRAME** (2026-12-29, from the log of their ImSwitch; the motions 13:28 to 13:42 UTC,
 the program ran on):
@@ -552,8 +562,29 @@ The branch `feat/slide-scanner` is the state before, for old boards with the old
 `ghcr.io/openuc2/imswitch:pr-350`, with UC2-REST from its branch, and `ghcr.io/youseetoo/firmware-image-server:pr-142`.
 Write them into `deployments/imswitch.pkg/deployment.compose.yml` and `deployments/firmware.pkg/deployment.compose.yml`
 on a branch of os-rpi, then on one FRAME `forklift plt switch github.com/openUC2/os-rpi@BRANCH`, `forklift plt stage`,
-and reboot. ImSwitch updates the boards by itself then. Not tried yet; on this Pi remove the drop-in that stops the
-ImSwitch container first.
+and reboot. ImSwitch updates the boards by itself then. On this Pi remove the drop-in that stops the ImSwitch
+container first.
+
+Tried on this Pi with openUC2/os-rpi#382, by `.github/hil/swap-in.sh` and without a reboot, with a copy of the
+configuration folder:
+
+| What | Result |
+|---|---|
+| Swapping the pallet in, with the images already downloaded | 93 s; back with `restore.sh` 29 s |
+| Download of the ImSwitch image | 14 min (1.5 GB, 6.4 GB on the SD card) |
+| ImSwitch in the container | finds the master by itself, reads the four homed axes, opens both cameras; nothing moved |
+| Pages through the pallet's web server | web app with live data, firmware server, web flasher and documentation answer |
+| Rig tests in the container `board_link`, `camera_capture`, `motor_axis_move` | 10 passed |
+| Update of the master from the pallet's firmware server | 33 s, positions kept |
+| `firmware_server` | 4 passed; the fifth asks for the same version on every board, and the nodes were not updated |
+
+Found and put right: the image had no pytest since the beginning of December, so the workflow `hardware-test` of
+os-rpi could not start; and the web app asked for a homing although every axis was homed.
+Not tried: the update of the nodes, the update that starts by itself, a reboot, the button for a new pallet.
+
+**Before a microscope that runs ImSwitch from a checkout changes to the container:** the container only knows
+the setups in `~/ImSwitchConfig/imcontrol_setups`. On this Pi the file of the same name there is from
+2026-11-30, with X and Y the other way round and no travel limits. Copy the current one over it first.
 
 **Order of the release**, once the checks have passed:
 
@@ -563,13 +594,16 @@ ImSwitch container first.
 3. ImSwitch: write `"uc2-rest>=0.3.0"` into `pyproject.toml` in place of the git URL, `uv lock --upgrade-package
    uc2-rest`, commit both files, merge. Until then ImSwitch, its CI and its container take UC2-REST from the
    branch `feat/protocol-3`. An older ImSwitch that stays in use needs `uc2-rest<0.3`.
-4. `youseetoo/uc2-flasher` (the web flasher and its container): it carries UC2-REST 0.2.0.48 and speaks the old
-   protocol in its Test and Configure CAN tabs. Flashing itself works with every firmware.
+4. The web flasher: merge youseetoo/uc2-flasher#1 and youseetoo/youseetoo.github.io#7 together with the firmware
+   release, not before. A merge is online at once, and the new tabs refuse boards with older firmware (flashing
+   works with every firmware). Before the merge set `uc2-rest>=0.3.0` in `server/requirements.txt` and `IMSWITCH_REF`
+   in its Dockerfile to the merged commit of ImSwitch. The merge also builds the container for step 5.
 5. os-rpi: raise the versions of the firmware, ImSwitch and uc2-flasher containers in **one** commit
    (`deployments/{firmware,imswitch,uc2-flasher}.pkg/deployment.compose.yml`), and try the pallet on one FRAME.
    On this one remove the drop-in that stops the ImSwitch container first. Then set its tags.
 6. The documentation (`openUC2/docs`, `feat/protocol-3`): every push to its `master` is online at once, so it is
-   merged when the pallet is out.
+   merged when the pallet is out. Take the web flasher out of "What does not speak protocol 3 yet" in
+   `move-to-protocol-3.md` then.
 
 What a microscope does then: ImSwitch shows that a new pallet is there, and somebody presses the button; after
 the restart ImSwitch finds the old firmware and updates all boards from the firmware container next to it. A

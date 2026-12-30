@@ -401,24 +401,24 @@ In this order. Each ends with its checks of section 8 passing on the FRAME.
 
 After each package: `AGENTS.md` section 4 and the documents it names say what is true now.
 
-### State 2026-12-29
+### State 2026-12-30
 
 On the branches `feat/protocol-3` of all three repositories, pushed. Everything that needs no hardware is
 done. All nine boards of the FRAME, the master and the nodes 10, 11, 12, 13, 30, 31, 32 and 60, run
-firmware of this branch: the master `v2026.01.19-4-47-g7a2b3b7` from GitHub since 23:50 UTC, the others
-`v2026.01.19-4-36-g8e4a561`, built on the Pi. Both speak protocol 3, and the board test has passed with this
-pair. What has changed between them is mostly in the master's part: gamepad, scan, routes.
+`v2026.01.19-4-47-g7a2b3b7` from GitHub since 2026-12-30, 06:58 UTC.
 
-What has moved so far: Z and the turret homed when ImSwitch started, every axis went 10 µm and came back,
-and the user worked with it for 20 minutes (below): homing of Z, X and Y, long moves, lens changes, the LED.
-**Not yet: a Stop during a long move, a scan of a real field, performance mode, the calibration.**
+What has moved so far: Z, X, Y and the turret homed, moves of X up to 15 mm with 200 Stops, X into its end
+switch, small scans without light (checks 3 to 6 and 8), and the user worked with it for 20 minutes (below):
+homing, long moves, lens changes, the LED.
+**Not yet: a scan of a real field with light, performance mode, the calibration, a lens near its focus with
+the limit on (checks 9, 11 and 12).**
 
 - When ImSwitch starts after the motor boards restarted (power, reset, flash), it homes Z, then the turret,
   and turns the turret to the first lens. On the FRAME that is the 4x at A 29000, so that start is a lens
   change. On 2026-12-29 it ran with a copy of the setup that has the 20x in the first slot, and the turret
   stayed where it was.
-- All four axes are homed. At 13:46 UTC the stage stood at X 99.9 mm, Y 53.6 mm, Z 9742.8 µm, with the turret
-  at the 20x (A 0). The 20x itself has been taken out, and the sample is still in.
+- All four axes are homed. On 2026-12-30, 07:05 UTC, the stage stood at its transport position (X 62.2 mm,
+  Y 36.8 mm as ImSwitch shows them), Z 0, with the turret at the 20x (A 0). A slide and a black card are in the holder.
 - The container `imswitch-server-1` took the serial port after every boot. A systemd drop-in stops it now
   as soon as Forklift has started it: `/etc/systemd/system/forklift-apply.service.d/50-no-imswitch-container.conf`.
 
@@ -426,8 +426,8 @@ and the user worked with it for 20 minutes (below): homing of Z, X and Y, long m
 |---|---|---|
 | 0 | the table of section 4; check 1 with the old firmware and the old code (below) | |
 | 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md`; check 2 (nodes 31 and 32 were flashed once, the others three times); a wrong image was refused | |
-| 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32; checks 3 and 7 | checks 4, 5, 6 and 8 |
-| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator; on the FRAME the four of the baseline: 15 passed, none failed or skipped | the rig tests that move further than 10 µm |
+| 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32; checks 3 to 8 | |
+| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator; on the FRAME the nine without light and without a lens near its focus: 24 passed, none failed or skipped | `lightsource`, `ledmatrix`, `z_limit`, `lens_change`, `focus_map`, `frame_calibration`, `performance_mode` |
 | 4 | limits, lens records, focus points, SiLA; check 9 with the 20x, check 10 | check 9 with the 4x, check 11 |
 | 5 | performance mode | check 12 |
 | 6 | the pages, as drawn; `docs/OBJECTIVE_GUARD.md` says what is where; the user has worked with them on the FRAME, and what they missed is in | the user sees the newest pages: focus in steps of 10 and 100 µm, search for the port |
@@ -449,6 +449,19 @@ and the user worked with it for 20 minutes (below): homing of Z, X and Y, long m
 | Start of ImSwitch | answers after 17 s; Z homed from 9.8 mm in 5.1 s, the turret, which stood at its end, in 1.5 s |
 | 10 µm and back, each axis | `reached`, and back at the old position |
 | Both cameras | pictures with the full size of the sensor |
+
+**The rig tests on the FRAME** (2026-12-30, with a slide and a card in the holder, no light). Twice: at 06:34 UTC
+with ImSwitch from the checkout, the master on 4-47 and the nodes on 4-36; at 07:00 inside the container of
+the trial pallet with every board on 4-47, 24 passed in 3 min 3 s:
+
+| Test | Result |
+|---|---|
+| `stage_homing` | Z, then X and Y, then the transport position: 29 s |
+| `motor_state` (checks 3 and 5) | 500 readings at rest, 31 ms each over HTTP; 492 readings while X went 15 mm: only X moves |
+| `motor_stop` (check 6) | 200 moves with a Stop: 196 stopped, 4 had arrived, X stood after every one |
+| `stage_scan` (check 8) | the second scan is refused with `busy`, the first ends as planned; a Stop ends a scan |
+| `motor_ends` (check 4) | the end switch stops X 177 steps behind its home, and X comes back |
+| `board_link`, `firmware_server`, `camera_capture`, `motor_axis_move` | passed; all boards have the server's version |
 
 **The board test on the FRAME's HAT** (2026-12-29, 23:16 UTC, `python -m unittest uc2rest.boardtest`): 22 tests in
 26 s, 14 passed, 8 skipped (two are for the v4 board, four for lasers of node 20, which is not there, one for
@@ -550,7 +563,7 @@ but `frame_calibration` pass. 2 and 7 are done by hand.
 
 **newswitch**: openUC2/newswitch#15, a draft with the table of what is still missing. Its drivers ran against the
 real firmware in the simulator, not on a microscope. **The firmware's port to ESP-IDF 6.1** (branch `port/idf-c`)
-builds for all 20 boards, has never run on one, and does not have protocol 3. Two spare boards come first:
+builds for all 20 boards, has never run on one, and does not have protocol 3. Postponed (2026-12-30). When it goes on, two spare boards come first:
 `DOCS/PORT_PLAN_STEPS/PROTOCOL_3.md` on the branch `test/port-idf-c` of uc2-esp32.
 
 **On a Mac**: `HANDOVER_MAC_PROTOCOL_3.md` has the commands from the first `git fetch` to the last test, and the
@@ -582,11 +595,14 @@ configuration folder:
 | Pages through the pallet's web server | web app with live data, firmware server, web flasher and documentation answer |
 | Rig tests in the container `board_link`, `camera_capture`, `motor_axis_move` | 10 passed |
 | Update of the master from the pallet's firmware server | 33 s, positions kept |
-| `firmware_server` | 4 passed; the fifth asks for the same version on every board, and the nodes were not updated |
+| Update of the 8 nodes from the web page | 7 min, each at the first attempt; positions kept, "homed" gone |
+| The start after that | homes Z and the turret by itself; the turret stays at the 20x, X and Y do not move |
+| Rig tests in the container | 24 of 24 in nine files, `firmware_server` among them |
+| Swapping the pallet, second time | Forklift stopped once with `fatal error: concurrent map writes` and had changed nothing. It applies the Compose projects at the same time, and they share one map. With `FORKLIFT_PARALLEL=false` it took 49 s, back again 49 s |
 
 Found and put right: the image had no pytest since the beginning of December, so the workflow `hardware-test` of
 os-rpi could not start; and the web app asked for a homing although every axis was homed.
-Not tried: the update of the nodes, the update that starts by itself, a reboot, the button for a new pallet.
+Not tried: "Update now" for boards with the old protocol on a microscope, a reboot, the button for a new pallet.
 
 **Before a microscope that runs ImSwitch from a checkout changes to the container:** the container only knows
 the setups in `~/ImSwitchConfig/imcontrol_setups`. On this Pi the file of the same name there is from
@@ -602,7 +618,8 @@ the setups in `~/ImSwitchConfig/imcontrol_setups`. On this Pi the file of the sa
    branch `feat/protocol-3`. An older ImSwitch that stays in use needs `uc2-rest<0.3`.
 4. The web flasher: merge youseetoo/uc2-flasher#1 and youseetoo/youseetoo.github.io#7 together with the firmware
    release, not before. A merge is online at once, and the new tabs refuse boards with older firmware (flashing
-   works with every firmware). Before the merge set `uc2-rest>=0.3.0` in `server/requirements.txt` and `IMSWITCH_REF`
+   works with every firmware). Boards that stay on older firmware have the last page for it at `/uc2-flasher/v2/`,
+   which the same merge puts online. Before the merge set `uc2-rest>=0.3.0` in `server/requirements.txt` and `IMSWITCH_REF`
    in its Dockerfile to the merged commit of ImSwitch. The merge also builds the container for step 5.
 5. os-rpi: raise the versions of the firmware, ImSwitch and uc2-flasher containers in **one** commit
    (`deployments/{firmware,imswitch,uc2-flasher}.pkg/deployment.compose.yml`), and try the pallet on one FRAME.
@@ -711,8 +728,7 @@ axis just does not move. With the protocol of section 6 that is a reply `ok: 0`,
 
 ## 10. Not verified
 
-- On the FRAME with the new firmware: a Stop during a long move, a scan of a real field, the gamepad's lock with a
-  gamepad in the hand.
+- On the FRAME with the new firmware: a scan of a real field with light, the gamepad's lock with a gamepad in the hand.
 - Everything about performance mode on hardware.
 - The line numbers: they are of the commits in the table at the top. Read the code again before
   relying on one.

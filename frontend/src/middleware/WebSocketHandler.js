@@ -505,7 +505,6 @@ const WebSocketHandler = () => {
     // app does not re-render at the stream FPS. Backpressure (frame_ack) is
     // unaffected: every frame is still acknowledged below.
     const live = createLiveUpdates(dispatch);
-    const livePosition = createLiveUpdates(dispatch, 50); // as often as the board tells it: a map only draws its marker again
     let lastFrameReduxTs = 0;
     let lastViewKey = null;
     const FRAME_REDUX_THROTTLE_MS = 333; // ~3 Hz for HUD/latency/snapshot consumers
@@ -850,7 +849,7 @@ const WebSocketHandler = () => {
             );
             if (Object.keys(extra).length) positionUpdate.extra = extra;
 
-            livePosition.position(positionUpdate);
+            live.position(positionUpdate);
           }
         } catch (error) {
           console.error("Error in sigUpdateMotorPosition handler:", error);
@@ -1469,7 +1468,6 @@ const WebSocketHandler = () => {
     return () => {
       console.log("WebSocket: Cleaning up connection", socket.id);
       live.stop();
-      livePosition.stop();
       socket.off("signal");
       socket.off("signal_msgpack");
       socket.off("frame");

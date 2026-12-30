@@ -8,7 +8,6 @@ Every motion goes the same way: checked and sent under ``_guardMutex`` (GuardedS
 absolute device positions (``_moveDevice``, ``_send``), and it is over when the board says so.
 """
 import threading
-import time
 
 import numpy as np
 from uc2rest import NoAnswer, Refused, UC2Error
@@ -18,7 +17,6 @@ from .GuardedStage import _Way, ARRIVED_UM, GUARD_REASON, JOG_REACH_UM, GuardedS
 from .PositionerManager import PositionerManager, StageLimitError, mustArrive
 
 MAX_ACCEL = 1000000
-FOLLOW_S = 0.1      # how often the board is asked where an axis is that moves
 # How far (µm) Z goes away from its end switch before X and Y are homed, unless the switch is
 # known to be the end away from the sample.
 MIN_SAFE_Z_LIFT_HOMING = 3000
@@ -179,8 +177,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         self.getPosition()
         # every stage on this board gets the positions of all its motors
         self._motor.register_callback(self._name, self._onPosition)
-        self._moving = threading.Event()
-        threading.Thread(target=self._follow, name=f"{name} positions", daemon=True).start()
 
         # optional: home on startup, Z first: X and Y run to their switches with the lens back
         onStart = sorted((ax for ax in self._axes if self.homeParams[ax]["onStart"]), key=lambda ax: ax != "Z")
@@ -290,25 +286,13 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
             self._position.update({ax: v - self.stageOffsetPositions[ax] for ax, v in self._reported().items()})
 
     def _onPosition(self, _):
-        """uc2rest: the board has reported a new position."""
+        """uc2rest: the board has reported a new position, 5 times a second while an axis moves."""
         self._sync()
         self._emitPosition()
 
     def _emitPosition(self):
         """Send the cached user positions (µm) to the UI (sigUpdateMotorPosition)."""
         self._commChannel.sigUpdateMotorPosition.emit({self._name: dict(self._position)})
-
-    def _follow(self):
-        """While an axis moves the board is asked where it is, for the UI: on its own it only tells
-        where one came to rest."""
-        while self._moving.wait():
-            self._moving.clear()
-            while any(map(self._isMoving, self._axes)):
-                time.sleep(FOLLOW_S)
-                try:
-                    self._motor.state()
-                except UC2Error as e:
-                    self.__logger.debug(f"No positions of the moving axes: {e}")
 
     def _look(self, axes):
         """Asks the board where ``axes`` are now. StageLimitError when it does not say."""
@@ -517,7 +501,6 @@ class ESP32StageManager(GuardedStageMixin, PositionerManager):
         for ax in way:
             if ax in before and self._jogs.get(ax) is before[ax].asked:     # that jog is over
                 self._jogs.pop(ax, None)
-        self._moving.set()
         return motion
 
     @staticmethod

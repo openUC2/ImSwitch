@@ -1344,6 +1344,9 @@ const de = {
   "Could not save the strobe settings": "Die Blitzeinstellungen konnten nicht gespeichert werden",
   "Strobe timing and calibration": "Blitz: Zeiten und Kalibrierung",
   "Strobe timing": "Blitzzeiten",
+  "The computer triggers the camera": "Der Computer löst die Kamera aus",
+  "For a camera without a trigger cable. The board still times the flash, so the frames are just as sharp; the prescan is a little slower.":
+    "Für eine Kamera ohne Trigger-Kabel. Den Blitz steuert weiterhin das Board, die Bilder sind also genauso scharf; der Vorscan ist etwas langsamer.",
   auto: "auto",
   "Adjust flash width to target brightness": "Blitzdauer an die Zielhelligkeit anpassen",
   "The stage stays still. Finds the delay at which one flash lights every sensor row, sets the flash width, then checks that each trigger gives one evenly lit frame at the prescan's frame rate. Results are saved.":

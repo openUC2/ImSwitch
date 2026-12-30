@@ -270,7 +270,7 @@ class TriggeredCamera:
         self.pixelSizeUm = [1, 1.0, 1.0]
         self.shape = (self.W, self.H)
         self._buffer, self._lock, self.frameNum = [], threading.Lock(), 0
-        self._start = 0.0
+        self._start, self.cable, self.softwareTriggers = 0.0, True, 0
         stage.strobeTriggerListeners.append(self.onTrigger)
 
     def render(self, x):
@@ -289,6 +289,12 @@ class TriggeredCamera:
 
     def setTriggerSource(self, source):
         self.parameters["trigger_source"].value = source
+
+    def sendSoftwareTrigger(self):
+        self.softwareTriggers += 1
+        if self.parameters["trigger_source"].value == "Internal trigger":
+            n = self.stage.strobeSweepRequest["reported"] = self.stage.strobeSweepRequest.get("reported", 0) + 1
+            self.expose(n, self.stage.getPosition()["X"])
 
     def flushBuffers(self):
         with self._lock:
@@ -310,8 +316,10 @@ class TriggeredCamera:
         return chunk + (np.array(times),) if self.withArrivals else chunk
 
     def onTrigger(self, n, x):
-        if self.parameters["trigger_source"].value != "External trigger":
-            return
+        if self.cable and self.parameters["trigger_source"].value == "External trigger":
+            self.expose(n, x)
+
+    def expose(self, n, x):
         req = self.stage.strobeSweepRequest
         delay = float(req["delay_us"] or 0.0)
         if self.mode == "rolling":
@@ -352,11 +360,11 @@ class Lasers(dict):
 
 class StrobeLaser:
     def __init__(self, channel=4):
-        self.channel_index, self.enabled, self.calls = channel, False, []
+        self.channel_index, self.enabled, self.calls, self.longest = channel, False, [], 1000
 
     def setStrobe(self, enable, delayUs=0, widthUs=20):
         self.calls.append((bool(enable), delayUs, widthUs))
-        return {"strobe": {"supported": 1}}
+        return {"strobe": {"supported": 1, "widthUs": min(widthUs, self.longest)}}
 
 
 def controller(stage, camera, lasers, **params):
@@ -429,6 +437,23 @@ def _strips_of(ctrl):
 def _truth(w, span, strip):
     cols = np.round(np.linspace(0, span, strip.shape[1])).astype(int) + MARGIN
     return np.tile(w[cols], (strip.shape[0], 1))
+
+
+def test_strobed_sweep_counts_the_speed_in_motor_steps():
+    """A motor step of 0.5 µm: 1000 steps/s are 500 µm/s, one 64 µm field per 128 ms,
+    and the camera's limit of 64 µm per 33 ms is twice as many steps."""
+    for speed, expected in ((1000.0, 1000.0), (20000.0, 2 * 64.0 / 0.033)):
+        stage = virtual_stage()
+        stage.stepSizes = {"X": -0.5}
+        ctrl = controller(stage, TriggeredCamera(stage, world(np.random.default_rng(6), 2000), readoutUs=30000.0),
+                          {"LED": StrobeLaser()}, prescanStrobe=True, strobeWindowMs=2.0, strobeDelayUs=100.0)
+        asked = []
+        ctrl._runStrobeSweep = lambda target, speed, periodUs, *a, **k: asked.append((speed, periodUs))
+        ctrl._sweepLine = lambda *a: None
+        ctrl._prescanLoop(0.0, 2000.0, 0.0, 0.0, 100.0, speed, None, 0.0, 4)
+        steps, periodUs = asked[0]
+        assert steps == pytest.approx(expected, rel=1e-3)
+        assert steps * 0.5 * periodUs * 1e-6 <= 64.0 + 1e-6          # no gap between the fields
 
 
 def test_strobed_sweep_paces_itself_by_the_cameras_frame_rate():
@@ -680,6 +705,35 @@ def test_frame_check_classifies_every_way_a_frame_can_miss_its_flash():
     assert good == ["Every trigger gave one frame lit by one flash, at one frame per 31.0 ms."]
     tight = strobeCheckHints(dict(ok, periodUs=31000), (10000, 11000), 30000, 0.6)
     assert tight[0].startswith("Every trigger") and "timing margin" in tight[1]
+
+
+def test_without_a_trigger_cable_the_computer_triggers_the_camera():
+    stage = virtual_stage()
+    camera = TriggeredCamera(stage, world(np.random.default_rng(0), 100), mode="rolling", minPeriodUs=0)
+    camera.cable = False
+    ctrl = controller(stage, camera, {"LED": StrobeLaser()}, strobeWindowMs=2.0)
+    ctrl._emitStatus = lambda: None
+    result = ctrl.calibrateStageMapStrobe(delayStepUs=500, framesPerDelay=2, testFrames=4)
+    assert not result["success"] and "trigger does not reach it" in result["error"]
+    ctrl.params.strobeSoftwareTrigger = True
+    result = ctrl.calibrateStageMapStrobe(delayStepUs=500, framesPerDelay=2, testFrames=4)
+    assert result["success"] and result["matched"], result
+    assert result["periodUs"] == 2000 + 1000 + 5000             # the computer's trigger is not as even
+    assert result["bestDelayUs"] == result["litRangeUs"][1]     # it comes late at times, never early
+    assert camera.softwareTriggers and stage.strobeSweepRequest["report"] == 1
+    assert camera.parameters["trigger_source"].value == "Continous"
+
+
+def test_the_flash_is_not_calibrated_beyond_what_the_board_allows():
+    stage = virtual_stage()
+    camera = TriggeredCamera(stage, world(np.random.default_rng(0), 100), mode="rolling", perUs=5.0)
+    laser = StrobeLaser()
+    laser.longest = 20
+    ctrl = controller(stage, camera, {"LED": laser}, strobeWindowMs=3.0, strobeWidthUs=15)
+    ctrl._emitStatus = lambda: None
+    result = ctrl.calibrateStageMapStrobe(delayStepUs=250, framesPerDelay=2, testFrames=4)
+    assert result["success"] and result["widthUs"] == 20
+    assert any("dim" in hint for hint in result["hints"])
 
 
 def test_full_calibration_in_simulation_sets_delay_width_and_frame_rate(tmp_path):

@@ -152,7 +152,10 @@ export default function StrobeSettingsButton({ disabled = false }) {
       setDraft(toDraft(params));
       return;
     }
-    const next = { ...params, [field.key]: value };
+    save({ ...params, [field.key]: value });
+  };
+
+  const save = (next) =>
     apiStageMapSetParams(next)
       .then(() => {
         setParams(next);
@@ -160,7 +163,6 @@ export default function StrobeSettingsButton({ disabled = false }) {
         setError("");
       })
       .catch(() => setError(t("Could not save the strobe settings")));
-  };
 
   const calibrate = () => {
     setCalibrating(true);
@@ -223,6 +225,21 @@ export default function StrobeSettingsButton({ disabled = false }) {
                   />
                 </Tooltip>
               ))}
+              <Tooltip title={t("For a camera without a trigger cable. The board still times the flash, so the frames are just as sharp; the prescan is a little slower.")} placement="left" arrow>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={Boolean(params.strobeSoftwareTrigger)}
+                      // its trigger comes up to 5 ms late: the window needs the room
+                      onChange={(e) => save({ ...params, strobeSoftwareTrigger: e.target.checked,
+                        strobeWindowMs: e.target.checked ? Math.max(40, params.strobeWindowMs) : params.strobeWindowMs })}
+                      disabled={calibrating}
+                    />
+                  }
+                  label={<Typography variant="body2">{t("The computer triggers the camera")}</Typography>}
+                />
+              </Tooltip>
               <FormControlLabel
                 control={
                   <Checkbox

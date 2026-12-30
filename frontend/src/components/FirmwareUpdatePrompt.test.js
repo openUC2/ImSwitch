@@ -60,7 +60,8 @@ test("asks before a firmware that does not fit is updated, and then shows how fa
   apiStatus.mockResolvedValue({ state: "idle", steps: [] });
   show(problem("update", "The firmware does not fit."));
   const update = await screen.findByRole("button", { name: "Update now" });
-  expect(screen.getByText("The firmware does not fit.")).toBeInTheDocument();
+  expect(screen.getByText(/does not fit this ImSwitch/)).toBeInTheDocument();
+  expect(screen.queryByText("The firmware does not fit.")).toBeNull(); // for scripts, with their ways to flash
   expect(apiUpdate).not.toHaveBeenCalled();
 
   apiUpdate.mockRejectedValueOnce(new Error("Network Error"));
@@ -97,7 +98,7 @@ test("an update that was closed leaves a note that opens it again", async () => 
   fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
   await nextPoll();
   await waitFor(() => expect(screen.queryByRole("button", { name: "Update now" })).toBeNull());
-  expect(screen.getByText("The firmware does not fit.")).toBeInTheDocument();
+  expect(screen.getByText(/The microscope needs a new firmware/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Show" }));
   expect(screen.getByRole("button", { name: "Update now" })).toBeInTheDocument();
 });

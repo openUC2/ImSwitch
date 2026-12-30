@@ -188,7 +188,9 @@ const FirmwareUpdatePrompt = () => {
             severity="warning"
             action={<Button color="inherit" size="small" onClick={() => setSeen(null)}>Show</Button>}
           >
-            {updating ? "The microscope gets a new firmware. Keep power and USB connected." : problem.message}
+            {updating ? "The microscope gets a new firmware. Keep power and USB connected."
+              : asking ? "The microscope needs a new firmware. Until then there is no stage, laser or LED."
+              : problem.message}
           </Alert>
         </Snackbar>
       )}
@@ -197,10 +199,11 @@ const FirmwareUpdatePrompt = () => {
         <Dialog open onClose={closeProblem} maxWidth="sm" fullWidth>
           <DialogTitle>The microscope needs a new firmware</DialogTitle>
           <DialogContent>
-            <Typography variant="body2">{problem.message}</Typography>
-            <Typography variant="body2" sx={{ mt: 1.5 }}>
-              Until then there is no stage, laser or LED. {WHAT_HAPPENS}
+            <Typography variant="body2">
+              The firmware of its boards does not fit this ImSwitch. Until it is updated there is no stage,
+              laser or LED.
             </Typography>
+            <Typography variant="body2" sx={{ mt: 1.5 }}>{WHAT_HAPPENS}</Typography>
             {failure && <Alert severity="warning" sx={{ mt: 1.5 }}>{failure}</Alert>}
           </DialogContent>
           <DialogActions>

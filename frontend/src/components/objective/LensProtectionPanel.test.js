@@ -181,9 +181,15 @@ test("the stickers on the lenses offer the lens that the camera sees in this slo
   fireEvent.click(read);
   expect(await within(dialog).findByText("Sticker 49 is not in the lens list.")).toBeInTheDocument();
 
-  api.apiReadLensTags.mockResolvedValueOnce([{ tag: 1, slot: 0, lens: LIBRARY[0] }, { tag: 13, slot: 1, lens: LIBRARY[2] }]);
+  api.apiReadLensTags.mockResolvedValueOnce([{ tag: 9, slot: 1, lens: LIBRARY[1] }]);
   fireEvent.click(read);
   await within(dialog).findByText("The camera sees this lens. Click it to take its values.");
+
+  // another lens than the slot is set up for: a wrong sticker, or the lens was really changed
+  api.apiReadLensTags.mockResolvedValueOnce([{ tag: 1, slot: 0, lens: LIBRARY[0] }, { tag: 13, slot: 1, lens: LIBRARY[2] }]);
+  fireEvent.click(read);
+  await within(dialog).findByText(/^The sticker stands for Long 20x\/0\.45, but slot 2 is set up for a 20×\/0\.75\. Read what is engraved/);
+  expect(within(dialog).queryByText(/The camera sees this lens/)).toBeNull();
   expect(within(dialog).queryByText("Nikon 20x/0.75")).toBeNull();
   expect(within(dialog).queryByText("Plan 4x/0.10")).toBeNull();
   fireEvent.click(within(dialog).getByText("Long 20x/0.45"));

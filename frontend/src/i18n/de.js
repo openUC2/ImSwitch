@@ -3786,6 +3786,8 @@ const de = {
   "Reading…": "Lese…",
   "The camera sees this lens. Click it to take its values.":
     "Die Kamera sieht dieses Objektiv. Zum Übernehmen der Werte anklicken.",
+  "The sticker stands for {name}, but slot {n} is set up for a {magnification}×/{NA}. Read what is engraved on the lens. If that is not {name}, it has the wrong sticker: do not take these values, the Z limit would be wrong.":
+    "Der Aufkleber steht für {name}, aber Platz {n} ist für ein {magnification}×/{NA} eingerichtet. Lies die Gravur auf dem Objektiv. Ist es kein {name}, trägt es den falschen Aufkleber: Übernimm diese Werte nicht, die Z-Grenze wäre falsch.",
   "Sticker {n} is not in the lens list.": "Aufkleber {n} steht nicht in der Objektivliste.",
   "The camera reads no sticker of this lens. Is the light off, and nothing above the lens?":
     "Die Kamera liest keinen Aufkleber dieses Objektivs. Ist das Licht aus und nichts über dem Objektiv?",

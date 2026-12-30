@@ -66,6 +66,7 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
     }
     setReading(false);
   };
+  const other = Number(lens?.magnification) > 0 && seen?.find((l) => !sameOptics(lens, l)); // than the one set up here
   const isSet = (l) =>
     sameOptics(lens, l) && l.workingDistanceMm === lens.workingDistance && l.noseDiameterMm === lens.noseDiameter;
 
@@ -93,7 +94,13 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
         <Button variant="outlined" onClick={readStickers} disabled={reading} sx={{ mb: 1.5, ml: 1.5, minHeight: 40 }}>
           {reading ? t("Reading…") : t("Read the stickers")}
         </Button>
-        {seen && <Alert severity="success" sx={{ mb: 1.5 }}>{t("The camera sees this lens. Click it to take its values.")}</Alert>}
+        {seen && !other && <Alert severity="success" sx={{ mb: 1.5 }}>{t("The camera sees this lens. Click it to take its values.")}</Alert>}
+        {other && (
+          <Alert severity="error" sx={{ mb: 1.5 }}>
+            {t("The sticker stands for {name}, but slot {n} is set up for a {magnification}×/{NA}. Read what is engraved on the lens. If that is not {name}, it has the wrong sticker: do not take these values, the Z limit would be wrong.",
+              { name: other.name, n: lens.slot + 1, magnification: fmt(lens.magnification, 1), NA: fmt(lens.NA, 2) })}
+          </Alert>
+        )}
         {note && <Alert severity="warning" sx={{ mb: 1.5 }}>{note}</Alert>}
         {failed && <Typography color="error">{t("The list of lenses could not be loaded.")}</Typography>}
         <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))" }}>

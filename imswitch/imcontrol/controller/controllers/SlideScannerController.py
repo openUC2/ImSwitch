@@ -187,13 +187,13 @@ class SlideScannerController(ImConWidgetController):
         return frame
 
     def lookAtLenses(self):
-        """(a new frame of the overview camera as it is, lights untouched; the pixel of the optical axis in it,
-        None without a calibration of that camera)."""
+        """(a new frame of the overview camera as it is, lights untouched; the pixels of the optical axis at the
+        sample and of the place 1 mm further in X, None without a calibration of that camera)."""
         frame, mapping = self._grab(self._overviewCamera()), self._mapping()
         if mapping is None:
             return frame, None
-        x, y, w = np.linalg.inv(mapping["M"]) @ (0.0, 0.0, 1.0)
-        return frame, (x / w, y / w)
+        x, y, w = np.linalg.inv(mapping["M"]) @ ((0.0, 1000.0), (0.0, 0.0), (1.0, 1.0))
+        return frame, tuple(zip(x / w, y / w))
 
     def _calibrationFile(self) -> str:
         return os.path.join(dirtools.UserFileDirs.Root, "slidescanner", "overview_camera.json")

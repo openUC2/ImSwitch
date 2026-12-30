@@ -36,7 +36,7 @@ def beside(number, lens_x):
     return [(number, AXIS[0] + lens_x + d * PX_PER_MM, AXIS[1]) for d in (-10, 10)]
 
 
-def controller(image, axis=AXIS, slot=1):
+def controller(image, axis=(AXIS, (AXIS[0] + 16, AXIS[1])), slot=1):
     c = ObjectiveController.__new__(ObjectiveController)
     c._logger = logging.getLogger("test")
     c._configManager = types.SimpleNamespace(slots=[Objective(turretA=29000), Objective(turretA=0)])
@@ -55,6 +55,15 @@ def test_every_lens_of_the_list_has_a_number_of_its_own_and_all_values():
         assert min(lens[key] for key in ("magnification", "NA", "workingDistanceMm", "noseDiameterMm")) > 0, lens
 
 
+def test_something_like_a_sticker_without_its_black_frame_is_not_one():
+    image, cell = picture((7, 300, 200)), lens_tags.TAG_MM * PX_PER_MM / 6
+    assert [tag["tag"] for tag in lens_tags.read_tags(image)] == [7]
+    left, top = 300 - 3 * cell, 200 - 3 * cell
+    for column in (1, 3):               # two cells of the frame's upper edge are not black
+        image[round(top + cell * .3):round(top + cell), round(left + column * cell):round(left + (column + 1) * cell)] = 177
+    assert lens_tags.read_tags(image) == []
+
+
 def test_a_colour_picture_says_number_place_and_size():
     grey = picture((7, 300, 200))
     tag, = lens_tags.read_tags(np.dstack([grey] * 3))
@@ -69,6 +78,16 @@ def test_both_lenses_are_found_in_their_slots(slot):
     c = controller(picture(*beside(7, 0), *beside(2, OTHER)), slot=slot)
     seen = {tag["slot"]: tag["lens"]["name"] for tag in c.readLensTags()}
     assert seen == {slot: "Nikon Plan Apo λ 20x/0.75", 1 - slot: "Soptop 4x/0.10"}
+
+
+@pytest.mark.parametrize("seen, there", [
+    ([(7, 528, 300, 68), (7, 650, 355, 65), (2, 282, 263, 57)], {7: True, 2: False}),
+    ([(7, 955, 307, 70), (7, 1074, 362, 59), (2, 498, 230, 57), (2, 660, 267, 56)], {7: False, 2: True}),
+    ([(2, 498, 230, 57)], {2: True}), ([(7, 955, 307, 70)], {7: False})])
+def test_the_lens_in_the_beam_is_seen_far_from_the_axis(seen, there):
+    """As the camera of the FRAME saw them, 2026-12-30: with the 20x in the beam, then with the 4x."""
+    tags = [dict(zip(("tag", "x", "y", "side"), tag)) for tag in seen]
+    assert lens_tags.in_beam(tags, ((587.9, 470.5), (604.2, 470.7)), 29) == there
 
 
 def test_the_light_may_hide_the_lens_in_the_beam():

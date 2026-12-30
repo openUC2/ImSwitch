@@ -32,7 +32,8 @@ that has the limit: the Objective page, or the travel range of the axis.
 
 **Stickers on the lenses.** Each lens of the list has a number. With two stickers of that number on the front
 of the lens, "Read the stickers" in the dialog of the lens list finds the lens in the picture of the
-observation camera and offers its values for this place on the turret. Nothing is taken without a click.
+observation camera and offers its values for this place on the turret. Nothing is taken without a click. A
+sticker of another lens than the slot is set up for is an error message: read the engraving on the lens.
 
 - `uv run --extra dev python scripts/lens_tag_sheet.py` writes the stickers as a PDF for A4. Print it at 100 %.
 - They go on either side of the glass, not on the side of the next lens, flat and with their white margin.

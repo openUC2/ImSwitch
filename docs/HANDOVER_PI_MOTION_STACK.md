@@ -261,7 +261,7 @@ What the board sends is one of three kinds, told apart by one key:
 |---|---|---|
 | **reply** | `qid`, `ok` | exactly one per request, as soon as it is read and checked. `"ok": 1` with the data of a `_get`; or `"ok": 0` with `"error"` (one word from a fixed list: `bad_request`, `unknown_task`, `busy`, `limit`, `unreachable`, `estop`) and a `"message"` for people |
 | **end** | `qid`, `end` | exactly one per request that was accepted and takes time: a move, a jog, homing, a scan. `"end"` says how it ended: `reached`, `stopped`, `limit` (end switch), `replaced` (a newer command for the same axis), `timeout`, `error`. It carries the position of each axis of that request |
-| **event** | `event`, no `qid` | something the host did not ask for: an axis moved by the gamepad came to rest (`position`), the emergency stop, a camera trigger of a scan (`cam`), a fault of an axis |
+| **event** | `event`, no `qid` | something the host did not ask for: where the axes are that move, 20 times a second (`position`), the emergency stop, a camera trigger of a scan (`cam`), a fault of an axis |
 
 Rules that make it robust:
 
@@ -419,6 +419,13 @@ the limit on (checks 9, 11 and 12).**
   stayed where it was.
 - All four axes are homed. On 2026-12-30, 07:05 UTC, the stage stood at its transport position (X 62.2 mm,
   Y 36.8 mm as ImSwitch shows them), Z 0, with the turret at the 20x (A 0). A slide and a black card are in the holder.
+- **Positions come by themselves** (2026-12-30, uc2-esp32 `e77e16bb`, UC2-REST `90fe35d`): while an axis moves the
+  master sends the event `position` 20 times a second, whoever moves it, and once when it stands. Before, the board said
+  nothing during a move, ImSwitch asked every 100 ms, and a move of the gamepad was only seen at its end. Tried
+  in the simulator: 18 to 22 a second for a move, two axes, a scan and the gamepad. The map of the web app draws them 18 times a
+  second instead of 9 (simulated board, browser on the Pi). **Not yet on the FRAME**: its
+  master is still on 4-47. When it has the new firmware, `_follow` in `ESP32StageManager.py` and the line for older
+  boards in `_on_line` of UC2-REST's `motor.py` can go.
 - The container `imswitch-server-1` took the serial port after every boot. A systemd drop-in stops it now
   as soon as Forklift has started it: `/etc/systemd/system/forklift-apply.service.d/50-no-imswitch-container.conf`.
 

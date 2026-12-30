@@ -350,8 +350,8 @@ const CanUpdate = ({ initialCheck, onBack, onClose }) => {
       />
       <Alert severity="info" sx={{ mt: 1 }}>
         Lasers are switched off first. CAN boards are updated one at a time, the USB master last
-        (ImSwitch reconnects afterwards). Updated boards restart; motors lose their position and
-        need homing. The update stops at the first board that fails. Keep power and USB connected.
+        (ImSwitch reconnects afterwards). Updated boards restart; motors keep their position but count
+        as not homed. The update stops at the first board that fails. Keep power and USB connected.
       </Alert>
       {reasons.length > 0 && (
         <Alert severity="warning" sx={{ mt: 2 }}>

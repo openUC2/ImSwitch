@@ -88,7 +88,7 @@ const HomingPrompt = ({ open, busy, onDismiss, onClose, onDetails }) => {
       <DialogContent>
         <DialogContentText>
           {t(
-            "The stage was not homed since ImSwitch started, so its positions may be wrong. Z goes to its end first, then X and Y. Make sure that nothing is in the way.",
+            "The stage was not homed since its motor boards started, so its positions may be wrong. Z goes to its end first, then X and Y. Make sure that nothing is in the way.",
           )}
         </DialogContentText>
         {running && (

@@ -82,7 +82,8 @@ safe, ImSwitch goes back first and then sideways. A jog ends at the limit.
   new lens would come too close there, it stays back and the page says why.
 - **Homing X or Y:** Z back to the retract height first. Homing all: Z first, and it stays at its end
   switch until X and Y are done, where that is the end away from the sample.
-- **After a power cycle** the board counts from 0, wherever the axes stand. Z has to be homed before it
+- **After a power cycle** the board counts on from its last position; whether an axis was moved by hand
+  meanwhile, it cannot know. Z has to be homed before it
   may approach the sample or the turret may turn ("Home Z" on the Objective page); X, Y and the turret count as being anywhere until they
   are homed. When ImSwitch starts it homes a turret that was not homed, and for that Z first;
   then the turret turns to the first lens.

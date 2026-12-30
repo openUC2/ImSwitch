@@ -1363,8 +1363,8 @@ const de = {
   "Homing did not start.": "Die Referenzfahrt ist nicht gestartet.",
   "Homing was not stopped.": "Die Referenzfahrt wurde nicht gestoppt.",
   "Home the stage?": "Referenzfahrt machen?",
-  "The stage was not homed since ImSwitch started, so its positions may be wrong. Z goes to its end first, then X and Y. Make sure that nothing is in the way.":
-    "Seit dem Start von ImSwitch gab es keine Referenzfahrt, die Tischpositionen können also falsch sein. Erst fährt Z an sein Ende, dann X und Y. Sicherstellen, dass nichts im Weg ist.",
+  "The stage was not homed since its motor boards started, so its positions may be wrong. Z goes to its end first, then X and Y. Make sure that nothing is in the way.":
+    "Seit dem Start der Motorplatinen gab es keine Referenzfahrt, die Tischpositionen können also falsch sein. Erst fährt Z an sein Ende, dann X und Y. Sicherstellen, dass nichts im Weg ist.",
   Details: "Einzelheiten",
   "Continue without homing": "Ohne Referenzfahrt weiter",
   "Home now": "Jetzt fahren",

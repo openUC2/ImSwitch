@@ -85,7 +85,7 @@ const FirmwareUpdateRun = ({ run }) => {
       </Table>
       {run?.homing_required && !running && (
         <Alert severity="warning" sx={{ mt: 2 }}>
-          Motor boards restarted and lost their position. Home the stage before moving it.
+          The motor boards restarted. They kept their position but count as not homed: home the stage.
         </Alert>
       )}
     </>

@@ -1,7 +1,7 @@
 # Strobed StageMap sweep — Files and Work Packages
 
-*Companion to [STROBED_STAGEMAP_SYNC.md](STROBED_STAGEMAP_SYNC.md). Status 2026-09-29:
-WP1–WP8 implemented, not yet tested on hardware; WP9 open. Every WP lists its files, automated tests and a bench or
+*Companion to [STROBED_STAGEMAP_SYNC.md](STROBED_STAGEMAP_SYNC.md). Status 2026-12-30:
+WP1–WP8 implemented and run on a FRAME; of WP9 the part that needs a sample in focus is open. Every WP lists its files, automated tests and a bench or
 hardware acceptance check. Rule for all WPs: verify with the listed tests; never commit or
 push unless Bene says so.*
 
@@ -237,6 +237,19 @@ with its trigger index.
   frames ≤ 2 px. Zero dropped frames at the target rate. A frame with strobe disabled has
   a mean below 1 % of a lit frame. LED off after stop, error and power cycle.
 - **Wrap-up:** update both docs with measured numbers.
+
+**Measured on the FRAME, 2026-12-30** (LED board Rev F, 4x, Z at 0, so nothing in focus):
+
+| What | Result |
+|---|---|
+| Trigger cable (GPIO27 of the master to Line 0 of the camera) | no pulse arrives, so there is no picture; the calibration says so |
+| "The computer triggers the camera" (Strobe settings) | the trigger comes 3 to 5 ms after the board's; the board still times the flash and stores X with it |
+| Exposure window with it | 30 ms: 12 of 100 pictures dark or partly lit; 40 ms: 100 of 100 evenly lit. At most one picture in 56 ms; calibrated: 62 ms |
+| 4 lines of 15 mm at 80,000 steps/s (25 mm/s) | 8.2 s, light on without flashes 7.3 s; 44 triggers, no picture lost, no gap. X moves 0.5 µm during a flash of 20 µs |
+| The same at 20,000 steps/s (6.3 mm/s) | 15.8 s, 40 triggers, no picture lost, no gap |
+| Fastest without gaps with the 4x (a field of 1.84 mm) | 29 mm/s |
+| Brightness during the flash | 1.6 times the normal light at full power, not the 3 to 5 times that the board's README expects; a flash of 20 µs gives 21 % of the 8 bits at gain 0 |
+| Flash of 2, 5, 10 and 20 µs, 12-bit counts | 0, 6, 15 and 29: it starts slowly. `PinConfig.h` of the LED node asks for C304 (100 nF) to be removed from the strobe net |
 
 ---
 

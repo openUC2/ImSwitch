@@ -5520,7 +5520,7 @@ dependencies = [
 [[package]]
 name = "uc2-rest"
 version = "0.0.0"
-source = { git = "https://github.com/openUC2/UC2-REST?rev=feat%2Fprotocol-3#d0e0b1ab25a55816c2fb8269de8ade67cf0125f3" }
+source = { git = "https://github.com/openUC2/UC2-REST?rev=feat%2Fprotocol-3#4cf853f24ad6f397b298bee9b5ff10b6340e8612" }
 dependencies = [
     { name = "numpy" },
     { name = "pyserial" },

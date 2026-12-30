@@ -90,7 +90,7 @@ boards run since then is in section 7, "State".
 | CAN nodes present (expected: 10, 11, 12, 13 motors; 20 laser; 30 LED; 31 strip; 32 panel; 60 GPIO) | the same answer | 10, 11, 12, 13, 30, 60. Not there: 20, 31, 32 |
 | `stageOffsetPositionZ` of the setup (the model assumes 0) | `UC2ConfigController/readSetupFile` | 0 (X 715.1, Y 6865.7, A 0) |
 | `backlash<axis>` of the setup (section 6.6) | the same | 0 on X, Y, Z and A, so the open question of 6.6 does not arise. The calibration measured 5.3 µm on X and 2.8 µm on Y and does not apply them (`applyBacklash` is false) |
-| Is the camera's trigger input wired to GPIO27 of the master? | look, or ask the operator | Not known; the run of 2026-12-22 got no triggered picture |
+| Is the camera's trigger input wired to GPIO27 of the master? | look, or ask the operator | No, tried on 2026-12-30: 80 pulses of the master, no change on any input of the camera, no picture. Trigger by the computer: 10 of 10 |
 | Firmware server in use (`uc2Config.firmwareServerUrl`, or a release) | `UC2ConfigController/getOTAFirmwareServer` | `firmware-image-server` of the openUC2 OS on this Pi (`http://localhost/firmware/`), version `v2026.1.0-beta.0`; `uc2Config` of the setup is empty |
 
 If the Z offset is not 0, stop and ask the user before work package 4.
@@ -261,7 +261,7 @@ What the board sends is one of three kinds, told apart by one key:
 |---|---|---|
 | **reply** | `qid`, `ok` | exactly one per request, as soon as it is read and checked. `"ok": 1` with the data of a `_get`; or `"ok": 0` with `"error"` (one word from a fixed list: `bad_request`, `unknown_task`, `busy`, `limit`, `unreachable`, `estop`) and a `"message"` for people |
 | **end** | `qid`, `end` | exactly one per request that was accepted and takes time: a move, a jog, homing, a scan. `"end"` says how it ended: `reached`, `stopped`, `limit` (end switch), `replaced` (a newer command for the same axis), `timeout`, `error`. It carries the position of each axis of that request |
-| **event** | `event`, no `qid` | something the host did not ask for: where the axes are that move, 20 times a second (`position`), the emergency stop, a camera trigger of a scan (`cam`), a fault of an axis |
+| **event** | `event`, no `qid` | something the host did not ask for: where the axes are that move, 5 times a second (`position`), the emergency stop, a camera trigger of a scan (`cam`), a fault of an axis |
 
 Rules that make it robust:
 
@@ -405,13 +405,13 @@ After each package: `AGENTS.md` section 4 and the documents it names say what is
 
 On the branches `feat/protocol-3` of all three repositories, pushed. Everything that needs no hardware is
 done. All nine boards of the FRAME, the master and the nodes 10, 11, 12, 13, 30, 31, 32 and 60, run
-`v2026.01.19-4-47-g7a2b3b7` from GitHub since 2026-12-30, 06:58 UTC.
+`v2026.01.19-4-47-g7a2b3b7` from GitHub since 2026-12-30, 06:58 UTC; the master has 4-49 since 15:22 UTC, built on
+the Pi. Between the two only the master's reports of the positions changed, so the nodes stay on 4-47.
 
 What has moved so far: Z, X, Y and the turret homed, moves of X up to 15 mm with 200 Stops, X into its end
 switch, small scans without light (checks 3 to 6 and 8), and the user worked with it for 20 minutes (below):
 homing, long moves, lens changes, the LED.
-**Not yet: a scan of a real field with light, performance mode, the calibration, a lens near its focus with
-the limit on (checks 9, 11 and 12).**
+**Not yet: a scan of a real field with light, performance mode, the calibration (checks 11 and 12).**
 
 - When ImSwitch starts after the motor boards restarted (power, reset, flash), it homes Z, then the turret,
   and turns the turret to the first lens. On the FRAME that is the 4x at A 29000, so that start is a lens
@@ -419,13 +419,11 @@ the limit on (checks 9, 11 and 12).**
   stayed where it was.
 - All four axes are homed. On 2026-12-30, 07:05 UTC, the stage stood at its transport position (X 62.2 mm,
   Y 36.8 mm as ImSwitch shows them), Z 0, with the turret at the 20x (A 0). A slide and a black card are in the holder.
-- **Positions come by themselves** (2026-12-30, uc2-esp32 `e77e16bb`, UC2-REST `90fe35d`): while an axis moves the
-  master sends the event `position` 20 times a second, whoever moves it, and once when it stands. Before, the board said
-  nothing during a move, ImSwitch asked every 100 ms, and a move of the gamepad was only seen at its end. Tried
-  in the simulator: 18 to 22 a second for a move, two axes, a scan and the gamepad. The map of the web app draws them 18 times a
-  second instead of 9 (simulated board, browser on the Pi). **Not yet on the FRAME**: its
-  master is still on 4-47. When it has the new firmware, `_follow` in `ESP32StageManager.py` and the line for older
-  boards in `_on_line` of UC2-REST's `motor.py` can go.
+- **Positions come by themselves** (2026-12-30): while an axis moves the master sends the event `position` 5 times a
+  second, whoever moves it, and once when it stands. Before, the board said nothing during a move, ImSwitch asked
+  every 100 ms, and a move of the gamepad was only seen at its end. ImSwitch no longer asks. Seen on the FRAME: 4 to 5 a second.
+- **Stickers on the lenses** (2026-12-30): number 2 is the Soptop 4x, 7 the Nikon 20x/0.75; each has two, on the slope of the
+  barrel. ImSwitch reads both lenses and their slots with either lens in the beam, without undistorting the picture.
 - The container `imswitch-server-1` took the serial port after every boot. A systemd drop-in stops it now
   as soon as Forklift has started it: `/etc/systemd/system/forklift-apply.service.d/50-no-imswitch-container.conf`.
 
@@ -434,8 +432,8 @@ the limit on (checks 9, 11 and 12).**
 | 0 | the table of section 4; check 1 with the old firmware and the old code (below) | |
 | 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md`; check 2 (nodes 31 and 32 were flashed once, the others three times); a wrong image was refused | |
 | 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32; checks 3 to 8 | |
-| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator; on the FRAME the nine without light and without a lens near its focus: 24 passed, none failed or skipped | `lightsource`, `ledmatrix`, `z_limit`, `lens_change`, `focus_map`, `frame_calibration`, `performance_mode` |
-| 4 | limits, lens records, focus points, SiLA; check 9 with the 20x, check 10 | check 9 with the 4x, check 11 |
+| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator; on the FRAME all without light but the focus map: 24 passed in nine files with 4-47, 12 in five files with the master on 4-49, `z_limit` and `lens_change` among them | `lightsource`, `ledmatrix`, `focus_map`, `frame_calibration`, `performance_mode` |
+| 4 | limits, lens records, focus points, SiLA; checks 9 and 10 with both lenses: Z is refused at 10,243 µm | check 11 |
 | 5 | performance mode | check 12 |
 | 6 | the pages, as drawn; `docs/OBJECTIVE_GUARD.md` says what is where; the user has worked with them on the FRAME, and what they missed is in | the user sees the newest pages: focus in steps of 10 and 100 µm, search for the port |
 
@@ -545,7 +543,7 @@ expected one; `UC2_FLASH=image.bin` writes a firmware first. It moves each axis 
 LEDs, and restarts the board. In the simulator with the real firmware all of its 22 tests pass or are skipped for
 want of the part: v4 in 29 s, v4 with CAN in 58 s, the HAT with two motor boards in 17 s. On the FRAME's HAT: below. Not yet on a v4.
 
-**In ImSwitch since then**: positions ten times a second instead of five; "Stored focus" on the Objective page (the
+**In ImSwitch since then**: "Stored focus" on the Objective page (the
 focus, its stored value and the Z limit go along in steps of 10 or 100 µm); "Search all ports" when the board is
 not found, and a port name that this computer does not have counts as "auto"; the light no longer stays off after
 a lens change to a lens that was left in the dark. A turret that is homed or moved with the stage's own buttons
@@ -737,5 +735,6 @@ axis just does not move. With the protocol of section 6 that is a reply `ok: 0`,
 
 - On the FRAME with the new firmware: a scan of a real field with light, the gamepad's lock with a gamepad in the hand.
 - Everything about performance mode on hardware.
+- A strobed prescan of a sample in focus. What was measured without one: `STROBED_STAGEMAP_WORKPACKAGES.md`, WP9.
 - The line numbers: they are of the commits in the table at the top. Read the code again before
   relying on one.

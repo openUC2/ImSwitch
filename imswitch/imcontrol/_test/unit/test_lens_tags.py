@@ -66,7 +66,7 @@ def test_a_colour_picture_says_number_place_and_size():
 
 @pytest.mark.parametrize("slot", [0, 1])
 def test_both_lenses_are_found_in_their_slots(slot):
-    c = controller(picture(*beside(9, 0), *beside(2, OTHER)), slot=slot)
+    c = controller(picture(*beside(7, 0), *beside(2, OTHER)), slot=slot)
     seen = {tag["slot"]: tag["lens"]["name"] for tag in c.readLensTags()}
     assert seen == {slot: "Nikon Plan Apo λ 20x/0.75", 1 - slot: "Soptop 4x/0.10"}
 
@@ -77,11 +77,11 @@ def test_the_light_may_hide_the_lens_in_the_beam():
 
 
 def test_what_is_not_known_is_left_open():
-    image = picture(*beside(9, 0), (49, AXIS[0] + OTHER, AXIS[1]))
+    image = picture(*beside(7, 0), (49, AXIS[0] + OTHER, AXIS[1]))
     assert {(t["tag"], t["slot"], t["lens"] is None) for t in controller(image).readLensTags()} == {
-        (9, 1, False), (49, 0, True)}
+        (7, 1, False), (49, 0, True)}
     for c in (controller(image, axis=None), controller(image, slot=None)):
-        assert {(t["tag"], t["slot"]) for t in c.readLensTags()} == {(9, None), (49, None)}
+        assert {(t["tag"], t["slot"]) for t in c.readLensTags()} == {(7, None), (49, None)}
     c = controller(image)
     c._master = types.SimpleNamespace(getController=lambda name: None)
     with pytest.raises(HTTPException) as e:

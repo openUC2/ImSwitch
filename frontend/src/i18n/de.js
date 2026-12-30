@@ -3789,8 +3789,8 @@ const de = {
   "The sticker stands for {name}, but slot {n} is set up for a {magnification}×/{NA}. Read what is engraved on the lens. If that is not {name}, it has the wrong sticker: do not take these values, the Z limit would be wrong.":
     "Der Aufkleber steht für {name}, aber Platz {n} ist für ein {magnification}×/{NA} eingerichtet. Lies die Gravur auf dem Objektiv. Ist es kein {name}, trägt es den falschen Aufkleber: Übernimm diese Werte nicht, die Z-Grenze wäre falsch.",
   "Sticker {n} is not in the lens list.": "Aufkleber {n} steht nicht in der Objektivliste.",
-  "The camera reads no sticker of this lens. Is the light off, and nothing above the lens?":
-    "Die Kamera liest keinen Aufkleber dieses Objektivs. Ist das Licht aus und nichts über dem Objektiv?",
+  "The camera reads no sticker of this lens. Take the slides out, switch the light off and try again.":
+    "Die Kamera liest keinen Aufkleber dieses Objektivs. Nimm die Objektträger heraus, schalte das Licht aus und versuche es noch einmal.",
   "In the beam at A": "Im Strahlengang bei A",
   "Picture shifted against slot 1": "Bild versetzt gegen Platz 1",
   "The stage goes this far when the lens changes, so that the same spot stays in the picture. The FRAME calibration measures it.":

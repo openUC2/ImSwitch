@@ -36,7 +36,9 @@ observation camera and offers its values for this place on the turret. Nothing i
 sticker of another lens than the slot is set up for is an error message: read the engraving on the lens.
 
 - `uv run --extra dev python scripts/lens_tag_sheet.py` writes the stickers as a PDF for A4. Print it at 100 %.
-- They go on either side of the glass, not on the side of the next lens, flat and with their white margin.
+- They go on either side of the glass, not on the side of the next lens, with their white margin. The slope of the
+  barrel is fine: on the Nikon 20x both were read as they are (FRAME, 2026-12-30). One readable sticker is enough.
+- A slide above the lens can hide them, a pen line on it is enough: take the slides out first.
 - The lens in the beam is lit from above and its stickers can drown in that light: switch the lamp off first.
 - The list is `imswitch/_data/objectives.json`. A new lens gets a line there with the next free `tag`, up to
   49. A number that is on a lens is never given to another one.

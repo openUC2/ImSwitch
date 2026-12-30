@@ -20,8 +20,8 @@ COPIES = 4                      # two for the lens, two spare ones
 ROW = 13.0
 HELP = [
     'Print at 100 % (no "fit to page"), matt, black on white. The line below must be exactly 50 mm long.',
-    "Two stickers per lens, on its front, on either side of the glass: not on the side of the next lens, as flat as",
-    "possible, the white margin left on. The number stands for the lens in ImSwitch: do not mix them up.",
+    "Two stickers per lens, on its front or the slope of its barrel, on either side of the glass: not on the side of the",
+    "next lens, the white margin left on. The number stands for the lens in ImSwitch: do not mix them up.",
 ]
 
 

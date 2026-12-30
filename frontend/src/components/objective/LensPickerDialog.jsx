@@ -60,7 +60,7 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
       const lenses = tags.map((tag) => tag.lens).filter(Boolean);
       if (lenses.length) setSeen(lenses);
       else if (tags.length) setNote(t("Sticker {n} is not in the lens list.", { n: tags[0].tag }));
-      else setNote(t("The camera reads no sticker of this lens. Is the light off, and nothing above the lens?"));
+      else setNote(t("The camera reads no sticker of this lens. Take the slides out, switch the light off and try again."));
     } catch (e) {
       setNote(refusalText(e));
     }

@@ -971,8 +971,8 @@
         },
         "autoUpdateFirmware": {
           "type": "boolean",
-          "description": "Boards whose firmware speaks an older protocol than this ImSwitch get the one of the firmware source after startup, without asking; until then there is no stage, laser or LED. False = the web app asks.",
-          "default": true
+          "description": "Boards whose firmware speaks an older protocol than this ImSwitch get the one of the firmware source after startup, without asking; until then there is no stage, laser or LED. False = the web app asks first.",
+          "default": false
         },
         "firmwareServerUrl": {
           "anyOf": [

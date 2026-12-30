@@ -151,7 +151,7 @@ def misfit(monkeypatch):
     monkeypatch.setattr(threading.Timer, "start", lambda self: timers.append(self))
     monkeypatch.setattr(can_network_api.ostools, "restartSoftware", lambda forceConfigFile: restarts.append(1))
     monkeypatch.setattr(can_network_api, "RESTART_NOTICE_S", 0)
-    c = make_controller(problem={"message": "It does not fit.", "solution": "update"})
+    c = make_controller(problem={"message": "It does not fit.", "solution": "update"}, autoUpdateFirmware=True)
     assert [timer.function for timer in timers] == [c._update_misfits]
     assert c.getFirmwareUpdatePrompt()["problem"]["automatic"] == {"state": "waiting"}
     updater = c._can_network.updater
@@ -187,10 +187,22 @@ def test_an_update_that_does_not_work_is_told_and_does_not_restart(misfit):
     assert restarts == []
 
 
-def test_the_automatic_update_can_be_switched_off(monkeypatch):
+def test_nothing_is_flashed_before_the_user_says_so(monkeypatch):
     monkeypatch.setattr(threading.Timer, "start", lambda self: pytest.fail("it would flash"))
-    c = make_controller(problem={"message": "It does not fit.", "solution": "update"}, autoUpdateFirmware=False)
+    c = make_controller(problem={"message": "It does not fit.", "solution": "update"})
     assert c.getFirmwareUpdatePrompt()["problem"]["automatic"] is None
+
+    started = []
+    monkeypatch.setattr(threading.Thread, "start", lambda self: started.append(self._target))
+    assert c.updateFirmwareToFit()["problem"]["automatic"]["state"] == "waiting"
+    c.updateFirmwareToFit()                     # a second click, or a second browser
+    assert started == [c._update_misfits]
+    c._tell_automatic("failed", "No server.")   # it can be tried again
+    c.updateFirmwareToFit()
+    assert len(started) == 2
+
+    fits = make_controller()
+    assert "problem" not in fits.updateFirmwareToFit() and len(started) == 2
 
 
 def test_link_for_flashing():

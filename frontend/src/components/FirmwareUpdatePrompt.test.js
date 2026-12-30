@@ -8,11 +8,13 @@ import apiPrompt from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdateProm
 import apiStatus from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdateStatus";
 import apiRestart from "../backendapi/apiUC2ConfigControllerRestartImSwitch";
 import apiSerial from "../backendapi/apiUC2ConfigControllerSetSerialConfig";
+import apiUpdate from "../backendapi/apiUC2ConfigControllerUpdateFirmwareToFit";
 
 jest.mock("../backendapi/apiUC2ConfigControllerGetFirmwareUpdatePrompt");
 jest.mock("../backendapi/apiUC2ConfigControllerGetFirmwareUpdateStatus");
 jest.mock("../backendapi/apiUC2ConfigControllerRestartImSwitch");
 jest.mock("../backendapi/apiUC2ConfigControllerSetSerialConfig");
+jest.mock("../backendapi/apiUC2ConfigControllerUpdateFirmwareToFit");
 jest.mock("./FirmwareUpdateDialog", () => ({ message, onClose }) => (
   <div>
     update dialog: {message}
@@ -54,8 +56,25 @@ test("asks nothing when everything is fine", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("opens the update for a firmware that does not fit, once, and then asks for a restart", async () => {
+test("asks before a firmware that does not fit is updated, and then shows how far it is", async () => {
+  apiStatus.mockResolvedValue({ state: "idle", steps: [] });
   show(problem("update", "The firmware does not fit."));
+  const update = await screen.findByRole("button", { name: "Update now" });
+  expect(screen.getByText("The firmware does not fit.")).toBeInTheDocument();
+  expect(apiUpdate).not.toHaveBeenCalled();
+
+  apiUpdate.mockRejectedValueOnce(new Error("Network Error"));
+  fireEvent.click(update);
+  expect(await screen.findByText("The update did not start: Network Error")).toBeInTheDocument();
+
+  apiUpdate.mockResolvedValue(problem("update", "The firmware does not fit.", { state: "waiting" }));
+  fireEvent.click(update);
+  expect(await screen.findByText("Starting in a few seconds…")).toBeInTheDocument();
+});
+
+test("opens the update dialog for other ways, once, and then asks for a restart", async () => {
+  show(problem("update", "The firmware does not fit."));
+  fireEvent.click(await screen.findByRole("button", { name: "Other ways…" }));
   expect(await screen.findByText("update dialog: The firmware does not fit.")).toBeInTheDocument();
   apiPrompt.mockResolvedValue(problem("restart", "Connected now."));
   fireEvent.click(screen.getByText("close the update"));
@@ -75,12 +94,12 @@ test("opens the update for a firmware that does not fit, once, and then asks for
 
 test("an update that was closed leaves a note that opens it again", async () => {
   show(problem("update", "The firmware does not fit."));
-  fireEvent.click(await screen.findByText("close the update"));
+  fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
   await nextPoll();
-  expect(screen.queryByText(/update dialog/)).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Update now" })).toBeNull());
   expect(screen.getByText("The firmware does not fit.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Show" }));
-  expect(screen.getByText(/update dialog/)).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Update now" })).toBeInTheDocument();
 });
 
 test("follows the update that starts by itself; when it fails the user takes over", async () => {

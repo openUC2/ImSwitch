@@ -53,11 +53,12 @@ older ones.
 
 | What does not fit | What happens | What to do |
 |---|---|---|
-| the board on USB | no stage, laser or LED | nothing, or *Over a USB cable*, which works in any state of the board |
-| a CAN node behind a master that fits | the same, and the master does not move that node's motor | nothing, or *Over the CAN bus*; the update of a node does not depend on the number |
+| the board on USB | no stage, laser or LED | *Update now*, or *Over a USB cable*, which works in any state of the board |
+| a CAN node behind a master that fits | the same, and the master does not move that node's motor | *Update now*, or *Over the CAN bus*; the update of a node does not depend on the number |
 
-**ImSwitch updates them by itself**, 20 s after its start (`_update_misfits`,
-`FirmwareUpdater.start(only_misfits=True)`), and the web app shows it:
+**The web app asks, and *Update now* brings all of them up to date** (`updateFirmwareToFit`,
+`FirmwareUpdater.start(only_misfits=True)`). With `uc2Config.autoUpdateFirmware: true` this starts by itself, 20 s
+after ImSwitch, once per start:
 
 1. It downloads the images it needs from the firmware source and reads the protocol in each. When one
    does not fit, or the source has none for a board, nothing is flashed and the web app says so:
@@ -69,8 +70,7 @@ older ones.
 3. ImSwitch restarts, to find the boards. This is a start like after switching the microscope on: it
    homes by itself what the setup says.
 
-There is one try per start. A board that is **newer** than ImSwitch is never put back: update ImSwitch.
-`uc2Config.autoUpdateFirmware: false` switches all this off; the web app then opens the update dialog.
+A board that is **newer** than ImSwitch is never put back: update ImSwitch.
 
 Without ImSwitch, `tools/flash_frame.py` of uc2-esp32 does the same in one go: master over USB, each node
 through it, then a bus scan that compares the versions. Stop ImSwitch before, the port has one owner:
@@ -255,12 +255,12 @@ verification.
 ### Setup JSON options (`uc2Config`)
 
 ```json
-"uc2Config": {"autoUpdateFirmware": true, "checkFirmwareOnConnect": true, "firmwareServerUrl": "http://host.docker.internal/firmware",
+"uc2Config": {"autoUpdateFirmware": false, "checkFirmwareOnConnect": true, "firmwareServerUrl": "http://host.docker.internal/firmware",
               "firmwareRelease": null, "firmwareGithubRepo": null}
 ```
 
-- **`autoUpdateFirmware`** (default `true`): boards with an older protocol number are updated after
-  startup, see [A new protocol number](#a-new-protocol-number).
+- **`autoUpdateFirmware`** (default `false`): `true` updates boards with an older protocol number after
+  startup without asking, see [A new protocol number](#a-new-protocol-number).
 - **`checkFirmwareOnConnect`** (default `false`): 20 s after startup, if the board is connected and
   nothing is busy, runs `checkFirmwareUpdates` once. If boards are outdated, it emits
   `sigFirmwareUpdatesAvailable` and keeps the result for `getFirmwareUpdatePrompt`. It is read-only.

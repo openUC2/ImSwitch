@@ -536,12 +536,12 @@ board.
 passed, 2 skipped, 1 failed. X, Y, Z and the turret went 10 µm and came back; both cameras gave pictures.
 The failure is `firmware_server`: the setup names `host.docker.internal`, which only a container knows.
 
-**Boards that do not fit are flashed by ImSwitch itself** (added on the user's wish): 20 s after its start,
-the master first, then the nodes, then ImSwitch restarts. Every image carries its protocol number now and
+**Boards that do not fit are flashed by ImSwitch** (added on the user's wish; since 2026-12-30 it asks first,
+unless `uc2Config.autoUpdateFirmware` is `true`): the master first, then the nodes, then ImSwitch restarts. Every image carries its protocol number now and
 is read before the first board is touched, so a firmware server with old images changes nothing on the
 boards. Tried with simulated old boards and the real images: seven boards in order, restart, the page loads
-itself again; with old images nothing is flashed and the page says why. `docs/FIRMWARE_VERSIONING.md`, "A new protocol number". So a first start of this branch on a FRAME
-with old boards flashes them as soon as its firmware source has the new images.
+itself again; with old images nothing is flashed and the page says why. `docs/FIRMWARE_VERSIONING.md`,
+"A new protocol number".
 
 The checks as rig tests (`imswitch/imcontrol/_test/hil/`): 3 and 5 `motor_state`, 4 `motor_ends`,
 6 `motor_stop`, 8 `stage_scan`, 9 `z_limit` and 10 `lens_change` (both `--sample-out`), 11 `frame_calibration`
@@ -567,7 +567,7 @@ The branch `feat/slide-scanner` is the state before, for old boards with the old
 `ghcr.io/openuc2/imswitch:pr-350`, with UC2-REST from its branch, and `ghcr.io/youseetoo/firmware-image-server:pr-142`.
 Write them into `deployments/imswitch.pkg/deployment.compose.yml` and `deployments/firmware.pkg/deployment.compose.yml`
 on a branch of os-rpi, then on one FRAME `forklift plt switch github.com/openUC2/os-rpi@BRANCH`, `forklift plt stage`,
-and reboot. ImSwitch updates the boards by itself then. On this Pi remove the drop-in that stops the ImSwitch
+and reboot. The web app asks then, and "Update now" brings the boards up to date. On this Pi remove the drop-in that stops the ImSwitch
 container first.
 
 Tried on this Pi with openUC2/os-rpi#382, by `.github/hil/swap-in.sh` and without a reboot, with a copy of the
@@ -612,7 +612,8 @@ the setups in `~/ImSwitchConfig/imcontrol_setups`. On this Pi the file of the sa
    `move-to-protocol-3.md` then.
 
 What a microscope does then: ImSwitch shows that a new pallet is there, and somebody presses the button; after
-the restart ImSwitch finds the old firmware and updates all boards from the firmware container next to it. A
+the restart ImSwitch finds the old firmware and asks; "Update now" flashes all boards from the firmware
+container next to it. A
 microscope that nobody upgrades keeps its ImSwitch and its firmware. From step 1 to step 5 the public web flasher
 and "GitHub release: latest" of an older ImSwitch already offer firmware that an older ImSwitch cannot talk to.
 

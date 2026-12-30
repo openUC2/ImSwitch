@@ -413,7 +413,7 @@ Grouped by theme; field lists are exhaustive per the dataclass, required fields
 - `ArkitektInfo`: `enabled`, `appName`, `redeemToken`, `url`, `syncInAsync`,
   `deconvolveActionHash`.
 - `SiLA2Info`: `enabled`, `serverName/Description/Host/Port/Version`, `vendorUrl`.
-- `UC2ConfigInfo`: `autoUpdateFirmware` (default `true`: boards with an older protocol than this
+- `UC2ConfigInfo`: `autoUpdateFirmware` (default `false`; `true`: boards with an older protocol than this
   ImSwitch get the firmware of the firmware source after the start, without asking),
   `checkFirmwareOnConnect`, `firmwareServerUrl`, `firmwareRelease`, `firmwareGithubRepo`
   ([FIRMWARE_VERSIONING.md](FIRMWARE_VERSIONING.md)), `axisNodes` (CAN node of each axis for the

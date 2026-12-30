@@ -323,10 +323,10 @@ locks this direction), `unreachable` (the motor board does not answer), `estop` 
 pressed). Any other endpoint that asks the board returns **503** with the reason when the board refuses or
 does not answer. Without stage, lasers and LEDs `getFirmwareUpdatePrompt()` says what is wrong and what helps.
 
-**ImSwitch flashes boards by itself** in one case: at its start it finds UC2 boards whose firmware speaks an
-older protocol than it does. 20 s later it updates them from the firmware source, the master first, and
-restarts. Never start a newer ImSwitch on somebody's microscope without telling them so;
-`uc2Config.autoUpdateFirmware: false` switches it off (`docs/FIRMWARE_VERSIONING.md`).
+**Boards whose firmware speaks an older protocol** than ImSwitch give no stage, laser or LED. The web app asks,
+and `updateFirmwareToFit` flashes them from the firmware source, the master first, and restarts ImSwitch: ask
+first, as before every flashing. Only with `uc2Config.autoUpdateFirmware: true` in the setup does ImSwitch start
+that by itself, 20 s after its own start (`docs/FIRMWARE_VERSIONING.md`).
 
 **Travel limits.** `min<ax>` / `max<ax>` / `limit<ax>enabled` (setup managerProperties, measured for X/Y by
 the FRAME calibration step `travel`) are in the **device frame**, like the loading and the transport position. A move outside them returns **409** with the

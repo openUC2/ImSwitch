@@ -79,8 +79,8 @@ Name it in the setup file, and start ImSwitch (section 5):
 "uc2Config": { "firmwareServerUrl": "http://localhost:8090/firmware" }
 ```
 
-Boards that cannot talk to this ImSwitch are updated by themselves 20 s after the start, and a window shows
-how far it is. Boards that are only older are updated with the gear at the top right, **System &
+For boards that cannot talk to this ImSwitch the web app asks after the start: "Update now" flashes all of them,
+and the window shows how far it is. Boards that are only older are updated with the gear at the top right, **System &
 connection**, **Board & firmware**, **Update firmware…**
 
 **A script does it**, with ImSwitch closed:

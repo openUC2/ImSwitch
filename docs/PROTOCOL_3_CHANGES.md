@@ -9,8 +9,9 @@ Programs that talk to a board without ImSwitch: `docs/dev/sw/interface/how-to/mo
 
 ## At the microscope
 
-- **Boards with old firmware are updated by themselves**, 20 s after ImSwitch has started. `"autoUpdateFirmware":
-  false` in the block `uc2Config` of the setup switches that off.
+- **Boards with old firmware need an update first.** The web app says so after the start, and "Update now" brings
+  all boards up to date, about a minute each. With `"autoUpdateFirmware": true` in the block `uc2Config` of the
+  setup it starts without asking.
 - **The lens protection is on**, also where a setup had it off. It works once the focus of a lens and the direction
   to the sample are stored; the Objective page says what is missing. Of the bundled FRAME setups only
   FRAME-berry-muscle has the direction ([OBJECTIVE_GUARD.md](OBJECTIVE_GUARD.md)).

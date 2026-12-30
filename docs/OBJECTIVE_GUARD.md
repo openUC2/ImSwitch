@@ -30,6 +30,18 @@ that has the limit: the Objective page, or the travel range of the axis.
    Without it: say on the Objective page which direction leads to the sample, then focus with each lens
    and press "Use current" beside "In focus at Z".
 
+**Stickers on the lenses.** Each lens of the list has a number. With two stickers of that number on the front
+of the lens, "Read the stickers" in the dialog of the lens list finds the lens in the picture of the
+observation camera and offers its values for this place on the turret. Nothing is taken without a click.
+
+- `uv run --extra dev python scripts/lens_tag_sheet.py` writes the stickers as a PDF for A4. Print it at 100 %.
+- They go on either side of the glass, not on the side of the next lens, flat and with their white margin.
+- The lens in the beam is lit from above and its stickers can drown in that light: switch the lamp off first.
+- The list is `imswitch/_data/objectives.json`. A new lens gets a line there with the next free `tag`, up to
+  49. A number that is on a lens is never given to another one.
+- Which lens is in the beam comes from the optical axis in that picture, which the calibration of the slide
+  scanner measures. Without it the numbers are read, but not where they are.
+
 **A new sample.** The stored foci belong to the sample they were measured on. The limit follows the
 sample in place through the places where it was found in focus:
 
@@ -113,7 +125,8 @@ Lengths in µm, user frame, unless named mm.
 | `setObjectiveGuardEnabled(enabled)` POST | on or off |
 | `setObjectiveGuardSettings` POST | `turretClearanceUm`, `zTowardSample` (positive/negative), `holder` |
 | `setObjectiveParameters(objectiveSlot, …)` | `workingDistance` (mm), `noseDiameter` (mm) and the other values of the lens |
-| `getObjectiveLibrary` | the lenses to choose from |
+| `getObjectiveLibrary` | the lenses to choose from (`imswitch/_data/objectives.json`) |
+| `readLensTags` POST | the stickers the observation camera sees now: `[{tag, slot, lens}]`. Moves, lights and stores nothing |
 | `addObjectiveGuardPoint` POST `{glassUm}` | the sample is in focus here |
 | `clearObjectiveGuardSurface` POST | another sample |
 | `teachHolderEdge(edge)` POST | `xMin`, `xMax`, `yMin`, `yMax`, `centre` |
@@ -131,6 +144,6 @@ are not stored.
 ## Code
 
 `model/stage_limits.py` rules · `managers/positioners/GuardedStage.py` asks them before each move ·
-`controllers/objective_guard_api.py` endpoints · `frontend/src/components/objective/` Objective page.
-Tests: `_test/unit/test_stage_limits.py`, `test_guarded_stage.py`, `test_objective_guard_api.py`,
+`controllers/objective_guard_api.py` endpoints · `model/lens_tags.py` stickers · `frontend/src/components/objective/` Objective page.
+Tests: `_test/unit/test_stage_limits.py`, `test_guarded_stage.py`, `test_objective_guard_api.py`, `test_lens_tags.py`,
 `test_objective_guard_board.py` (random commands from many threads against a simulated motor board).

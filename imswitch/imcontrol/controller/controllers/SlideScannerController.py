@@ -186,6 +186,15 @@ class SlideScannerController(ImConWidgetController):
             raise HTTPException(status_code=503, detail="The overview camera sends no new frames.")
         return frame
 
+    def lookAtLenses(self):
+        """(a new frame of the overview camera as it is, lights untouched; the pixel of the optical axis in it,
+        None without a calibration of that camera)."""
+        frame, mapping = self._grab(self._overviewCamera()), self._mapping()
+        if mapping is None:
+            return frame, None
+        x, y, w = np.linalg.inv(mapping["M"]) @ (0.0, 0.0, 1.0)
+        return frame, (x / w, y / w)
+
     def _calibrationFile(self) -> str:
         return os.path.join(dirtools.UserFileDirs.Root, "slidescanner", "overview_camera.json")
 

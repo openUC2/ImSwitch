@@ -3782,6 +3782,13 @@ const de = {
   "Z stops here": "Z hält hier",
   "Sets the Z limit": "Setzt die Z-Grenze",
   "Choose from the lens list…": "Aus der Objektivliste wählen…",
+  "Read the stickers": "Aufkleber lesen",
+  "Reading…": "Lese…",
+  "The camera sees this lens. Click it to take its values.":
+    "Die Kamera sieht dieses Objektiv. Zum Übernehmen der Werte anklicken.",
+  "Sticker {n} is not in the lens list.": "Aufkleber {n} steht nicht in der Objektivliste.",
+  "The camera reads no sticker of this lens. Is the light off, and nothing above the lens?":
+    "Die Kamera liest keinen Aufkleber dieses Objektivs. Ist das Licht aus und nichts über dem Objektiv?",
   "In the beam at A": "Im Strahlengang bei A",
   "Picture shifted against slot 1": "Bild versetzt gegen Platz 1",
   "The stage goes this far when the lens changes, so that the same spot stays in the picture. The FRAME calibration measures it.":

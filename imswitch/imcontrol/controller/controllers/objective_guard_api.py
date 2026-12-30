@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import APIExport, dirtools
+from imswitch.imcontrol.model import lens_tags
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 from imswitch.imcontrol.model.stage_limits import (LENS_LIBRARY, NOSE_MM, Above, FocusPoint, HolderMap, Window,
                                                    depth_of_field_um, suggest_lens)
@@ -257,9 +258,30 @@ class ObjectiveGuardApiMixin:
 
     @APIExport(runOnUIThread=False)
     def getObjectiveLibrary(self) -> list:
-        """Lenses to pick from: name, magnification, NA, workingDistanceMm, noseDiameterMm,
-        immersion. Typical catalogue values: check them on the lens."""
+        """Lenses to pick from (imswitch/_data/objectives.json): name, magnification, NA, workingDistanceMm,
+        noseDiameterMm, immersion, and tag, the number on its stickers. Typical catalogue values: check
+        them on the lens."""
         return [dict(lens, depthOfFieldUm=round(depth_of_field_um(lens["NA"]), 2)) for lens in LENS_LIBRARY]
+
+    @APIExport(runOnUIThread=False, requestType="POST")
+    def readLensTags(self) -> list:
+        """The stickers on the lenses that the observation camera sees now: [{"tag": its number, "slot": where that
+        lens is, "lens": its record of getObjectiveLibrary}]. slot is None while the turret's position or the place
+        of the optical axis in the picture is not known, lens is None for a number that is not in the list. Moves
+        nothing, switches no light and stores nothing: setObjectiveParameters does. 409 without that camera."""
+        scanner = self._master.getController("SlideScanner")
+        if scanner is None:
+            raise HTTPException(409, "This setup has no slide scanner, which has the observation camera.")
+        picture, axis = scanner.lookAtLenses()
+        apart = abs(self._lenses[0].turretA - self._lenses[1].turretA) / 1000
+        lenses, here = {lens["tag"]: lens for lens in self.getObjectiveLibrary()}, self._currentObjective
+        seen = []
+        for number, inBeam in lens_tags.in_beam(lens_tags.read_tags(picture), axis, apart).items():
+            known = inBeam is not None and here is not None and apart
+            seen.append({"tag": number, "slot": (here if inBeam else 1 - here) if known else None,
+                         "lens": lenses.get(number)})
+        self._logger.info(f"Lens stickers seen (number, slot): {[(tag['tag'], tag['slot']) for tag in seen]}")
+        return seen
 
     @APIExport(runOnUIThread=False)
     def getObjectiveGuard(self) -> dict:

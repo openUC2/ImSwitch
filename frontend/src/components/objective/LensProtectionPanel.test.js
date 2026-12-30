@@ -24,6 +24,7 @@ jest.mock("../../backendapi/apiObjectiveGuard.js", () => ({
   ...jest.requireActual("../../backendapi/apiObjectiveGuard.js"),
   apiGetObjectiveGuard: jest.fn(),
   apiGetObjectiveLibrary: jest.fn(),
+  apiReadLensTags: jest.fn(),
   apiGetObjectiveGuardMap: jest.fn(),
   apiSetObjectiveGuardEnabled: jest.fn(),
   apiSetObjectiveGuardSettings: jest.fn(),
@@ -159,6 +160,34 @@ test("another lens than the one stored also changes the optics, and says what is
     objectiveSlot: 1, workingDistance: 6.6, noseDiameter: 22, objectiveName: "Long 20x/0.45", magnification: 20, NA: 0.45,
   });
   expect(notify.mock.calls[0][0]).toMatch(/pixel size and focus still belong to the lens before/);
+});
+
+test("the stickers on the lenses offer the lens that the camera sees in this slot", async () => {
+  await show(STATES.fresh);
+  fireEvent.click(within(card("20x")).getByRole("button", { name: "Choose from the lens list…" }));
+  const dialog = await screen.findByRole("dialog");
+  await within(dialog).findByText("Nikon 20x/0.75");
+  const read = within(dialog).getByRole("button", { name: "Read the stickers" });
+
+  api.apiReadLensTags.mockRejectedValueOnce({ response: { data: { detail: "No overview camera in this setup." } } });
+  fireEvent.click(read);
+  expect(await within(dialog).findByText("No overview camera in this setup.")).toBeInTheDocument();
+
+  api.apiReadLensTags.mockResolvedValueOnce([{ tag: 1, slot: 0, lens: LIBRARY[0] }]); // of the other slot
+  fireEvent.click(read);
+  expect(await within(dialog).findByText(/The camera reads no sticker of this lens/)).toBeInTheDocument();
+
+  api.apiReadLensTags.mockResolvedValueOnce([{ tag: 49, slot: 1, lens: null }]);
+  fireEvent.click(read);
+  expect(await within(dialog).findByText("Sticker 49 is not in the lens list.")).toBeInTheDocument();
+
+  api.apiReadLensTags.mockResolvedValueOnce([{ tag: 1, slot: 0, lens: LIBRARY[0] }, { tag: 13, slot: 1, lens: LIBRARY[2] }]);
+  fireEvent.click(read);
+  await within(dialog).findByText("The camera sees this lens. Click it to take its values.");
+  expect(within(dialog).queryByText("Nikon 20x/0.75")).toBeNull();
+  expect(within(dialog).queryByText("Plan 4x/0.10")).toBeNull();
+  fireEvent.click(within(dialog).getByText("Long 20x/0.45"));
+  await waitFor(() => expect(setParameters).toHaveBeenCalledWith(expect.objectContaining({ objectiveSlot: 1, objectiveName: "Long 20x/0.45" })));
 });
 
 test("on: the room left follows the stage; off needs a confirmation", async () => {

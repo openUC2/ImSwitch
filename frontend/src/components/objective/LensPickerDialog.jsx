@@ -1,8 +1,10 @@
 // src/components/objective/LensPickerDialog.jsx
 // Pick the mounted objective from drawn lenses: fills in its working distance and the width of
-// its front, and (unless the slot has them) name, magnification and NA.
+// its front, and (unless the slot has them) name, magnification and NA. The observation camera can read
+// the stickers on the lenses: then only the lens it sees in this slot is offered.
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Alert,
   Box,
   Button,
   ButtonBase,
@@ -17,7 +19,7 @@ import {
 import LensDrawing from "./LensDrawing.jsx";
 import { fmt } from "./objectiveSlots";
 import { sameOptics } from "./lensProtection";
-import { apiGetObjectiveLibrary } from "../../backendapi/apiObjectiveGuard.js";
+import { apiGetObjectiveLibrary, apiReadLensTags, refusalText } from "../../backendapi/apiObjectiveGuard.js";
 import { useT } from "../../i18n";
 
 export default function LensPickerDialog({ open, lens, onClose, onPick }) {
@@ -25,10 +27,15 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
   const [library, setLibrary] = useState(null);
   const [failed, setFailed] = useState(false);
   const [magnification, setMagnification] = useState(null); // null: all
+  const [seen, setSeen] = useState(null); // the lenses whose stickers the camera sees in this slot
+  const [reading, setReading] = useState(false);
+  const [note, setNote] = useState(""); // why none is offered
 
   useEffect(() => {
     if (!open) return;
     setFailed(false);
+    setSeen(null);
+    setNote("");
     apiGetObjectiveLibrary()
       .then((list) => {
         setLibrary(list);
@@ -42,7 +49,23 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
     () => [...new Set((library || []).map((l) => l.magnification))].sort((a, b) => a - b),
     [library],
   );
-  const shown = (library || []).filter((l) => magnification === null || l.magnification === magnification);
+  const shown = seen || (library || []).filter((l) => magnification === null || l.magnification === magnification);
+
+  const readStickers = async () => {
+    setReading(true);
+    setSeen(null);
+    setNote("");
+    try {
+      const tags = (await apiReadLensTags()).filter((tag) => tag.slot === null || tag.slot === lens.slot);
+      const lenses = tags.map((tag) => tag.lens).filter(Boolean);
+      if (lenses.length) setSeen(lenses);
+      else if (tags.length) setNote(t("Sticker {n} is not in the lens list.", { n: tags[0].tag }));
+      else setNote(t("The camera reads no sticker of this lens. Is the light off, and nothing above the lens?"));
+    } catch (e) {
+      setNote(refusalText(e));
+    }
+    setReading(false);
+  };
   const isSet = (l) =>
     sameOptics(lens, l) && l.workingDistanceMm === lens.workingDistance && l.noseDiameterMm === lens.noseDiameter;
 
@@ -53,8 +76,12 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
         <ToggleButtonGroup
           exclusive
           size="small"
-          value={magnification ?? "all"}
-          onChange={(_, v) => v !== null && setMagnification(v === "all" ? null : v)}
+          value={seen ? null : magnification ?? "all"}
+          onChange={(_, v) => {
+            if (v === null) return;
+            setSeen(null);
+            setMagnification(v === "all" ? null : v);
+          }}
           aria-label={t("Magnification")}
           sx={{ mb: 1.5, flexWrap: "wrap" }}
         >
@@ -63,6 +90,11 @@ export default function LensPickerDialog({ open, lens, onClose, onPick }) {
             <ToggleButton key={m} value={m}>{`${m}×`}</ToggleButton>
           ))}
         </ToggleButtonGroup>
+        <Button variant="outlined" onClick={readStickers} disabled={reading} sx={{ mb: 1.5, ml: 1.5, minHeight: 40 }}>
+          {reading ? t("Reading…") : t("Read the stickers")}
+        </Button>
+        {seen && <Alert severity="success" sx={{ mb: 1.5 }}>{t("The camera sees this lens. Click it to take its values.")}</Alert>}
+        {note && <Alert severity="warning" sx={{ mb: 1.5 }}>{note}</Alert>}
         {failed && <Typography color="error">{t("The list of lenses could not be loaded.")}</Typography>}
         <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))" }}>
           {shown.map((l) => (

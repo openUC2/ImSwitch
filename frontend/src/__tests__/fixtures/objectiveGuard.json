@@ -205,11 +205,12 @@
           "workingDistance"
         ],
         "suggestion": {
-          "id": "plan-4x-010",
-          "name": "Plan 4x/0.10",
+          "tag": 2,
+          "id": "soptop-4x-010",
+          "name": "Soptop 4x/0.10",
           "magnification": 4,
           "NA": 0.1,
-          "workingDistanceMm": 17.3,
+          "workingDistanceMm": 16.0,
           "noseDiameterMm": 16,
           "immersion": "Air"
         }
@@ -232,6 +233,7 @@
           "workingDistance"
         ],
         "suggestion": {
+          "tag": 9,
           "id": "nikon-pa-20x-075",
           "name": "Nikon Plan Apo λ 20x/0.75",
           "magnification": 20,

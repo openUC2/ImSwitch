@@ -512,7 +512,8 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
   Z limit `workingDistance` (mm) and `noseDiameter` (mm). When the pixel size of a lens was measured:
   `getstatus` → `availableObjectiveCalibrated` (None: typed in, or not known)
 - Lens protection: `getObjectiveGuard()` (state, the Z limit here and the distance to it),
-  `getObjectiveGuardMap(slot, nx, ny)`, `getObjectiveLibrary()`; **ask first**:
+  `getObjectiveGuardMap(slot, nx, ny)`, `getObjectiveLibrary()`, `readLensTags()` (POST; which lenses the
+  observation camera sees by their stickers, stores nothing); **ask first**:
   `setObjectiveGuardEnabled(enabled)`, `setObjectiveGuardSettings`, `addObjectiveGuardPoint`,
   `clearObjectiveGuardSurface`, `teachHolderEdge(edge)`, `setHolderModel`, `clearHolderModel`.
   `stepStoredFocus(distance)` (moves the lens **and its limit** up to 100 µm towards the sample: only

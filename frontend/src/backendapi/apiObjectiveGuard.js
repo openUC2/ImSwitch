@@ -12,6 +12,8 @@ const post = async (path, body = null, params = undefined) =>
 
 export const apiGetObjectiveGuard = () => get("getObjectiveGuard");
 export const apiGetObjectiveLibrary = () => get("getObjectiveLibrary");
+// one picture of the observation camera: [{tag, slot (null: not known), lens (null: not in the library)}]
+export const apiReadLensTags = () => post("readLensTags");
 export const apiGetObjectiveGuardMap = (params) => get("getObjectiveGuardMap", params);
 
 export const apiSetObjectiveGuardEnabled = (enabled) =>

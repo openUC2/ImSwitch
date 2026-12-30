@@ -411,7 +411,7 @@ pair. What has changed between them is mostly in the master's part: gamepad, sca
 
 What has moved so far: Z and the turret homed when ImSwitch started, every axis went 10 µm and came back,
 and the user worked with it for 20 minutes (below): homing of Z, X and Y, long moves, lens changes, the LED.
-**Not yet: a Stop during a move, a scan, performance mode, the calibration.**
+**Not yet: a Stop during a long move, a scan of a real field, performance mode, the calibration.**
 
 - When ImSwitch starts after the motor boards restarted (power, reset, flash), it homes Z, then the turret,
   and turns the turret to the first lens. On the FRAME that is the 4x at A 29000, so that start is a lens
@@ -504,8 +504,8 @@ software there and have an end switch at both ends of the travel. The LED boards
 - Homing X from the far end of its travel ended with `timeout`: the way takes 20.2 s, and `homeTimeoutX` of the
   FRAME is 20 s. ImSwitch allows the time that the travel range needs now.
 
-**Added in the afternoon of 2026-12-29, not on the boards yet** (uc2-esp32 `6208e8b9` to `29c30d99`). Of the
-FRAME's boards only the master needs it; until then it refuses the first two with `bad_request`:
+**Added in the afternoon of 2026-12-29** (uc2-esp32 `6208e8b9` to `29c30d99`). Of the FRAME's boards only the
+master needs it, and it has it since that evening:
 
 - The gamepad cannot take an axis that the host moves, and ImSwitch locks it completely while a run drives the
   stage (`/joystick_act {"joysticklock":1}`).
@@ -523,7 +523,7 @@ FRAME's boards only the master needs it; until then it refuses the first two wit
 board, sees by itself whether it is the HAT, a v4 or a v4 with the CAN bus, and compares every answer with the
 expected one; `UC2_FLASH=image.bin` writes a firmware first. It moves each axis by 32 steps and back, switches the
 LEDs, and restarts the board. In the simulator with the real firmware all of its 22 tests pass or are skipped for
-want of the part: v4 in 29 s, v4 with CAN in 58 s, the HAT with two motor boards in 17 s. Not yet run on a board.
+want of the part: v4 in 29 s, v4 with CAN in 58 s, the HAT with two motor boards in 17 s. On the FRAME's HAT: below. Not yet on a v4.
 
 **In ImSwitch since then**: positions ten times a second instead of five; "Stored focus" on the Objective page (the
 focus, its stored value and the Z limit go along in steps of 10 or 100 µm); "Search all ports" when the board is
@@ -547,6 +547,11 @@ The checks as rig tests (`imswitch/imcontrol/_test/hil/`): 3 and 5 `motor_state`
 6 `motor_stop`, 8 `stage_scan`, 9 `z_limit` and 10 `lens_change` (both `--sample-out`), 11 `frame_calibration`
 (with its target) and `focus_map` (`--sample-in`), 12 `performance_mode`. Against the simulated board all
 but `frame_calibration` pass. 2 and 7 are done by hand.
+
+**newswitch**: openUC2/newswitch#15, a draft with the table of what is still missing. Its drivers ran against the
+real firmware in the simulator, not on a microscope. **The firmware's port to ESP-IDF 6.1** (branch `port/idf-c`)
+builds for all 20 boards, has never run on one, and does not have protocol 3. Two spare boards come first:
+`DOCS/PORT_PLAN_STEPS/PROTOCOL_3.md` on the branch `test/port-idf-c` of uc2-esp32.
 
 **On a Mac**: `HANDOVER_MAC_PROTOCOL_3.md` has the commands from the first `git fetch` to the last test, and the
 way back. **What is different for people, setup files and scripts**: `PROTOCOL_3_CHANGES.md`.
@@ -572,6 +577,7 @@ configuration folder:
 |---|---|
 | Swapping the pallet in, with the images already downloaded | 93 s; back with `restore.sh` 29 s |
 | Download of the ImSwitch image | 14 min (1.5 GB, 6.4 GB on the SD card) |
+| Download of the next image of the same branch | 20 s (220 MB on the SD card) |
 | ImSwitch in the container | finds the master by itself, reads the four homed axes, opens both cameras; nothing moved |
 | Pages through the pallet's web server | web app with live data, firmware server, web flasher and documentation answer |
 | Rig tests in the container `board_link`, `camera_capture`, `motor_axis_move` | 10 passed |
@@ -704,8 +710,8 @@ axis just does not move. With the protocol of section 6 that is a reply `ok: 0`,
 
 ## 10. Not verified
 
-- On the FRAME with the new firmware: homing X and Y, every move of more than 10 µm, lens changes, lights,
-  scans.
+- On the FRAME with the new firmware: a Stop during a long move, a scan of a real field, the gamepad's lock with a
+  gamepad in the hand.
 - Everything about performance mode on hardware.
 - The line numbers: they are of the commits in the table at the top. Read the code again before
   relying on one.

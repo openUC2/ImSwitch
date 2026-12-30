@@ -12,8 +12,10 @@ The rules (docs/LIMITS_AND_OBJECTIVE_MODEL.md has the reasons and worked example
 All lengths in µm, device frame (counted from the home switches). Nothing here talks to hardware:
 the stage asks before every move (managers/positioners/GuardedStage.py).
 """
+import json
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 import numpy as np
@@ -442,24 +444,10 @@ class SampleInPlace:
         return plane_through(sure + found, bool(sure))
 
 
-# What the lens picker offers: typical values, not checked against data sheets. The nose is the
-# widest part of the lens within about 3 mm of its front, estimated. Check both on the lens.
-LENS_LIBRARY = [
-    dict(id="plan-4x-010", name="Plan 4x/0.10", magnification=4, NA=0.10, workingDistanceMm=17.3, noseDiameterMm=16, immersion="Air"),
-    dict(id="plan-10x-025", name="Plan 10x/0.25", magnification=10, NA=0.25, workingDistanceMm=5.5, noseDiameterMm=16, immersion="Air"),
-    dict(id="fluor-10x-030", name="Plan Fluor 10x/0.30", magnification=10, NA=0.30, workingDistanceMm=7.6, noseDiameterMm=18, immersion="Air"),
-    dict(id="plan-20x-040", name="Plan 20x/0.40", magnification=20, NA=0.40, workingDistanceMm=3.0, noseDiameterMm=16, immersion="Air"),
-    dict(id="plan-40x-065", name="Plan 40x/0.65", magnification=40, NA=0.65, workingDistanceMm=0.65, noseDiameterMm=12, immersion="Air"),
-    dict(id="nikon-pa-4x-020", name="Nikon Plan Apo λ 4x/0.20", magnification=4, NA=0.20, workingDistanceMm=20.0, noseDiameterMm=26, immersion="Air"),
-    dict(id="nikon-pa-10x-045", name="Nikon Plan Apo λ 10x/0.45", magnification=10, NA=0.45, workingDistanceMm=4.0, noseDiameterMm=22, immersion="Air"),
-    dict(id="nikon-pa-20x-075", name="Nikon Plan Apo λ 20x/0.75", magnification=20, NA=0.75, workingDistanceMm=1.0, noseDiameterMm=22, immersion="Air"),
-    dict(id="nikon-pa-40x-095", name="Nikon Plan Apo λ 40x/0.95", magnification=40, NA=0.95, workingDistanceMm=0.16, noseDiameterMm=14, immersion="Air"),
-    dict(id="olympus-xapo-10x-040", name="Olympus UPLXAPO 10x/0.40", magnification=10, NA=0.40, workingDistanceMm=3.1, noseDiameterMm=20, immersion="Air"),
-    dict(id="olympus-xapo-20x-080", name="Olympus UPLXAPO 20x/0.80", magnification=20, NA=0.80, workingDistanceMm=0.6, noseDiameterMm=18, immersion="Air"),
-    dict(id="olympus-ld-20x-045", name="Olympus LUCPLFLN 20x/0.45", magnification=20, NA=0.45, workingDistanceMm=6.6, noseDiameterMm=22, immersion="Air"),
-    dict(id="olympus-xapo-40x-095", name="Olympus UPLXAPO 40x/0.95", magnification=40, NA=0.95, workingDistanceMm=0.18, noseDiameterMm=14, immersion="Air"),
-    dict(id="olympus-xapo-60x-142", name="Olympus UPLXAPO 60x/1.42 Oil", magnification=60, NA=1.42, workingDistanceMm=0.15, noseDiameterMm=10, immersion="Oil"),
-]
+# The lenses that ImSwitch knows, for the lens picker and the stickers on the lenses (lens_tags.py). Typical
+# values, not checked against data sheets. The nose is the widest part of the lens within about 3 mm of its
+# front, estimated. Check both on the lens. ``tag`` is the number on the stickers: it never changes.
+LENS_LIBRARY = json.loads((Path(__file__).parents[2] / "_data" / "objectives.json").read_text(encoding="utf-8"))
 
 
 def depth_of_field_um(na: float) -> Optional[float]:

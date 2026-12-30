@@ -338,7 +338,7 @@ def test_a_record_goes_through_the_setup_file():
 
 def test_library():
     assert suggest_lens(20, 0.75)["workingDistanceMm"] == 1.0
-    assert suggest_lens(4, 0.1)["workingDistanceMm"] == 17.3
+    assert suggest_lens(4, 0.1)["workingDistanceMm"] == 16.0
     assert suggest_lens(20, 0.1) is None and suggest_lens(None, 0.1) is None
     assert depth_of_field_um(0.1) == pytest.approx(55)
 

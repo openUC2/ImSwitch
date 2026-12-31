@@ -251,8 +251,11 @@ with its trigger index.
 | Brightness during the flash | 1.6 times the normal light at full power, not the 3 to 5 times that the board's README expects; a flash of 20 µs gives 21 % of the 8 bits at gain 0 |
 | Tissue in focus (2026-12-31, 4x, 5 lines of 15 mm at 25 mm/s) | 11.4 s with flashes, 9.6 s with the light on; no picture lost |
 | The same against a picture at rest | flashes: patches match with 0.81 to 0.95, detail kept 84 to 90 % along X and 87 to 92 % across: no blur by the movement. Light on: every picture sheared by about 0.4 mm (rolling shutter, 16.4 ms), no patch matches (0.14 or less) |
-| Seams between neighbouring lines | median 8 to 18 µm, up to 95 µm at the ends of a line. Two reasons, both put right: a picture was put into the middle of its share of the line instead of where it was taken, and the speed was taken as constant between two positions. Calculated again from the same data about ±17 µm, and 10 to 13 µm from the camera's tilt of 0.6°. **Not scanned again since** |
-| Flash of 2, 5, 10 and 20 µs, 12-bit counts | 0, 6, 15 and 29: it starts slowly. `PinConfig.h` of the LED node asks for C304 (100 nF) to be removed from the strobe net |
+| Seams between neighbouring lines, 7 lines of 5.5 mm, tissue in focus (2026-12-31) | at 7.8 mm/s median 14, at most 27 µm; at 25 mm/s median 16, at most 42 µm. Before the place followed the stage's ramp at the ends of a line: 15 and 110, 32 and 169 µm |
+| 15 x 4 mm at 25 mm/s with that | 11.3 s, no picture lost, seams median 17, at most 42 µm. What is left changes sides with the direction of the line (play of the X axis), and 10 to 13 µm come from the camera's tilt of 0.6° |
+| Flash of 2, 5, 10 and 20 µs without C304, 12-bit counts above dark | 3, 6, 13 and 25; with C304 0, 6, 15 and 29. Straight from the start now. 40 µs is cut to about 20 µs by the board |
+| Brightness without C304 | 1.3 to 1.5 times the normal light at full power: the capacitor was not what kept it low. The normal light is 100 mA; the peak is estimated at 0.15 to 0.2 A, to be measured across R103 (1 Ω) |
+| New trigger cable (2026-12-31) | still no pulse at the camera: 300 pulses of 10 ms, Line 0 and Line 2 stay low; the software trigger gives 10 pictures of 10 |
 
 ---
 

@@ -235,7 +235,7 @@ def spreadBands(samples, t0, t1, span, scale, forward=True):
 
     Each band fills half the distance to its neighbours on either side, so
     the strip is contiguous whatever the cadence; a band narrower than that
-    gap is centred and the remainder left dark rather than stretched.
+    gap leaves the remainder dark rather than stretched.
     """
     stripW = max(2, int(np.ceil(span / scale)))
     first = samples[0][1]
@@ -251,13 +251,12 @@ def spreadBands(samples, t0, t1, span, scale, forward=True):
     for i, (_, band) in enumerate(placed):
         left = 0 if i == 0 else (centres[i - 1] + centres[i]) // 2
         right = stripW if i == len(placed) - 1 else (centres[i] + centres[i + 1]) // 2
-        width = min(right - left, band.shape[1])
-        if width <= 0:
-            continue
-        # Centre the band on its position, clipped to its share of the strip.
-        x0 = max(left, min(right - width, centres[i] - width // 2))
-        bx0 = max(0, band.shape[1] // 2 - width // 2)
-        strip[:band.shape[0], x0:x0 + width] = band[:, bx0:bx0 + width]
+        # The band's middle column stays on its position, also where the share is lopsided
+        # (the stage speeds up and slows down at the ends of a line).
+        start = centres[i] - band.shape[1] // 2
+        x0, x1 = max(left, start), min(right, start + band.shape[1])
+        if x1 > x0:
+            strip[:band.shape[0], x0:x1] = band[:, x0 - start:x1 - start]
     return strip
 
 
@@ -307,21 +306,6 @@ def strobeFrameKeys(triggerIndices, frameIds, arrivalS=None, periodUs: float = 0
     return np.arange(trig.size, dtype=np.int64), "arrival"
 
 
-def strobeVelocity(reportN, reportX, periodUs: float) -> np.ndarray:
-    """Signed axis velocity (µm/s) at each latched position.
-
-    The slope of the latched X over the frame number, divided by the frame
-    period; ``reportN`` must be increasing and unique, and may have gaps. It
-    follows acceleration at the ends of a line. Fewer than two positions give
-    zero: one point has no slope.
-    """
-    n = np.asarray(reportN, dtype=np.float64).ravel()
-    x = np.asarray(reportX, dtype=np.float64).ravel()
-    if n.size < 2 or periodUs <= 0:
-        return np.zeros_like(x)
-    return np.gradient(x, n) / (float(periodUs) * 1e-6)
-
-
 def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: float):
     """Pair each frame of a strobed sweep with where the stage was at its flash.
 
@@ -330,8 +314,8 @@ def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: floa
     their SYNC unused. Missing reports (a lost CAN frame) are bridged by
     interpolating the latched positions; frames outside the reported range
     are dropped rather than extrapolated. The latched X is where the stage
-    was at the SYNC; the flash comes ``delayUs`` later, when it is ``v·D``
-    further, with v taken from the latched positions themselves.
+    was at the SYNC; the flash comes ``delayUs`` later, on the way to the
+    next latched position. The stage rests at the last one.
 
     Returns ``[(frameIndex, n, x)]`` with frameIndex into ``frameKeys``.
     """
@@ -343,7 +327,7 @@ def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: floa
     order = np.argsort(n, kind="stable")
     n, first = np.unique(n[order], return_index=True)
     x = x[order][first]
-    xTrue = x + strobeVelocity(n, x, periodUs) * (float(delayUs) * 1e-6)
+    later = float(delayUs) / float(periodUs) if periodUs > 0 else 0.0
     pairs = []
     seen = set()
     for i, frameN in enumerate(keys - keys.min() + 1):
@@ -351,7 +335,7 @@ def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: floa
         if frameN in seen or frameN < n[0] or frameN > n[-1]:
             continue
         seen.add(frameN)
-        pairs.append((i, frameN, float(np.interp(frameN, n, xTrue))))
+        pairs.append((i, frameN, float(np.interp(frameN + later, n, x))))
     return pairs
 
 

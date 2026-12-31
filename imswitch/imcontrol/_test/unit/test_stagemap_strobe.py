@@ -16,9 +16,9 @@ import pytest
 
 from imswitch.imcontrol._test.unit.simulated_stage import make_stage, wait_for
 from imswitch.imcontrol.controller.controllers.StageMapController import (
-    StageMapController, StageMapParams, estimateProfileShift, pairStrobeFrames,
+    StageMapController, StageMapParams, estimateProfileShift, pairStrobeFrames, spreadBands,
     pickStrobeDelay, strobeAutoDelayUs, strobeFrameKeys, strobeRowScore, strobeSweepResult,
-    strobeVelocity, applyStrobeSettings, strobeSettings, strobeFullScale, strobeLitRange,
+    applyStrobeSettings, strobeSettings, strobeFullScale, strobeLitRange,
     strobeWidthForLevel, strobeFrameCheck, strobeCheckHints, STROBE_PERSISTED_FIELDS)
 from imswitch.imcontrol.model.managers.positioners.VirtualStageManager import VirtualStageManager
 
@@ -63,23 +63,27 @@ def test_pairing_tolerates_gaps_in_frames_and_in_reports():
 
 
 @pytest.mark.parametrize("direction", [1.0, -1.0])
-def test_positions_are_corrected_by_v_times_delay_in_both_directions(direction):
-    speed = 20000.0                     # µm/s
-    delayUs = 5000.0
-    n = np.arange(1, 21)
-    x = 1000.0 + direction * speed * (n - 1) * PERIOD_US * 1e-6
-    v = strobeVelocity(n, x, PERIOD_US)
-    assert v == pytest.approx(np.full(n.size, direction * speed))
+def test_a_frame_belongs_where_the_stage_was_at_its_flash(direction):
+    delayUs = 0.6 * PERIOD_US
+    # speeds up over the first interval, slows down in the last one, then rests
+    x = 1000.0 + direction * np.array([0.0, 40, 140, 240, 340, 400, 420])
+    n = np.arange(1, 8)
     pairs = pairStrobeFrames(n + 7, n, x, PERIOD_US, delayUs)
-    shift = direction * speed * delayUs * 1e-6    # 100 µm ahead in travel direction
-    assert [p[2] for p in pairs] == pytest.approx(list(x + shift))
+    assert [p[2] for p in pairs] == pytest.approx(list(1000 + direction * np.array([24, 100, 200, 300, 376, 412, 420])))
 
 
-def test_velocity_is_taken_across_report_gaps():
+def test_a_lost_report_is_bridged():
     n = np.array([1, 2, 3, 7, 8, 9])
-    x = 3.0 * (n - 1)
-    assert strobeVelocity(n, x, 1e6) == pytest.approx(np.full(6, 3.0))
-    assert strobeVelocity([4], [1.0], PERIOD_US) == pytest.approx([0.0])
+    pairs = pairStrobeFrames(np.arange(9), n, 3.0 * (n - 1), 1e6, 0.5e6)
+    assert [p[2] for p in pairs[:-1]] == pytest.approx([3.0 * (k + 0.5) for k in range(8)])
+
+
+def test_unevenly_spaced_pictures_show_everything_in_its_place():
+    """The ends of a line, where the stage speeds up and slows down: the pictures lie closer there."""
+    world = np.tile(np.arange(400.0), (3, 1))
+    strip = spreadBands([(x, world[:, x - 40:x + 40]) for x in (40, 60, 120, 180, 215)], 0.0, 400.0, 400.0, 1.0)
+    seen = strip.max(axis=0) > 0
+    assert strip[1][seen] == pytest.approx(np.arange(400.0)[seen], abs=1) and seen[1:254].all()
 
 
 def test_frame_keys_fall_back_when_the_camera_reports_no_trigger_index():

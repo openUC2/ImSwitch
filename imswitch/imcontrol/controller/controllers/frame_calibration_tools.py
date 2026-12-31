@@ -55,6 +55,7 @@ SLIDES = {
     "loadedSlots": [1, 4],
     "via": [_SLOT_X[0], _SLOT_Y],                    # the 0.3 mm pinhole of the slide in slot 1
     "viaDiameter": 300,
+    "boardUm": 1600,         # a hole has two rims this far apart, see near_rim
     "pinholes": [[x, _SLOT_Y + dy] for x in (_SLOT_X[0], _SLOT_X[3]) for dy in (-19000, 0, 19000)],
     "pinholeDiameters": [200, 300, 400],
     # placement: slot 4's centre pinhole, 90 mm away (insert rotation and the stage scale over
@@ -333,6 +334,25 @@ def focus_peaked(vals, rise=1.5, fall=0.6):
         return False
     i = int(np.argmax(v))
     return bool(v[i] > rise * v.min() and i < len(v) - 1 and v[i + 1:].min() < fall * v[i])
+
+
+def near_rim(zs, vals, board):
+    """The rim on the lens' side of a hole in a ``board`` (µm), in a whole sweep towards the sample:
+    (Z of its coarse peak, 0), or (Z of the only peak, ``board``).
+
+    The hole is in focus twice. How strong each peak is depends on light and exposure (4x: Pi rig,
+    2026-11-04, 0.014 and 0.028; FRAME, 2026-12-31, 0.255 and 0.227 at 6995 and 8750 µm, but with a
+    short exposure only 0.17 at 8550 µm). Two peaks about one board apart: the first one met. A single
+    peak counts as the far rim. If that is wrong the lens stays a board too far away; the other way
+    round it would be sent through the board."""
+    z, v = np.asarray(zs, float), np.asarray(vals, float)
+    top = int(np.argmax(v))
+    for i in range(1, len(v) - 1):
+        a, b = sorted((i, top))
+        if (0.7 * board < abs(z[i] - z[top]) < 1.4 * board and v[i] == v[max(0, i - 3):i + 4].max()
+                and v[i] > 0.45 * v[top] and v[a:b + 1].min() < 0.9 * v[i]):
+            return float(z[a]), 0.0
+    return float(z[top]), float(board)
 
 
 def boundary_points(img, margin=3):

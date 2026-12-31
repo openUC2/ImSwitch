@@ -28,9 +28,9 @@ BACKLASH = {"X": 12.0, "Y": 30.0}
 Z_FOCUS = -1500.0                                                  # plate in focus (homed Z = 0)
 H, W = 900, 1200
 GHOST = (540.0, 150.0)                                             # image point the slides' ghost is inverted about
-RIM = 800.0                                                        # the pinhole's other rim, this far from focus
-# second objective: magnification x1.5, optical axis 300/-200 µm off, focus 300 µm lower
-MAG, AXIS_OFF, DZ = [1.0, 1.5], [(0.0, 0.0), (300.0, -200.0)], [0.0, -300.0]
+# second objective: magnification x1.5, optical axis 300/-200 µm off, focus 2.7 mm lower, as the FRAME's 20x:
+# the first one can then look at the far side of a board while the Z limit counts for both
+MAG, AXIS_OFF, DZ = [1.0, 1.5], [(0.0, 0.0), (300.0, -200.0)], [0.0, -2700.0]
 GAIN_MAX = 16.0
 
 
@@ -151,9 +151,8 @@ class Camera:
                 halo += 2000 * np.exp(-r / (0.6 * H * PS / m)).astype(np.float32)
                 img[np.hypot(ghost[0] - px, ghost[1] - py) < fct.SLIDES["pinholeDiameters"][i % 3] / 2] = 30000 / 260
                 img[r < fct.SLIDES["pinholeDiameters"][i % 3] / 2] = 30000
-            # two rims, one PCB thickness apart: the far one (met first coming from the homed Z) is the softer
-            rim = RIM if self.slot == 0 else 3 * RIM   # outside the second objective's focus window, as on the rig
-            sigma = min(abs(dz), 2 * abs(dz - rim) + 240) / 40
+            # two rims, one board apart, the one on the lamp's side a little softer (FRAME, 2026-12-31)
+            sigma = min(abs(dz), abs(dz + fct.SLIDES["boardUm"]) + 60) / 40
             if sigma > 0.3:
                 img = cv2.GaussianBlur(img, (0, 0), sigma)
             return img + halo
@@ -282,22 +281,22 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
     ctrl = FrameCalibrationController.__new__(FrameCalibrationController)
     ctrl._master = master
     objective = ObjectiveInfo(slots=[
-        Lens(name="4x", magnification=4, focusZ=0, cameras={"Cam": PS}),
-        *([Lens(name="6x", magnification=6, focusZ=-z_in * DZ[1])] if two_objectives else [])])
+        Lens(name=f"{4 * m:.0f}x", magnification=4 * m, focusZ=-z_in * dz, cameras={"Cam": PS} if m == 1 else {})
+        for m, dz in list(zip(MAG, DZ))[:2 if two_objectives else 1]])
     if before is not None:
         stage.setZTowardSample(z_in)
-        for lens, mm in zip(objective.slots, (16.0, 1.0)):
-            lens.focusZ, lens.workingDistanceMm = z_focus + z_in * before - z_in * DZ[lens.slot], mm
+        for lens in objective.slots:
+            lens.focusZ = z_focus + z_in * before - z_in * DZ[lens.slot]
+            lens.workingDistanceMm = 16.0 if lens.magnification == 4 else 1.0
     stage.objectives = objective            # as the ObjectiveController hands them over
     master.objectiveManager = ObjectiveManager(objective)
     controllers["Objective"] = Objective(stage, cam, objective.slots)
     controllers["Objective"].changed = objective_changed
-    earlier = {} if before is None else {str(lens.slot): {"z": lens.focusZ} for lens in objective.slots}
     ctrl._setupInfo = SimpleNamespace(
         frameCalibration={"settings": {"settleS": 0.0, "secondObjective": two_objectives, "target": target,
                                        "manualFocusFallback": False,       # fail, don't wait for a user
                                        "askZDirection": "never",           # nobody to ask
-                                       **(settings or {})}, "result": {"objectives": earlier}},
+                                       **(settings or {})}},
         objective=objective, positioners={"S": SimpleNamespace(managerProperties=props)})
     ctrl._logger = SimpleNamespace(info=print, warning=print, error=lambda *a, **k: print(*a))
     ctrl._abort, ctrl._continue, ctrl._thread, ctrl._ctx = threading.Event(), threading.Event(), None, {}
@@ -380,6 +379,22 @@ def test_frame_calibration_with_pinhole_slides():
     exposures = [v for n, v in cam.log if n == "exposure"]
     assert min(exposures[:-1]) >= 2.0 and exposures[-1] == 40.0, exposures
     assert min(v for n, v in cam.log if n == "gain") < GAIN_MAX and cam.parameters["gain"].value == 1.0
+
+
+def test_the_low_power_lens_comes_first_in_either_slot(monkeypatch):
+    """FRAME, 2026-12-31: the 20x was in the turret's first slot. With 1 mm of working distance it would
+    have searched the pinhole and travelled 90 mm in focus."""
+    for name in ("MAG", "AXIS_OFF", "DZ"):
+        monkeypatch.setitem(globals(), name, globals()[name][::-1])
+    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True, before=300)
+    res = ctrl._status["result"]
+    assert list(res["objectives"]) == ["1", "0"]
+    assert ctrl._master.getController("Objective").turnedAt == [0.0]        # with Z at its end switch
+    for k in (0, 1):
+        A = np.array(stored[str(k)]["affineMatrix"])[:, :2]
+        assert np.allclose(A, -np.linalg.inv(MAG[k] * J_TRUE), rtol=0, atol=2e-3), (k, A)
+    assert np.allclose(res["xyOffsets"][0], -np.array(AXIS_OFF[0]), atol=3.0) and res["xyOffsets"][1] == [0, 0]
+    assert abs(res["focus"]["1"]["z"] - Z_FOCUS) <= 20 and abs(res["focus"]["0"]["z"] - Z_FOCUS - DZ[0]) <= 15, res["focus"]
 
 
 def test_the_second_objective_is_measured_without_its_old_flip():
@@ -567,6 +582,20 @@ def test_pinhole_focus_beyond_the_sweep_range():
     assert abs(res["focus"]["1"]["z"] - (7500 - DZ[1])) <= 15, res["focus"]
 
 
+def test_the_rim_on_the_sample_side_of_a_pinhole():
+    """Two sweeps of the 4x through the same hole (FRAME, 2026-12-31). Taking the highest peak, the second
+    one would have sent the 20x, with 1 mm of working distance, 1.6 mm into the board."""
+    z = np.arange(6000, 10201, 200)
+    bright = [.150, .165, .185, .207, .235, .254, .199, .180, .190, .193, .198, .204, .210, .222, .226, .198, .176,
+              .160, .147, .134, .123, .118]
+    short = [.058, .066, .074, .085, .089, .089, .100, .117, .131, .141, .144, .156, .170, .170, .155, .132, .111,
+             .097, .085, .075, .066, .058]
+    assert fct.near_rim(z, bright, 1600) == (7000.0, 0.0)
+    assert fct.near_rim(z, short, 1600) == (8400.0, 1600.0)         # the near one is only a shoulder: assumed
+    assert fct.near_rim(-z, bright, 1600) == (-7000.0, 0.0)         # a stand that focuses towards -Z
+    assert fct.near_rim(z, [.45 * v if x > 7400 else v for x, v in zip(z, bright)], 1600) == (7000.0, 1600.0)
+
+
 def test_pinhole_focus_metric_is_exposure_invariant_and_peaks_at_focus():
     img = np.zeros((600, 900), np.float32)
     img[np.hypot(*np.mgrid[-300:300, -450:450]) < 120] = 1.0
@@ -624,8 +653,7 @@ def test_second_objective_focus_follows_the_first_to_another_holder():
     2026-11-04: 450 µm). The second objective's sweep must start around the new height, not
     around the stored Z: that is its only protection against a short working distance."""
     ctrl = FrameCalibrationController.__new__(FrameCalibrationController)
-    ctrl._setupInfo = SimpleNamespace(frameCalibration={"result": {"objectives": {"0": {"z": -4420.0}, "1": {"z": -5820.0}}}})
-    ctrl._ctx = {"slot0": 0, "obj": {}}
+    ctrl._ctx = {"slot0": 0, "obj": {}, "zConfig": [-4420.0, -5820.0]}
     assert ctrl._zHint(0) == -4420.0 and ctrl._zHint(1) == -5820.0        # nothing measured yet
     ctrl._ctx["obj"][0] = {"z": -3970.0}
     assert ctrl._zHint(1) == -5370.0

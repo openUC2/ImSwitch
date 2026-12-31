@@ -1345,6 +1345,11 @@ const de = {
   "Strobe timing and calibration": "Blitz: Zeiten und Kalibrierung",
   "Strobe timing": "Blitzzeiten",
   "The computer triggers the camera": "Der Computer löst die Kamera aus",
+  "Trigger cable missing: the board's trigger does not reach the camera. Connect the cable, or let the computer trigger the camera (strobe settings).":
+    "Trigger-Kabel fehlt: Das Signal der Platine erreicht die Kamera nicht. Kabel anschließen oder den Computer die Kamera auslösen lassen (Blitz-Einstellungen).",
+  "Trigger by the computer": "Computer auslösen lassen",
+  "The computer triggers the camera now. Start the prescan again.":
+    "Jetzt löst der Computer die Kamera aus. Prescan neu starten.",
   "For a camera without a trigger cable. The board still times the flash, so the frames are just as sharp; the prescan is a little slower.":
     "Für eine Kamera ohne Trigger-Kabel. Den Blitz steuert weiterhin das Board, die Bilder sind also genauso scharf; der Vorscan ist etwas langsamer.",
   auto: "auto",

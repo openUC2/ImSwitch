@@ -400,8 +400,8 @@ STROBE_PERSISTED_FIELDS = ("prescanStrobe", "strobeLaser", "strobeWidthUs", "str
                            "strobeTargetLevel", "moveSpeed")
 # Longest flash the firmware produces (PinConfig STROBE_MAX_WIDTH_US). A board may allow less.
 STROBE_MAX_WIDTH_US = 1000.0
-NO_TRIGGER = ("The camera took no picture: the board's trigger does not reach it. Connect the trigger cable, or "
-              "let the computer trigger the camera (strobe settings)")
+NO_TRIGGER = ("Trigger cable missing: the board's trigger does not reach the camera. Connect the cable, or let the "
+              "computer trigger the camera (strobe settings).")
 
 
 def strobeSettings(params) -> Dict[str, Any]:
@@ -1159,6 +1159,8 @@ class StageMapController(ImConWidgetController):
                     if strobe is not None:
                         self._prescanStrobedLine(minX, maxX, y, forward, speedX, dx, subsample,
                                                  strobe)
+                        if self._lastError == NO_TRIGGER:
+                            break       # the other lines would have no picture either
                     else:
                         startX, endX = (minX, maxX) if forward else (maxX, minX)
                         sweep = self._sweepLine(startX, endX, y, speedX, dx, subsample)

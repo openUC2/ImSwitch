@@ -57,7 +57,7 @@ describe("German catalog coverage", () => {
       "CameraSettingsDialog.jsx", "RecordingStatusLine.jsx", "IlluminationController.js", "CanPowerControl.jsx",
       "ObjectiveSwitcher.js",
       "ExtendedLEDMatrixController.jsx", "TravelLimitsNote.jsx", "LiveViewQuickBar.jsx", "FocusSlider.jsx", "AlignmentOverlay.js",
-      "StrobeSettingsButton.jsx", "touch/TouchStagePanel.jsx",
+      "StrobeSettingsButton.jsx", "PrescanProblem.jsx", "touch/TouchStagePanel.jsx",
       // settings and calibration of the FRAME, objectives
       "FRAMESettingsController.js", "FrameCalibrationApp.jsx", "LaserSettingsController.jsx", "ObjectiveController.js",
       "ObjectiveTurretView.jsx", "ObjectiveCalibrationWizard.js",

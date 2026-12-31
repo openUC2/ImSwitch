@@ -35,6 +35,7 @@ import {
   coverageScale,
 } from "./plateLayout.js";
 import StrobeSettingsButton from "../components/StrobeSettingsButton.jsx";
+import PrescanProblem from "../components/PrescanProblem.jsx";
 import FindSampleButton from "../components/FindSampleButton.jsx";
 import TrayOverviewButton from "./TrayOverviewButton.js";
 import useDeviceProfile from "../hooks/useDeviceProfile";
@@ -1349,6 +1350,7 @@ const WellSelectorComponent = () => {
           {t("then Start the experiment")}
         </Typography>
       </Box>
+      <PrescanProblem />
 
       <Typography
         variant="caption"

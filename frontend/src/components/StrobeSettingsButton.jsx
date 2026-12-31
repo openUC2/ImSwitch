@@ -102,6 +102,13 @@ function CalibrationSummary({ result }) {
   );
 }
 
+// The computer's trigger comes up to 5 ms late: the exposure window needs the room.
+export const withComputerTrigger = (params, on) => ({
+  ...params,
+  strobeSoftwareTrigger: on,
+  strobeWindowMs: on ? Math.max(40, params.strobeWindowMs) : params.strobeWindowMs,
+});
+
 export default function StrobeSettingsButton({ disabled = false }) {
   const t = useT();
   const dispatch = useDispatch();
@@ -231,9 +238,7 @@ export default function StrobeSettingsButton({ disabled = false }) {
                     <Checkbox
                       size="small"
                       checked={Boolean(params.strobeSoftwareTrigger)}
-                      // its trigger comes up to 5 ms late: the window needs the room
-                      onChange={(e) => save({ ...params, strobeSoftwareTrigger: e.target.checked,
-                        strobeWindowMs: e.target.checked ? Math.max(40, params.strobeWindowMs) : params.strobeWindowMs })}
+                      onChange={(e) => save(withComputerTrigger(params, e.target.checked))}
                       disabled={calibrating}
                     />
                   }

@@ -718,7 +718,7 @@ def test_without_a_trigger_cable_the_computer_triggers_the_camera():
     ctrl = controller(stage, camera, {"LED": StrobeLaser()}, strobeWindowMs=2.0)
     ctrl._emitStatus = lambda: None
     result = ctrl.calibrateStageMapStrobe(delayStepUs=500, framesPerDelay=2, testFrames=4)
-    assert not result["success"] and "trigger does not reach it" in result["error"]
+    assert not result["success"] and "Trigger cable missing" in result["error"]
     ctrl.params.strobeSoftwareTrigger = True
     result = ctrl.calibrateStageMapStrobe(delayStepUs=500, framesPerDelay=2, testFrames=4)
     assert result["success"] and result["matched"], result
@@ -726,6 +726,17 @@ def test_without_a_trigger_cable_the_computer_triggers_the_camera():
     assert result["bestDelayUs"] == result["litRangeUs"][1]     # it comes late at times, never early
     assert camera.softwareTriggers and stage.strobeSweepRequest["report"] == 1
     assert camera.parameters["trigger_source"].value == "Continous"
+
+
+def test_a_prescan_without_a_trigger_cable_ends_after_its_first_line_and_says_why():
+    stage = virtual_stage()
+    camera = TriggeredCamera(stage, world(np.random.default_rng(0), 500))
+    camera.cable = False
+    ctrl = controller(stage, camera, {"LED": StrobeLaser()}, prescanStrobe=True, strobeWindowMs=2.0)
+    asked, sweep = [], ctrl._runStrobeSweep
+    ctrl._runStrobeSweep = lambda *a, **k: (asked.append(a[0]), sweep(*a, **k))[1]
+    ctrl._prescanLoop(0.0, 500.0, 0.0, 300.0, 100.0, 20000.0, None, 0.0, 4)
+    assert len(asked) == 1 and ctrl._lastError.startswith("Trigger cable missing")
 
 
 def test_the_flash_is_not_calibrated_beyond_what_the_board_allows():

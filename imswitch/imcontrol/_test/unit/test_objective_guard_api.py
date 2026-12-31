@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from imswitch.imcontrol._test.unit.simulated_stage import AT_ONCE, Board, make_stage
 from imswitch.imcontrol.controller.controllers import objective_guard_api as api
 from imswitch.imcontrol.controller.controllers.ObjectiveController import ObjectiveController
+from imswitch.imcontrol.model.aufgaben.focus_map import FocusMapManager
 from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
 from imswitch.imcontrol.model.managers.ObjectiveManager import ObjectiveManager
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
@@ -40,6 +41,7 @@ def make(slot=1, z=F20, wd=(17.3, 1.0), enabled=True, offsets=None, **props):
     c._configManager.sigObjectiveParametersChanged.connect(c._onConfigParametersChanged)
     c._setupInfo = types.SimpleNamespace(positioners={})
     c._master = types.SimpleNamespace(positionersManager=Stages(ESP32Stage=stage), _controllersRegistry={})
+    c._master.getController = c._master._controllersRegistry.get
     c._currentObjective = slot
     c._isHomed, c._hasMotor, c._positioner = True, True, stage
     c.detector = types.SimpleNamespace(name="Cam")
@@ -477,6 +479,17 @@ def test_the_sample_is_forgotten_with_its_glass():
     assert c.states[told:] and c.getObjectiveGuard()["surface"]["glassUm"] == 1000 and not stage.sample.points
     c.forgetSample()                            # nothing was known: nothing to tell
     assert len(c.states) == told + 1
+
+
+def test_the_focus_maps_are_forgotten_with_the_sample():
+    """FRAME, 2026-12-31: the same scan again after "another sample is in" took the heights of the one before."""
+    c, stage, _ = make()
+    maps = FocusMapManager(logger=c._logger)
+    c._master._controllersRegistry["Experiment"] = types.SimpleNamespace(focus_map_manager=maps)
+    maps.get_or_create("area_0").made_for(1, None)
+    maps.get_or_create("from a file")
+    c.clearObjectiveGuardSurface()
+    assert list(maps.get_all()) == ["from a file"]
 
 
 def web_app_states():

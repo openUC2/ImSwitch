@@ -133,6 +133,9 @@ class ObjectiveGuardApiMixin:
     def forgetSample(self):
         """The sample is out (transport position) or another one is in (FRAME calibration): what
         was measured on it no longer holds."""
+        experiment = self._master.getController("Experiment")
+        if experiment is not None:
+            experiment.focus_map_manager.clear_measured()
         if self._guardStage is not None and self._guardStage.sample.forget():
             self._guardChanged(save=False)
 

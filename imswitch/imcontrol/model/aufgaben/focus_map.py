@@ -909,6 +909,11 @@ class FocusMapManager:
         else:
             self._maps.clear()
 
+    def clear_measured(self) -> None:
+        """Another sample is in: the maps measured on the one before are gone. One that the operator
+        loaded from a file stays."""
+        self._maps = {gid: fm for gid, fm in self._maps.items() if fm._made_for is None}
+
     def has_fitted_map(self, group_id: str, lens: Optional[int], bounds: Optional[Dict[str, float]] = None) -> bool:
         """Whether a group has a fitted focus map that holds for this lens and area. Group ids are
         running numbers ("area_0"), which another experiment uses again."""

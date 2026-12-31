@@ -54,8 +54,9 @@ sample in place through the places where it was found in focus:
 
 One or two autofocus results can only lower the limit. Three that do not lie on a line give the tilt of
 the sample. What the operator says also raises the limit when the sample lies higher. The limit never
-rises above the highest place measured: on a tilted slide, measure its far end too. The points are
-forgotten when the sample is taken out (transport position) or "Another sample is in" is pressed.
+rises above the highest place measured: on a tilted slide, measure its far end too. The points,
+and the focus maps of the scans, are forgotten when the sample is taken out (transport position) or
+"Another sample is in" is pressed.
 
 **Another lens or another holder.** The stored foci are then wrong, and the limit with them. The FRAME
 calibration finds the new focus as long as it lies before the old limit.

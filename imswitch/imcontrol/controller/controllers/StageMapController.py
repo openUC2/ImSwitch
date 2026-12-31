@@ -306,7 +306,34 @@ def strobeFrameKeys(triggerIndices, frameIds, arrivalS=None, periodUs: float = 0
     return np.arange(trig.size, dtype=np.int64), "arrival"
 
 
-def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: float):
+def rampPlaces(times, places, startX, endX, speed, at, within=25.0):
+    """Where the stage was at the times ``at`` (s), from its ``places`` (µm) at ``times``, or None.
+
+    A stage speeds up evenly from startX, travels at ``speed`` (µm/s) and slows down evenly to endX.
+    When it starts and how fast it speeds up are fitted; a way that misses a place by more than
+    ``within`` µm is none. (On a FRAME: 14 µm at most, where a straight line between two places
+    50 ms apart misses the ends of a line by up to 100.)
+    """
+    from scipy.optimize import least_squares
+    length, sign = abs(endX - startX), np.sign(endX - startX)
+    if len(times) < 4 or not length or speed <= 0:
+        return None
+
+    def way(t, begin, rampS):
+        a = speed / np.exp(rampS)
+        v = min(speed, np.sqrt(length * a))
+        end = length / v + v / a
+        t = np.clip(t - begin, 0.0, end)
+        return startX + sign * np.where(t < v / a, a * t * t / 2, np.where(
+            t < end - v / a, v * (t - v / a / 2), length - a * (end - t) ** 2 / 2))
+
+    fits = [least_squares(lambda p: way(times, *p) - places, (times[0], np.log(ramp)), x_scale=(0.01, 0.1),
+                          loss="soft_l1", f_scale=3.0) for ramp in (0.03, 0.2)]
+    best = min(fits, key=lambda fit: fit.cost).x
+    return way(at, *best) if np.abs(way(times, *best) - places).max() <= within else None
+
+
+def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: float, move=None):
     """Pair each frame of a strobed sweep with where the stage was at its flash.
 
     Frame keys (see strobeFrameKeys) are taken relative to the lowest one:
@@ -314,8 +341,9 @@ def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: floa
     their SYNC unused. Missing reports (a lost CAN frame) are bridged by
     interpolating the latched positions; frames outside the reported range
     are dropped rather than extrapolated. The latched X is where the stage
-    was at the SYNC; the flash comes ``delayUs`` later, on the way to the
-    next latched position. The stage rests at the last one.
+    was at the SYNC; the flash comes ``delayUs`` later: on the ramp of the
+    ``move`` (its startX, endX and speed in µm/s, see rampPlaces), without one
+    on the way to the next latched position. The stage rests at the last one.
 
     Returns ``[(frameIndex, n, x)]`` with frameIndex into ``frameKeys``.
     """
@@ -328,14 +356,19 @@ def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: floa
     n, first = np.unique(n[order], return_index=True)
     x = x[order][first]
     later = float(delayUs) / float(periodUs) if periodUs > 0 else 0.0
+    frames = keys - keys.min() + 1
+    period = periodUs * 1e-6
+    at = rampPlaces(n * period, x, *move, (frames + later) * period) if move and period > 0 else None
+    if at is None:
+        at = np.interp(frames + later, n, x)
     pairs = []
     seen = set()
-    for i, frameN in enumerate(keys - keys.min() + 1):
+    for i, frameN in enumerate(frames):
         frameN = int(frameN)
         if frameN in seen or frameN < n[0] or frameN > n[-1]:
             continue
         seen.add(frameN)
-        pairs.append((i, frameN, float(np.interp(frameN + later, n, x))))
+        pairs.append((i, frameN, float(at[i])))
     return pairs
 
 
@@ -1943,7 +1976,8 @@ class StageMapController(ImConWidgetController):
             self._logger.warning(
                 f"Strobed line y={y:.0f}: frames span {int(keys.max() - keys.min()) + 1} "
                 f"triggers but only {pulses} were sent; placement may be off by a frame")
-        pairs = pairStrobeFrames(keys, reportN, reportX, periodUs, strobe["delayUs"])
+        pairs = pairStrobeFrames(keys, reportN, reportX, periodUs, strobe["delayUs"],
+                                 (startX, endX, speedUsed))
         if len(pairs) < 2:
             self._logger.warning(f"Strobed line y={y:.0f}: frames and positions do not pair")
             return None

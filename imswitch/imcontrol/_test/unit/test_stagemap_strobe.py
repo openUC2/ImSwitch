@@ -72,6 +72,28 @@ def test_a_frame_belongs_where_the_stage_was_at_its_flash(direction):
     assert [p[2] for p in pairs] == pytest.approx(list(1000 + direction * np.array([24, 100, 200, 300, 376, 412, 420])))
 
 
+@pytest.mark.parametrize("speed, period", [(25000.0, 0.067), (7800.0, 0.176), (-25000.0, 0.067)])
+def test_the_ramps_at_the_ends_of_a_line_are_followed(speed, period):
+    """Too few positions there to draw a line between two of them: measured on a FRAME, up to 100 um off."""
+    a, length, v = 300000.0, 5500.0, abs(speed)
+    end = length / v + v / a
+
+    def way(t):
+        t = np.clip(t, 0, end)
+        d = np.where(t < v / a, a * t * t / 2, np.where(t < end - v / a, v * (t - v / a / 2), length - a * (end - t) ** 2 / 2))
+        return 1000.0 + d if speed > 0 else 1000.0 + length - d
+
+    n = np.arange(1, 6)
+    x = way((n - 1) * period - 0.003)
+    true, move = way((n - 1) * period - 0.003 + 0.039), (x[0], 6500.0 if speed > 0 else 1000.0, v)
+    placed = [p[2] for p in pairStrobeFrames(n, n, x, period * 1e6, 39000.0, move)]
+    assert placed == pytest.approx(list(true), abs=1)
+    assert np.abs([p[2] for p in pairStrobeFrames(n, n, x, period * 1e6, 39000.0)] - true).max() > 40
+    # a stage that does not move so is placed between its positions
+    odd = x + np.array([0, 0, 400, 0, 0])
+    assert pairStrobeFrames(n, n, odd, period * 1e6, 39000.0, move) == pairStrobeFrames(n, n, odd, period * 1e6, 39000.0)
+
+
 def test_a_lost_report_is_bridged():
     n = np.array([1, 2, 3, 7, 8, 9])
     pairs = pairStrobeFrames(np.arange(9), n, 3.0 * (n - 1), 1e6, 0.5e6)

@@ -1,7 +1,7 @@
 # Strobed StageMap sweep — Files and Work Packages
 
 *Companion to [STROBED_STAGEMAP_SYNC.md](STROBED_STAGEMAP_SYNC.md). Status 2026-12-30:
-WP1–WP8 implemented and run on a FRAME; of WP9 the part that needs a sample in focus is open. Every WP lists its files, automated tests and a bench or
+WP1–WP8 implemented and run on a FRAME; of WP9 the seams with the newest placement and a run with the trigger cable are open. Every WP lists its files, automated tests and a bench or
 hardware acceptance check. Rule for all WPs: verify with the listed tests; never commit or
 push unless Bene says so.*
 
@@ -249,6 +249,9 @@ with its trigger index.
 | The same at 20,000 steps/s (6.3 mm/s) | 15.8 s, 40 triggers, no picture lost, no gap |
 | Fastest without gaps with the 4x (a field of 1.84 mm) | 29 mm/s |
 | Brightness during the flash | 1.6 times the normal light at full power, not the 3 to 5 times that the board's README expects; a flash of 20 µs gives 21 % of the 8 bits at gain 0 |
+| Tissue in focus (2026-12-31, 4x, 5 lines of 15 mm at 25 mm/s) | 11.4 s with flashes, 9.6 s with the light on; no picture lost |
+| The same against a picture at rest | flashes: patches match with 0.81 to 0.95, detail kept 84 to 90 % along X and 87 to 92 % across: no blur by the movement. Light on: every picture sheared by about 0.4 mm (rolling shutter, 16.4 ms), no patch matches (0.14 or less) |
+| Seams between neighbouring lines | median 8 to 18 µm, up to 95 µm at the ends of a line. Two reasons, both put right: a picture was put into the middle of its share of the line instead of where it was taken, and the speed was taken as constant between two positions. Calculated again from the same data about ±17 µm, and 10 to 13 µm from the camera's tilt of 0.6°. **Not scanned again since** |
 | Flash of 2, 5, 10 and 20 µs, 12-bit counts | 0, 6, 15 and 29: it starts slowly. `PinConfig.h` of the LED node asks for C304 (100 nF) to be removed from the strobe net |
 
 ---

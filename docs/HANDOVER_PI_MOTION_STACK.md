@@ -401,9 +401,9 @@ In this order. Each ends with its checks of section 8 passing on the FRAME.
 
 After each package: `AGENTS.md` section 4 and the documents it names say what is true now.
 
-### State 2026-12-30
+### State 2026-12-31
 
-On the branches `feat/protocol-3` of all three repositories, pushed. Everything that needs no hardware is
+UC2-REST is merged and on PyPI (0.3.0). ImSwitch and the firmware are on their branches `feat/protocol-3`, pushed. Everything that needs no hardware is
 done. All nine boards of the FRAME, the master and the nodes 10, 11, 12, 13, 30, 31, 32 and 60, run
 `v2026.01.19-4-47-g7a2b3b7` from GitHub since 2026-12-30, 06:58 UTC; the master has 4-49 since 15:22 UTC, built on
 the Pi. Between the two only the master's reports of the positions changed, so the nodes stay on 4-47.
@@ -566,8 +566,9 @@ The checks as rig tests (`imswitch/imcontrol/_test/hil/`): 3 and 5 `motor_state`
 (with its target) and `focus_map` (`--sample-in`), 12 `performance_mode`. Against the simulated board all
 but `frame_calibration` pass. 2 and 7 are done by hand.
 
-**newswitch**: openUC2/newswitch#15, a draft with the table of what is still missing. Its drivers ran against the
-real firmware in the simulator, not on a microscope. **The firmware's port to ESP-IDF 6.1** (branch `port/idf-c`)
+**newswitch**: openUC2/newswitch#15, a draft with the table of what is still missing. It has a description of this
+FRAME (`configs/frame-berry-muscle`) and ran on it on 2026-12-31: board, positions and camera. It has not moved
+anything or switched a light on there yet. **The firmware's port to ESP-IDF 6.1** (branch `port/idf-c`)
 builds for all 20 boards, has never run on one, and does not have protocol 3. Postponed (2026-12-30). When it goes on, two spare boards come first:
 `DOCS/PORT_PLAN_STEPS/PROTOCOL_3.md` on the branch `test/port-idf-c` of uc2-esp32.
 
@@ -582,7 +583,7 @@ endpoints that are gone.
 The branch `feat/slide-scanner` is the state before, for old boards with the old UC2-REST.
 
 **A microscope can try the whole way before anything is released.** GitHub builds both containers from the branches:
-`ghcr.io/openuc2/imswitch:pr-350`, with UC2-REST from its branch, and `ghcr.io/youseetoo/firmware-image-server:pr-142`.
+`ghcr.io/openuc2/imswitch:pr-350`, with UC2-REST 0.3.0, and `ghcr.io/youseetoo/firmware-image-server:pr-142`.
 Write them into `deployments/imswitch.pkg/deployment.compose.yml` and `deployments/firmware.pkg/deployment.compose.yml`
 on a branch of os-rpi, then on one FRAME `forklift plt switch github.com/openUC2/os-rpi@BRANCH`, `forklift plt stage`,
 and reboot. The web app asks then, and "Update now" brings the boards up to date. On this Pi remove the drop-in that stops the ImSwitch
@@ -616,16 +617,18 @@ the setups in `~/ImSwitchConfig/imcontrol_setups`. On this Pi the file of the sa
 **Order of the release**, once the checks have passed:
 
 1. Firmware: merge, and release the images of every board.
-2. UC2-REST: push the tag `v0.3.0.0`, then merge to `master`. The workflow counts up from the highest tag,
-   so 0.3.0.1 goes to PyPI. Without that tag it would be 0.2.0.56, which every older ImSwitch takes.
-3. ImSwitch: write `"uc2-rest>=0.3.0"` into `pyproject.toml` in place of the git URL, `uv lock --upgrade-package
-   uc2-rest`, commit both files, merge. Until then ImSwitch, its CI and its container take UC2-REST from the
-   branch `feat/protocol-3`. An older ImSwitch that stays in use needs `uc2-rest<0.3`.
-4. The web flasher: merge youseetoo/uc2-flasher#1 and youseetoo/youseetoo.github.io#7 together with the firmware
-   release, not before. A merge is online at once, and the new tabs refuse boards with older firmware (flashing
-   works with every firmware). Boards that stay on older firmware have the last page for it at `/uc2-flasher/v2/`,
-   which the same merge puts online. Before the merge set `uc2-rest>=0.3.0` in `server/requirements.txt` and `IMSWITCH_REF`
-   in its Dockerfile to the merged commit of ImSwitch. The merge also builds the container for step 5.
+2. UC2-REST: **merged on 2026-12-30.** PyPI has 0.3.0 and, published by the merge itself before the tag was set,
+   0.2.0.56 with the same content. Two things follow:
+   - The workflow counts only tags with four parts. Push the tag `v0.3.0.0` on the merged commit, or the next merge
+     becomes 0.2.0.57.
+   - The `pyproject.toml` on `main` of ImSwitch says `uc2-rest>=0.2.0.48`. A fresh `pip install` of it takes 0.3.0 and
+     cannot talk to boards with released firmware; `uv sync` and the containers use `uv.lock` and are safe. Until step 3
+     it needs `uc2-rest>=0.2.0.48,<0.2.0.56`, and so does every older ImSwitch that stays in use.
+3. ImSwitch: `pyproject.toml` and `uv.lock` have UC2-REST 0.3.0. Merge #350 when the firmware is released.
+4. The web flasher: **youseetoo/uc2-flasher#1 is merged and online** since 2026-12-31. The new tabs refuse boards with
+   older firmware and point to `/uc2-flasher/v2/`, the last page for those; flashing works with every firmware. Still to
+   do: `uc2-rest>=0.3.0` in `server/requirements.txt`, `IMSWITCH_REF` in its Dockerfile to the merged commit of ImSwitch, and
+   youseetoo/youseetoo.github.io#7 together with the firmware release.
 5. os-rpi: raise the versions of the firmware, ImSwitch and uc2-flasher containers in **one** commit
    (`deployments/{firmware,imswitch,uc2-flasher}.pkg/deployment.compose.yml`), and try the pallet on one FRAME.
    On this one remove the drop-in that stops the ImSwitch container first. Then set its tags.
@@ -735,6 +738,7 @@ axis just does not move. With the protocol of section 6 that is a reply `ok: 0`,
 
 - On the FRAME with the new firmware: a scan of a real field with light, the gamepad's lock with a gamepad in the hand.
 - Everything about performance mode on hardware.
-- A strobed prescan of a sample in focus. What was measured without one: `STROBED_STAGEMAP_WORKPACKAGES.md`, WP9.
+- The seams of a strobed prescan with the newest placement, and one with the trigger cable. What was measured:
+  `STROBED_STAGEMAP_WORKPACKAGES.md`, WP9.
 - The line numbers: they are of the commits in the table at the top. Read the code again before
   relying on one.

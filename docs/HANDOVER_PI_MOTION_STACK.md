@@ -403,15 +403,17 @@ After each package: `AGENTS.md` section 4 and the documents it names say what is
 
 ### State 2026-12-31
 
-UC2-REST is merged and on PyPI (0.3.0). ImSwitch and the firmware are on their branches `feat/protocol-3`, pushed. Everything that needs no hardware is
-done. All nine boards of the FRAME, the master and the nodes 10, 11, 12, 13, 30, 31, 32 and 60, run
+UC2-REST is merged and on PyPI (0.3.0, tag `v0.3.0.0`). The firmware is merged into `main` of uc2-esp32 (`c7733f3b`,
+the same files as the firmware the FRAME was tested with), but there is no release tag with it yet. ImSwitch is on
+`feat/protocol-3`, pushed. Everything that needs no hardware is done. All nine boards of the FRAME, the master and the nodes 10, 11, 12, 13, 30, 31, 32 and 60, run
 `v2026.01.19-4-47-g7a2b3b7` from GitHub since 2026-12-30, 06:58 UTC; the master has 4-49 since 15:22 UTC, built on
 the Pi. Between the two only the master's reports of the positions changed, so the nodes stay on 4-47.
 
 What has moved so far: Z, X, Y and the turret homed, moves of X up to 15 mm with 200 Stops, X into its end
 switch, small scans without light (checks 3 to 6 and 8), and the user worked with it for 20 minutes (below):
-homing, long moves, lens changes, the LED.
-**Not yet: a scan of a real field with light, performance mode, the calibration (checks 11 and 12).**
+homing, long moves, lens changes, the LED. On 2026-12-31, with tissue slides in the holder: strobed prescans,
+a focus map and a scan with light with both lenses, performance mode triggered by the computer, and the FRAME
+calibration with both lenses.
 
 - When ImSwitch starts after the motor boards restarted (power, reset, flash), it homes Z, then the turret,
   and turns the turret to the first lens. On the FRAME that is the 4x at A 29000, so that start is a lens
@@ -432,9 +434,9 @@ homing, long moves, lens changes, the LED.
 | 0 | the table of section 4; check 1 with the old firmware and the old code (below) | |
 | 1 | build on the Pi, flash tool, way back to the old image, role check, `docs/FIRMWARE_VERSIONING.md`; check 2 (nodes 31 and 32 were flashed once, the others three times); a wrong image was refused | |
 | 2 | firmware, UC2-REST and its simulated board, `DOCS/SERIAL_PROTOCOL.md` of uc2-esp32; checks 3 to 8 | |
-| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator; on the FRAME all without light but the focus map: 24 passed in nine files with 4-47, 12 in five files with the master on 4-49, `z_limit` and `lens_change` among them | `lightsource`, `ledmatrix`, `focus_map`, `frame_calibration`, `performance_mode` |
-| 4 | limits, lens records, focus points, SiLA; checks 9 and 10 with both lenses: Z is refused at 10,243 µm | check 11 |
-| 5 | performance mode | check 12 |
+| 3 | ImSwitch; its unit tests, and its rig tests against the simulated board and in the simulator; on the FRAME all without light: 24 passed in nine files with 4-47, 12 in five files with the master on 4-49, `z_limit` and `lens_change` among them; with light on 2026-12-31: `focus_map`, `performance_mode`, `frame_calibration`, `lightsource` (the LED only, no laser was switched on) | `ledmatrix`: the setup lists a 4 x 4 matrix at the master. The master accepts the command, but neither camera sees any light. The strip at node 31 works |
+| 4 | limits, lens records, focus points, SiLA; checks 9 and 10 with both lenses: Z is refused at 10,243 µm; check 11 (below) | |
+| 5 | performance mode; check 12 with the trigger by the computer | check 12 with the trigger cable: no pulse reaches the camera |
 | 6 | the pages, as drawn; `docs/OBJECTIVE_GUARD.md` says what is where; the user has worked with them on the FRAME, and what they missed is in | the user sees the newest pages: focus in steps of 10 and 100 µm, search for the port |
 
 **Measured on the FRAME** (2026-12-29, with the newest firmware):
@@ -467,6 +469,20 @@ the trial pallet with every board on 4-47, 24 passed in 3 min 3 s:
 | `stage_scan` (check 8) | the second scan is refused with `busy`, the first ends as planned; a Stop ends a scan |
 | `motor_ends` (check 4) | the end switch stops X 177 steps behind its home, and X comes back |
 | `board_link`, `firmware_server`, `camera_capture`, `motor_axis_move` | passed; all boards have the server's version |
+
+**With light on the FRAME** (2026-12-31, ImSwitch from the checkout, master 4-49, nodes 4-47; tissue in positions 2
+and 3, pinhole slides in 1 and 4):
+
+| Test | Result |
+|---|---|
+| strobed prescan | seams at 7.8 mm/s: median 14, largest 27 µm; at 25 mm/s: 16 and 42 µm (`STROBED_STAGEMAP_WORKPACKAGES.md`, WP9) |
+| `performance_mode` (check 12) | passed with the trigger by the computer; with the trigger cable no pulse reaches the camera |
+| `focus_map` (check 11) | passed with both lenses, 9 places each: 4x in focus at 7,307 to 7,328 µm, 20x at 10,078 to 10,115 µm; no move refused |
+| `frame_calibration` | passed twice, 11 and 12 min: homing, 4x (0.594 to 0.595 x 0.597 to 0.598 µm/px), stage offset (875, 6,332) and (866, 6,327) µm, both slides, backlash (X 6.0 and 6.4, Y 3.3 and 2.9 µm), 20x (0.132 and 0.131 x 0.132 µm/px). After changing back to the 4x the hole was 4.1 and 10.7 µm off the centre; the second is a warning (more than 10). The tilt of the stage was not measured (`measureTilt` off). Highest Z of the 20x 9,942 µm, its limit 10,219 to 10,319 µm |
+
+The calibration found that the stage offset of 2026-12-22 is off by 0.16 mm in X and 0.53 mm in Y, and that the
+pixel size stored for the 20x is 9 % too small (0.120 instead of 0.132 µm/px), probably from the 20x that was
+mounted before. The user's own setup still has both: run the calibration once in it. What was wrong in the calibration itself: `FRAME_AUTOCALIBRATION_PLAN.md`, 3b.
 
 **The board test on the FRAME's HAT** (2026-12-29, 23:16 UTC, `python -m unittest uc2rest.boardtest`): 22 tests in
 26 s, 14 passed, 8 skipped (two are for the v4 board, four for lasers of node 20, which is not there, one for
@@ -644,11 +660,11 @@ and "GitHub release: latest" of an older ImSwitch already offer firmware that an
 
 ### Package 5: is the performance mode working?
 
-**State 2026-12-28, branch `feat/protocol-3`: rewritten, check 12 is left.** How it works now and what
+**State 2026-12-31, branch `feat/protocol-3`: rewritten; check 12 is left with the trigger cable.** How it works now and what
 was measured is in `docs/SLIDE_SCANNER.md`, "Performance mode". With the FRAME's camera on a simulated
-controller, trigger by the computer, no picture was lost in runs of 120 and 300 fields. Not tried: the
-FRAME's own controller, stage and light, and a trigger cable. Check 12 is the rig test
-`performance_mode`.
+controller, trigger by the computer, no picture was lost in runs of 120 and 300 fields. On 2026-12-31 the rig
+test `performance_mode` (check 12) passed with the FRAME's own controller, stage and light, triggered by the
+computer. Not tried: a trigger cable, because no pulse reaches the camera.
 
 Before that it was not known to work. What the repositories said:
 
@@ -736,9 +752,8 @@ axis just does not move. With the protocol of section 6 that is a reply `ok: 0`,
 
 ## 10. Not verified
 
-- On the FRAME with the new firmware: a scan of a real field with light, the gamepad's lock with a gamepad in the hand.
-- Everything about performance mode on hardware.
-- The seams of a strobed prescan with the newest placement, and one with the trigger cable. What was measured:
-  `STROBED_STAGEMAP_WORKPACKAGES.md`, WP9.
+- On the FRAME with the new firmware: the gamepad's lock with a gamepad in the hand.
+- Performance mode and the strobed prescan with the trigger cable: no pulse reaches the camera yet, also not with
+  the new cable of 2026-12-31. What was measured: `STROBED_STAGEMAP_WORKPACKAGES.md`, WP9.
 - The line numbers: they are of the commits in the table at the top. Read the code again before
   relying on one.

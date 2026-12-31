@@ -179,9 +179,26 @@ Measured on the Pi rig (2026-11-04, slides in slots 1 and 4, reports `20261104_1
   point). At the former long exposure `_findLight` centred on them. The spiral now runs at
   `pinholeSearchExposureMs` (0.3 ms, max gain), where only the hole stands out.
 - **Two focus peaks:** the rims of the hole, Z -2300 and -3970, 1670 µm apart (metric 0.014 / 0.028).
-  The first objective sweeps the whole range and takes the higher peak (by the Z direction, the rim
-  away from the objective; not checked by eye). The second objective stops at its peak, and its
-  hint follows the first objective's focus from holder to holder (+440 µm here).
+  Which one is higher depends on the light and the exposure. On the FRAME (4x, 2026-12-31) the bright
+  exposure of the calibration gives 0.255 at 6995 µm and 0.227 at 8750 µm; a short one gives only the
+  second, the rim on the lamp's side, with a shoulder where the first one was. The sample lies on the
+  lens' side, so that rim counts (`near_rim`): of two peaks about one board (`boardUm`, 1.6 mm) apart
+  the one met first. A single peak counts as the lamp's side, and the sample's side lies one board
+  nearer. Before, the higher peak was stored. With the lamp's side the 20x (1 mm of working distance)
+  would have been sent 1.6 mm too far, into the board, and its Z limit moved along with it.
+  The second objective stops at the first peak it meets, which is the near rim (FRAME, 20x: a clear
+  peak at 9850 µm). Its frame is no larger than the smallest hole: the light's edge is found first, and
+  the lens is moved until the light does not come nearer to the middle. Only light about as bright as the
+  hole counts there: beside the hole its halo lies in the frame, often nearer to the middle.
+- **The matrix through a hole as large as the frame** (FRAME, 20x, 2026-12-31): the hole's edge is ragged, and a
+  circle fitted to the part in view moves with that part: 0.132 x 0.148 µm/px, 12 px left over. That is why the
+  20x was refused on 2026-12-08 as well. Where the frame cuts the hole, the nine pictures are now matched by the
+  outline itself (`outline_shifts`): 0.132 x 0.132 µm/px, 2.5 px. On tissue, over 700 µm, it is 0.1324 x 0.1318.
+  A step of X can be 2 µm off, 3 % of this small grid. The stored matrix is therefore the first objective's,
+  scaled and turned to fit (`scaled_matrix`).
+- **Which objective is the first** (2026-12-31): the one with the lowest magnification, in either slot
+  of the turret. It searches the pinhole and travels in focus. Where the focus of a lens is expected
+  comes from its record, which stays with the lens when the slots are changed.
 - Slide focus 4x -3980/-3960, 10x -5300/-5304; the plate had -4420 / -5820.
 - Layout check against the plate offset of 2026-11-03: slot 1's middle pinhole is **(+29, -771) µm**
   from the layout position. Slot 4's sits (+96, -266) µm from it after that shift: insert rotation -0.17°.

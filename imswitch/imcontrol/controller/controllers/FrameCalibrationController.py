@@ -1097,6 +1097,8 @@ class FrameCalibrationController(ImConWidgetController):
             problems = fct.second_objective_problems(self._ctx["obj"][k0]["J"], J)
             if problems:
                 raise StepError(f"objective {slot} not calibrated: {'; '.join(problems)}")
+            J = fct.scaled_matrix(self._ctx["obj"][k0]["J"], J)
+            r.update(J=J.tolist(), metrics=fct.J_metrics(J))
         if not 0.67 < measured / nominal < 1.5:
             self._warn(f"objective {slot}: {measured:.3f} µm/px is far from the expected {nominal:.3f} µm/px - "
                        "wrong objective in the slot or wrong magnification in the config?")
@@ -1159,7 +1161,10 @@ class FrameCalibrationController(ImConWidgetController):
         top = self._ctx.get("zTop", self._pos()["Z"])
         self._move(z=top if hint is None else self._notPast(hint, top))
         r0 = self._ctx["obj"].get(self._ctx.get("slot0")) if slot != self._ctx.get("slot0") else None
-        spot = lambda img: (lambda p: None if p is None else {"x": p[0], "y": p[1]})(fct.light_spot(img))
+
+        def spot(img):
+            p = fct.light_spot(img)
+            return p and {"x": p[0], "y": p[1], "peak": float(np.percentile(fct.gray(img), 99.9))}
         e0 = r0["viaExposureMs"] / f ** 2 if r0 and r0.get("viaExposureMs") else float(s["pinholeSearchExposureMs"])
         for e in dict.fromkeys((e0, min(10 * e0, 100.0))):
             # second pass longer: a far-defocused pinhole is a dim blur, and an 8-bit camera
@@ -1175,7 +1180,10 @@ class FrameCalibrationController(ImConWidgetController):
         else:
             raise StepError(f"no light from the pinhole within {radius:.0f} µm of ({centre[0]:.0f}, {centre[1]:.0f}) µm - "
                             "pinhole slide in slot 1, LED on? try a larger search radius")
-        u = self._roughCentre(u, 0, step / 0.7, find=spot, fracs=(0.3,))
+        for _ in range(6):             # the 20x's frame is no larger than the hole and first meets its edge
+            before, u = u, self._roughCentre(u, 0, step / 0.7, find=spot, fracs=(0.3,))
+            if np.allclose(u, before):
+                break
         self._move(*u)                 # _roughCentre ends on its last trial position
         e = self._exposeOnLight(0.4)
         img = self._ctx["lastLightImg"]
@@ -1427,12 +1435,17 @@ class FrameCalibrationController(ImConWidgetController):
                     break
                 u = u + np.linalg.solve(J, e)
         # 3x3 grid around the centre -> final J
-        stage, pix = [], []
+        stage, pix, imgs = [], [], []
         for gx in (-1, 0, 1):
             for gy in (-1, 0, 1):
                 us = u + np.array([gx, gy]) * step
                 pix.append(self._disc(d_px, us))
                 stage.append(us)
+                imgs.append(self._ctx["lastImg"])
+        if d_px / 2 + step / fov * min(img.shape[:2]) > min(img.shape[:2]) / 2:     # the frame cuts it
+            shifts, match = fct.outline_shifts(imgs, 4)
+            if match > 0.3:
+                pix = [pix[4] + v for v in shifts]
         J, rms = fct.fit_J(stage, pix)
         self._ctx["grid"] = (stage, pix)
         self._disc(d_px, u)                          # back to the centre
@@ -1446,10 +1459,11 @@ class FrameCalibrationController(ImConWidgetController):
     def _roughCentre(self, u, d_px, fov, find=None, fracs=(0.3, 0.12)):
         """The search hit may sit at the frame edge. Without knowing the image orientation:
         try a 3x3 grid of positions and keep the one with the via (``find(img)`` -> dict with
-        x, y, or None) nearest the image centre."""
+        x, y, or None) nearest the image centre. With a ``peak``: of those as bright as the hole, not
+        its halo or its ghost, which may be nearer to the centre of a frame beside the hole."""
         find = find or (lambda img: fct.find_bright_disc(img, d_px))
         for frac in fracs:
-            best = None
+            hits = []
             for gx in (-1, 0, 1):
                 for gy in (-1, 0, 1):
                     us = u + np.array([gx, gy]) * frac * fov
@@ -1459,11 +1473,11 @@ class FrameCalibrationController(ImConWidgetController):
                     self._trace(*us, "rough", hit=None if hit is None else [round(hit["x"]), round(hit["y"]), round(hit.get("r", 0))])
                     if hit:
                         e = math.hypot(hit["x"] - img.shape[1] / 2, hit["y"] - img.shape[0] / 2)
-                        if best is None or e < best[0]:
-                            best = (e, us)
-            if best is None:
+                        hits.append((e, us, hit.get("peak", 1)))
+            if not hits:
                 raise StepError("the via vanished around the search hit - focus or exposure?")
-            u = best[1]
+            peak = max(h[2] for h in hits)
+            u = min((h for h in hits if h[2] > 0.3 * peak), key=lambda h: h[0])[1]
         return u
 
     def _jacobian(self, d_px, u, step):

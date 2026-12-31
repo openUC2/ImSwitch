@@ -272,6 +272,34 @@ def image_shift(a, b, width=768):
     return np.array([dx, dy]) * f, float(r)
 
 
+def outline_shifts(imgs, ref):
+    """Displacements (full-resolution px) of the images against imgs[ref] by the outline of a bright
+    hole, and the weakest match (0..1). For a ragged hole as large as the frame: a circle fitted to
+    the part in view moves with that part (FRAME 2026-12-31, 0.25 mm pinhole at 20x: 0.132 x 0.148
+    µm/px, by the outline 0.132 x 0.132). The inside is clipped: its light is the lamp's and stays
+    where it is. Only what both images show is compared, or a large shift comes out too small."""
+    f = max(1, imgs[ref].shape[1] // 768)
+    small = []
+    for g in map(gray, imgs):
+        h, w = g.shape[0] // f, g.shape[1] // f
+        g = cv2.resize(g[:h * f, :w * f], (w, h), interpolation=cv2.INTER_AREA)
+        lo, hi = np.percentile(g, (5, 90))
+        small.append(np.minimum(g, lo + 0.3 * (hi - lo)))
+    a, h, w, out, weakest = small[ref], *small[ref].shape, [], 1.0
+    for b in small:
+        s = np.zeros(2)
+        for _ in range(6):
+            dx, dy = np.clip(np.round(s), (-w // 2, -h // 2), (w // 2, h // 2)).astype(int)
+            x, y = slice(max(0, -dx), min(w, w - dx)), slice(max(0, -dy), min(h, h - dy))
+            d, r = image_shift(a[y, x], b[y.start + dy:y.stop + dy, x.start + dx:x.stop + dx], w)
+            s0, s = s, d + (dx, dy)
+            if np.hypot(*(s - s0)) < 0.5:
+                break
+        out.append(s * f)
+        weakest = min(weakest, r)
+    return np.array(out), weakest
+
+
 def focus_metric(img):
     """Normalised Laplacian energy at ~768 px width (the sensor noise averages out)."""
     g = gray(img)
@@ -403,7 +431,16 @@ def J_metrics(J):
     }
 
 
-def second_objective_problems(J0, J1, max_anisotropy=0.03, max_rotation_deg=3.0):
+def scaled_matrix(J0, J1):
+    """The matrix nearest to J1 that is J0 scaled and turned: the same camera through another
+    objective. The first objective measured the stage's axes over a longer way: a step of X or Y
+    that is 2 µm off is 3 % of the 20x's grid (FRAME 2026-12-31)."""
+    t = np.asarray(J1, float) @ np.linalg.inv(np.asarray(J0, float))
+    a, b = (t[0, 0] + t[1, 1]) / 2, (t[1, 0] - t[0, 1]) / 2
+    return np.array([[a, -b], [b, a]]) @ J0
+
+
+def second_objective_problems(J0, J1, max_anisotropy=0.045, max_rotation_deg=3.0):
     """Why J1 cannot be the second objective's matrix next to the first one's J0 ([]: it can).
     Both look through the same camera: an objective changes the scale, but it cannot mirror
     or turn the image, and the pixels stay square."""

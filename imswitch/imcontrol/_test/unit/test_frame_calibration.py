@@ -430,6 +430,34 @@ def test_a_second_objective_that_cannot_be_is_refused():
     assert "turned by 90" in fct.second_objective_problems(J0, turned)[0]
 
 
+def test_the_second_matrix_is_the_first_one_scaled():
+    """2 µm of a stage step are 3 % of the 20x's grid: the first objective's matrix knows the axes better."""
+    turn = np.array([[math.cos(0.01), -math.sin(0.01)], [math.sin(0.01), math.cos(0.01)]])
+    J0 = np.array([[1.67, 0.01], [0.0, -1.68]])
+    assert np.allclose(fct.scaled_matrix(J0, 4.5 * turn @ J0), 4.5 * turn @ J0)
+    m, first = fct.J_metrics(fct.scaled_matrix(J0, 4.5 * J0 @ np.diag([0.97, 1.0]))), fct.J_metrics(J0)
+    assert m["condition_number"] == pytest.approx(first["condition_number"], abs=1e-3)
+    assert first["scale_x_um_per_pixel"] / m["scale_x_um_per_pixel"] == pytest.approx(4.5, rel=0.02)
+
+
+def test_a_ragged_hole_larger_than_the_frame():
+    """FRAME, 2026-12-31: the 0.25 mm pinhole through the 20x is as large as the frame, its edge is
+    ragged and part of the light in it stays where the lamp is."""
+    h, w, step = 1024, 1536, 240
+    yy, xx = np.mgrid[:h, :w].astype(np.float32)
+    lamp = 150 + 60 * np.exp(-((xx - 700) ** 2 + (yy - 500) ** 2) / 300 ** 2)
+    imgs, true = [], []
+    for gx in (-1, 0, 1):
+        for gy in (-1, 0, 1):
+            x0, y0 = w / 2 + gx * step, h / 2 + gy * step
+            a = np.arctan2(yy - y0, xx - x0)
+            r = 490 + 12 * np.sin(9 * a) + 8 * np.sin(23 * a + 1) + 25 * np.sin(2 * a)
+            imgs.append((4 + lamp * (np.hypot(xx - x0, yy - y0) < r)).astype(np.uint8))
+            true.append((gx * step, gy * step))
+    shifts, match = fct.outline_shifts(imgs, 4)
+    assert match > 0.3 and np.abs(shifts - true).max() < 2, (match, shifts)
+
+
 def test_parfocal_offset_from_one_spot_on_a_tilted_stage():
     """FRAME 2026-12-04: the objective switch's Z offset came out wrong on a tilted stage. The
     second objective works on the 0.2 mm pinhole 19 mm from the via; 5 µm/mm of tilt along Y
@@ -556,6 +584,23 @@ def test_spot_core_level_meters_the_hole_not_a_bright_edge():
     assert abs(fct.spot_core_level(img) - 1000.0) < 1, fct.spot_core_level(img)
     assert fct.spot_core_level(np.full((600, 900), 10.0)) is None
     assert fct.full_scale(img.astype(np.uint16)) == 4095.0 and fct.full_scale(img.astype(np.uint8)) == 255.0
+
+
+def test_the_halo_beside_a_hole_is_not_the_hole():
+    """Beside the hole only its halo is in the frame, and may lie nearer to the centre than the hole does in
+    the frames that show it (simulated 20x, 2026-12-31: peaks of 107 and 2750): centring led away from it."""
+    at = np.zeros(2)
+    hole = np.array([-400.0, 0.0])
+
+    def find(img):
+        x, y = 500 + hole - at
+        return {"x": x, "y": y, "peak": 2750.0} if 0 <= x < 1000 else {"x": 490, "y": 490, "peak": 107.0}
+    ctrl = SimpleNamespace(_move=lambda x, y: at.__setitem__(slice(None), (x, y)), _grab=lambda: np.zeros((1000, 1000)),
+                           _trace=lambda *a, **k: None)
+    u = np.array([150.0, 0.0])
+    for _ in range(4):
+        u = FrameCalibrationController._roughCentre(ctrl, u, 0, 1000, find=find, fracs=(0.3,))
+    assert np.hypot(*(u - hole)) < 200, u
 
 
 def test_pinhole_slides_on_a_rig_that_homes_z_to_minus():

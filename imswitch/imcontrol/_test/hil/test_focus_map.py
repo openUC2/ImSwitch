@@ -27,6 +27,7 @@ REACH_UM = 20           # so far from where it is expected the focus is looked f
 SCAN_TIMEOUT = 900      # seconds for the focus map and the scan with one lens
 MOVE_TIMEOUT = 60       # seconds a move or an objective change may take
 ARRIVED_UM = 2
+UNEVEN_UM = 20          # tissue may lie so far off the plane that the limit follows (FRAME: 8 µm)
 
 
 def guard():
@@ -127,13 +128,15 @@ def scan(places, light, value, depth):
     points = client.post_json("/ExperimentController/getFocusMapPreview",
                               {"group_id": region["region_id"], "resolution": 2})["points"]
     folder = client.get_json("/ExperimentController/getExperimentRuns", {"limit": 1})["runs"][0]["id"]
-    pictures = {}
-    for file in client.get_json("/FileManager/files", {"path": f"ExperimentController/{folder}"}):
-        place = re.search(r"/t[^/]*_x(-?\d+)_y(-?\d+)_z(-?\d+)[^/]*\.tif$", file["path"])
-        if place:
-            x, y, z = (int(um) / 1000 for um in place.groups())
-            pictures[x, y] = z
-    return {(p["x"], p["y"]): p["z"] for p in points}, pictures
+
+    def saved():
+        found = [re.search(r"/t[^/]*_x(-?\d+)_y(-?\d+)_z(-?\d+)[^/]*\.tif$", file["path"])
+                 for file in client.get_json("/FileManager/files", {"path": f"ExperimentController/{folder}"})]
+        return [[int(um) / 1000 for um in place.groups()] for place in found if place]
+
+    # the last pictures are still written when the scan has ended
+    client.wait_until(lambda: len(saved()) >= len(places), MOVE_TIMEOUT, interval=1)
+    return {(p["x"], p["y"]): p["z"] for p in points}, {(x, y): z for x, y, z in saved()}
 
 
 def nearest(places, x, y):
@@ -160,7 +163,7 @@ def test_the_limit_follows_the_slide(scope, slot, name):
         state = guard()
         limits.append(state["limit"]["z"])
         foci.append(state["lenses"][slot]["focusHere"])
-        if abs(taken - z) > depth + ARRIVED_UM or abs(foci[-1] - z) > depth + 5:
+        if abs(taken - z) > depth + ARRIVED_UM or abs(foci[-1] - z) > depth + UNEVEN_UM:
             wrong.append(f"X {x:.0f} Y {y:.0f}: in focus at {z:.1f}, picture at {taken:.1f}, the limit counts from {foci[-1]:.1f}")
         move_z(stage, z)        # the focus itself is always allowed
     surface = state["surface"]

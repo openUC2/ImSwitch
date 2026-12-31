@@ -89,9 +89,7 @@ dependencies = [
     "msgpack>=1.0.4",
     "esptool",
     "av==13.1.0",
-    # Serial protocol 3; the firmware of the boards has to speak it as well. A git URL until 0.3.0 is
-    # on PyPI: change it to "uc2-rest>=0.3.0" then, and run uv lock --upgrade-package uc2-rest.
-    "uc2-rest @ git+https://github.com/openUC2/UC2-REST@feat/protocol-3",
+    "uc2-rest>=0.3.0",  # serial protocol 3
     # the Deconvolve recipe and worker (ProcessingController). A git URL until it is on PyPI;
     # PyPI refuses uploads that depend on URLs, so change it to "uc2-deconvolution>=0.1" then.
     "uc2-deconvolution @ git+https://github.com/openUC2/uc2-deconvolution@v0.2.0",

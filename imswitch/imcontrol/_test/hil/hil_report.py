@@ -1,7 +1,8 @@
 """The report of a run: hil-report.pdf and summary.md.
 
 hil-report.pdf holds the results, the photos and the PDFs of the tests. It always ends with what
-was tested: the versions of the computer (``environment``) and the whole setup file.
+was tested: the versions of the computer (``environment``) and the setup at a glance
+(``hil_setup``).
 
 summary.md is the short form for the CI step summary: a table with one row per test file.
 
@@ -16,8 +17,8 @@ which collects every result and writes the two files at the end.
 Under plain pytest nothing is written.
 """
 import io
+import json
 import os
-import re
 import time
 from pathlib import Path
 
@@ -29,8 +30,6 @@ import hil_client as client
 import os_rpi
 
 PHOTO_WIDTH = 640  # photos are scaled down to this, so a report with dozens of them stays small
-# a password in the setup file that is not empty, e.g. "omeroPassword": "..."
-SECRET = re.compile(r'("[^"]*(?:password|token|secret)[^"]*"\s*:\s*)"(?:[^"\\]|\\.)+"', re.I)
 STATUSES = ["failed", "error", "skipped", "passed"]  # the order in the summary
 
 _started = time.time()
@@ -39,14 +38,14 @@ _descriptions = {}  # test file -> the first paragraph of its docstring: what it
 _photos = {}        # test id -> [(label, PNG bytes)]
 _notes = {}         # test file -> [lines of text]
 _appended = []      # [(title, PDF bytes)]
-_setup_text = ""    # the setup file, see record_setup()
+_setup = {}         # the setup file as a dict, or why it could not be read, see record_setup()
 report_error = None  # why hil-report.pdf could not be written
 
 
 def reset():
-    global _started, _setup_text, report_error
+    global _started, _setup, report_error
     _started = time.time()
-    _setup_text = "Could not be read: ImSwitch did not answer"
+    _setup = "Could not be read: ImSwitch did not answer"
     report_error = None
     _results.clear()
     _descriptions.clear()
@@ -90,16 +89,15 @@ def append_pdf(title, data):
 
 
 def record_setup():
-    """Keep the text of the setup file for the end of the report.
+    """Keep the setup file for the end of the report, which shows the fields of ``hil_setup``.
 
     Called before the tests, because the calibration writes into the file.
-    Passwords in it are masked: the report is passed on.
     """
-    global _setup_text
+    global _setup
     try:
-        _setup_text = SECRET.sub(r'\1"***"', client.setup_text())
-    except (requests.RequestException, AssertionError) as error:
-        _setup_text = f"Could not be read: {error}"
+        _setup = json.loads(client.setup_text())
+    except (requests.RequestException, AssertionError, ValueError) as error:
+        _setup = f"Could not be read: {error}"
 
 
 def environment():
@@ -195,7 +193,7 @@ def write_reports(report_dir, setup_file):
         # Imported here, so that a missing ReportLab also ends as a problem in the summary.
         from hil_pdf import write_pdf
         write_pdf(report_dir / "hil-report.pdf", setup_file, _started, _results, _descriptions,
-                  _photos, _notes, _appended, machine, images, _setup_text)
+                  _photos, _notes, _appended, machine, images, _setup)
     except Exception as error:
         report_error = str(error)
         record_problem("PDF generation", report_error)

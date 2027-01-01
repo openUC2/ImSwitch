@@ -66,11 +66,14 @@ A camera that does not start is a problem in the report; the tests run anyway.
 |---|---|
 | `hil-report.pdf` | the report to read: what was tested, one line per test, then every test with what failed, its notes, its cases and its photos, then the PDFs the tests appended (the calibration's own report), and at the end always what was tested (below) |
 | `summary.md` | the setup, the counts, a table with one row per test file, one line per failure and the notes of the tests, for the CI run's page |
-| `setup_before_frame_calibration.json` | the setup as it was before the calibration; only when the calibration ran |
+| `setup_before_frame_calibration.json` | the values the calibration changes, as they were before it; only when the calibration ran |
 | `frame_calibration.pdf` | the calibration's own report, also appended to `hil-report.pdf`; only when the calibration ran |
 
 Both reports name the setup file the rig ran with, and its environment.
 A test finds the folder in the environment variable `HIL_REPORT_DIR`.
+A CI run uploads the whole folder, and everyone can download it from a public repository.
+The setup file holds passwords and keys, so the whole file is never saved or printed there.
+A test that needs something of it in the report picks the fields by name, like `calibrated_values` in `test_frame_calibration.py`.
 Use a new folder for every run: the two reports are replaced, but a file a test saved there in an older run stays.
 
 While the tests run, the log shows one line per test with the number of tests done (`[12/31]`).
@@ -112,6 +115,7 @@ What the tests share has nothing to do with what they check:
 | `hil_client.py` | HTTP (`get_json`, `post_json`, `wait_until`), `setup()`, `parametrize_from_rig` |
 | `hil_report.py` | `attach(label, image)`, `note(text)`, `append_pdf(title, data)`, the results of the run, `summary.md` |
 | `hil_pdf.py` | `hil-report.pdf` |
+| `hil_setup.py` | the setup at a glance: which parameters of the setup file the report shows; it shows no others |
 | `os_rpi.py` | the version of the openUC2 OS and its containers, for the report |
 | `conftest.py` | the order of the tests (`ORDER`); which test needs which (`NEEDS`); `live`; marks the tests `hardware`; skips everything when ImSwitch is not reachable |
 | `__main__.py` | the command above |
@@ -168,6 +172,8 @@ The fixtures of `test_frame_calibration.py` put the rig back, each on its own: t
 
 The calibration's result stays in the instrument's setup, also after os-rpi has restored the deployment.
 A calibration that fails may have written a part of it; `setup_before_frame_calibration.json` is there to go back by hand.
+It holds only the fields the calibration changes (`STAGE_FIELDS`, `OBJECTIVE_FIELDS`, `PixelCalibration`, `frameCalibration`), in the structure of the setup file: copy them over those in the setup.
+A field the calibration wrote that is not in the backup did not exist before; delete it.
 Nothing is rolled back automatically.
 
 os-rpi passes three environment variables that the report shows: `HIL_TARGET` (the image or pallet under test), `HIL_IMAGES` (every image of the pallet under test, one per line) and `HIL_RUN_URL` (the Actions run).
@@ -178,7 +184,9 @@ A run from a laptop has none of them.
 Every `hil-report.pdf` ends with the same two parts, whatever was tested, also when it was only ImSwitch:
 
 1. **Environment**: `openUC2 os-rpi` with the version of the pallet and every container image of it, or `Non-openUC2 os-rpi environment`.
-2. **Setup file**: its whole text, as it was before the tests. Passwords in it are replaced by `***`, because the report is passed on.
+2. **Setup at a glance**: the parameters that differ between microscopes, as they were before the tests, as tables: motors, homing, positions, objectives, pixel size, cameras, lights, focus lock, connections.
+   It only shows what the file says and judges nothing; `-` means that the file does not have the field.
+   The rest of the file is not in the report. Another parameter is added in `hil_setup.py`.
 
 The setup file comes from ImSwitch (`readSetupFileText`).
 The versions come from two web pages of the openUC2 OS (`os_rpi.py`), read when the tests are done: `/admin/panel/` shows the pallet, `/admin/dozzle/` every container.

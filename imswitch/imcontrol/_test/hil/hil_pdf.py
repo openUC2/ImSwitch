@@ -4,7 +4,7 @@ The first pages are drawn here with ReportLab.
 They show what was tested and one line per test file.
 Then comes each test file with what failed, its notes, its cases and its photos.
 pypdf appends the PDFs of ``hil_report.append_pdf`` as they are.
-The last pages name the versions of the machine and hold the whole setup file.
+The last pages name the versions of the machine and show the setup at a glance (``hil_setup``).
 """
 import io
 import os
@@ -16,12 +16,14 @@ from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import (
-    Flowable, Image, Indenter, KeepTogether, Paragraph, Preformatted, SimpleDocTemplate, Spacer,
-    Table, TableStyle,
+    Flowable, Image, Indenter, KeepTogether, PageBreak, Paragraph,
+    SimpleDocTemplate, Spacer, Table, TableStyle,
 )
 from reportlab.platypus.doctemplate import LayoutError
 
+import hil_setup
 from hil_report import by_file, name_of, verdict_of
 
 MARGIN = 42
@@ -38,8 +40,6 @@ PHOTO_HEIGHT = 285  # points; a photo is scaled down to this
 BODY = ParagraphStyle("body", fontName="Times-Roman", fontSize=9, leading=11.5,
                       splitLongWords=True)
 LABEL = ParagraphStyle("label", parent=BODY, fontName="Times-Bold")
-CODE = ParagraphStyle("code", fontName="Courier", fontSize=7, leading=8.2)
-CODE_COLUMNS = int(WIDTH / (0.6 * CODE.fontSize))  # every Courier letter is 0.6 wide
 CELLS = TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("LEFTPADDING", (0, 0), (-1, -1), 0),
                     ("TOPPADDING", (0, 0), (-1, -1), 1.5),
@@ -110,10 +110,11 @@ def text(value, style=BODY):
     return Paragraph(escape(str(value)).replace("\n", "<br/>"), style)
 
 
-def rows(pairs, width):
+def rows(pairs, width, label_width=90):
     """A table of (label, value): the label bold on the left, as in the head of the report."""
     table = Table([[text(label, LABEL), value if isinstance(value, Flowable) else text(value)]
-                   for label, value in pairs], colWidths=[90, width - 90], hAlign="LEFT")
+                   for label, value in pairs], colWidths=[label_width, width - label_width],
+                  hAlign="LEFT")
     table.setStyle(CELLS)
     return table
 
@@ -184,15 +185,45 @@ def build(story, setup):
     return pages.getvalue()
 
 
-def machine_pages(setup, machine, images, setup_text):
-    """What was tested: the versions of the machine, and the whole setup file."""
+def column_widths(lines, width):
+    """Every column holds its longest word; what is left of the width is shared equally."""
+    words = [max(stringWidth(word, LABEL.fontName, LABEL.fontSize)
+                 for cell in column for word in cell.split()) + 9  # 9: the padding of a cell
+             for column in zip(*lines)]
+    left = width - sum(words)
+    if left < 0:  # too wide for the page: the columns shrink, and ReportLab breaks the words
+        return [word * width / sum(words) for word in words]
+    return [word + left / len(words) for word in words]
+
+
+def setup_at_a_glance(setup, content):
+    """The parameters of ``hil_setup``, starting on a new page.
+
+    ``content`` is the setup file as a dict, or the text that says why it could not be read.
+    """
+    heading = Heading(f"Setup at a glance: {setup}", 13)
+    if isinstance(content, str):
+        return [heading, text(content)]
+    story = [PageBreak(), heading,
+             text('Selected parameters of the setup file, as it was before the tests. '
+                  '"-" means that the file does not have the field.')]
+    for title, head, body in hil_setup.tables(content):
+        story.append(KeepTogether([
+            Spacer(1, 8), text(title, LABEL),
+            grid(head, [[text(value) for value in row] for row in body],
+                 column_widths([head, *body], WIDTH))]))
+    return story + [KeepTogether([Spacer(1, 8), text("Other", LABEL),
+                                  rows(hil_setup.others(content), WIDTH, 190)])]
+
+
+def machine_pages(setup, machine, images, content):
+    """What was tested: the versions of the machine, and the setup at a glance."""
     story = [Heading("Environment", 13), rows(machine, WIDTH)]
     # One image per row: a table splits between its rows onto the next page, never inside a row.
     if images:
         story += [Spacer(1, 6), grid(["Container image"], [[text(image)] for image in images],
                                      [WIDTH])]
-    story += [Heading(f"Setup file: {setup}", 13),
-              Preformatted(setup_text.expandtabs(4), CODE, maxLineLength=CODE_COLUMNS)]
+    story += setup_at_a_glance(setup, content)
     return build(story, setup)
 
 
@@ -227,22 +258,23 @@ def test_pages(setup, started, results, descriptions, photos, notes, machine):
 
 
 def write_pdf(target, setup, started, results, descriptions, photos, notes, appended,
-              machine, images, setup_text):
+              machine, images, content):
     """Write the report to the file ``target``.
 
     ``appended`` holds the (title, PDF bytes) the tests gave to ``hil_report.append_pdf``,
-    ``machine`` and ``images`` are what ``hil_report.environment`` returns.
+    ``machine`` and ``images`` are what ``hil_report.environment`` returns,
+    ``content`` is the setup, see ``setup_at_a_glance``.
     """
     try:
         pages = test_pages(setup, started, results, descriptions, photos, notes, machine)
-        last_pages = machine_pages(setup, machine, images, setup_text)
+        last_pages = machine_pages(setup, machine, images, content)
     except LayoutError as error:
         raise ValueError(f"the report does not fit on its pages: {error}") from error
     with PdfWriter() as writer:
         writer.append(io.BytesIO(pages), outline_item="Hardware tests")
         for title, data in appended:
             writer.append(PdfReader(io.BytesIO(data)), outline_item=title)
-        writer.append(io.BytesIO(last_pages), outline_item="Environment and setup file")
+        writer.append(io.BytesIO(last_pages), outline_item="Environment and setup")
         writer.add_metadata({"/Title": f"Hardware test: {setup}", "/Author": "openUC2"})
         # Written under another name first, so a run that dies here leaves no half report.
         pending = target.with_suffix(".pending")

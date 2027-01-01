@@ -7,7 +7,7 @@ SWITCHES LIGHT.
 WRITES THE SETUP: the calibration stores its result in the setup file the rig runs with.
 The result is the stage offset, the objective offsets and the pixel calibration.
 It stays, it is what the calibration is for.
-To go back by hand, the old setup is saved in the report folder
+To go back by hand, the values it changes are saved in the report folder before it starts,
 as setup_before_frame_calibration.json.
 
 The test keeps the setting "target" of the calibration: with "plate" it needs the FRAME calibration
@@ -35,6 +35,12 @@ STOP_TIMEOUT = 60   # seconds a stopped calibration may take to end
 # The teardown turns every light to 0, so a kept value would be 0 in the next run: a black camera.
 TEST_SETTINGS = {"manualFocusFallback": False, "illuminationValue": 500}
 BACKUP_NAME = "setup_before_frame_calibration.json"
+# What the calibration writes into the setup, next to its sections PixelCalibration and
+# frameCalibration: these fields of managerProperties, and these of the objectives. It changes the
+# objective too, and ImSwitch then stores the camera's exposure and gain for the one it leaves.
+STAGE_FIELDS = ["minX", "maxX", "limitXenabled", "minY", "maxY", "limitYenabled",
+                "zTowardSample", "focusCeilingZ"]
+OBJECTIVE_FIELDS = ["zPositions", "xyOffsets", "exposures", "gains"]
 CALIBRATION_PDF = "frame_calibration.pdf"  # the calibration's own report, in the report folder
 ENDED = ("finished", "failed", "aborted")
 ACTIVE = ("running", "waiting")  # the states the FRAME calibration app shows as running
@@ -159,16 +165,33 @@ def all_lights_off():
         raise RuntimeError("; ".join(errors))
 
 
+def calibrated_values(setup):
+    """What the calibration changes, as it is now, in the structure of the setup file.
+
+    Never the whole setup: it holds passwords, and a CI run uploads the report folder.
+    """
+    def chosen(section, fields):
+        return {field: section[field] for field in fields if field in (section or {})}
+
+    return {
+        "positioners": {name: {
+            **chosen(stage, ["stageOffsets"]),
+            "managerProperties": chosen(stage.get("managerProperties"), STAGE_FIELDS)}
+            for name, stage in setup["positioners"].items()},
+        "objective": chosen(setup.get("objective"), OBJECTIVE_FIELDS),
+        **chosen(setup, ["PixelCalibration", "frameCalibration"])}
+
+
 def save_setup_backup():
-    """Write the setup as it is now into the report folder."""
+    """Write the values the calibration will change into the report folder."""
     folder = Path(os.environ.get("HIL_REPORT_DIR", "."))
     folder.mkdir(parents=True, exist_ok=True)
     file = folder / BACKUP_NAME
-    backup = {"setupFile": client.setup_file(), "setup": client.setup()}
+    backup = {"setupFile": client.setup_file(), "setup": calibrated_values(client.setup())}
     file.write_text(json.dumps(backup, indent=2), encoding="utf-8")
-    print(f"\nsetup before the calibration saved to {file.resolve()}")
-    hil_report.note("The calibration writes its result into the setup. The setup as it was "
-                    f"before is saved as {BACKUP_NAME}.")
+    print(f"\nvalues before the calibration saved to {file.resolve()}")
+    hil_report.note("The calibration writes its result into the setup. The values it changes "
+                    f"are saved as they were before, as {BACKUP_NAME}.")
 
 
 # pytest ends these fixtures in the reverse order of the arguments of ``calibration``:

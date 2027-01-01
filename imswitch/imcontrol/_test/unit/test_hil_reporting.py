@@ -14,6 +14,7 @@ HIL = Path(__file__).parents[1] / "hil"
 sys.path.insert(0, str(HIL))
 import hil_report
 import hil_pdf
+import hil_setup
 
 
 NOT_OS_RPI = ([("Environment", "Non-openUC2 os-rpi environment")], [])
@@ -54,14 +55,14 @@ def test_pdf_has_the_failure_the_note_and_the_appended_pdf(tmp_path):
     hil_pdf.write_pdf(tmp_path / "hil-report.pdf", "FRAME.json", 0, results,
                       {"test_camera.py": "Every camera returns a frame."}, {},
                       {"test_camera.py": ["A NOTE OF THE TEST"]},
-                      [("Calibration", pdf_bytes())], *NOT_OS_RPI, "{}")
+                      [("Calibration", pdf_bytes())], *NOT_OS_RPI, {})
     reader = PdfReader(tmp_path / "hil-report.pdf")
-    text = "\n".join(page.extract_text() for page in reader.pages[:-2])
+    text = "\n".join(page.extract_text() for page in reader.pages[:-3])
     assert "LAST ERROR LINE" in text and "Every camera returns a frame." in text
     assert "A NOTE OF THE TEST" in text
     assert "Diagnostic line" not in text  # only what went wrong, not the whole traceback
-    assert "Calibration evidence" in reader.pages[-2].extract_text()
-    assert "Setup file: FRAME.json" in reader.pages[-1].extract_text()  # always the last part
+    assert "Calibration evidence" in reader.pages[-3].extract_text()
+    assert "Setup at a glance: FRAME.json" in reader.pages[-1].extract_text()  # always the last part
     assert len(reader.outline) == 3
     assert [file.name for file in tmp_path.iterdir()] == ["hil-report.pdf"]
 
@@ -97,23 +98,81 @@ def test_pdf_failure_still_writes_the_summary(tmp_path, monkeypatch):
     assert "hil-report.pdf` in the artifact" not in (tmp_path / "summary.md").read_text()
 
 
-def test_report_ends_with_the_whole_setup_file(tmp_path):
-    setup = json.dumps({f"key{number}": {"long": "x" * 300, "unit": "µm"} for number in range(300)},
-                       indent=4, ensure_ascii=False)
-    hil_pdf.write_pdf(tmp_path / "hil-report.pdf", "FRAME.json", 0, {}, {}, {}, {}, [], *NOT_OS_RPI,
-                      setup)
-    pages = PdfReader(tmp_path / "hil-report.pdf").pages
-    text = "".join(page.extract_text() for page in pages).split("Setup file: FRAME.json")[1]
-    assert all(f'"key{number}"' in text for number in range(300))
-    assert text.count("µm") == 300 and text.count("x") == 300 * 300  # also the lines that wrap
+SETUPS = Path(__file__).parents[3] / "_data/user_defaults/imcontrol_setups"
+SETUP = {
+    "positioners": {"Stage": {
+        "axes": ["X", "Z"], "stageOffsets": {"stageOffsetPositionX": -725.3648504481207},
+        "managerProperties": {
+            "stepsizeX": -0.3125, "initialSpeedX": 10000, "backlashX": 0, "homeXenabled": 1,
+            "homeDirectionX": 1, "homeEndstoppolarityX": 0, "homeSpeedX": 20000,
+            "limitXenabled": False, "maxX": 127000.0, "focusCeilingZ": 7260.0,
+            "homeOnStartX": 0, "homeEndposReleaseX": -10000, "joystickInvertedX": False}}},
+    "detectors": {"Cam": {"managerName": "HikCamManager", "managerProperties": {
+        "cameraListIndex": 0, "hikcam": {"exposure": 20, "gain": 0, "blacklevel": 100}}}},
+    "focusLock": {"camera": "Cam", "positioner": "Stage", "laserName": "488", "laserValue": 0,
+                  "piKp": 1.0, "updateFreq": 10},
+    "experiment": {"platePlacements": {"96 wells": {"angle_deg": 0.1}}},
+    "overviewRegistration": {"Cam__4": {"layoutName": "4 slides",
+                                        "createdAt": "2026-05-12T11:33:24.134628"}},
+    "objective": {"objectiveNames": ["4x", "20x"], "magnifications": [4, 20], "NAs": [0.1],
+                  "objectivePositions": [29000.0, -0.0], "xyOffsets": [[0, 0], [12.5, -3.25]], "moveSpeed": 20000},
+    "PixelCalibration": {"affineCalibrations": {"Cam::1": {
+        "metrics": {"scale_x_um_per_pixel": -0.12159539241750045}, "timestamp": "2026-11-29T15:10:10"}}},
+    "lasers": {}, "LEDMatrixs": None, "availableWidgets": ["Laser", "Objective"]}
 
 
-def test_passwords_are_not_in_the_report(monkeypatch):
-    monkeypatch.setattr(hil_report.client, "setup_text", lambda: (
-        '{"omeroPassword": "a\\"b", "redeemToken":"c", "omeroUsername": "me", "password": ""}'))
-    hil_report.record_setup()
-    assert hil_report._setup_text == (
-        '{"omeroPassword": "***", "redeemToken":"***", "omeroUsername": "me", "password": ""}')
+def test_setup_at_a_glance_shows_the_values_of_the_file():
+    tables = {title.split(" (")[0]: (head, rows) for title, head, rows in hil_setup.tables(SETUP)}
+    # what the setup does not have is no table
+    assert list(tables) == [
+        "Motors of Stage", "Homing of Stage", "Motor positions of Stage", "Objectives",
+        "Pixel size", "Cameras", "Focus lock"]
+    assert all(len(row) == len(head) for head, rows in tables.values() for row in rows)
+    assert tables["Motors of Stage"][1] == [
+        ["X", "-0.3125", "10000", "0", "no"], ["Z"] + ["-"] * 4]
+    assert tables["Homing of Stage"][1] == [
+        ["X", "yes", "no", "1", "0", "20000", "-10000"], ["Z"] + ["-"] * 6]
+    assert tables["Motor positions of Stage"][1][0] == [
+        "X", "-725.4", "-", "-", "-", "127000", "no", "-"]
+    assert tables["Objectives"][1] == [
+        ["0", "4x", "4", "0.1", "29000", "-", "0, 0", "-", "-"],
+        ["1", "20x", "20", "-", "0", "-", "12.5, -3.25", "-", "-"]]
+    assert tables["Pixel size"][1] == [["Cam", "1", "-0.1216", "-", "-", "2026-11-29 15:10"]]
+    assert tables["Cameras"][1] == [["Cam", "HikCamManager", "0", "-", "-", "20", "0", "100"]]
+    assert tables["Focus lock"][1] == [["Cam", "Stage", "488", "0", "1", "-", "10"]]
+    others = dict(hil_setup.others(SETUP))
+    assert others["Measured plates"] == "96 wells" and others["Turret: speed (steps/s)"] == "20000"
+    assert others["Overview camera registered"] == "4 slides (2026-05-12 11:33)"
+    assert others["Stage: Z limit towards the sample (µm)"] == "7260"
+    assert others["Active widgets"] == "Laser, Objective" and others["FRAME calibration"] == "-"
+
+
+@pytest.mark.parametrize("file", sorted(SETUPS.glob("*.json")), ids=lambda file: file.stem)
+def test_every_setup_of_imswitch_has_a_glance(file):
+    """A setup the tables cannot read would cost the whole PDF."""
+    setup = json.loads(file.read_text(encoding="utf-8"))
+    titles = [title for title, _, _ in hil_setup.tables(setup)]
+    assert "Cameras" in titles and hil_setup.others(setup)
+
+
+def test_the_backup_holds_what_the_calibration_changes(
+        calibration_module, monkeypatch, tmp_path):
+    setup = {
+        "positioners": {"Stage": {"axes": ["X"], "stageOffsets": {"stageOffsetPositionX": 5.5},
+                                  "managerProperties": {"minX": 0, "stepsizeX": 0.3125}}},
+        "objective": {"zPositions": [1, 2], "gains": [None, 3], "NAs": [0.1, 0.75]},
+        "PixelCalibration": {"affineCalibrations": {}}, "frameCalibration": None,
+        "lasers": {}}
+    monkeypatch.setenv("HIL_REPORT_DIR", str(tmp_path))
+    monkeypatch.setattr(hil_report.client, "setup_file", lambda: "FRAME.json")
+    monkeypatch.setattr(hil_report.client, "setup", lambda: setup)
+    calibration_module.save_setup_backup()
+    backup = (tmp_path / calibration_module.BACKUP_NAME).read_text(encoding="utf-8")
+    assert json.loads(backup) == {"setupFile": "FRAME.json", "setup": {
+        "positioners": {"Stage": {"stageOffsets": {"stageOffsetPositionX": 5.5},
+                                  "managerProperties": {"minX": 0}}},
+        "objective": {"zPositions": [1, 2], "gains": [None, 3]},
+        "PixelCalibration": {"affineCalibrations": {}}, "frameCalibration": None}}
 
 
 @pytest.mark.parametrize("pallet, images, rig_images, expected", [
@@ -141,7 +200,7 @@ def test_a_long_image_list_fits_on_the_pages(tmp_path):
     images = [f"ghcr.io/openuc2/image-{number}:sha-{number:07d}" for number in range(200)]
     results = {"test_board_link.py::test_it": {"status": "passed", "duration": 1., "details": ""}}
     hil_pdf.write_pdf(tmp_path / "hil-report.pdf", "FRAME.json", 0, results, {}, {}, {}, [],
-                      [("Environment", "openUC2 os-rpi")], images, "{}")
+                      [("Environment", "openUC2 os-rpi")], images, {})
     text = "".join(page.extract_text() for page in PdfReader(tmp_path / "hil-report.pdf").pages)
     assert images[0] in text and images[-1] in text
 
@@ -152,7 +211,7 @@ def test_a_long_output_fits_on_the_pages(tmp_path):
         "status": "failed", "duration": 1., "details": "E   moved by 0\n" * 12}
         for axis in "XYZA" for number in range(10)}
     hil_pdf.write_pdf(tmp_path / "hil-report.pdf", "FRAME.json", 0, results, {}, {}, {}, [],
-                      *NOT_OS_RPI, "{}")
+                      *NOT_OS_RPI, {})
     assert len(PdfReader(tmp_path / "hil-report.pdf").pages) > 3
 
 

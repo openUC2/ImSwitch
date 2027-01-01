@@ -52,6 +52,10 @@ class ImConMainController(MainController):
         if getattr(self.__setupInfo, "ledPanel", None) is not None \
                 and "LedPanel" not in self.__mainView.widgets:
             self.__mainView.widgets["LedPanel"] = 'LedPanel'
+        # The same for a telescope mount: a telescope block loads TelescopeController
+        if getattr(self.__setupInfo, "telescope", None) is not None \
+                and "Telescope" not in self.__mainView.widgets:
+            self.__mainView.widgets["Telescope"] = 'Telescope'
 
         for widgetKey, widget in self.__mainView.widgets.items():
             self.__logger.info(f"Creating controller for widget {widgetKey}")
@@ -64,6 +68,8 @@ class ImConMainController(MainController):
                 widget = ("SiLa2",None,None)
             if widgetKey == "LedPanel" and isinstance(widget, str):  # added above, not listed
                 widget = ("LedPanel", None, None)
+            if widgetKey == "Telescope" and isinstance(widget, str):  # added above, not listed
+                widget = ("Telescope", None, None)
                 
             controller_name = f"{widgetKey}Controller"
             if widgetKey == "Scan":

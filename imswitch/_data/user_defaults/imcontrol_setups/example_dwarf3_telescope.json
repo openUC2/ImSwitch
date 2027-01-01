@@ -1,0 +1,54 @@
+{
+  "detectors": {
+    "Tele": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "RTSPCamManager",
+      "managerProperties": {
+        "url": "rtsp://192.168.88.1:554/ch0/stream0",
+        "isRGB": true,
+        "width": 1920,
+        "height": 1080,
+        "cameraEffPixelsize": 1
+      },
+      "forAcquisition": true,
+      "defaultStreamSettings": {"protocol": "mjpeg", "subsampling_factor": 2}
+    },
+    "Wide": {
+      "analogChannel": null,
+      "digitalLine": null,
+      "managerName": "RTSPCamManager",
+      "managerProperties": {
+        "url": "rtsp://192.168.88.1:554/ch1/stream0",
+        "isRGB": true,
+        "width": 1920,
+        "height": 1080,
+        "cameraEffPixelsize": 1
+      },
+      "forAcquisition": true,
+      "defaultStreamSettings": {"protocol": "mjpeg", "subsampling_factor": 2}
+    }
+  },
+  "telescope": {
+    "driver": "dwarf",
+    "host": "192.168.88.1",
+    "port": 9900,
+    "holdS": 1.0,
+    "angleOffsetDeg": 0,
+    "mirror": false,
+    "onConnect": [
+      {"module": 4, "cmd": 13004, "fields": {"1": true}},
+      {"module": 14, "cmd": 16404, "fields": {"3": {"1": 1}}},
+      {"module": 1, "cmd": 10050, "fields": {"1": 1}},
+      {"module": 2, "cmd": 12036, "fields": {"1": 1}}
+    ]
+  },
+  "rois": {},
+  "availableWidgets": [
+    "Settings",
+    "View",
+    "Recording",
+    "Image",
+    "LiveView"
+  ]
+}

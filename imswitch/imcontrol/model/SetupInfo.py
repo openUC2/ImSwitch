@@ -1184,6 +1184,15 @@ class SetupInfo:
     ``flip``, ``lingerS`` (30), ``sources`` ({"experiment": false, ...}), ``advert``
     ({"text": [...], "url": "...", "scenes": ["logo", "cubes", "scope", "ticker"]}). """
 
+    telescope: Optional[Dict[str, Any]] = field(default_factory=lambda: None)
+    """ Telescope mount (docs/TELESCOPE.md). Its presence loads TelescopeController. Keys:
+    ``driver`` ("dwarf": DWARFLAB DWARF 3 over its WebSocket; "mock": simulated), ``holdS``
+    (1; a jog ends this long after the last call), ``angleOffsetDeg`` (0) and ``mirror``
+    (false) to turn the jog directions into the picture's. For "dwarf": ``host`` (its IP
+    address), ``port`` (9900), ``timeoutS`` (5), ``onConnect`` (commands sent after every
+    connect, each {"module", "cmd", "fields"}), ``minorVersion`` (20), ``deviceId`` (4),
+    ``clientId``. For "mock": ``maxSpeedDegS`` (10). """
+
     digitalIO: Optional[DigitalIOInfo] = field(default_factory=lambda: None)
     """ Names for the board's digital outputs and inputs; without it jobs use the
     raw lines "1".."3". """

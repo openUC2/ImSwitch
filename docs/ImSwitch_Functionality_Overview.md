@@ -70,6 +70,10 @@
   from STL with the DMD in the "DMD 3D Print" app; `docs/SLM.md`)
 - **LED status panel** (64 x 32 RGB on the FRAME's side, CAN node 32): the running experiment,
   job or SiLA command and the E-stop, else an advert; System > LED panel (`docs/LED_PANEL.md`)
+- **Network cameras and a smart telescope**: any RTSP or HTTP video stream as a camera
+  (`RTSPCamManager`); jog, focus and GoTo with following of a DWARFLAB DWARF 3 over its
+  WebSocket (`TelescopeController` and the "Telescope" app; not yet run against a telescope;
+  `docs/TELESCOPE.md`)
 - **Temperature control**
 - **Flow control** (microfluidics): pumps (UC2 stepper, virtual) and valves (board outputs,
   servo, serial, virtual) as setup blocks; named digital lines (`digitalIO`)

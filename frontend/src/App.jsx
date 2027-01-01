@@ -44,6 +44,7 @@ import DemoController from "./components/DemoController.js";
 import StageMapController from "./components/StageMapController.jsx";
 import OPMController from "./components/OPMController.jsx";
 import SpectrometerController from "./components/spectrometer/SpectrometerController.jsx";
+import TelescopeController from "./components/TelescopeController.jsx";
 import AufgabenController from "./components/aufgaben/AufgabenController.jsx";
 import ArkitektController from "./components/ArkitektController.jsx";
 import AcceptanceTestComponent from "./components/AcceptanceTestComponent.jsx";
@@ -922,6 +923,7 @@ function App() {
               {selectedPlugin === "StageMap" && <StageMapController />}
               {selectedPlugin === "OPM" && <OPMController />}
               {selectedPlugin === "Spectrometer" && <SpectrometerController />}
+              {selectedPlugin === "Telescope" && <TelescopeController />}
               {selectedPlugin === "Aufgaben" && <AufgabenController />}
               {selectedPlugin === "FrameCalibration" && <FrameCalibrationApp />}
               {selectedPlugin === "Arkitekt" && <ArkitektController />}

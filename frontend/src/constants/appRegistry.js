@@ -26,6 +26,7 @@ import {
   Visibility as VisibilityIcon,
   ViewInAr as ViewInArIcon,
   ShowChart as ShowChartIcon,
+  NightsStay as NightsStayIcon,
   // Coding-specific icons
   MenuBook as MenuBookIcon,
   Psychology as PsychologyIcon,
@@ -377,6 +378,20 @@ export const APP_REGISTRY = {
     keywords: ["spectrometer", "spectrum", "raman", "oct", "wavelength", "calibration", "grating"],
     pluginId: "Spectrometer",
     requiredControllers: ["SpectrometerController"],
+  },
+
+  telescope: {
+    id: "telescope",
+    name: "Telescope",
+    description:
+      "DWARF 3 smart telescope: live picture of the tele and wide camera, a pad that moves the mount while it is held, focus, and GoTo to a star or nebula that the telescope then follows.",
+    category: APP_CATEGORIES.APPS,
+    icon: NightsStayIcon,
+    enabled: false,
+    essential: false,
+    keywords: ["telescope", "dwarf", "astronomy", "star", "sky", "goto", "tracking", "rtsp", "mount"],
+    pluginId: "Telescope",
+    requiredControllers: ["TelescopeController"],
   },
 
   flowStop: {

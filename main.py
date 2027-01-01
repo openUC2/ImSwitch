@@ -13,7 +13,9 @@ if __name__ == '__main__':
     main(data_folder="/Users/bene/Downloads")
     
     # Anything firewall related
-    
+     sudo firewall-cmd --add-port=8000/tcp --permanent
+     sudo firewall-cmd --reload
+
      sudo firewall-cmd --add-port=8001/tcp --permanent
      sudo firewall-cmd --add-port=8001/udp --permanent
      sudo firewall-cmd --add-port=9000/tcp --permanent     

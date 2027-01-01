@@ -457,7 +457,7 @@ export default function FrameCalibrationApp() {
 
       <Stack direction="row" spacing={1} sx={{ mb: 2 }} alignItems="center">
         {settings && plate?.targets && (
-          <TextField select size="small" label="Calibration target" value={settings.target || "plate"} disabled={active}
+          <TextField select size="small" label="Calibration target" value={settings.target || "slides"} disabled={active}
             onChange={(e) => saveSetting("target", e.target.value)} sx={{ minWidth: 260 }}>
             {Object.entries(plate.targets).map(([k, name]) => <MenuItem key={k} value={k}>{name}</MenuItem>)}
           </TextField>

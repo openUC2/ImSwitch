@@ -128,7 +128,8 @@ FRAME-Settings calibration tabs and StageCenterCalibration were removed.
 
 ### 3b. Alternative target: pinhole slides in the 4-slide insert (2026-11-04)
 
-Selected with the setting `target` = `"slides"` (wizard: "Calibration target"). Geometry is
+Selected with the setting `target` = `"slides"` (wizard: "Calibration target"), the default since
+2027-01-01; a setup that has stored `"plate"` keeps it. Geometry is
 `SLIDES` in `frame_calibration_tools.py`.
 
 - **Holder:** Heidstar HDS-SH-80120-IS4, a 170 x 130 mm stage insert with four slide slots

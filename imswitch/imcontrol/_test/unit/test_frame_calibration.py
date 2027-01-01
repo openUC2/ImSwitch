@@ -500,7 +500,7 @@ def _bare_controller(stage, cam):
     ctrl._abort = threading.Event()
     ctrl._status = ctrl._newStatus("running")
     ctrl._figures, ctrl._diskReport = [], None
-    ctrl._ctx = {"s": {**DEFAULT_SETTINGS, "settleS": 0.0}, "det": "Cam", "images": {}}
+    ctrl._ctx = {"s": {**DEFAULT_SETTINGS, "target": "plate", "settleS": 0.0}, "det": "Cam", "images": {}}
     cam.parameters["gain"].value = GAIN_MAX       # as the run's preflight leaves it
     stage.move(Z_FOCUS, "Z")
     return ctrl

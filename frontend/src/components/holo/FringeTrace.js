@@ -20,7 +20,7 @@ import {
   Stop as StopIcon,
   Download as DownloadIcon,
 } from "@mui/icons-material";
-import Plot from "react-plotly.js";
+import Plot from "../Plot";
 
 import LiveViewControlWrapper from "../../axon/LiveViewControlWrapper";
 import FreeNumberField from "../FreeNumberField";

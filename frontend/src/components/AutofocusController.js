@@ -20,7 +20,7 @@ import {
   AccordionDetails,
 } from "@mui/material";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
-import Plot from "react-plotly.js";
+import Plot from "./Plot";
 import { useDispatch, useSelector } from "react-redux";
 import * as autofocusSlice from "../state/slices/AutofocusSlice.js";
 import FindSampleButton from "./FindSampleButton.jsx";

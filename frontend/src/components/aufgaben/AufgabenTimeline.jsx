@@ -6,7 +6,7 @@
 // (hover shows how many), so a long run stays light to draw.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
-import Plot from "react-plotly.js";
+import Plot from "../Plot";
 import { Box, Typography, useTheme } from "@mui/material";
 
 import * as A from "../../state/slices/AufgabenSlice";

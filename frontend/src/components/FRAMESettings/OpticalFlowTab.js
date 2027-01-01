@@ -19,7 +19,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import Plot from "react-plotly.js";
+import Plot from "../Plot";
 
 import * as opticalFlowSlice from "../../state/slices/OpticalFlowSlice.js";
 import createAxiosInstance from "../../backendapi/createAxiosInstance.js";

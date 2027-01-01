@@ -3,20 +3,23 @@
 // lab automation, the LED panel display and logs. These used to be six look-alike
 // entries in the settings menu. Each tab is still its own page key (selectedPlugin), so
 // existing navigation to e.g. "SystemUpdate" or "Connections" lands on the matching tab.
-import React from "react";
+import React, { Suspense } from "react";
 import { useSelector } from "react-redux";
 import { Box, Tab, Tabs } from "@mui/material";
 
 import ConnectionSettings from "./ConnectionSettings.jsx";
 import SystemSettings from "./SystemSettings.js";
-import UC2ConfigurationController from "./UC2ConfigurationController.jsx";
 import SystemUpdateController from "./SystemUpdateController.jsx";
 import WiFiController from "./WiFiController.jsx";
 import LoggingController from "./LoggingController.jsx";
 import SiLA2Settings from "./SiLA2Settings.jsx";
 import LedPanelSettings from "./LedPanelSettings.jsx";
 import * as uc2Slice from "../state/slices/UC2Slice.js";
+import lazyPage from "../utils/lazyPage";
 import { useT } from "../i18n";
+
+// with its text editor
+const UC2ConfigurationController = lazyPage(() => import("./UC2ConfigurationController.jsx"));
 
 const PAGES = [
   { key: "Connections", label: "Connection", Page: ConnectionSettings },
@@ -59,7 +62,9 @@ export default function SystemPage({ page, onNavigate }) {
           />
         ))}
       </Tabs>
-      <Page />
+      <Suspense fallback={null}>
+        <Page />
+      </Suspense>
     </Box>
   );
 }

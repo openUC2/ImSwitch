@@ -8,57 +8,17 @@ import useDeviceProfile from "./hooks/useDeviceProfile";
 import { getUIPreferences } from "./state/slices/UIPreferencesSlice";
 import TouchKeypadHost from "./components/touch/TouchKeypadHost.jsx";
 
-import AboutPage from "./components/AboutPage.js";
-import DesktopAppSettings from "./components/DesktopAppSettings.jsx";
-import DetectorTriggerController from "./components/DetectorTriggerController.js";
-import ExtendedLEDMatrixController from "./components/ExtendedLEDMatrixController.jsx";
-import FlowStopController from "./components/FlowStopController.js";
-import FocusLockController from "./components/FocusLockController.js";
-import I2CSensorController from "./components/I2CSensorController.jsx";
-import HoloController from "./components/HoloController.js";
-import OffAxisHoloController from "./components/OffAxisHoloController.js";
-import DPCController from "./components/DPCController.js";
-import GoniometerController from "./components/GoniometerController.js";
-import ImJoyView from "./components/ImJoyView.js";
-import JupyterExecutor from "./components/JupyterExecutor.js";
-import LepMonController from "./components/LepmonController.js";
-import LightsheetController from "./components/LightsheetController.jsx";
 import LiveView from "./components/LiveView.js";
-import MazeGameController from "./components/MazeGameController.js";
-import MotorSettingsController from "./components/MotorSettingsController.jsx";
-import LaserSettingsController from "./components/LaserSettingsController.jsx";
-import ObjectiveController from "./components/ObjectiveController.js";
-import SocketView from "./components/SocketView.js";
-import MMCoreController from "./components/MMCoreController.jsx";
 
-import FRAMESettingsController from "./components/FRAMESettingsController.js";
-import FrameCalibrationApp from "./components/FrameCalibrationApp.jsx";
-import STORMController from "./components/storm/STORMController.jsx";
-import StresstestController from "./components/StresstestController.js";
 import SystemPage, { SYSTEM_PAGE_KEYS } from "./components/SystemPage.jsx";
-import SerialDebugController from "./components/SerialDebugController.jsx";
 import RunNotifier from "./components/RunNotifier.jsx";
-import VizarrViewer from "./components/VizarrViewer.jsx";
 import { JupyterProvider } from "./context/JupyterContext.js";
 import { PWAProvider } from "./context/PWAContext.js";
-import DemoController from "./components/DemoController.js";
-import StageMapController from "./components/StageMapController.jsx";
-import SlideScanner from "./components/slidescanner/SlideScanner.jsx";
-import OPMController from "./components/OPMController.jsx";
-import SpectrometerController from "./components/spectrometer/SpectrometerController.jsx";
-import AufgabenController from "./components/aufgaben/AufgabenController.jsx";
-import ArkitektController from "./components/ArkitektController.jsx";
-import AcceptanceTestComponent from "./components/AcceptanceTestComponent.jsx";
-import GalvoScannerController from "./components/GalvoScannerController.jsx";
-import SLMController from "./components/SLMController.jsx";
-import DMDPrintController from "./components/dmdprint/DMDPrintController.jsx";
-import ShitScopeComponent from "./components/ShitScopeComponent.js";
 
 // ImSwitch Navigation Drawer
 import { NavigationDrawer, TopBar } from "./components/navigation";
 
 // Kiosk/touchscreen UI (#/mobile)
-import MobileApp from "./mobile/MobileApp";
 import { useMobileRoute } from "./mobile/mobileRoutes";
 import AppManagerPage from "./components/AppManagerPage.jsx";
 import OnboardingTour from "./components/OnboardingTour.jsx";
@@ -68,11 +28,7 @@ import { getFirmwareUpdateState } from "./state/slices/FirmwareUpdateSlice";
 import EmergencyStopBar from "./components/EmergencyStopBar.jsx";
 
 //axon
-import AxonTabComponent from "./axon/AxonTabComponent.js";
 import WebSocketHandler from "./middleware/WebSocketHandler.js";
-import CompositeAcquisitionComponent from "./axon/CompositeAcquisitionComponent.js";
-import CompositeStreamViewer from "./axon/CompositeStreamViewer.js";
-import CompositeComponent from "./axon/CompositeComponent";
 
 //redux
 import { useDispatch, useSelector } from "react-redux";
@@ -80,6 +36,7 @@ import * as connectionSettingsSlice from "./state/slices/ConnectionSettingsSlice
 import * as vizarrViewerSlice from "./state/slices/VizarrViewerSlice.js";
 import { OPEN_FILE_MANAGER_EVENT, openInFileManager } from "./utils/openInFileManager.js";
 import { useT } from "./i18n";
+import lazyPage from "./utils/lazyPage";
 import { OPEN_MOTOR_SETTINGS_EVENT, openMotorSettings } from "./utils/openMotorSettings.js";
 import { OPEN_APP_EVENT, openApp } from "./utils/openApp.js";
 import { APP_REGISTRY } from "./constants/appRegistry.js";
@@ -104,11 +61,11 @@ import { downloadFile } from "./FileManager/api/downloadFileAPI.js";
 import { copyItemAPI, moveItemAPI } from "./FileManager/api/fileTransferAPI.js";
 import { getAllFilesAPI } from "./FileManager/api/getAllFilesAPI.js";
 import { renameAPI } from "./FileManager/api/renameAPI.js";
-import FileManager from "./FileManager/FileManager/FileManager.jsx";
 
 import {
   Box,
   Button,
+  CircularProgress,
   CssBaseline,
   GlobalStyles,
   Dialog,
@@ -121,6 +78,53 @@ import {
 import IconButton from "@mui/material/IconButton";
 import CloseIcon from "@mui/icons-material/Close";
 import { ThemeProvider } from "@mui/material/styles";
+
+// Loaded when they are first opened, see lazyPage
+const AboutPage = lazyPage(() => import("./components/AboutPage.js"));
+const DesktopAppSettings = lazyPage(() => import("./components/DesktopAppSettings.jsx"));
+const DetectorTriggerController = lazyPage(() => import("./components/DetectorTriggerController.js"));
+const ExtendedLEDMatrixController = lazyPage(() => import("./components/ExtendedLEDMatrixController.jsx"));
+const FlowStopController = lazyPage(() => import("./components/FlowStopController.js"));
+const FocusLockController = lazyPage(() => import("./components/FocusLockController.js"));
+const I2CSensorController = lazyPage(() => import("./components/I2CSensorController.jsx"));
+const HoloController = lazyPage(() => import("./components/HoloController.js"));
+const OffAxisHoloController = lazyPage(() => import("./components/OffAxisHoloController.js"));
+const DPCController = lazyPage(() => import("./components/DPCController.js"));
+const GoniometerController = lazyPage(() => import("./components/GoniometerController.js"));
+const ImJoyView = lazyPage(() => import("./components/ImJoyView.js"));
+const JupyterExecutor = lazyPage(() => import("./components/JupyterExecutor.js"));
+const LepMonController = lazyPage(() => import("./components/LepmonController.js"));
+const LightsheetController = lazyPage(() => import("./components/LightsheetController.jsx"));
+const MazeGameController = lazyPage(() => import("./components/MazeGameController.js"));
+const MotorSettingsController = lazyPage(() => import("./components/MotorSettingsController.jsx"));
+const LaserSettingsController = lazyPage(() => import("./components/LaserSettingsController.jsx"));
+const ObjectiveController = lazyPage(() => import("./components/ObjectiveController.js"));
+const SocketView = lazyPage(() => import("./components/SocketView.js"));
+const MMCoreController = lazyPage(() => import("./components/MMCoreController.jsx"));
+const FRAMESettingsController = lazyPage(() => import("./components/FRAMESettingsController.js"));
+const FrameCalibrationApp = lazyPage(() => import("./components/FrameCalibrationApp.jsx"));
+const STORMController = lazyPage(() => import("./components/storm/STORMController.jsx"));
+const StresstestController = lazyPage(() => import("./components/StresstestController.js"));
+const SerialDebugController = lazyPage(() => import("./components/SerialDebugController.jsx"));
+const VizarrViewer = lazyPage(() => import("./components/VizarrViewer.jsx"));
+const DemoController = lazyPage(() => import("./components/DemoController.js"));
+const StageMapController = lazyPage(() => import("./components/StageMapController.jsx"));
+const SlideScanner = lazyPage(() => import("./components/slidescanner/SlideScanner.jsx"));
+const OPMController = lazyPage(() => import("./components/OPMController.jsx"));
+const SpectrometerController = lazyPage(() => import("./components/spectrometer/SpectrometerController.jsx"));
+const AufgabenController = lazyPage(() => import("./components/aufgaben/AufgabenController.jsx"));
+const ArkitektController = lazyPage(() => import("./components/ArkitektController.jsx"));
+const AcceptanceTestComponent = lazyPage(() => import("./components/AcceptanceTestComponent.jsx"));
+const GalvoScannerController = lazyPage(() => import("./components/GalvoScannerController.jsx"));
+const SLMController = lazyPage(() => import("./components/SLMController.jsx"));
+const DMDPrintController = lazyPage(() => import("./components/dmdprint/DMDPrintController.jsx"));
+const ShitScopeComponent = lazyPage(() => import("./components/ShitScopeComponent.js"));
+const MobileApp = lazyPage(() => import("./mobile/MobileApp"));
+const AxonTabComponent = lazyPage(() => import("./axon/AxonTabComponent.js"));
+const CompositeAcquisitionComponent = lazyPage(() => import("./axon/CompositeAcquisitionComponent.js"));
+const CompositeStreamViewer = lazyPage(() => import("./axon/CompositeStreamViewer.js"));
+const CompositeComponent = lazyPage(() => import("./axon/CompositeComponent"));
+const FileManager = lazyPage(() => import("./FileManager/FileManager/FileManager.jsx"));
 
 /** offerSettings: toasts of refused moves lead to the limit (there is no settings page in the kiosk). */
 function ReduxNotificationBridge({ offerSettings = false }) {
@@ -713,7 +717,9 @@ function App() {
             <ReduxNotificationBridge />
             <WebSocketHandler />
             <TouchKeypadHost />
-            <MobileApp />
+            <Suspense fallback={null}>
+              <MobileApp />
+            </Suspense>
             <EmergencyStopBar />
           </SnackbarProvider>
         </ThemeProvider>
@@ -846,6 +852,7 @@ function App() {
                     : "auto",
               }}
             >
+              <Suspense fallback={<CircularProgress sx={{ m: "auto" }} />}>
               {selectedPlugin === "LiveView" && (
                 <LiveView
                   // pass down a setter or context for the image if needed
@@ -983,6 +990,7 @@ function App() {
               {selectedPlugin === "MazeGame" && <MazeGameController />}
               {selectedPlugin === "SocketView" && <SocketView />}
               {selectedPlugin === "DesktopApp" && <DesktopAppSettings />}
+              </Suspense>
             </Box>
           </Box>
         </SnackbarProvider>

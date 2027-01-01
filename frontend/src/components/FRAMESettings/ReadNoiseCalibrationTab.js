@@ -44,7 +44,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import Plot from "react-plotly.js";
+import Plot from "../Plot";
 
 import LiveViewControlWrapper from "../../axon/LiveViewControlWrapper";
 import * as connectionSettingsSlice from "../../state/slices/ConnectionSettingsSlice";

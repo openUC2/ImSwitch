@@ -5,21 +5,15 @@ import ObjectiveSwitcher from "../../components/ObjectiveSwitcher";
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
 import * as objectiveSlice from "../../state/slices/ObjectiveSlice";
 import apiObjectiveControllerGetStatus from "../../backendapi/apiObjectiveControllerGetStatus";
+import { ownExposures } from "../../middleware/changeLens";
 import { useT } from "../../i18n";
-
-/** Exposures (ms) the lit channels keep for themselves; [] when they follow the camera. */
-export const ownExposures = (parameterValue) => {
-  const lit = parameterValue?.illuIntensities || [];
-  const exposures = parameterValue?.exposureTimes || [];
-  return exposures.filter((e, i) => e != null && (lit[i] ?? 0) > 0);
-};
 
 /**
  * ObjectiveDimension – renders the ObjectiveSwitcher inside the experiment
  * designer's dimension panel so the user can switch objectives without
- * leaving the designer. A channel with an exposure of its own keeps it when
- * the objective changes, and a 20x needs about 25 times a 4x's: the panel says
- * so and lets the channels follow each objective's stored exposure instead.
+ * leaving the designer. Exposures set for the channels belong to the lens they
+ * were set for (ExperimentSlice, channelsOfLens); without one a channel follows
+ * the exposure that the camera was last used with at this lens.
  */
 const ObjectiveDimension = () => {
   const t = useT();
@@ -49,8 +43,8 @@ const ObjectiveDimension = () => {
       </Typography>
       <ObjectiveSwitcher />
       {own.length > 0 && (
-        <Alert severity="warning" sx={{ mt: 2 }}>
-          {t("The channels keep their own exposure ({exposures} ms) when the objective changes, and a 20x needs about 25 times the exposure of a 4x.", {
+        <Alert severity="info" sx={{ mt: 2 }}>
+          {t("The channels have an exposure of their own for this objective ({exposures} ms). It is kept for this one only.", {
             exposures: [...new Set(own)].join(", "),
           })}
           {perObjective ? ` ${t("Each objective was last used at: {list}.", { list: perObjective })}` : ""}

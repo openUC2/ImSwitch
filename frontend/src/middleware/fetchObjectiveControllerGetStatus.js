@@ -2,6 +2,7 @@ import apiObjectiveControllerGetStatus from "../backendapi/apiObjectiveControlle
 
 import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as positionSlice from "../state/slices/PositionSlice.js";
+import changeLens from "./changeLens.js";
 
 const fetchObjectiveControllerGetStatus = (dispatch) => {
   apiObjectiveControllerGetStatus()
@@ -47,9 +48,7 @@ const fetchObjectiveControllerGetStatus = (dispatch) => {
         }));
       }
 
-      if (config.currentObjective != null) {
-        dispatch(objectiveSlice.setCurrentObjective(config.currentObjective));
-      }
+      dispatch(changeLens(config));
     })
     .catch((err) => {
       console.error("Failed to fetch objective status", err);

@@ -1,6 +1,7 @@
 import { createSlice } from "@reduxjs/toolkit";
 import { v4 as uuidv4 } from "uuid";
 import { wellLayoutDevelopment } from "../../axon/WellSelectorUtils.js";
+import { setCurrentObjective } from "./ObjectiveSlice";
 
 const cloneLayout = (layout) => ({
   ...layout,
@@ -130,6 +131,10 @@ const initialExperimentState = {
     //     "LED Matrix DPC":  { intensityR: 0, intensityG: 255, intensityB: 0 } }
     illuminationParams: {},
   },
+  // A 20x needs about 25 times the exposure of a 4x: every lens (slot) keeps the exposure times
+  // and gains that were set for it. channelsLens: the lens that parameterValue's are for.
+  channelsLens: null,
+  channelsOfLens: {}, // slot: {exposureTimes, gains}
 };
 
 // Create slice
@@ -687,6 +692,20 @@ const experimentSlice = createSlice({
       console.log("resetState");
       return initialExperimentState; // Reset to initial state
     },
+  },
+  extraReducers: (builder) => {
+    builder.addCase(setCurrentObjective, (state, { payload: lens }) => {
+      const before = state.channelsLens ?? null;
+      if (lens == null || lens === before) return;
+      state.channelsLens = lens;
+      if (before === null) return;
+      const { exposureTimes, gains } = state.parameterValue;
+      state.channelsOfLens = { ...state.channelsOfLens, [before]: { exposureTimes, gains } };
+      // nothing set for this lens yet: what the camera was last used with at this lens
+      const own = state.channelsOfLens[lens];
+      state.parameterValue.exposureTimes = own?.exposureTimes || [];
+      state.parameterValue.gains = own?.gains || [];
+    });
   },
 });
 

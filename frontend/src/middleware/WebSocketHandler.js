@@ -41,6 +41,7 @@ import apiViewControllerGetLiveViewActive from "../backendapi/apiViewControllerG
 import { fetchWithTimeout } from "../utils/fetchWithTimeout";
 import fetchLaserRuntimeState from "./fetchLaserRuntimeState.js";
 import createLiveUpdates from "./liveUpdates.js";
+import changeLens from "./changeLens.js";
 import { serialLog, socketLog, withoutPictures } from "../utils/messageLog.js";
 
 const isWebSocketDebugEnabled = () =>
@@ -782,8 +783,7 @@ const WebSocketHandler = () => {
           dispatch(objectiveSlice.setFovX(p.FOV[0]));
           dispatch(objectiveSlice.setFovY(p.FOV[1]));
         }
-        if (p.currentObjective != null)
-          dispatch(objectiveSlice.setCurrentObjective(p.currentObjective));
+        dispatch(changeLens(p));
         if (p.x0 != null) dispatch(objectiveSlice.setPosX0(p.x0));
         if (p.x1 != null) dispatch(objectiveSlice.setPosX1(p.x1));
         if (p.z0 != null) dispatch(objectiveSlice.setPosZ0(p.z0));

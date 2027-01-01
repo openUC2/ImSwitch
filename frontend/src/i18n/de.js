@@ -2188,12 +2188,24 @@ const de = {
   // src/axon/experiment-designer/ObjectiveDimension.js
   "slot {n}": "Platz {n}",
   "Objective Lens": "Objektiv",
-  "The channels keep their own exposure ({exposures} ms) when the objective changes, and a 20x needs about 25 times the exposure of a 4x.":
-    "Die Kanäle behalten beim Objektivwechsel ihre eigene Belichtung ({exposures} ms), und ein 20x braucht etwa die 25-fache Belichtung eines 4x.",
+  "The channels have an exposure of their own for this objective ({exposures} ms). It is kept for this one only.":
+    "Die Kanäle haben für dieses Objektiv eine eigene Belichtung ({exposures} ms). Sie gilt nur für dieses.",
   "Each objective was last used at: {list}.": "Zuletzt verwendet: {list}.",
   "Follow the objective": "Dem Objektiv folgen",
   "The channels follow the objective: each one is imaged with the exposure and gain it was last used with":
     "Die Kanäle folgen dem Objektiv: Jedes nimmt mit der Belichtung und Verstärkung auf, mit der es zuletzt benutzt wurde",
+
+  // src/middleware/changeLens.js
+  "{lens}: the acquisition channels are back at the exposure set for this lens, {now} ms.":
+    "{lens}: Die Kanäle der Aufnahme haben wieder die Belichtung für dieses Objektiv, {now} ms.",
+  "{lens}: the acquisition channels now follow the camera's exposure. The {before} ms were set for the other lens.":
+    "{lens}: Die Kanäle der Aufnahme folgen jetzt der Belichtung der Kamera. Die {before} ms galten für das andere Objektiv.",
+  "{lens}: the acquisition channels now follow the camera, last used with this lens at {last} ms. The {before} ms were set for the other lens.":
+    "{lens}: Die Kanäle der Aufnahme folgen jetzt der Kamera, mit diesem Objektiv zuletzt {last} ms. Die {before} ms galten für das andere Objektiv.",
+
+  // src/utils/lazyPage.jsx
+  "This page could not be loaded: ImSwitch does not answer, or the web app was updated meanwhile.":
+    "Diese Seite konnte nicht geladen werden: ImSwitch antwortet nicht, oder die Web-App wurde inzwischen aktualisiert.",
 
   // src/axon/experiment-designer/OutputDimension.js
   "Individual TIFFs": "Einzelne TIFFs",

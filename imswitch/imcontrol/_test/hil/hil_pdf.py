@@ -190,23 +190,14 @@ def column_widths(lines, width):
     words = [max(stringWidth(word, LABEL.fontName, LABEL.fontSize)
                  for cell in column for word in cell.split()) + 9  # 9: the padding of a cell
              for column in zip(*lines)]
-    left = width - sum(words)
-    if left < 0:  # too wide for the page: the columns shrink, and ReportLab breaks the words
-        return [word * width / sum(words) for word in words]
-    return [word + left / len(words) for word in words]
+    return [word + (width - sum(words)) / len(words) for word in words]
 
 
 def setup_at_a_glance(setup, content):
-    """The parameters of ``hil_setup``, starting on a new page.
-
-    ``content`` is the setup file as a dict, or the text that says why it could not be read.
-    """
-    heading = Heading(f"Setup at a glance: {setup}", 13)
-    if isinstance(content, str):
-        return [heading, text(content)]
-    story = [PageBreak(), heading,
-             text('Selected parameters of the setup file, as it was before the tests. '
-                  '"-" means that the file does not have the field.')]
+    """The parameters of ``hil_setup``, starting on a new page."""
+    story = [PageBreak(), Heading(f"Setup at a glance: {setup}", 13),
+             text('Selected parameters of the setup, as it was before the tests. '
+                  '"-" means that a parameter has no value.')]
     for title, head, body in hil_setup.tables(content):
         story.append(KeepTogether([
             Spacer(1, 8), text(title, LABEL),
@@ -223,7 +214,8 @@ def machine_pages(setup, machine, images, content):
     if images:
         story += [Spacer(1, 6), grid(["Container image"], [[text(image)] for image in images],
                                      [WIDTH])]
-    story += setup_at_a_glance(setup, content)
+    if content:
+        story += setup_at_a_glance(setup, content)
     return build(story, setup)
 
 
@@ -263,7 +255,7 @@ def write_pdf(target, setup, started, results, descriptions, photos, notes, appe
 
     ``appended`` holds the (title, PDF bytes) the tests gave to ``hil_report.append_pdf``,
     ``machine`` and ``images`` are what ``hil_report.environment`` returns,
-    ``content`` is the setup, see ``setup_at_a_glance``.
+    ``content`` is the content of the setup file, None when it is not known.
     """
     try:
         pages = test_pages(setup, started, results, descriptions, photos, notes, machine)

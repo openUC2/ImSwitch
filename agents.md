@@ -801,7 +801,6 @@ Confirm before calling:
 
 Setup files (defined directly on the server, not via `@APIExport`):
 `returnAvailableSetups`, `getCurrentSetupFilename`, `readSetupFile(setupFileName)`,
-`readSetupFileText` (the current file as it is on disk),
 `writeNewSetupFile(...)` (POST), `setSetupFileName(setupFileName, restartSoftware)`,
 `getDiskUsage`, `is_connected`.
 

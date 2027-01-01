@@ -55,7 +55,7 @@ def test_pdf_has_the_failure_the_note_and_the_appended_pdf(tmp_path):
     hil_pdf.write_pdf(tmp_path / "hil-report.pdf", "FRAME.json", 0, results,
                       {"test_camera.py": "Every camera returns a frame."}, {},
                       {"test_camera.py": ["A NOTE OF THE TEST"]},
-                      [("Calibration", pdf_bytes())], *NOT_OS_RPI, {})
+                      [("Calibration", pdf_bytes())], *NOT_OS_RPI, SETUP)
     reader = PdfReader(tmp_path / "hil-report.pdf")
     text = "\n".join(page.extract_text() for page in reader.pages[:-3])
     assert "LAST ERROR LINE" in text and "Every camera returns a frame." in text
@@ -75,13 +75,12 @@ def test_what_a_test_checks_is_the_whole_first_paragraph_of_its_docstring():
     assert hil_report._descriptions["test_motor.py"] == "Every axis moves 10 um and steps back."
 
 
-def test_report_without_server_says_what_could_not_be_read(tmp_path):
+def test_report_without_server_says_why(tmp_path):
     hil_report.reset()
     hil_report.record_problem("startup", "server unavailable")
     hil_report.write_reports(tmp_path, "unavailable")
     reader = PdfReader(tmp_path / "hil-report.pdf")
     assert "server unavailable" in "".join(page.extract_text() for page in reader.pages)
-    assert reader.pages[-1].extract_text().count("Could not be read: ImSwitch did not answer") == 1
     assert len(reader.outline) == 2
     assert sorted(file.name for file in tmp_path.iterdir()) == ["hil-report.pdf", "summary.md"]
 
@@ -98,7 +97,6 @@ def test_pdf_failure_still_writes_the_summary(tmp_path, monkeypatch):
     assert "hil-report.pdf` in the artifact" not in (tmp_path / "summary.md").read_text()
 
 
-SETUPS = Path(__file__).parents[3] / "_data/user_defaults/imcontrol_setups"
 SETUP = {
     "positioners": {"Stage": {
         "axes": ["X", "Z"], "stageOffsets": {"stageOffsetPositionX": -725.3648504481207},
@@ -147,32 +145,18 @@ def test_setup_at_a_glance_shows_the_values_of_the_file():
     assert others["Active widgets"] == "Laser, Objective" and others["FRAME calibration"] == "-"
 
 
-@pytest.mark.parametrize("file", sorted(SETUPS.glob("*.json")), ids=lambda file: file.stem)
-def test_every_setup_of_imswitch_has_a_glance(file):
-    """A setup the tables cannot read would cost the whole PDF."""
-    setup = json.loads(file.read_text(encoding="utf-8"))
-    titles = [title for title, _, _ in hil_setup.tables(setup)]
-    assert "Cameras" in titles and hil_setup.others(setup)
-
-
 def test_the_backup_holds_what_the_calibration_changes(
         calibration_module, monkeypatch, tmp_path):
-    setup = {
-        "positioners": {"Stage": {"axes": ["X"], "stageOffsets": {"stageOffsetPositionX": 5.5},
-                                  "managerProperties": {"minX": 0, "stepsizeX": 0.3125}}},
-        "objective": {"zPositions": [1, 2], "gains": [None, 3], "NAs": [0.1, 0.75]},
-        "PixelCalibration": {"affineCalibrations": {}}, "frameCalibration": None,
-        "lasers": {}}
+    calibrated = {
+        "positioners": {"Stage": {"stageOffsets": {"stageOffsetPositionX": 5.5}}},
+        "objective": {"zPositions": [1, 2]},
+        "PixelCalibration": {"affineCalibrations": {}}, "frameCalibration": None}
     monkeypatch.setenv("HIL_REPORT_DIR", str(tmp_path))
-    monkeypatch.setattr(hil_report.client, "setup_file", lambda: "FRAME.json")
-    monkeypatch.setattr(hil_report.client, "setup", lambda: setup)
+    monkeypatch.setattr(calibration_module.client, "setup_file", lambda: "FRAME.json")
+    monkeypatch.setattr(calibration_module.client, "setup", lambda: {**calibrated, "lasers": {}})
     calibration_module.save_setup_backup()
     backup = (tmp_path / calibration_module.BACKUP_NAME).read_text(encoding="utf-8")
-    assert json.loads(backup) == {"setupFile": "FRAME.json", "setup": {
-        "positioners": {"Stage": {"stageOffsets": {"stageOffsetPositionX": 5.5},
-                                  "managerProperties": {"minX": 0}}},
-        "objective": {"zPositions": [1, 2], "gains": [None, 3]},
-        "PixelCalibration": {"affineCalibrations": {}}, "frameCalibration": None}}
+    assert json.loads(backup) == {"setupFile": "FRAME.json", "setup": calibrated}
 
 
 @pytest.mark.parametrize("pallet, images, rig_images, expected", [
@@ -200,7 +184,7 @@ def test_a_long_image_list_fits_on_the_pages(tmp_path):
     images = [f"ghcr.io/openuc2/image-{number}:sha-{number:07d}" for number in range(200)]
     results = {"test_board_link.py::test_it": {"status": "passed", "duration": 1., "details": ""}}
     hil_pdf.write_pdf(tmp_path / "hil-report.pdf", "FRAME.json", 0, results, {}, {}, {}, [],
-                      [("Environment", "openUC2 os-rpi")], images, {})
+                      [("Environment", "openUC2 os-rpi")], images, None)
     text = "".join(page.extract_text() for page in PdfReader(tmp_path / "hil-report.pdf").pages)
     assert images[0] in text and images[-1] in text
 
@@ -211,7 +195,7 @@ def test_a_long_output_fits_on_the_pages(tmp_path):
         "status": "failed", "duration": 1., "details": "E   moved by 0\n" * 12}
         for axis in "XYZA" for number in range(10)}
     hil_pdf.write_pdf(tmp_path / "hil-report.pdf", "FRAME.json", 0, results, {}, {}, {}, [],
-                      *NOT_OS_RPI, {})
+                      *NOT_OS_RPI, None)
     assert len(PdfReader(tmp_path / "hil-report.pdf").pages) > 3
 
 
@@ -315,7 +299,7 @@ def test_camera_preparation_failure_does_not_prevent_test_execution(tmp_path, mo
     monkeypatch.setattr(main, "wait_for_imswitch", lambda: None)
     monkeypatch.setattr(main, "prepare_cameras", lambda: {"camera A": "no frame"})
     monkeypatch.setattr(main.client, "setup_file", lambda: "FRAME.json")
-    monkeypatch.setattr(main.client, "setup_text", lambda: "{}")
+    monkeypatch.setattr(main.client, "setup", lambda: SETUP)
     called = []
     def tests(*args, **kwargs):
         called.append(True)

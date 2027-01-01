@@ -1,9 +1,8 @@
 """The setup file at a glance: the parameters that differ between microscopes, as small tables.
 
-Input is the setup file as a dict. ``tables`` and ``others`` return plain text to print.
-They show what the file says and judge nothing. "-" means that the file does not have the field.
-The report shows nothing else of the file: it also holds passwords, and everyone can download the
-report of a CI run. So only fields named here are shown, never a whole section.
+Input is ``hil_client.setup()``. ``tables`` and ``others`` return plain text to print.
+They show what the setup says and judge nothing. "-" means that a parameter has no value.
+The report shows nothing else of the setup, because that also holds passwords.
 To show one more parameter, add its column name to the head of a table and its value to the row.
 Only the standard library is needed here, so the tables can also be shown outside the PDF.
 

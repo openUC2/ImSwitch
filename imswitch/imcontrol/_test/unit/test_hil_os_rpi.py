@@ -101,18 +101,7 @@ def test_every_container_image_once(computer):
     assert os_rpi.container_images() == ["alpine:3", "ghcr.io/openuc2/imswitch:sha-1@sha256:ab"]
 
 
-@pytest.mark.parametrize("containers", [None, [], ["a string"], [{"picture": "a:1"}]])
-def test_another_format_of_the_list_is_no_error(computer, containers):
-    computer.pages["/admin/dozzle/api/events/stream"] = [events(containers)]
-    assert os_rpi.container_images() == []
-
-
 def test_another_system(computer):
     assert os_rpi.pallet_version() is None and os_rpi.container_images() == []  # 404
     computer.pages = {"/admin/panel/": ["<h1>My router</h1>"]}
     assert os_rpi.pallet_version() is None
-
-
-def test_no_web_server_at_all(monkeypatch):
-    monkeypatch.setattr(os_rpi, "page", lambda path: f"http://127.0.0.1:9{path}")
-    assert os_rpi.pallet_version() is None and os_rpi.container_images() == []

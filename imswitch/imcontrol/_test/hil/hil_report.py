@@ -17,16 +17,13 @@ which collects every result and writes the two files at the end.
 Under plain pytest nothing is written.
 """
 import io
-import json
 import os
 import time
 from pathlib import Path
 
 import numpy as np
-import requests
 from PIL import Image
 
-import hil_client as client
 import os_rpi
 
 PHOTO_WIDTH = 640  # photos are scaled down to this, so a report with dozens of them stays small
@@ -38,14 +35,12 @@ _descriptions = {}  # test file -> the first paragraph of its docstring: what it
 _photos = {}        # test id -> [(label, PNG bytes)]
 _notes = {}         # test file -> [lines of text]
 _appended = []      # [(title, PDF bytes)]
-_setup = {}         # the setup file as a dict, or why it could not be read, see record_setup()
 report_error = None  # why hil-report.pdf could not be written
 
 
 def reset():
-    global _started, _setup, report_error
+    global _started, report_error
     _started = time.time()
-    _setup = "Could not be read: ImSwitch did not answer"
     report_error = None
     _results.clear()
     _descriptions.clear()
@@ -86,18 +81,6 @@ def note(text):
 def append_pdf(title, data):
     """Append a PDF (its bytes) to the report, after the pages of the tests."""
     _appended.append((str(title), data))
-
-
-def record_setup():
-    """Keep the setup file for the end of the report, which shows the fields of ``hil_setup``.
-
-    Called before the tests, because the calibration writes into the file.
-    """
-    global _setup
-    try:
-        _setup = json.loads(client.setup_text())
-    except (requests.RequestException, AssertionError, ValueError) as error:
-        _setup = f"Could not be read: {error}"
 
 
 def environment():
@@ -185,15 +168,18 @@ def summary(setup_file, machine):
     return "\n".join(lines) + "\n"
 
 
-def write_reports(report_dir, setup_file):
-    """Write hil-report.pdf and summary.md. A PDF that fails is a problem in the summary."""
+def write_reports(report_dir, setup_file, setup=None):
+    """Write hil-report.pdf and summary.md. A PDF that fails is a problem in the summary.
+
+    ``setup`` is the content of the setup file; None when ImSwitch did not answer.
+    """
     global report_error
     machine, images = environment()
     try:
         # Imported here, so that a missing ReportLab also ends as a problem in the summary.
         from hil_pdf import write_pdf
         write_pdf(report_dir / "hil-report.pdf", setup_file, _started, _results, _descriptions,
-                  _photos, _notes, _appended, machine, images, _setup)
+                  _photos, _notes, _appended, machine, images, setup)
     except Exception as error:
         report_error = str(error)
         record_problem("PDF generation", report_error)
@@ -205,11 +191,13 @@ class ReportPlugin:
     """Collects the results while pytest runs and writes the report files into ``report_dir``.
 
     ``setup_file`` is the ImSwitch setup the rig ran with; both files name it at the top.
+    ``setup`` is its content before the tests, for the setup at a glance.
     """
 
-    def __init__(self, report_dir, setup_file):
+    def __init__(self, report_dir, setup_file, setup=None):
         self.report_dir = Path(report_dir)
         self.setup_file = setup_file
+        self.setup = setup
 
     def pytest_itemcollected(self, item):
         """Called for every test pytest finds: keep what its file says it checks.
@@ -234,4 +222,4 @@ class ReportPlugin:
             result["details"] = report.longrepr[2]  # (file, line, reason)
 
     def pytest_sessionfinish(self):
-        write_reports(self.report_dir, self.setup_file)
+        write_reports(self.report_dir, self.setup_file, self.setup)

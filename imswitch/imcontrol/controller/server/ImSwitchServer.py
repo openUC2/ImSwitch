@@ -994,18 +994,6 @@ class ImSwitchServer(Worker):
         return {"current_setup": current_setup}
 
 
-    @api_router.get("/UC2ConfigController/readSetupFileText")
-    def readSetupFileText() -> Dict[str, str]:
-        """The current setup file as it is on disk: {text}. readSetupFile parses it instead, so it
-        adds ImSwitch's defaults and leaves out what ImSwitch does not know."""
-        options, _ = configfiletools.loadOptions()
-        try:
-            with open(configfiletools.getSetupFilePath(options), encoding="utf-8",
-                      errors="replace") as f:
-                return {"text": f.read()}
-        except OSError as e:
-            raise HTTPException(status_code=404, detail=f"Setup file not readable: {e}")
-
     @api_router.get("/UC2ConfigController/readSetupFile")
     def readSetupFile(setupFileName: str=None) -> dict:
         '''Reads the setup file. If setupFileName is None, reads the current setup file.'''

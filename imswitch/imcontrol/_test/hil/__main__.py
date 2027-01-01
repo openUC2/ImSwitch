@@ -108,7 +108,6 @@ def main():
     try:
         wait_for_imswitch()
         print(f"[hil] setup: {client.setup_file()}", flush=True)
-        hil_report.record_setup()
         if args.sync_firmware:
             firmware_sync.sync()
     except (requests.RequestException, AssertionError, firmware_sync.SyncFailed) as error:
@@ -121,7 +120,7 @@ def main():
     code = pytest.main(
         [*[str(file) for file in files or [HERE]],
          "-c", str(HERE / "pytest.ini"), "-ra"],
-        plugins=[hil_report.ReportPlugin(report_dir, client.setup_file())])
+        plugins=[hil_report.ReportPlugin(report_dir, client.setup_file(), client.setup())])
 
     counts = hil_report.counts()
     print("[hil] " + " · ".join(f"{n} {status}" for status, n in counts.items()))

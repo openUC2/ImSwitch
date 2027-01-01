@@ -1,6 +1,8 @@
 // redux/positionSlice.js
 import { createSlice } from "@reduxjs/toolkit";
 
+export const DEFAULT_SPEED = 20000; // of the jog buttons, steps/s
+
 // Define initial state for position
 const initialPosition = {
   x: 0,
@@ -14,6 +16,7 @@ const initialPosition = {
     Z: 10,
     A: 10,
   },
+  globalSpeed: DEFAULT_SPEED,
 };
 
 // Create position slice
@@ -38,6 +41,9 @@ const positionSlice = createSlice({
         state.stepSizes[axis] = value;
       }
     },
+    setGlobalSpeed: (state, action) => {
+      if (action.payload > 0) state.globalSpeed = action.payload;
+    },
     setAllStepSizes: (state, action) => {
       state.stepSizes = { ...state.stepSizes, ...action.payload };
     },
@@ -45,7 +51,7 @@ const positionSlice = createSlice({
 });
 
 // Export actions from position slice
-export const { setPosition, setStepSize, setAllStepSizes } =
+export const { setPosition, setStepSize, setGlobalSpeed, setAllStepSizes } =
   positionSlice.actions;
 
 // Selector helper

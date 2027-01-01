@@ -29,6 +29,7 @@ import {
 import * as positionSlice from "../state/slices/PositionSlice.js";
 import { useSelector, useDispatch, useStore } from "react-redux";
 import useStageAxes from "../hooks/useStageAxes";
+import FreeNumberField from "./FreeNumberField";
 import { useT } from "../i18n";
 
 // Unsafe motor-speed band (steps/s): in this range the stepper tends to lose
@@ -50,7 +51,10 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
   const t = useT();
   const dispatch = useDispatch();
   const { name: positionerName, axes } = useStageAxes();
-  const [globalSpeed, setGlobalSpeed] = useState(20000);
+  // Kept in Redux (persisted): it used to be 20000 again after leaving the page.
+  // A browser that stored the positions before this existed has none yet.
+  const globalSpeed =
+    useSelector((state) => positionSlice.getPositionState(state).globalSpeed) ?? positionSlice.DEFAULT_SPEED;
   const [editingAxis, setEditingAxis] = useState(null); // Which axis position is being edited
   const [tempPositions, setTempPositions] = useState({}); // Temporary values during editing
 
@@ -423,12 +427,14 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
           }}
         >
           <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-            <TextField
+            <FreeNumberField
               label={t("Global Speed")}
               type="number"
               size="small"
+              fullWidth={false}
               value={globalSpeed}
-              onChange={(e) => setGlobalSpeed(Number(e.target.value))}
+              min={1}
+              onCommit={(v) => dispatch(positionSlice.setGlobalSpeed(v))}
               sx={{ width: 150 }}
               // Quick picks for the on-screen number pad; they skip the
               // step-losing band warned about below.

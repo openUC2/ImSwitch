@@ -1,4 +1,7 @@
-"""The report of a run: hil-report.pdf (results, photos, PDFs of the tests) and summary.md.
+"""The report of a run: hil-report.pdf and summary.md.
+
+hil-report.pdf holds the results, the photos and the PDFs of the tests. It always ends with what
+was tested: the versions of the computer (``environment``) and the whole setup file.
 
 summary.md is the short form for the CI step summary: a table with one row per test file.
 
@@ -14,13 +17,20 @@ Under plain pytest nothing is written.
 """
 import io
 import os
+import re
 import time
 from pathlib import Path
 
 import numpy as np
+import requests
 from PIL import Image
 
+import hil_client as client
+import os_rpi
+
 PHOTO_WIDTH = 640  # photos are scaled down to this, so a report with dozens of them stays small
+# a password in the setup file that is not empty, e.g. "omeroPassword": "..."
+SECRET = re.compile(r'("[^"]*(?:password|token|secret)[^"]*"\s*:\s*)"(?:[^"\\]|\\.)+"', re.I)
 STATUSES = ["failed", "error", "skipped", "passed"]  # the order in the summary
 
 _started = time.time()
@@ -29,12 +39,14 @@ _descriptions = {}  # test file -> the first paragraph of its docstring: what it
 _photos = {}        # test id -> [(label, PNG bytes)]
 _notes = {}         # test file -> [lines of text]
 _appended = []      # [(title, PDF bytes)]
+_setup_text = ""    # the setup file, see record_setup()
 report_error = None  # why hil-report.pdf could not be written
 
 
 def reset():
-    global _started, report_error
+    global _started, _setup_text, report_error
     _started = time.time()
+    _setup_text = "Could not be read: ImSwitch did not answer"
     report_error = None
     _results.clear()
     _descriptions.clear()
@@ -77,6 +89,35 @@ def append_pdf(title, data):
     _appended.append((str(title), data))
 
 
+def record_setup():
+    """Keep the text of the setup file for the end of the report.
+
+    Called before the tests, because the calibration writes into the file.
+    Passwords in it are masked: the report is passed on.
+    """
+    global _setup_text
+    try:
+        _setup_text = SECRET.sub(r'\1"***"', client.setup_text())
+    except (requests.RequestException, AssertionError) as error:
+        _setup_text = f"Could not be read: {error}"
+
+
+def environment():
+    """What the computer runs: ([(label, value), ...], [container image, ...]).
+
+    The test rig (os-rpi) also passes the images of the pallet in HIL_IMAGES.
+    They are shown when the computer does not tell its containers.
+    """
+    pallet = os_rpi.pallet_version()
+    images = os_rpi.container_images() or os.environ.get("HIL_IMAGES", "").split()
+    if pallet is None and not images:
+        return [("Environment", "Non-openUC2 os-rpi environment")], []
+    return [("Environment", "openUC2 os-rpi"),
+            ("Pallet", pallet or "Could not be read from the OS page /admin/panel/"),
+            ("Containers", f"{len(images)} images" if images
+             else "Could not be read from the OS page /admin/dozzle/")], images
+
+
 def record_problem(name, message):
     """Add a problem outside the tests to the results, e.g. a camera that did not start."""
     _results[name] = {"status": "error", "duration": 0.0, "details": str(message)}
@@ -112,14 +153,15 @@ def name_of(file):
     return file[len("test_"):-len(".py")] if file.endswith(".py") else file
 
 
-def summary(setup_file):
+def summary(setup_file, machine):
     """Markdown for the CI step summary: one row per test file, then one line per failure."""
     totals = " · ".join(f"{n} {status}" for status, n in counts().items())
     if report_error:
         report = f"The PDF was not written: {report_error}"
     else:
         report = "Report: `hil-report.pdf` in the artifact `hil-report`."
-    lines = ["### Hardware tests", "", f"setup `{setup_file}` · {totals}", "", report, "",
+    lines = ["### Hardware tests", "", f"setup `{setup_file}` · {totals}", "",
+             " · ".join(f"{label}: {value}" for label, value in machine), "", report, "",
              "| No. | Test | Result | Cases | Time |", "|---|---|---|---|---|"]
     for number, (file, cases) in enumerate(by_file(_results).items(), 1):
         statuses = [result["status"] for result in cases.values()]
@@ -148,16 +190,17 @@ def summary(setup_file):
 def write_reports(report_dir, setup_file):
     """Write hil-report.pdf and summary.md. A PDF that fails is a problem in the summary."""
     global report_error
+    machine, images = environment()
     try:
         # Imported here, so that a missing ReportLab also ends as a problem in the summary.
         from hil_pdf import write_pdf
         write_pdf(report_dir / "hil-report.pdf", setup_file, _started, _results, _descriptions,
-                  _photos, _notes, _appended)
+                  _photos, _notes, _appended, machine, images, _setup_text)
     except Exception as error:
         report_error = str(error)
         record_problem("PDF generation", report_error)
         print(f"[hil] PDF generation failed: {error}", flush=True)
-    (report_dir / "summary.md").write_text(summary(setup_file), encoding="utf-8")
+    (report_dir / "summary.md").write_text(summary(setup_file, machine), encoding="utf-8")
 
 
 class ReportPlugin:

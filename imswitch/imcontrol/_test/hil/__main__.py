@@ -46,7 +46,7 @@ def can_snap(detector, for_acquisition):
         # 400: no observation camera is connected.
         # Waiting does not change that, and the tests that need it skip.
         return client.post("/ExperimentController/snapOverviewImage", timeout=30, params={
-            "slot_id": "1", "camera_name": "hil_ready_check"}).status_code in (200, 400)
+            "slot_id": "1", "camera_name": "test_ready_check"}).status_code in (200, 400)
     except requests.RequestException:
         return False
 
@@ -108,6 +108,7 @@ def main():
     try:
         wait_for_imswitch()
         print(f"[hil] setup: {client.setup_file()}", flush=True)
+        hil_report.record_setup()
         if args.sync_firmware:
             firmware_sync.sync()
     except (requests.RequestException, AssertionError, firmware_sync.SyncFailed) as error:

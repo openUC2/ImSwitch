@@ -1,6 +1,7 @@
 """The FRAME calibration runs from start to end with the calibration target in the holder,
 and none of its steps fails.
 
+NEEDS the openUC2 pinhole slides in the holder (or the target set in the FRAME calibration app).
 MOVES REAL HARDWARE: homes X, Y, Z and the turret, scans the target, focuses, changes objective.
 SWITCHES LIGHT.
 WRITES THE SETUP: the calibration stores its result in the setup file the rig runs with.
@@ -9,7 +10,8 @@ It stays, it is what the calibration is for.
 To go back by hand, the old setup is saved in the report folder
 as setup_before_frame_calibration.json.
 
-The calibration target (plate or pinhole slides, setting "target") must be in the holder.
+The test keeps the setting "target" of the calibration: with "plate" it needs the FRAME calibration
+plate instead.
 Afterwards the settings this test changed are back and every light is off.
 """
 import io

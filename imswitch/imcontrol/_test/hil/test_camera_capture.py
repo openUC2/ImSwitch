@@ -45,7 +45,7 @@ def snap(detector):
     if is_observation_camera(detector):
         # camera_name only names the folder ImSwitch saves the frame to.
         body = client.post_json("/ExperimentController/snapOverviewImage", timeout=10,
-                                params={"slot_id": "1", "camera_name": "hil_camera_capture"})
+                                params={"slot_id": "1", "camera_name": "test_camera_capture"})
         frame = Image.open(io.BytesIO(base64.b64decode(body["imageBase64"])))
         assert frame.format == "JPEG", f"snapOverviewImage returned {frame.format}"
         return frame, 1.0

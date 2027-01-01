@@ -1,9 +1,10 @@
-"""hil-report.pdf: the results of the run, then the PDFs the tests appended.
+"""hil-report.pdf: the results of the run, the PDFs the tests appended, then what was tested.
 
 The first pages are drawn here with ReportLab.
 They show what was tested and one line per test file.
 Then comes each test file with what failed, its notes, its cases and its photos.
 pypdf appends the PDFs of ``hil_report.append_pdf`` as they are.
+The last pages name the versions of the machine and hold the whole setup file.
 """
 import io
 import os
@@ -16,8 +17,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.utils import ImageReader
 from reportlab.platypus import (
-    Flowable, Image, Indenter, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table,
-    TableStyle,
+    Flowable, Image, Indenter, KeepTogether, Paragraph, Preformatted, SimpleDocTemplate, Spacer,
+    Table, TableStyle,
 )
 from reportlab.platypus.doctemplate import LayoutError
 
@@ -37,6 +38,8 @@ PHOTO_HEIGHT = 285  # points; a photo is scaled down to this
 BODY = ParagraphStyle("body", fontName="Times-Roman", fontSize=9, leading=11.5,
                       splitLongWords=True)
 LABEL = ParagraphStyle("label", parent=BODY, fontName="Times-Bold")
+CODE = ParagraphStyle("code", fontName="Courier", fontSize=7, leading=8.2)
+CODE_COLUMNS = int(WIDTH / (0.6 * CODE.fontSize))  # every Courier letter is 0.6 wide
 CELLS = TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("LEFTPADDING", (0, 0), (-1, -1), 0),
                     ("TOPPADDING", (0, 0), (-1, -1), 1.5),
@@ -168,39 +171,8 @@ def test_part(number, file, cases, description, notes, photos):
     return part + [Indenter(left=-INDENT)]
 
 
-def test_pages(setup, started, results, descriptions, photos, notes):
-    """The pages drawn here, as the bytes of a PDF."""
-    files = by_file(results)
-    statuses = [result["status"] for result in results.values()]
-    counted = ", ".join(f"{statuses.count(status)} {status}"
-                        for status in ("passed", "failed", "error", "skipped")
-                        if status in statuses)
-    head = [("Started", time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(started))),
-            ("Duration", f"{(time.time() - started) / 60:.0f} min"),
-            ("Result", counted or "no test ran"),
-            ("Tested target", os.environ.get("HIL_TARGET")),
-            ("Run", os.environ.get("HIL_RUN_URL"))]
-    summary = []
-    for number, (file, cases) in enumerate(files.items(), 1):
-        summary.append([text(number), Verdict(verdict_of([r["status"] for r in cases.values()])),
-                        text(name_of(file)), text(descriptions.get(file, "")),
-                        text(f"{sum(r['duration'] for r in cases.values()):.0f} s")])
-    story = [Heading(f"Hardware test: {setup}", 14, verdict_of(statuses)),
-             rows([pair for pair in head if pair[1]], WIDTH),
-             Spacer(1, 6), text("Summary", LABEL),
-             grid(["No.", "Result", "Test", "What it checks", "Time"], summary,
-                  [28, 42, 100, WIDTH - 215, 45])]
-    # The rig (os-rpi) passes the images of the pallet under test, one per line.
-    # One image per row: a table splits between its rows onto the next page, never inside a row.
-    images = os.environ.get("HIL_IMAGES", "").split()
-    if images:
-        story += [Spacer(1, 6), text("Images under test", LABEL),
-                  grid(["Image"], [[text(image)] for image in images], [WIDTH])]
-    story.append(Heading("Tests", 13))
-    for number, (file, cases) in enumerate(files.items(), 1):
-        story += test_part(number, file, cases, descriptions.get(file, ""),
-                           notes.get(file, []), photos)
-
+def build(story, setup):
+    """The pages with these parts, as the bytes of a PDF."""
     def page_number(canvas, document):
         canvas.setFont("Times-Roman", 8)
         canvas.drawRightString(A4[0] - MARGIN, 24, str(document.page))
@@ -212,19 +184,65 @@ def test_pages(setup, started, results, descriptions, photos, notes):
     return pages.getvalue()
 
 
-def write_pdf(target, setup, started, results, descriptions, photos, notes, appended):
+def machine_pages(setup, machine, images, setup_text):
+    """What was tested: the versions of the machine, and the whole setup file."""
+    story = [Heading("Environment", 13), rows(machine, WIDTH)]
+    # One image per row: a table splits between its rows onto the next page, never inside a row.
+    if images:
+        story += [Spacer(1, 6), grid(["Container image"], [[text(image)] for image in images],
+                                     [WIDTH])]
+    story += [Heading(f"Setup file: {setup}", 13),
+              Preformatted(setup_text.expandtabs(4), CODE, maxLineLength=CODE_COLUMNS)]
+    return build(story, setup)
+
+
+def test_pages(setup, started, results, descriptions, photos, notes, machine):
+    """The pages of the results."""
+    files = by_file(results)
+    statuses = [result["status"] for result in results.values()]
+    counted = ", ".join(f"{statuses.count(status)} {status}"
+                        for status in ("passed", "failed", "error", "skipped")
+                        if status in statuses)
+    head = [("Started", time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(started))),
+            ("Duration", f"{(time.time() - started) / 60:.0f} min"),
+            ("Result", counted or "no test ran"),
+            ("Tested target", os.environ.get("HIL_TARGET")),
+            *machine,
+            ("Run", os.environ.get("HIL_RUN_URL"))]
+    summary = []
+    for number, (file, cases) in enumerate(files.items(), 1):
+        summary.append([text(number), Verdict(verdict_of([r["status"] for r in cases.values()])),
+                        text(name_of(file)), text(descriptions.get(file, "")),
+                        text(f"{sum(r['duration'] for r in cases.values()):.0f} s")])
+    story = [Heading(f"Hardware test: {setup}", 14, verdict_of(statuses)),
+             rows([pair for pair in head if pair[1]], WIDTH),
+             Spacer(1, 6), text("Summary", LABEL),
+             grid(["No.", "Result", "Test", "What it checks", "Time"], summary,
+                  [28, 42, 100, WIDTH - 215, 45]),
+             Heading("Tests", 13)]
+    for number, (file, cases) in enumerate(files.items(), 1):
+        story += test_part(number, file, cases, descriptions.get(file, ""),
+                           notes.get(file, []), photos)
+    return build(story, setup)
+
+
+def write_pdf(target, setup, started, results, descriptions, photos, notes, appended,
+              machine, images, setup_text):
     """Write the report to the file ``target``.
 
-    ``appended`` holds the (title, PDF bytes) the tests gave to ``hil_report.append_pdf``.
+    ``appended`` holds the (title, PDF bytes) the tests gave to ``hil_report.append_pdf``,
+    ``machine`` and ``images`` are what ``hil_report.environment`` returns.
     """
     try:
-        pages = test_pages(setup, started, results, descriptions, photos, notes)
+        pages = test_pages(setup, started, results, descriptions, photos, notes, machine)
+        last_pages = machine_pages(setup, machine, images, setup_text)
     except LayoutError as error:
         raise ValueError(f"the report does not fit on its pages: {error}") from error
     with PdfWriter() as writer:
         writer.append(io.BytesIO(pages), outline_item="Hardware tests")
         for title, data in appended:
             writer.append(PdfReader(io.BytesIO(data)), outline_item=title)
+        writer.append(io.BytesIO(last_pages), outline_item="Environment and setup file")
         writer.add_metadata({"/Title": f"Hardware test: {setup}", "/Author": "openUC2"})
         # Written under another name first, so a run that dies here leaves no half report.
         pending = target.with_suffix(".pending")

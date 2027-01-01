@@ -88,7 +88,7 @@ def take_image(detector):
     if is_observation_camera(detector):
         # camera_name only names the folder ImSwitch saves the frame to.
         response = client.post("/ExperimentController/snapOverviewImage", timeout=60,
-                               params={"slot_id": "1", "camera_name": "hil_ledmatrix"})
+                               params={"slot_id": "1", "camera_name": "test_ledmatrix"})
         if response.status_code == 400:
             raise LeftOut(f"observation camera not connected: {response.text}")
         raw = base64.b64decode(client.json_of(response)["imageBase64"])

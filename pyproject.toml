@@ -50,6 +50,9 @@ dependencies = [
     "matplotlib == 3.9.2",
     "reportlab>=4,<5",
     "pypdf>=6,<7",
+    # Runs the hardware tests (imcontrol/_test/hil) in the released image: on the test rig and
+    # from the Acceptance Test app.
+    "pytest",
     "aiortc >= 1.9.0",
     "jupyter",
     "python-multipart >= 0.0.5",

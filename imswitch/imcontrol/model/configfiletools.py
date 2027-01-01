@@ -19,7 +19,8 @@ _configs = None
 def getSetupList():
     return [Path(file).name for file in glob.glob(os.path.join(_setupFilesDir, '*.json'))]
 
-def loadSetupInfo(options, setupInfoType):
+def getSetupFilePath(options):
+    """The path of the setup file that loadSetupInfo loads; it may not exist."""
     # if options.setupFileName contains absolute path, don't concatenate
     if os.path.isabs(options.setupFileName):
         mPath = options.setupFileName
@@ -30,6 +31,14 @@ def loadSetupInfo(options, setupInfoType):
         mPath = os.path.abspath(options.setupFileName)
     else:
         mPath = os.path.join(_setupFilesDir, options.setupFileName)
+    inSetupFolder = os.path.join(_setupFilesDir, os.path.basename(options.setupFileName))
+    if not os.path.isfile(mPath) and os.path.isfile(inSetupFolder):
+        return inSetupFolder
+    return mPath
+
+
+def loadSetupInfo(options, setupInfoType):
+    mPath = getSetupFilePath(options)
     print("Loading setup info from: " + mPath)
     '''
     TODO: This is very hacky!! We should implement a proper interface for the different cases
@@ -43,19 +52,15 @@ def loadSetupInfo(options, setupInfoType):
 
     # check the file exists
     if not os.path.isfile(mPath):
-        # test if we can load the file from the setup folder
-        if os.path.isfile(os.path.join(_setupFilesDir, os.path.basename(options.setupFileName))):
-            mPath = os.path.join(_setupFilesDir, os.path.basename(options.setupFileName))
+        # create a new file with default values
+        print("Warning: The setup file does not exist. Creating a new file with default values from virtual microscope from the user defaults .")
+        # copy from ./_data/user_defaults/imcontrol_setups/example_virtual_microscope.json
+        defaultSetupFile = os.path.join(dirtools.DataFileDirs.UserDefaults, 'imcontrol_setups', 'example_virtual_microscope.json')
+        if os.path.isfile(defaultSetupFile):
+            with open(defaultSetupFile, 'r') as src, open(mPath, 'w') as dst:
+                dst.write(src.read())
         else:
-            # create a new file with default values
-            print("Warning: The setup file does not exist. Creating a new file with default values from virtual microscope from the user defaults .")
-            # copy from ./_data/user_defaults/imcontrol_setups/example_virtual_microscope.json
-            defaultSetupFile = os.path.join(dirtools.DataFileDirs.UserDefaults, 'imcontrol_setups', 'example_virtual_microscope.json')
-            if os.path.isfile(defaultSetupFile):
-                with open(defaultSetupFile, 'r') as src, open(mPath, 'w') as dst:
-                    dst.write(src.read())
-            else:
-                raise FileNotFoundError(f"Default setup file not found: {defaultSetupFile}")
+            raise FileNotFoundError(f"Default setup file not found: {defaultSetupFile}")
 
     with open(mPath) as setupFile:
         try:

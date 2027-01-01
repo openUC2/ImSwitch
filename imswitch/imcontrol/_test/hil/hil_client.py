@@ -76,6 +76,11 @@ def setup():
     return get_json("/UC2ConfigController/readSetupFile", {"setupFileName": setup_file()})
 
 
+def setup_text():
+    """The text of setup_file() as it is on disk, for the report."""
+    return get_json("/UC2ConfigController/readSetupFileText")["text"]
+
+
 def wait_until(check, timeout, interval=0.1):
     """Call ``check()`` until it returns something true and return that; None after ``timeout``."""
     deadline = time.monotonic() + timeout

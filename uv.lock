@@ -1863,6 +1863,7 @@ dependencies = [
     { name = "useq-schema" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "vmbpy", marker = "sys_platform == 'linux'" },
+    { name = "xsdata" },
     { name = "zarr" },
 ]
 
@@ -1964,6 +1965,7 @@ requires-dist = [
     { name = "useq-schema", specifier = "==0.9.2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.19.0" },
     { name = "vmbpy", marker = "sys_platform == 'linux'", specifier = ">=1.2.2" },
+    { name = "xsdata", specifier = "<27" },
     { name = "zarr", specifier = ">=3.0.0a0" },
 ]
 provides-extras = ["microeye", "lepmon", "dev", "omero", "pymmcore", "slm"]

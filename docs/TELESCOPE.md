@@ -1,6 +1,7 @@
 # Telescope: DWARF 3 in ImSwitch
 
-ImSwitch shows the pictures of a DWARFLAB DWARF 3 smart telescope and moves its mount. The
+ImSwitch shows the pictures of a DWARFLAB DWARF 3 smart telescope, moves its mount and
+sends it to a star or nebula, which the telescope then follows. The
 telescope stays on its own WiFi or on yours; ImSwitch on a Raspberry Pi (or any computer) in
 the same network talks to it, and you reach ImSwitch from anywhere in your Tailscale network.
 The telescope itself does not join the tailnet.
@@ -8,10 +9,9 @@ The telescope itself does not join the tailnet.
 State: the camera manager ran with a real RTSP stream (VLC as the server) through ImSwitch's
 live view, including the loss and the return of the stream. The mount control ran against a
 WebSocket server that plays the telescope, and its bytes are checked against Dwarfium's own
-test value and Google's protobuf library. **Nothing here has run against a telescope yet.**
-Stacking, GoTo, plate solving and the other telescope functions are not in ImSwitch, and
-there is no page for the mount in the web app: use the endpoints below or
-`/imswitch/api/docs`.
+test value and Google's protobuf library. The Telescope page ran in the browser with the
+simulated mount. **Nothing here has run against a telescope yet.** Stacking, taking raw
+frames, exposure and gain, and star overlays are not in ImSwitch.
 
 ## Parts
 
@@ -20,6 +20,7 @@ there is no page for the mount in the web app: use the endpoints below or
 | `RTSPCamManager` | `imswitch/imcontrol/model/managers/detectors/RTSPCamManager.py` | Any network video stream as an ImSwitch camera: live view, snap, recording |
 | `telescope.py` | `imswitch/imcontrol/model/telescope.py` | The DWARF's WebSocket protocol (`DwarfMount`) and a simulated mount (`MockMount`) |
 | `TelescopeController` | `imswitch/imcontrol/controller/controllers/TelescopeController.py` | The HTTP endpoints |
+| Telescope page | `frontend/src/components/TelescopeController.jsx` | The app "Telescope" (App Manager): live picture, jog pad, focus, GoTo |
 | Example setup | `imswitch/_data/user_defaults/imcontrol_setups/example_dwarf3_telescope.json` | Tele and wide camera plus the mount |
 
 ## Set up
@@ -39,6 +40,22 @@ python -m imswitch --no-ssl --http-port 8001 --config-file /path/to/example_dwar
 Without a telescope set `"driver": "mock"` in the `telescope` block (and remove the keys of
 the DWARF: `host`, `port`, `onConnect`) and point a detector's `url` at any video file or
 stream.
+
+## The Telescope page
+
+App Manager → Telescope. It shows when the setup has a `telescope` block.
+
+- **Picture**: the tele or the wide camera (MJPEG), with a crosshair for the middle. How
+  sharp it is, is the camera's `defaultStreamSettings.subsampling_factor` in the setup
+  (2 in the example: every second pixel).
+- **Move**: drag the round pad and hold. The mount moves that way, faster the further you
+  drag, up to "Fastest", and stops when you let go. "Stop" stops a jog, a focus run and a
+  GoTo that is on its way.
+- **Focus**: one step, or a run for as long as the button is held.
+- **GoTo and follow**: a target from a short list, or right ascension (hours) and
+  declination (degrees), and where the telescope stands (longitude, latitude; kept in the
+  browser, or `longitude` / `latitude` in the setup). The chip at the top says how far the
+  telescope is: autofocus, calibration, goto, tracking. "Stop following" ends it.
 
 ## Cameras: `RTSPCamManager`
 
@@ -71,6 +88,8 @@ starts, e.g. `fflags;nobuffer|flags;low_delay`.
 | `port` | 9900 | Its WebSocket port |
 | `holdS` | 1 | A jog or focus run ends this long after the last call that asked for it |
 | `angleOffsetDeg`, `mirror` | 0, false | Turn and mirror the jog directions until "up" is up in the picture |
+| `longitude`, `latitude` | | Where the telescope stands, degrees, east and north positive: the place a GoTo uses when the call names none |
+| `shootingMode` | 2 | `dwarf` only: the mode a GoTo asks for; Dwarfium's value |
 | `timeoutS` | 5 | Wait this long for a reply |
 | `onConnect` | `[]` | Commands sent after every connect, see below |
 | `minorVersion`, `deviceId`, `clientId` | 20, 4, Dwarfium's | The protocol's envelope; change only for other firmware |
@@ -94,11 +113,13 @@ Speeds are fractions of the mount's fastest, above 0 and at most 1.
 
 | Endpoint | What it does |
 |---|---|
-| `getTelescopeStatus()` | `connected`, `error`, `control`, `moving`, `focusing`, `holdS`, `position`. Sends nothing |
+| `getTelescopeStatus()` | `connected`, `error`, `control`, `moving`, `focusing`, `holdS`, `position`, `location`, `sky` (`{phase, state, target}` of a GoTo), `attitude` and `focus` as the telescope reports them. Sends nothing |
 | `jogTelescope(angle, speed=0.5)` | Moves at a constant speed. Call it again at least every `holdS` seconds, else the mount stops |
 | `nudgeTelescope(angle, speed=0.5)` | One short move, as a tap on the app's arrow keys |
 | `focusTelescope(direction, continuous=false)` | One focus step in direction 0 or 1, or a run that ends like a jog |
-| `stopTelescope()` | Stops jog and focus |
+| `gotoTelescope(ra, dec, name, lon, lat, nearSun=false)` | Turns to right ascension `ra` (hours) and declination `dec` (degrees, J2000) and follows that place. The DWARF's "one-click GoTo": it focuses and calibrates itself first if it has to, which takes minutes and turns the mount all around. Returns when the telescope has taken the order |
+| `stopTelescopeGoto()` | Ends a GoTo and the following |
+| `stopTelescope()` | Stops jog, focus and a GoTo that is still on its way; the following of a reached target goes on |
 
 Refusals are HTTP errors with `{reason, message}`: 503 `unreachable` or `timeout`, 409
 `refused` with the telescope's error number in `code`, 422 for a value out of range.
@@ -116,7 +137,11 @@ requests.get(f"{B}/stopTelescope")
 ## Limits
 
 - **The Sun.** Nothing here knows where the telescope points. Never jog towards the Sun
-  without the telescope's solar filters on its lenses.
+  without the telescope's solar filters on its lenses. A GoTo to a place within 20 degrees
+  of the Sun is refused unless `nearSun` says the filters are on; the way there is the
+  telescope's own choice and is not checked.
+- **The clock.** A GoTo needs the telescope's clock to be right. The DWARFLAB app sets it;
+  ImSwitch does not.
 - **No position.** The telescope does not report where it points over the commands used
   here, so there are no absolute moves and no travel limits. `position` is filled only by the
   simulated mount.
@@ -140,6 +165,9 @@ These are the things the tests could not show. Check them in this order, at low 
    looks up). If it moves another way, set `angleOffsetDeg` and `mirror`.
 4. `jogTelescope` once without repeating: the mount stops after `holdS`.
 5. `focusTelescope(0)` and `(1)`: note which one is towards infinity.
+6. At night, a GoTo to a bright star: `sky` goes through calibration and goto to tracking,
+   and the star stays in the middle. Watch `attitude` meanwhile: if the telescope reports
+   it, pitch and yaw are its pointing, which the star overlay below can use.
 
 ## Where the protocol comes from
 
@@ -151,6 +179,18 @@ package's list of current ones and writes the few messages by hand
 (`telescope.encode`), so it needs no protobuf package. The unit tests compare the bytes with
 Dwarfium's test value and with what Google's protobuf library writes.
 
-Dwarfium (MIT) has the functions a telescope app needs and ImSwitch lacks: GoTo with a
-catalogue, calibration, stacking sessions, schedules, mosaics, the sky map. Its React
-components and its command list are the place to take them from.
+What ImSwitch took from Dwarfium (MIT): the command numbers and fields, the commands it
+sends on connect, the one-click GoTo, and how its joystick reads a drag
+(`CameraJoystick.tsx`). Its components themselves are tied to its own state and protocol
+package, so the page here is written with ImSwitch's MUI parts. Dwarfium still has what
+ImSwitch lacks: object catalogues, stacking sessions, schedules, mosaics, the sky map.
+
+## Star overlays: not built, and how they would be
+
+Names of stars and nebulae over the live picture need to know which piece of sky a frame
+shows: its middle, its scale and how it is turned. A GoTo target gives the middle only
+roughly, and a mount that turns in azimuth and altitude rotates the picture all night.
+The dependable way is to plate-solve a frame (find its stars in a catalogue, e.g. with
+`tetra3` or ASTAP on the Pi), which gives all three from the picture itself, and then to
+draw the catalogue's objects that lie in the field. That needs a solver, a star catalogue
+(new dependencies) and a telescope to test with.

@@ -89,6 +89,55 @@ def test_setup_block():
             t.makeMount(block)
 
 
+# -- the sky ---------------------------------------------------------------------------------
+
+def _nightSide():
+    """A place opposite the Sun, so that the Sun guard lets the GoTo through."""
+    ra, dec = t.sunPosition()
+    return (ra + 12) % 24, -dec
+
+
+def test_sun_position_at_solstice_and_equinox():
+    ra, dec = t.sunPosition(1782030240)   # 2026-06-21 08:24 UTC, June solstice
+    assert ra == pytest.approx(6.0, abs=0.02) and dec == pytest.approx(23.44, abs=0.02)
+    ra, dec = t.sunPosition(1774017960)   # 2026-03-20 14:46 UTC, March equinox
+    assert min(ra, 24 - ra) < 0.02 and abs(dec) < 0.05
+    assert t.separationDeg(0, 0, 6, 0) == pytest.approx(90)
+    assert t.separationDeg(3, 20, 3, 20) == pytest.approx(0, abs=1e-5)
+
+
+def test_goto_needs_a_place_and_keeps_away_from_the_sun():
+    ra, dec = _nightSide()
+    with pytest.raises(ValueError, match="stands"):
+        t.MockMount().goto(ra, dec, "Night")
+    mount = t.MockMount(longitude=11.6, latitude=50.9)
+    for badRa, badDec in ((24, 0), (-1, 0), (5, 91)):
+        with pytest.raises(ValueError):
+            mount.goto(badRa, badDec)
+    sunRa, sunDec = t.sunPosition()
+    with pytest.raises(ValueError, match="Sun"):
+        mount.goto(sunRa, sunDec, "Sun")
+    assert mount.status()["sky"] is None
+    mount.goto(sunRa, sunDec, "Sun", nearSun=True)   # the filters are on
+    assert mount.status()["sky"]["target"] == "Sun"
+    assert mount.status()["location"] == {"lon": 11.6, "lat": 50.9}
+
+
+def test_mock_goto_arrives_and_follows_until_told_otherwise():
+    mount = t.MockMount()
+    mount.goto(*_nightSide(), "M31", lon=11.6, lat=50.9)
+    assert mount.status()["sky"] == {"phase": "goto", "state": "running", "target": "M31"}
+    mount._arrival = 0   # it has arrived
+    assert mount.status()["sky"]["phase"] == "tracking"
+    mount.stop()         # a stop of the motion does not end the following
+    assert mount.status()["sky"]["phase"] == "tracking"
+    mount.stopGoto()
+    assert mount.status()["sky"] is None
+    mount.goto(*_nightSide(), "M13", lon=11.6, lat=50.9)
+    mount.stop()         # but it ends a GoTo that is still on its way
+    assert mount.status()["sky"] is None
+
+
 # -- the DWARF client ------------------------------------------------------------------------
 
 class FakeDwarf:
@@ -101,11 +150,18 @@ class FakeDwarf:
         self.refuse = {}
         self.drop = set()
         self.notice = None   # fields of the host/slave notice that answers a master lock
+        self.reply = {}      # cmd -> fields of its reply, where it is no plain error number
+        self.ws = None
         self._server = serve(self._handle, "127.0.0.1", 0)
         self.port = self._server.socket.getsockname()[1]
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
 
+    def push(self, cmd, fields, module=9):
+        """Something the telescope says by itself (a notification, type 2)."""
+        self.ws.send(t.encode({1: 1, 2: 20, 3: 4, 4: module, 5: cmd, 6: 2, 7: t.encode(fields)}))
+
     def _handle(self, ws):
+        self.ws = ws
         for frame in ws:
             envelope = t.decode(frame)
             assert (envelope[1], envelope[2], envelope[3]) == (1, 20, 4)
@@ -120,7 +176,7 @@ class FakeDwarf:
                                   7: t.encode(self.notice)}))
                 continue
             ws.send(t.encode({1: 1, 2: 20, 3: 4, 4: module, 5: cmd, 6: 1,
-                              7: t.encode({1: self.refuse.get(cmd, 0)})}))
+                              7: t.encode(self.reply.get(cmd, {1: self.refuse.get(cmd, 0)}))}))
 
     def commands(self):
         return [cmd for _, cmd, _ in self.received]
@@ -220,6 +276,47 @@ def test_dwarf_stop_that_was_owed_is_sent_when_the_connection_is_back(dwarf):
     assert lost.value.reason == "unreachable"
     assert _wait(lambda: fake.commands()[1:3] == [14008, 15003], 3)
     assert _wait(lambda: mount.status()["connected"] and not mount.status()["moving"])
+
+
+def test_dwarf_goto_is_the_one_click_goto(dwarf):
+    fake, connect = dwarf
+    mount = connect(longitude=11.5, latitude=50.25)
+    ra, dec = _nightSide()
+    fake.reply[11013] = {1: 3}           # step 3, error number (field 2) 0: taken
+    mount.goto(ra, dec, "M31")
+    module, cmd, fields = fake.received[0]
+    assert (module, cmd) == (3, 11013)
+    assert fields == {1: ra, 2: dec, 3: b"M31", 4: 11.5, 5: 50.25, 6: 2}
+    assert mount.status()["sky"] == {"phase": "goto", "state": "running", "target": "M31"}
+
+    fake.push(15233, {2: {1: 4, 2: 3}})             # calibration: plate solving, third try
+    assert _wait(lambda: mount.status()["sky"] == {
+        "phase": "calibration", "state": "plate solving", "target": "M31"})
+    fake.push(15233, {4: {1: 1, 2: "M31"}})         # tracking: running
+    assert _wait(lambda: mount.status()["sky"]["phase"] == "tracking")
+    mount.stop()                                    # following goes on
+    assert 11015 not in fake.commands()
+    mount.stopGoto()
+    assert fake.commands()[-1] == 11015 and mount.status()["sky"] is None
+
+    fake.reply[11013] = {1: 1, 2: -11501}           # refused: the error number is field 2
+    with pytest.raises(t.TelescopeError) as refused:
+        mount.goto(ra, dec, "M13")
+    assert refused.value.code == -11501 and mount.status()["sky"] is None
+
+
+def test_dwarf_reports_attitude_and_focus(dwarf):
+    fake, connect = dwarf
+    mount = connect()
+    assert mount.status()["attitude"] is None and mount.status()["focus"] is None
+    fake.push(15295, {1: 12.5, 2: 181.25, 3: -0.5})
+    fake.push(15257, {1: 1432})
+    fake.push(15211, {1: 1, 2: "Vega"})             # a GoTo somebody else started
+    assert _wait(lambda: mount.status()["focus"] == 1432)
+    status = mount.status()
+    assert status["attitude"] == {"pitch": 12.5, "yaw": 181.25, "roll": -0.5}
+    assert _wait(lambda: mount.status()["sky"] == {
+        "phase": "goto", "state": "running", "target": "Vega"})
 
 
 def test_dwarf_that_is_not_there(monkeypatch):

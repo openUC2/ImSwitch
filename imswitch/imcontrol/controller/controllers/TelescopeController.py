@@ -13,7 +13,7 @@ A refusal is an HTTP error with ``{reason, message}``: 503 ``unreachable`` (no c
 or ``timeout`` (no reply), 409 ``refused`` (the telescope answered with an error number,
 ``code``), 422 for a value out of range.
 """
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from fastapi import HTTPException
 
@@ -60,9 +60,13 @@ class TelescopeController(ImConWidgetController):
         """The mount's state; sends nothing to it. ``connected``, ``error`` (why not),
         ``moving`` / ``focusing`` (a jog / focus run that ImSwitch started and has not
         stopped yet), ``holdS``, ``position`` ({az, alt} in degrees for the simulated mount,
-        null for a DWARF, which does not report it), for a DWARF ``control`` (true: this
-        client controls it; false: another one does, e.g. the DWARFLAB app, and commands
-        are refused; null: the telescope has not said yet)."""
+        null for a DWARF), ``location`` ({lon, lat} of the setup, or null), ``sky`` (the
+        GoTo: ``{phase: autofocus | calibration | goto | tracking, state: idle | running |
+        stopping | stopped | plate solving, target}``, null without one). For a DWARF also
+        ``control`` (true: this client controls it; false: another one does, e.g. the
+        DWARFLAB app, and commands are refused; null: it has not said yet), ``attitude``
+        ({pitch, yaw, roll} in degrees as it reports them, or null) and ``focus`` (its
+        focus position in its own steps, or null)."""
         if self._mount is None:
             return {"driver": "none", "connected": False, "error": self._configError,
                     "moving": False, "focusing": False, "position": None}
@@ -95,7 +99,32 @@ class TelescopeController(ImConWidgetController):
         return self._do("focus", direction, continuous)
 
     @APIExport()
+    def gotoTelescope(self, ra: float, dec: float, name: str = "", lon: Optional[float] = None,
+                      lat: Optional[float] = None, nearSun: bool = False) -> Dict[str, Any]:
+        """Turns the telescope to a place in the sky and lets it follow that place (the
+        DWARF's "one-click GoTo": it focuses and calibrates itself first if it has to, which
+        takes minutes and moves the mount all around). Returns once the telescope has taken
+        the order; ``getTelescopeStatus`` → ``sky`` says how far it is. It does not end by
+        itself: ``stopTelescopeGoto`` ends it.
+
+        ra: right ascension in hours [0, 24); dec: declination in degrees [-90, 90]; both as
+        star catalogues give them (J2000). name: shown by the telescope.
+        lon, lat: where the telescope stands, degrees, east and north positive; without
+        them the setup's ``telescope.longitude`` / ``latitude``.
+        nearSun: a place within 20 degrees of the Sun is refused (422) unless this says that
+        the solar filters are on.
+        """
+        return self._do("goto", ra, dec, name, lon, lat, nearSun)
+
+    @APIExport()
+    def stopTelescopeGoto(self) -> Dict[str, Any]:
+        """Ends a GoTo and the following of its target."""
+        return self._do("stopGoto")
+
+    @APIExport()
     def stopTelescope(self) -> Dict[str, Any]:
-        """Stops a jog and a focus run. Always allowed. 503 when the stop did not reach the
-        telescope; it is then sent as soon as the connection is back."""
+        """Stops a jog, a focus run and a GoTo that is still on its way (the following of a
+        target that was reached goes on: ``stopTelescopeGoto``). Always allowed. 503 when
+        the stop did not reach the telescope; that of a jog or focus run is then sent as
+        soon as the connection is back."""
         return self._do("stop")

@@ -107,6 +107,19 @@ FOCUS_STOP = (8, 15003)
 DEVICE_STATE = (14, 16405)   # read only; Dwarfium's heartbeat
 MASTER_LOCK = (4, 13004)     # {1: lock}: this client takes the control of the telescope
 HOST_SLAVE_NOTICE = 15223    # {1: mode, 2: lock}; also the telescope's answer to MASTER_LOCK
+# "One-click GoTo": the telescope focuses and calibrates itself if it has to, turns to the
+# place and follows it. {1: ra in hours, 2: dec in degrees, 3: name, 4: lon, 5: lat,
+# 6: shooting mode, 7: goto only}; the reply has its error number in field 2
+GOTO = (3, 11013)
+GOTO_STOP = (3, 11015)
+# What the telescope says by itself about that: {1: state, 2: name of the target}
+SKY_NOTICES = {15210: "calibration", 15211: "goto", 15212: "tracking"}
+GOTO_NOTICE = 15233          # one of the four below as a message inside, by field number
+GOTO_PHASES = {1: "autofocus", 2: "calibration", 3: "goto", 4: "tracking"}
+SKY_STATES = ("idle", "running", "stopping", "stopped", "plate solving")
+ATTITUDE_NOTICE = 15295      # {1: pitch, 2: yaw, 3: roll}, doubles
+FOCUS_NOTICES = (15257, 15300, 15305)   # {1: position}
+SUN_MARGIN_DEG = 20.0        # a GoTo closer to the Sun than this must be asked for by name
 
 CLIENT_ID = "0000DAF3-0000-1000-8000-00805F9B34FB"   # Dwarfium's for the DWARF 3
 HEARTBEAT_S = 5.0    # ask for the device state after this long without a frame
@@ -117,6 +130,24 @@ def packet(module: int, cmd: int, data: bytes = b"", *, minorVersion: int = 20,
            deviceId: int = 4, clientId: str = CLIENT_ID) -> bytes:
     """One request (WsPacket, type 0) for the telescope."""
     return encode({1: 1, 2: minorVersion, 3: deviceId, 4: module, 5: cmd, 7: data, 8: clientId})
+
+
+def sunPosition(when: Optional[float] = None):
+    """Right ascension (hours) and declination (degrees) of the Sun at the Unix time `when`,
+    now without it. The Astronomical Almanac's short formula, good to 0.01 degrees."""
+    n = (time.time() if when is None else when) / 86400.0 - 10957.5   # days since J2000.0
+    g = math.radians(357.528 + 0.9856003 * n)
+    lam = math.radians(280.460 + 0.9856474 * n + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    eps = math.radians(23.439 - 0.0000004 * n)
+    ra = math.degrees(math.atan2(math.cos(eps) * math.sin(lam), math.cos(lam))) % 360.0
+    return ra / 15.0, math.degrees(math.asin(math.sin(eps) * math.sin(lam)))
+
+
+def separationDeg(ra1: float, dec1: float, ra2: float, dec2: float) -> float:
+    """Angle in degrees between two places in the sky (right ascensions in hours)."""
+    a1, d1, a2, d2 = (math.radians(x) for x in (ra1 * 15, dec1, ra2 * 15, dec2))
+    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(a1 - a2)
+    return math.degrees(math.acos(max(-1.0, min(1.0, c))))
 
 
 class TelescopeError(Exception):
@@ -142,15 +173,21 @@ class Mount:
     A jog and a continuous focus run end by themselves `holdS` after the last call that
     asked for them: a browser that lost its connection must not leave the mount running.
 
+    A GoTo is the telescope's own work: it turns to a place in the sky and follows it until
+    it is told otherwise. It does not end by itself.
+
     A subclass sends the commands: _jog(angle, speed), _nudge(angle, speed), _stopJog(),
-    _focus(direction, continuous), _stopFocus(); each raises TelescopeError when the
-    telescope does not do it.
+    _focus(direction, continuous), _stopFocus(), _goto(ra, dec, name, lon, lat),
+    _stopGoto(); each raises TelescopeError when the telescope does not do it.
     """
 
     driver = "none"
 
     def __init__(self, *, holdS: float = 1.0, angleOffsetDeg: float = 0.0, mirror: bool = False,
+                 longitude: Optional[float] = None, latitude: Optional[float] = None,
                  log=None):
+        self.longitude, self.latitude = longitude, latitude   # degrees, east and north positive
+        self._sky: Optional[Dict[str, str]] = None   # {phase, state, target} of a GoTo
         self.holdS = float(holdS)
         self.angleOffsetDeg = float(angleOffsetDeg)
         self.mirror = bool(mirror)
@@ -225,11 +262,54 @@ class Mount:
         else:
             self._focus(direction, False)
 
+    def goto(self, ra: float, dec: float, name: str = "", lon: Optional[float] = None,
+             lat: Optional[float] = None, nearSun: bool = False):
+        """Turn to right ascension `ra` (hours) and declination `dec` (degrees), as star
+        catalogues give them, and follow that place. lon and lat (degrees, east and north
+        positive) say where the telescope stands; without them the setup's count. A place
+        within SUN_MARGIN_DEG of the Sun is refused unless nearSun says the solar filters
+        are on. Returns once the telescope has taken the order, not when it has arrived."""
+        lon = self.longitude if lon is None else lon
+        lat = self.latitude if lat is None else lat
+        if lon is None or lat is None:
+            raise ValueError("where the telescope stands is missing: lon and lat, or "
+                             "longitude and latitude in the setup's telescope block")
+        if not (0 <= ra < 24 and -90 <= dec <= 90 and -180 <= lon <= 180 and -90 <= lat <= 90):
+            raise ValueError("ra must be in [0, 24) hours, dec and lat in [-90, 90] degrees, "
+                             "lon in [-180, 180] degrees")
+        fromSun = separationDeg(ra, dec, *sunPosition())
+        if fromSun < SUN_MARGIN_DEG and not nearSun:
+            raise ValueError(f"This place is {fromSun:.0f} degrees from the Sun. With the "
+                             f"solar filters on, say so (nearSun) and ask again.")
+        before, self._sky = self._sky, {"phase": "goto", "state": "running", "target": str(name)}
+        try:
+            self._goto(float(ra), float(dec), str(name), float(lon), float(lat))
+        except TelescopeError:
+            self._sky = before
+            raise
+
+    def stopGoto(self):
+        """End a GoTo and the following of its target."""
+        self._stopGoto()
+        self._sky = None
+
+    def _slewing(self) -> bool:
+        sky = self._sky
+        return bool(sky) and sky["phase"] != "tracking" \
+            and sky["state"] in ("running", "plate solving")
+
     def stop(self):
-        """Stop a jog and a focus run. Asks the telescope for both, also when one fails. A
-        stop that did not reach the telescope stays owed and is sent when it is back."""
+        """Stop a jog, a focus run and a GoTo that is still on its way (not the following
+        of a target that was reached: stopGoto ends that). Asks the telescope for each,
+        also when one fails. A stop of a jog or a focus run that did not reach the
+        telescope stays owed and is sent when it is back."""
         self._hold(None)
         error = None
+        if self._slewing():
+            try:
+                self.stopGoto()
+            except TelescopeError as e:
+                error = e
         for send, flag in ((self._stopJog, "_moving"), (self._stopFocus, "_focusing")):
             try:
                 send()
@@ -242,8 +322,11 @@ class Mount:
             raise error
 
     def status(self) -> Dict[str, Any]:
+        location = None if self.longitude is None or self.latitude is None \
+            else {"lon": self.longitude, "lat": self.latitude}
         return {"driver": self.driver, "connected": True, "error": None, "moving": self._moving,
-                "focusing": self._focusing, "holdS": self.holdS, "position": None, **self._state()}
+                "focusing": self._focusing, "holdS": self.holdS, "position": None,
+                "location": location, **self._state(), "sky": self._sky}
 
 
 class MockMount(Mount):
@@ -298,7 +381,15 @@ class MockMount(Mount):
     def _stopFocus(self):
         self._advance((self._rate[0], self._rate[1], 0))
 
+    def _goto(self, ra, dec, name, lon, lat):
+        self._arrival = time.monotonic() + 2.0   # it "arrives" after two seconds
+
+    def _stopGoto(self):
+        pass
+
     def _state(self):
+        if self._sky and self._sky["phase"] == "goto" and time.monotonic() > self._arrival:
+            self._sky = {**self._sky, "phase": "tracking"}
         self._advance()
         return {"position": {"az": round(self._az, 4), "alt": round(self._alt, 4)},
                 "focus": self._focusSteps}
@@ -318,8 +409,11 @@ class DwarfMount(Mount):
 
     def __init__(self, host: str, port: int = 9900, *, onConnect: Iterable[dict] = (),
                  minorVersion: int = 20, deviceId: int = 4, clientId: str = CLIENT_ID,
-                 timeoutS: float = 5.0, **kwargs):
+                 timeoutS: float = 5.0, shootingMode: int = 2, **kwargs):
         super().__init__(**kwargs)
+        self.shootingMode = int(shootingMode)   # Dwarfium's value for a GoTo
+        self._attitude: Optional[Dict[str, float]] = None
+        self._focusPosition: Optional[int] = None
         self.host = host
         self.url = f"ws://{host}:{int(port)}"
         self.timeoutS = float(timeoutS)
@@ -399,6 +493,7 @@ class DwarfMount(Mount):
             envelope = decode(frame)
             module, cmd, kind = envelope.get(4), envelope.get(5), envelope.get(6, 0)
             body = decode(envelope.get(7, b""))
+            self._onNotice(cmd, body)
         except (ValueError, IndexError, struct.error, AttributeError, TypeError):
             return   # not a packet of this protocol
         if cmd == HOST_SLAVE_NOTICE:   # Dwarfium: mode 0 with the lock is control
@@ -413,11 +508,37 @@ class DwarfMount(Mount):
             waiter["reply"] = body
             waiter["event"].set()
 
+    def _onNotice(self, cmd: int, body: Dict[int, Any]):
+        """What the telescope says by itself: how far a GoTo is, its attitude, its focus."""
+        if cmd == GOTO_NOTICE:
+            for field, phase in GOTO_PHASES.items():
+                if field in body:
+                    self._skyNotice(phase, decode(body[field]))
+        elif cmd in SKY_NOTICES:
+            self._skyNotice(SKY_NOTICES[cmd], body)
+        elif cmd == ATTITUDE_NOTICE:
+            self._attitude = {"pitch": float(body.get(1, 0.0)), "yaw": float(body.get(2, 0.0)),
+                              "roll": float(body.get(3, 0.0))}
+        elif cmd in FOCUS_NOTICES:
+            self._focusPosition = _signed(body.get(1, 0))
+
+    def _skyNotice(self, phase: str, inner: Dict[int, Any]):
+        state = inner.get(1, 0)
+        target = inner.get(2, b"") if phase in ("goto", "tracking") else b""
+        if not isinstance(target, bytes):
+            target = b""
+        if not target and self._sky:   # calibration and autofocus do not name the target
+            target = self._sky["target"].encode()
+        self._sky = {"phase": phase, "target": target.decode(errors="replace"),
+                     "state": SKY_STATES[state] if state < len(SKY_STATES) else str(state)}
+
     def _packet(self, command: tuple, fields: Optional[Dict[int, Any]] = None) -> bytes:
         return packet(*command, encode(fields or {}), **self._envelope)
 
-    def request(self, command: tuple, fields: Optional[Dict[int, Any]] = None) -> Dict[int, Any]:
-        """Send one command and wait for the telescope's reply. Raises TelescopeError."""
+    def request(self, command: tuple, fields: Optional[Dict[int, Any]] = None,
+                codeField: int = 1) -> Dict[int, Any]:
+        """Send one command and wait for the telescope's reply, whose error number is in
+        `codeField` (0: done). Raises TelescopeError."""
         ws = self._ws
         if ws is None:
             raise TelescopeError(f"No connection to the telescope at {self.url}"
@@ -439,7 +560,7 @@ class DwarfMount(Mount):
                                  f"{self.timeoutS:g} s", "timeout")
         if waiter["reply"] is None:
             raise TelescopeError("The connection to the telescope was lost", "unreachable")
-        code = _signed(waiter["reply"].get(1, 0))
+        code = _signed(waiter["reply"].get(codeField, 0))
         if code:
             raise TelescopeError(f"The telescope refused command {command[1]} with error "
                                  f"{code}", "refused", code)
@@ -472,15 +593,23 @@ class DwarfMount(Mount):
     def _stopFocus(self):
         self.request(FOCUS_STOP)
 
+    def _goto(self, ra, dec, name, lon, lat):
+        self.request(GOTO, {1: ra, 2: dec, 3: name, 4: lon, 5: lat, 6: self.shootingMode},
+                     codeField=2)
+
+    def _stopGoto(self):
+        self.request(GOTO_STOP)
+
     def _state(self):
         return {"host": self.host, "connected": self._ws is not None, "error": self._error,
-                "control": self._control}
+                "control": self._control, "attitude": self._attitude,
+                "focus": self._focusPosition}
 
 
-_MOUNT_KEYS = {"holdS", "angleOffsetDeg", "mirror"}
+_MOUNT_KEYS = {"holdS", "angleOffsetDeg", "mirror", "longitude", "latitude"}
 _DRIVERS = {
     "dwarf": (DwarfMount, _MOUNT_KEYS | {"host", "port", "onConnect", "minorVersion",
-                                         "deviceId", "clientId", "timeoutS"}),
+                                         "deviceId", "clientId", "timeoutS", "shootingMode"}),
     "mock": (MockMount, _MOUNT_KEYS | {"maxSpeedDegS"}),
 }
 

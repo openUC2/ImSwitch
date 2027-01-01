@@ -1,6 +1,6 @@
-// The limits in Motor Settings: the toast of a refused move opens them at its axis.
+// Motor Settings: its limits, which the toast of a refused move opens at the axis, and microsteps.
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 import notificationReducer, { setNotification } from "../state/slices/NotificationSlice";
@@ -42,4 +42,18 @@ test.each([["Z", "Z"], [undefined, "X"]])("asked for the limits of %s it opens a
   const note = screen.queryByText(/^Towards the sample Z stops at 10,246 µm. The 20x Nikon sets that/);
   if (shown === "Z") expect(note).toBeInTheDocument();
   else expect(note).toBeNull();
+});
+
+test("twice the microsteps: one step goes half as far", async () => {
+  const withStep = settings();
+  withStep.axes.X.motion = { stepSize: 0.3125 };
+  mockApi.get.mockImplementation(async (url) => ({
+    data: /TMC/i.test(url) ? { success: true, settings: { msteps: 16 } } : withStep,
+  }));
+  show();
+  fireEvent.click(await screen.findByRole("tab", { name: /TMC/i }));
+  fireEvent.mouseDown(await screen.findByText("16"));
+  fireEvent.click(within(await screen.findByRole("listbox")).getByText("32"));
+  fireEvent.click(screen.getAllByRole("tab", { name: "X" })[0]);
+  expect((await screen.findByLabelText("Step Size (µm per motor step)")).value).toBe("0.15625");
 });

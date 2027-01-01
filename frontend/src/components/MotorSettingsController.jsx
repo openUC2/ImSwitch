@@ -143,7 +143,7 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
             <Grid item xs={12} sm={6} md={4}>
               <TextField
                 fullWidth
-                label="Step Size (steps/µm)"
+                label="Step Size (µm per motor step)"
                 type="number"
                 size="small"
                 value={motion.stepSize ?? 1}
@@ -547,9 +547,8 @@ const TMCSettingsPanel = ({ axis, onSave, isSaving, baseURL, currentStepSize, on
       const newMsteps = parseInt(value);
       const oldMsteps = previousMsteps;
       if (newMsteps !== oldMsteps && oldMsteps > 0) {
-        // Scale stepsize to maintain physical movement distance
-        // If microsteps increase, stepsize should increase proportionally
-        const newStepSize = currentStepSize * (newMsteps / oldMsteps);
+        // µm per step: with twice the microsteps one step goes half as far
+        const newStepSize = currentStepSize * (oldMsteps / newMsteps);
         onStepSizeChange(axis, newStepSize);
       }
       setPreviousMsteps(newMsteps);

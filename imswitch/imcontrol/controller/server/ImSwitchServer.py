@@ -2,6 +2,7 @@ import threading
 from imswitch.imcommon.framework import Worker
 from imswitch.imcommon.model import dirtools, initLogger
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi import FastAPI, APIRouter, UploadFile, File, HTTPException, Form, Body
 from pydantic import BaseModel
 from pathlib import Path
@@ -101,7 +102,8 @@ print("Socket.IO app mounted at /socket.io")
 
 # Mount static files and other apps
 app.mount("/static", StaticFiles(directory=static_dir), name="static")  # serve static files such as the swagger UI
-try:app.mount("/ui", _SPAStaticFiles(directory=imswitchapp_dir), name="imswitch") # serve react app
+# serve react app; gzip sends a third of its bytes. Only here: it would hold back the live streams
+try:app.mount("/ui", GZipMiddleware(_SPAStaticFiles(directory=imswitchapp_dir), compresslevel=6), name="imswitch")
 except:print("Could not mount /imcontrol ui static files since directory is missing/a symlink. Please copy the react build files to:", imswitchapp_dir)
 app.mount("/images", StaticFiles(directory=images_dir), name="images") # serve images for GUI
 # provide data path via static files

@@ -17,8 +17,8 @@
                     "image_height": 1000
                 },
                 "whiteBalance": {
-                    "red": 1.4561,
-                    "blue": 2.332
+                    "red": 1.4326,
+                    "blue": 2.21
                 }
             },
             "forAcquisition": true,
@@ -190,8 +190,7 @@
                 "minX": 0.0,
                 "maxX": 126466.875,
                 "minY": 0.0,
-                "maxY": 88166.5625,
-                "focusCeilingZ": 160000.0
+                "maxY": 88166.5625
             },
             "axes": [
                 "X",
@@ -241,7 +240,7 @@
             "managerName": "ESP32Manager",
             "managerProperties": {
                 "host_": "192.168.43.129",
-                "serialport": "/dev/cu.usbserial-0001",
+                "serialport": "auto",
                 "baudrate": 921600,
                 "debug": true
             }
@@ -261,65 +260,83 @@
     "sim": null,
     "dpc": null,
     "objective": {
-        "pixelsizes": [
-            1,
-            0.32
+        "slots": [
+            {
+                "name": "Soptop",
+                "magnification": 4.0,
+                "NA": 0.1,
+                "immersion": "",
+                "turretA": 29000.0,
+                "focusZ": 7021.25,
+                "xyOffset": [
+                    0.0,
+                    0.0
+                ],
+                "workingDistanceMm": 16.0,
+                "noseDiameterMm": null,
+                "exposureMs": 3.0,
+                "gain": 0.0,
+                "cameras": {
+                    "WidefieldCamera": [
+                        [
+                            -0.5981728516658102,
+                            -0.0066703103526569805,
+                            0.0
+                        ],
+                        [
+                            0.007502732406221976,
+                            -0.5940423444489037,
+                            0.0
+                        ]
+                    ]
+                },
+                "calibrated": {
+                    "WidefieldCamera": "2026-12-22T09:26:41"
+                }
+            },
+            {
+                "name": "20x Nikon",
+                "magnification": 20.0,
+                "NA": 0.75,
+                "immersion": "",
+                "turretA": 0.0,
+                "focusZ": 9742.8125,
+                "xyOffset": [
+                    0.0,
+                    0.0
+                ],
+                "workingDistanceMm": 1.0,
+                "noseDiameterMm": 10.0,
+                "exposureMs": 4.0,
+                "gain": 0.0,
+                "cameras": {
+                    "WidefieldCamera": [
+                        [
+                            -0.12159539241750045,
+                            -0.0014607834161885413,
+                            -1.5522835761516267
+                        ],
+                        [
+                            0.0016134196258539017,
+                            -0.1198445204744613,
+                            0.4333241750589238
+                        ]
+                    ]
+                },
+                "calibrated": {
+                    "WidefieldCamera": "2026-12-01T11:56:44"
+                }
+            }
         ],
-        "NAs": [
-            0.1,
-            0.75
-        ],
-        "magnifications": [
-            4,
-            20
-        ],
-        "objectiveNames": [
-            "No Name",
-            "20x Nikon"
-        ],
-        "objectivePositions": [
-            29000.0,
-            0.0
-        ],
-        "immersions": [],
-        "zPositions": [
-            7021.25,
-            9746.25
-        ],
-        "exposures": [
-            3.0,
-            14.0
-        ],
-        "gains": [
-            0.0,
-            0.0
-        ],
-        "xyOffsets": [
-            [
-                0,
-                0
-            ],
-            [
-                0,
-                0
-            ]
-        ],
-        "workingDistances": [
-            16.0,
-            1.0
-        ],
-        "noseDiameters": [
-            null,
-            10.0
-        ],
-        "limitModes": [],
-        "limitMargins": [],
-        "guard": {},
+        "protect": true,
+        "retractUm": 2000.0,
+        "glassUm": null,
+        "holder": null,
         "homeDirection": 1,
         "homePolarity": 0,
         "homeSpeed": 20000,
         "homeAcceleration": 200000,
-        "moveSpeed": 20000,
+        "moveSpeed": 60000,
         "calibrateOnStart": false,
         "active": true
     },
@@ -339,115 +356,20 @@
     "FlowStop": null,
     "Lepmon": null,
     "PixelCalibration": {
-        "affineCalibrations": {
-            "WidefieldCamera::1": {
-                "affine_matrix": [
-                    [
-                        -0.12159539241750045,
-                        -0.0014607834161885413,
-                        -1.5522835761516267
-                    ],
-                    [
-                        0.0016134196258539017,
-                        -0.1198445204744613,
-                        0.4333241750589238
-                    ]
+        "cameras": {
+            "WidefieldCamera": [
+                [
+                    -0.6194146546443334,
+                    0.0017187232999587379,
+                    -8.053127106076316
                 ],
-                "metrics": {
-                    "rmse_um": 0.7222984789242543,
-                    "max_error_um": 0.7723672233942755,
-                    "mean_error_um": 0.7212388939291908,
-                    "n_inliers": 6,
-                    "n_outliers": 3,
-                    "rotation_deg": -0.7294955491004532,
-                    "scale_x_um_per_pixel": -0.12160609598229447,
-                    "scale_y_um_per_pixel": -0.11985342287954309,
-                    "condition_number": 1.0146641476876077,
-                    "mean_correlation": 0.47643329113957095,
-                    "min_correlation": 0.26730573954176945,
-                    "validation_ok": true,
-                    "validation_message": "Calibration passed all validation checks",
-                    "note": "2026-12-01: stage X and Y reversed (home corner swapped); matrix of 2026-11-29T15:10:10 negated. Checked at 4x on the 384-well plate: -0.612 / -0.602 um/px, -0.65 deg (scales backlash-limited)."
-                },
-                "timestamp": "2026-12-01T11:56:44",
-                "detector_name": "WidefieldCamera",
-                "objective_id": "1"
-            },
-            "WidefieldCamera::0": {
-                "affine_matrix": [
-                    [
-                        -0.5981728516658102,
-                        -0.0066703103526569805,
-                        0.0
-                    ],
-                    [
-                        0.007502732406221976,
-                        -0.5940423444489037,
-                        0.0
-                    ]
-                ],
-                "metrics": {
-                    "scale_x_um_per_pixel": -0.5982199022630112,
-                    "scale_y_um_per_pixel": -0.594079792652932,
-                    "rotation_deg": -0.6810995904385901,
-                    "shear_deg": 0.07528010723645195,
-                    "condition_number": 1.007093008276924,
-                    "determinant": 0.35539004874288666,
-                    "method": "frame_calibration_via_grid",
-                    "n_inliers": 9,
-                    "rmse_px": 1.7774039832079431,
-                    "rmse_um": 1.0595991134606064,
-                    "validation_ok": true,
-                    "validation_message": "4-slide insert with pinhole slides in slots 1 and 4: via tracked on a 3x3 grid"
-                },
-                "timestamp": "2026-12-22T09:26:41",
-                "detector_name": "WidefieldCamera",
-                "objective_id": "0"
-            },
-            "WidefieldCamera::default": {
-                "affine_matrix": [
-                    [
-                        -0.6194146546443334,
-                        0.0017187232999587379,
-                        -8.053127106076316
-                    ],
-                    [
-                        -0.0001248599458330409,
-                        -0.5934397914878403,
-                        0.25270815991324486
-                    ]
-                ],
-                "metrics": {
-                    "rmse_um": 3.0527217723873754,
-                    "max_error_um": 3.488030868057972,
-                    "mean_error_um": 3.0218266348323835,
-                    "n_inliers": 6,
-                    "n_outliers": 1,
-                    "rotation_deg": 0.08709161940174372,
-                    "scale_x_um_per_pixel": -0.6194146672287999,
-                    "scale_y_um_per_pixel": -0.5934422803701411,
-                    "condition_number": 1.0438540846817363,
-                    "mean_correlation": 0,
-                    "min_correlation": 0,
-                    "note": "2026-12-01: stage X and Y reversed (home corner swapped); matrix of 2026-06-09T15:55:42 negated. Checked at 4x on the 384-well plate: -0.612 / -0.602 um/px, -0.65 deg (scales backlash-limited)."
-                },
-                "timestamp": "2026-12-01T11:56:44",
-                "detector_name": "WidefieldCamera",
-                "objective_id": "default"
-            }
-        },
-        "defaultAffineMatrix": [
-            [
-                1.0,
-                0.0,
-                0.0
-            ],
-            [
-                0.0,
-                1.0,
-                0.0
+                [
+                    -0.0001248599458330409,
+                    -0.5934397914878403,
+                    0.25270815991324486
+                ]
             ]
-        ]
+        }
     },
     "experiment": {
         "omeroServerUrl": "localhost",
@@ -466,7 +388,7 @@
             "value": 255
         },
         "scanSpeedXY": 80000.0,
-        "plateMapRotationDeg": 180.0,
+        "plateMapRotationDeg": 0.0,
         "platePlacements": {
             "corning_384_wellplate_112ul_flat": {
                 "a1": [
@@ -526,13 +448,10 @@
         "cloudPort": 443,
         "handoverPositionName": "Stage",
         "plateOrigins": {},
-        "zTowardSample": null,
-        "focusCeilingZ": null,
         "focusMargin": 100.0,
         "maxRelativeZ": 100.0,
         "maxZOffset": 200.0,
         "maxAutofocusRange": 200.0,
-        "safeZ": null,
         "maxObjectiveFocusDifference": 3000.0,
         "requireHoming": null,
         "requireTravelLimits": null,

@@ -39,6 +39,9 @@ import PrescanProblem from "../components/PrescanProblem.jsx";
 import FindSampleButton from "../components/FindSampleButton.jsx";
 import TrayOverviewButton from "./TrayOverviewButton.js";
 import useDeviceProfile from "../hooks/useDeviceProfile";
+import useMotorSteps from "../hooks/useMotorSteps";
+import SpeedField from "../components/SpeedField";
+import { speedText } from "../utils/motorSpeed.js";
 
 import {
   Button,
@@ -168,6 +171,7 @@ const WellSelectorComponent = () => {
   const stageMapState = useSelector(stageMapSlice.getStageMapState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   const parameterRange = useSelector(getParameterRangeState);
+  const { motorSteps } = useMotorSteps();
   const hasScannedTiles = useSelector(
     (state) => (experimentStateSlice.getExperimentState(state)?.scannedTiles || []).length > 0,
   );
@@ -705,19 +709,16 @@ const WellSelectorComponent = () => {
   };
 
   //##################################################################################
-  const handleMoveCameraSpeedXYChange = (event) => {
-    dispatch(wellSelectorSlice.setMoveCameraSpeedXY(event.target.value));
+  const handleMoveCameraSpeedXYChange = (v) => {
+    dispatch(wellSelectorSlice.setMoveCameraSpeedXY(v));
     // Keep the experiment scan speed in sync so "Move Camera Speed" drives the
     // XY scan too (single source of truth shared with the Tiling tab control).
-    const v = parseFloat(event.target.value);
-    if (!isNaN(v) && v > 0) {
-      dispatch(experimentSlice.setSpeed(v));
-    }
+    dispatch(experimentSlice.setSpeed(v));
   };
 
   //##################################################################################
-  const handleMoveCameraSpeedZChange = (event) => {
-    dispatch(wellSelectorSlice.setMoveCameraSpeedZ(event.target.value));
+  const handleMoveCameraSpeedZChange = (v) => {
+    dispatch(wellSelectorSlice.setMoveCameraSpeedZ(v));
   };
 
   // What a click on the map does. The line under the map repeats the active
@@ -1023,34 +1024,26 @@ const WellSelectorComponent = () => {
       >
         {wellSelectorState.mode === Mode.MOVE_CAMERA && (
           <>
-            <TextField
-              label={t("XY speed (steps/s)")}
-              type="number"
-              size="small"
+            <SpeedField
+              label={t("XY speed")}
+              fullWidth={false}
               value={wellSelectorState.moveCameraSpeedXY ?? 20000}
-              onChange={handleMoveCameraSpeedXYChange}
-              inputProps={{
-                min: 1,
-                step: 1000,
-                "data-keypad-presets": "1000,5000,10000,15000,20000",
-              }}
+              stepUm={motorSteps.X}
+              onCommit={handleMoveCameraSpeedXYChange}
+              presets={[1000, 5000, 10000, 15000, 20000]}
               error={xySpeedTooHigh}
               helperText={
-                xySpeedTooHigh ? t("Faster than this instrument was tested at ({instrumentSpeed})", { instrumentSpeed }) : undefined
+                xySpeedTooHigh ? t("Faster than this instrument was tested at ({instrumentSpeed})", { instrumentSpeed: speedText(t, instrumentSpeed, motorSteps.X) }) : undefined
               }
               sx={{ width: 170 }}
             />
-            <TextField
-              label={t("Z speed (µm/s)")}
-              type="number"
-              size="small"
+            <SpeedField
+              label={t("Z Speed")}
+              fullWidth={false}
               value={wellSelectorState.moveCameraSpeedZ ?? 1000}
-              onChange={handleMoveCameraSpeedZChange}
-              inputProps={{
-                min: 1,
-                step: 100,
-                "data-keypad-presets": "100,500,1000,2000",
-              }}
+              stepUm={motorSteps.Z}
+              onCommit={handleMoveCameraSpeedZChange}
+              presets={[100, 500, 1000, 2000]}
               sx={{ width: 140 }}
             />
           </>
@@ -1274,7 +1267,7 @@ const WellSelectorComponent = () => {
             </Tooltip>
           )}
           <Tooltip
-            title={t("Sweep the selected slides fast and lay the result under the map, so you can see the tissue. Lines every {prescanDy} µm at {prescanSpeed} steps/s; the first lit channel of the run is switched on for it. Objective, light and position are restored afterwards.", { prescanDy, prescanSpeed })}
+            title={t("Sweep the selected slides fast and lay the result under the map, so you can see the tissue. Lines every {prescanDy} µm at {prescanSpeed}; the first lit channel of the run is switched on for it. Objective, light and position are restored afterwards.", { prescanDy, prescanSpeed: speedText(t, prescanSpeed, motorSteps.X) })}
             arrow
           >
             <Button

@@ -29,7 +29,8 @@ import {
 import * as positionSlice from "../state/slices/PositionSlice.js";
 import { useSelector, useDispatch, useStore } from "react-redux";
 import useStageAxes from "../hooks/useStageAxes";
-import FreeNumberField from "./FreeNumberField";
+import SpeedField from "./SpeedField";
+import { speedText } from "../utils/motorSpeed.js";
 import { useT } from "../i18n";
 
 // Unsafe motor-speed band (steps/s): in this range the stepper tends to lose
@@ -70,6 +71,13 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
 
   // Quick step sizes options
   const { motorSteps } = useMotorSteps();
+  // One speed in motor steps/s for all axes, shown in mm/s of the first. An axis with another step is
+  // faster or slower then, and says so.
+  const stepUm = motorSteps[axes[0]];
+  const otherSpeeds = axes
+    .filter((axis) => stepUm && motorSteps[axis] && motorSteps[axis] !== stepUm)
+    .map((axis) => `${axis}: ${speedText(t, globalSpeed, motorSteps[axis])}`)
+    .join(", ");
   const stepOptions = (axis) => {
     const smallest = motorSteps[axis]; // one step of the motor
     return [
@@ -427,30 +435,26 @@ const ImprovedAxisControl = ({ hostIP, hostPort }) => {
           }}
         >
           <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-            <FreeNumberField
+            <SpeedField
               label={t("Global Speed")}
-              type="number"
-              size="small"
               fullWidth={false}
               value={globalSpeed}
-              min={1}
+              stepUm={stepUm}
               onCommit={(v) => dispatch(positionSlice.setGlobalSpeed(v))}
-              sx={{ width: 150 }}
+              sx={{ width: 170 }}
               // Quick picks for the on-screen number pad; they skip the
               // step-losing band warned about below.
-              inputProps={{
-                min: 1,
-                step: 1000,
-                "data-keypad-presets": `5000,10000,${SPEED_WARN_MIN},${SPEED_WARN_MAX},100000`,
-              }}
+              presets={[5000, 10000, SPEED_WARN_MIN, SPEED_WARN_MAX, 100000]}
               InputProps={{
                 startAdornment: <Speed fontSize="small" sx={{ mr: 0.5 }} />,
                 style: { fontSize: "0.8rem" },
               }}
+              helperText={otherSpeeds || undefined}
             />
-            {globalSpeed > SPEED_WARN_MIN && globalSpeed < SPEED_WARN_MAX && (
+            {/* typed in mm/s, the ends of the band are not met to the step */}
+            {globalSpeed > SPEED_WARN_MIN * 1.001 && globalSpeed < SPEED_WARN_MAX * 0.999 && (
               <Alert severity="warning" sx={{ py: 0, fontSize: "0.7rem", maxWidth: 320 }}>
-                {t("Speeds between {speedWarnMin} and {speedWarnMax} may cause the motor to lose steps. Prefer ≤{speedWarnMin} or ≥{speedWarnMax}.", { speedWarnMin: SPEED_WARN_MIN.toLocaleString(), speedWarnMax: SPEED_WARN_MAX.toLocaleString() })}
+                {t("Speeds between {speedWarnMin} and {speedWarnMax} may cause the motor to lose steps. Prefer ≤{speedWarnMin} or ≥{speedWarnMax}.", { speedWarnMin: speedText(t, SPEED_WARN_MIN, stepUm), speedWarnMax: speedText(t, SPEED_WARN_MAX, stepUm) })}
               </Alert>
             )}
           </Box>

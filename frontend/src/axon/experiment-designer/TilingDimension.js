@@ -25,7 +25,9 @@ import * as wellSelectorSlice from "../../state/slices/WellSelectorSlice";
 import * as focusMapSlice from "../../state/slices/FocusMapSlice";
 import { DIMENSIONS, setDimensionEnabled } from "../../state/slices/ExperimentUISlice";
 import { getParameterRangeState } from "../../state/slices/ParameterRangeSlice";
+import useMotorSteps from "../../hooks/useMotorSteps";
 import { useT } from "../../i18n";
+import { speedText } from "../../utils/motorSpeed.js";
 
 /**
  * TilingDimension - Tiling/mosaic configuration interface
@@ -46,6 +48,7 @@ const TilingDimension = () => {
   const focusMapConfig = useSelector(focusMapSlice.getFocusMapConfig);
   // The instrument's tested XY speed (setup experiment.scanSpeedXY); a run
   // with speed 0 uses it, and only faster settings are worth a warning.
+  const { motorSteps } = useMotorSteps();
   const instrumentSpeed = useSelector(getParameterRangeState)?.scanSpeedXY || 20000;
   const parameterValue = experimentState.parameterValue;
   // When a focus map is active it drives Z per-XY, so the manual Z override is
@@ -379,24 +382,21 @@ const TilingDimension = () => {
                     dispatch(wellSelectorSlice.setMoveCameraSpeedXY(v || instrumentSpeed));
                   }}
                 >
-                  <MenuItem value={0}>{t("This instrument ({instrumentSpeed})", { instrumentSpeed })}</MenuItem>
+                  <MenuItem value={0}>{t("This instrument ({instrumentSpeed})", { instrumentSpeed: speedText(t, instrumentSpeed, motorSteps.X) })}</MenuItem>
                   {[10000, 20000, 30000, 40000, 50000, 60000, 70000, 80000].map((speed) => (
                     <MenuItem key={speed} value={speed}>
-                      {speed}
+                      {speedText(t, speed, motorSteps.X)}
                     </MenuItem>
                   ))}
                 </Select>
               </FormControl>
-              <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
-                {t("In the stage's units (UC2 stages: steps/s).")}
-              </Typography>
               {(Number(parameterValue.speed) || 0) > Math.max(20000, instrumentSpeed) && (
                 <Typography
                   variant="caption"
                   color="error"
                   sx={{ display: "block", mt: 0.5 }}
                 >
-                  {t("⚠ Faster than this instrument was tested at ({instrumentSpeed}): the stage may lose steps and positioning accuracy.", { instrumentSpeed })}
+                  {t("⚠ Faster than this instrument was tested at ({instrumentSpeed}): the stage may lose steps and positioning accuracy.", { instrumentSpeed: speedText(t, instrumentSpeed, motorSteps.X) })}
                 </Typography>
               )}
             </Box>
@@ -418,7 +418,7 @@ const TilingDimension = () => {
                 >
                   {[500, 1000, 2000, 5000, 10000, 20000].map((speed) => (
                     <MenuItem key={speed} value={speed}>
-                      {speed} µm/s
+                      {speedText(t, speed, motorSteps.Z)}
                     </MenuItem>
                   ))}
                 </Select>
@@ -442,7 +442,7 @@ const TilingDimension = () => {
                 >
                   {[100000, 250000, 500000, 1000000, 2000000, 5000000].map((accel) => (
                     <MenuItem key={accel} value={accel}>
-                      {t("{accel} steps/s²", { accel })}
+                      {speedText(t, accel, motorSteps.X, "s²")}
                     </MenuItem>
                   ))}
                 </Select>
@@ -466,7 +466,7 @@ const TilingDimension = () => {
                 >
                   {[100000, 250000, 500000, 1000000, 2000000, 5000000].map((accel) => (
                     <MenuItem key={accel} value={accel}>
-                      {t("{accel} steps/s²", { accel })}
+                      {speedText(t, accel, motorSteps.Z, "s²")}
                     </MenuItem>
                   ))}
                 </Select>

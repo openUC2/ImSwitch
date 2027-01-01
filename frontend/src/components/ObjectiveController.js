@@ -40,7 +40,9 @@ import ConfirmDialog from "../mobile/components/ConfirmDialog.jsx";
 import * as positionSlice from "../state/slices/PositionSlice.js";
 import { getConnectionSettingsState } from "../state/slices/ConnectionSettingsSlice";
 import useDeviceProfile from "../hooks/useDeviceProfile";
+import useMotorSteps from "../hooks/useMotorSteps";
 import { useT } from "../i18n";
+import { speedText, speedUnit, toMmPerS, toStepsPerS } from "../utils/motorSpeed.js";
 
 const Section = ({ title, action, children, sx }) => (
   <Paper variant="outlined" sx={{ p: 2, borderRadius: 2, minWidth: 0, ...sx }}>
@@ -79,7 +81,8 @@ const ObjectiveController = () => {
       ? obj.currentObjective
       : null;
   const hasMotor = obj.hasMotor !== false;
-  const moveSpeed = obj.moveSpeed ?? 20000;
+  const moveSpeed = obj.moveSpeed ?? 20000; // motor steps/s of the turret
+  const stepUm = useMotorSteps().motorSteps.A;
 
   const runConfirmed = async () => {
     const pending = confirm;
@@ -242,11 +245,14 @@ const ObjectiveController = () => {
       >
         <NumberSetting
           label={t("Switch speed")}
-          value={moveSpeed}
-          unit={t("steps/s")}
-          min={1}
-          presets="5000,10000,20000,40000"
-          onSave={actions.saveMoveSpeed}
+          value={stepUm ? toMmPerS(moveSpeed, stepUm) : moveSpeed}
+          unit={speedUnit(t, stepUm)}
+          min={stepUm ? toMmPerS(1, stepUm) : 1}
+          presets={[5000, 10000, 20000, 40000].map((v) => (stepUm ? toMmPerS(v, stepUm) : v)).join(",")}
+          onSave={(v) => {
+            const speed = stepUm ? toStepsPerS(v, stepUm) : v;
+            return actions.saveMoveSpeed(speed, speedText(t, speed, stepUm));
+          }}
           sx={{ maxWidth: 340 }}
         />
         {hasMotor && (

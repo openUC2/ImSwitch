@@ -28,7 +28,9 @@ import { channelsOf, isFastScan, isStepOn, zPlanesOf } from "./experimentSteps";
 import { durationLabel } from "./LastScanBar";
 import { filterRemovedPlannedPoints, plannedPointsForAreas } from "./plannedFocusGrid";
 import { FOCUS_S, roundSeconds } from "./scanDuration";
+import useMotorSteps from "../../hooks/useMotorSteps";
 import { useT } from "../../i18n";
+import { speedText } from "../../utils/motorSpeed.js";
 
 const formatSize = (megabytes) =>
   megabytes < 1024
@@ -226,15 +228,16 @@ export const computeSummary = ({
  */
 // The XY scan speed, where it is seen before every start (it sets most of a
 // scan's duration). Same value as the Tiling tab's XY speed and the plate
-// map's move speed. Stage units: UC2/ESP32 steps/s, 80000 = 25 mm/s at 0.3125 µm/step.
+// map's move speed. In motor steps/s (80000 = 25 mm/s at 0.3125 µm/step), shown in mm/s.
 const SCAN_SPEEDS = [10000, 20000, 40000, 60000, 80000, 100000];
 const ScanSpeedSelect = () => {
   const t = useT();
   const dispatch = useDispatch();
   const speed = useSelector((s) => Number(s.experimentState?.parameterValue?.speed) || 0);
+  const { motorSteps } = useMotorSteps();
   const options = SCAN_SPEEDS.includes(speed) || speed === 0 ? SCAN_SPEEDS : [...SCAN_SPEEDS, speed].sort((a, b) => a - b);
   return (
-    <Tooltip title={t("XY speed between tiles (stage steps/s; 80000 = 25 mm/s on a FRAME). Faster scans, more vibration at each stop.")}>
+    <Tooltip title={t("XY speed between tiles. Faster scans, more vibration at each stop.")}>
       <TextField
         select
         size="small"
@@ -250,7 +253,7 @@ const ScanSpeedSelect = () => {
       >
         <MenuItem value={0}>{t("instrument")}</MenuItem>
         {options.map((v) => (
-          <MenuItem key={v} value={v}>{v.toLocaleString()}</MenuItem>
+          <MenuItem key={v} value={v}>{speedText(t, v, motorSteps.X)}</MenuItem>
         ))}
       </TextField>
     </Tooltip>

@@ -11,8 +11,10 @@ import {
 import SpeedIcon from "@mui/icons-material/Speed";
 import TouchAppIcon from "@mui/icons-material/TouchApp";
 import RotateRightIcon from "@mui/icons-material/RotateRight";
+import useMotorSteps from "../hooks/useMotorSteps";
 import useStageAxes from "../hooks/useStageAxes";
 import { useT } from "../i18n";
+import { speedText } from "../utils/motorSpeed.js";
 
 /**
  * VirtualJoystickControl - On-screen joystick for stage control
@@ -28,6 +30,7 @@ import { useT } from "../i18n";
  */
 export default function VirtualJoystickControl({ hostIP, hostPort }) {
   const t = useT();
+  const { motorSteps } = useMotorSteps();
   const hasA = useStageAxes().axes.includes("A");
   const [speedMultiplier, setSpeedMultiplier] = useState(100);
   const [currentSpeed, setCurrentSpeed] = useState({ x: 0, y: 0, a: 0, z: 0 });
@@ -418,10 +421,10 @@ export default function VirtualJoystickControl({ hostIP, hostPort }) {
                 { value: 1, label: "→" },
               ]}
               valueLabelDisplay="auto"
-              valueLabelFormat={(value) => Math.round(value * speedMultiplier)}
+              valueLabelFormat={(value) => speedText(t, Math.round(value * speedMultiplier), motorSteps.A)}
             />
             <Typography variant="body2" color="text.secondary" align="center">
-              {t("Speed: {aAxisSpeed}", { aAxisSpeed: Math.round(aAxisSpeed * speedMultiplier) })}
+              {t("Speed: {aAxisSpeed}", { aAxisSpeed: speedText(t, Math.round(aAxisSpeed * speedMultiplier), motorSteps.A) })}
             </Typography>
           </Box>
         </Paper>
@@ -457,10 +460,10 @@ export default function VirtualJoystickControl({ hostIP, hostPort }) {
               { value: 1, label: "↑" },
             ]}
             valueLabelDisplay="auto"
-            valueLabelFormat={(value) => Math.round(value * speedMultiplier)}
+            valueLabelFormat={(value) => speedText(t, Math.round(value * speedMultiplier), motorSteps.Z)}
           />
           <Typography variant="body2" color="text.secondary" align="center">
-            {t("Speed: {zAxisSpeed}", { zAxisSpeed: Math.round(zAxisSpeed * speedMultiplier) })}
+            {t("Speed: {zAxisSpeed}", { zAxisSpeed: speedText(t, Math.round(zAxisSpeed * speedMultiplier), motorSteps.Z) })}
           </Typography>
         </Box>
       </Paper>
@@ -473,21 +476,21 @@ export default function VirtualJoystickControl({ hostIP, hostPort }) {
         <Box display="grid" gridTemplateColumns="1fr 1fr" gap={2}>
           <Box>
             <Typography variant="body2" color="text.secondary">{t("X Axis")}</Typography>
-            <Typography variant="h6">{currentSpeed.x}</Typography>
+            <Typography variant="h6">{speedText(t, currentSpeed.x, motorSteps.X)}</Typography>
           </Box>
           <Box>
             <Typography variant="body2" color="text.secondary">{t("Y Axis")}</Typography>
-            <Typography variant="h6">{currentSpeed.y}</Typography>
+            <Typography variant="h6">{speedText(t, currentSpeed.y, motorSteps.Y)}</Typography>
           </Box>
           {hasA && (
             <Box>
               <Typography variant="body2" color="text.secondary">{t("A Axis")}</Typography>
-              <Typography variant="h6">{currentSpeed.a}</Typography>
+              <Typography variant="h6">{speedText(t, currentSpeed.a, motorSteps.A)}</Typography>
             </Box>
           )}
           <Box>
             <Typography variant="body2" color="text.secondary">{t("Z Axis")}</Typography>
-            <Typography variant="h6">{currentSpeed.z}</Typography>
+            <Typography variant="h6">{speedText(t, currentSpeed.z, motorSteps.Z)}</Typography>
           </Box>
         </Box>
         {isMoving && (

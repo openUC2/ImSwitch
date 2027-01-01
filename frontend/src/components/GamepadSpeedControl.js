@@ -10,6 +10,9 @@ import {
 } from "@mui/material";
 import SportsEsportsIcon from "@mui/icons-material/SportsEsports";
 import SpeedIcon from "@mui/icons-material/Speed";
+import useMotorSteps from "../hooks/useMotorSteps";
+import { useT } from "../i18n";
+import { speedText } from "../utils/motorSpeed.js";
 
 /**
  * GamepadSpeedControl - Control stage with physical gamepad (PS4, Xbox, etc.)
@@ -22,6 +25,8 @@ import SpeedIcon from "@mui/icons-material/Speed";
  * - Dead zone handling for analog sticks
  */
 export default function GamepadSpeedControl({ hostIP, hostPort }) {
+  const t = useT();
+  const { motorSteps } = useMotorSteps();
   const [gamepadConnected, setGamepadConnected] = useState(false);
   const [gamepadName, setGamepadName] = useState("");
   const [speedMultiplier, setSpeedMultiplier] = useState(100);
@@ -278,13 +283,13 @@ export default function GamepadSpeedControl({ hostIP, hostPort }) {
             <Typography variant="body2" color="text.secondary">
               X Axis
             </Typography>
-            <Typography variant="h6">{currentSpeed.x}</Typography>
+            <Typography variant="h6">{speedText(t, currentSpeed.x, motorSteps.X)}</Typography>
           </Box>
           <Box flex={1}>
             <Typography variant="body2" color="text.secondary">
               Y Axis
             </Typography>
-            <Typography variant="h6">{currentSpeed.y}</Typography>
+            <Typography variant="h6">{speedText(t, currentSpeed.y, motorSteps.Y)}</Typography>
           </Box>
         </Box>
         {isMoving && (

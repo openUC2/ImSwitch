@@ -36,6 +36,8 @@ import {
 } from "@mui/material";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
+import useMotorSteps from "../hooks/useMotorSteps";
+import SpeedField from "./SpeedField";
 import LiveViewControlWrapper from "../axon/LiveViewControlWrapper.js";
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice.js";
 import * as lightsheetSlice from "../state/slices/LightsheetSlice.js";
@@ -204,6 +206,7 @@ const LightsheetController = () => {
   const hostPort = connectionSettingsState.apiPort;
   const dispatch = useDispatch();
   const lightsheetState = useSelector(lightsheetSlice.getLightsheetState);
+  const { motorSteps } = useMotorSteps();
 
   const tabIndex = lightsheetState.tabIndex < TABS.length ? lightsheetState.tabIndex : 0;
   const {
@@ -734,14 +737,14 @@ const LightsheetController = () => {
               />
             ) : (
               <Tooltip title="Stage speed; dz ≈ speed / camera fps">
-                <TextField
-                  label="Speed"
-                  value={speed}
-                  onChange={(e) => dispatch(lightsheetSlice.setSpeed(e.target.value))}
-                  fullWidth
-                  size="small"
-                  type="number"
-                />
+                <div>
+                  <SpeedField
+                    label="Speed"
+                    value={speed}
+                    stepUm={motorSteps[axis]}
+                    onCommit={(v) => dispatch(lightsheetSlice.setSpeed(v))}
+                  />
+                </div>
               </Tooltip>
             )}
           </Grid>

@@ -65,6 +65,7 @@ import apiUC2ConfigControllerGetSpeedMultiplier from "../backendapi/apiUC2Config
 import apiUC2ConfigControllerSetSpeedMultiplier from "../backendapi/apiUC2ConfigControllerSetSpeedMultiplier";
 import useObjectiveGuard from "./objective/useObjectiveGuard.js";
 import { openApp } from "../utils/openApp.js";
+import SpeedField from "./SpeedField";
 
 // Tab panel component
 const TabPanel = ({ children, value, index, ...other }) => (
@@ -127,6 +128,7 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
   const motion = localSettings.motion || {};
   const homing = localSettings.homing || {};
   const limits = localSettings.limits || {};
+  const stepUm = Math.abs(motion.stepSize) || undefined;
 
   return (
     <Box>
@@ -154,39 +156,28 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Max Speed (steps/s)"
-                type="number"
-                size="small"
+              <SpeedField
+                label="Max Speed"
                 value={motion.maxSpeed ?? 10000}
-                onChange={(e) =>
-                  handleChange("motion", "maxSpeed", parseInt(e.target.value))
-                }
+                stepUm={stepUm}
+                onCommit={(v) => handleChange("motion", "maxSpeed", v)}
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Default Speed (steps/s)"
-                type="number"
-                size="small"
+              <SpeedField
+                label="Default Speed"
                 value={motion.speed ?? 10000}
-                onChange={(e) =>
-                  handleChange("motion", "speed", parseInt(e.target.value))
-                }
+                stepUm={stepUm}
+                onCommit={(v) => handleChange("motion", "speed", v)}
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Acceleration (steps/s²)"
-                type="number"
-                size="small"
+              <SpeedField
+                label="Acceleration"
                 value={motion.acceleration ?? 1000000}
-                onChange={(e) =>
-                  handleChange("motion", "acceleration", parseInt(e.target.value))
-                }
+                stepUm={stepUm}
+                per="s²"
+                onCommit={(v) => handleChange("motion", "acceleration", v)}
               />
             </Grid>
           </Grid>
@@ -220,15 +211,11 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Homing Speed (steps/s)"
-                type="number"
-                size="small"
+              <SpeedField
+                label="Homing Speed"
                 value={homing.speed ?? 15000}
-                onChange={(e) =>
-                  handleChange("homing", "speed", parseInt(e.target.value))
-                }
+                stepUm={stepUm}
+                onCommit={(v) => handleChange("homing", "speed", v)}
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>

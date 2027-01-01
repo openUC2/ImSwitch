@@ -193,11 +193,11 @@ export default function useObjectiveActions() {
   }, [notify, refresh, t]);
 
   const saveMoveSpeed = useCallback(
-    async (speed) => {
+    async (speed, text) => {
       try {
         await apiObjectiveControllerSetMoveSpeed(speed);
         dispatch(objectiveSlice.setMoveSpeed(speed));
-        notify(t("Switch speed set to {speed}", { speed }), "success");
+        notify(t("Switch speed set to {speed}", { speed: text }), "success");
       } catch (e) {
         notify(t("Could not set the switch speed: {e}", { e: errorText(e) }), "error");
       }

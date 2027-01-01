@@ -1841,10 +1841,8 @@ const de = {
   "Overlapping areas are scanned as one, each field once:":
     "Überlappende Bereiche werden als einer gescannt, jedes Bildfeld einmal:",
   "{n} tiles": "{n} Kacheln",
-  "XY speed (steps/s)": "XY-Geschwindigkeit (Schritte/s)",
   "Faster than this instrument was tested at ({instrumentSpeed})":
     "Schneller, als dieses Gerät getestet ist ({instrumentSpeed})",
-  "Z speed (µm/s)": "Z-Geschwindigkeit (µm/s)",
   "Per well": "Pro Well",
   Centre: "Mitte",
   Grid: "Raster",
@@ -1877,8 +1875,8 @@ const de = {
   "Objective for the prescan. The turret switches to it with its saved focus and camera exposure, and switches back afterwards.":
     "Objektiv für den Vorscan. Der Wechsler fährt es mit gespeichertem Fokus und gespeicherter Belichtung ein und wechselt danach zurück.",
   "Prescan with": "Vorscan mit",
-  "Sweep the selected slides fast and lay the result under the map, so you can see the tissue. Lines every {prescanDy} µm at {prescanSpeed} steps/s; the first lit channel of the run is switched on for it. Objective, light and position are restored afterwards.":
-    "Die gewählten Objektträger schnell überstreichen und das Ergebnis unter die Karte legen, damit das Gewebe zu sehen ist. Zeilen alle {prescanDy} µm bei {prescanSpeed} Schritten/s; dafür geht der erste leuchtende Kanal der Aufnahme an. Objektiv, Licht und Position werden danach wiederhergestellt.",
+  "Sweep the selected slides fast and lay the result under the map, so you can see the tissue. Lines every {prescanDy} µm at {prescanSpeed}; the first lit channel of the run is switched on for it. Objective, light and position are restored afterwards.":
+    "Die gewählten Objektträger schnell überstreichen und das Ergebnis unter die Karte legen, damit das Gewebe zu sehen ist. Zeilen alle {prescanDy} µm bei {prescanSpeed}; dafür geht der erste leuchtende Kanal der Aufnahme an. Objektiv, Licht und Position werden danach wiederhergestellt.",
   "Prescan options": "Optionen des Vorscans",
   "Strobed prescan": "Vorscan mit Blitz",
   "The firmware triggers the camera and flashes the LED once per frame, so frames are sharp and placed where they were taken. Needs strobe-capable firmware; otherwise the prescan runs as usual and says why.":
@@ -2018,8 +2016,8 @@ const de = {
   "Click on the dimension tab to enable it": "Auf den Reiter klicken, um ihn einzuschalten",
 
   // src/axon/experiment-designer/ExperimentSummary.js
-  "XY speed between tiles (stage steps/s; 80000 = 25 mm/s on a FRAME). Faster scans, more vibration at each stop.":
-    "XY-Geschwindigkeit zwischen den Kacheln (Schritte/s des Tischs; 80000 = 25 mm/s am FRAME). Schnellerer Scan, mehr Vibration an jedem Halt.",
+  "XY speed between tiles. Faster scans, more vibration at each stop.":
+    "XY-Geschwindigkeit zwischen den Kacheln. Schnellerer Scan, mehr Vibration an jedem Halt.",
   "XY speed": "XY-Tempo",
   instrument: "Gerät",
   Summary: "Zusammenfassung",
@@ -2289,7 +2287,6 @@ const de = {
   "Speed of XY stage movement between tiles. Lower speeds reduce vibration but increase total scan time.":
     "Geschwindigkeit des Tischs zwischen den Kacheln. Langsamer gibt weniger Vibration, aber einen längeren Scan.",
   "This instrument ({instrumentSpeed})": "Dieses Gerät ({instrumentSpeed})",
-  "In the stage's units (UC2 stages: steps/s).": "In der Einheit des Tischs (UC2-Tische: Schritte/s).",
   "⚠ Faster than this instrument was tested at ({instrumentSpeed}): the stage may lose steps and positioning accuracy.":
     "⚠ Schneller, als dieses Gerät getestet ist ({instrumentSpeed}): Der Tisch kann Schritte und Genauigkeit verlieren.",
   "Z Speed": "Z-Geschwindigkeit",
@@ -2298,7 +2295,6 @@ const de = {
   "XY Acceleration": "XY-Beschleunigung",
   "Acceleration of the XY stage. Lower values ramp the stage up/down more gently, reducing vibration at the cost of slightly longer moves.":
     "Beschleunigung des XY-Tischs. Kleinere Werte fahren sanfter an und ab: weniger Vibration, etwas längere Fahrten.",
-  "{accel} steps/s²": "{accel} Schritte/s²",
   "Z Acceleration": "Z-Beschleunigung",
   "Acceleration of the Z stage during focus moves. Lower values reduce mechanical vibration before exposure.":
     "Beschleunigung von Z beim Fokussieren. Kleinere Werte geben weniger Vibration vor der Belichtung.",
@@ -3290,6 +3286,7 @@ const de = {
   "Re-reference the revolver against its endstop, e.g. after a power cycle or a stall.":
     "Den Objektivwechsler am Endschalter neu referenzieren, z. B. nach dem Einschalten oder wenn er stecken geblieben ist.",
   "steps/s": "Schritte/s",
+  "steps/s²": "Schritte/s²",
 
   // src/components/ObjectiveCalibrationWizard.js
   "Setup Instructions": "Vorbereitung",

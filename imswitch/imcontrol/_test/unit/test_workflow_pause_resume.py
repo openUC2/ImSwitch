@@ -61,6 +61,24 @@ def test_stop_wakes_a_paused_workflow():
     assert len(log) < 50
 
 
+def test_a_move_ended_by_the_stop_is_no_error():
+    """Stop sends the stage back to the start, which replaces the running move: the page then
+    said "Imaging ended early. ... ended with 'replaced'" (2027-01-01)."""
+    def run(stop):
+        ctx, events = WorkflowContext(), []
+        ctx.on("progress", events.append)
+
+        def move():
+            if stop:
+                ctx.request_stop()
+            raise ValueError("The move of X/Y ended with 'replaced'")
+        Workflow([WorkflowStep(name="Move to point 24", main_func=move, main_params={}, step_id="0")]).run(ctx)
+        assert ctx.should_stop
+        return [e["status"] for e in events]
+    assert run(stop=True) == ["started"]
+    assert run(stop=False) == ["started", "failed"]
+
+
 def test_context_sleep_returns_early_on_stop():
     ctx = WorkflowContext()
     threading.Timer(0.1, ctx.request_stop).start()

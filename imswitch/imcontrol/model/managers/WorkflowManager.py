@@ -173,6 +173,10 @@ class WorkflowStep:
                 metadata["main_time"] = time.time() - main_start
                 break
             except Exception as e:
+                if context.should_stop:
+                    # e.g. the move that the way back to the start replaced: part of the Stop
+                    self.__logger.info(f"Step {self.name} ended by the stop: {e}")
+                    return None
                 print(e)
                 metadata["error"] = str(e)
                 metadata["traceback"] = traceback.format_exc()

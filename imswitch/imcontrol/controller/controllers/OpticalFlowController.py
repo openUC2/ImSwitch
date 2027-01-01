@@ -30,6 +30,7 @@ import numpy as np
 
 from imswitch.imcommon.framework import Signal
 from imswitch.imcommon.model import APIExport, initLogger
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import stepUm
 from ..basecontrollers import ImConWidgetController
 
 try:
@@ -532,7 +533,8 @@ class OpticalFlowController(ImConWidgetController):
 
             # Kick off the asynchronous main move so we can poll frames.
             self._moveController.move_to_position(
-                value=target, axis=axis, speed=speed_um_s, is_absolute=True,
+                value=target, axis=axis, is_absolute=True,
+                speed=max(1, round(speed_um_s / stepUm(self._moveController.stages, axis))),
             )
 
             # Skip a few frames after the move starts so the stage actually

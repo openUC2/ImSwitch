@@ -32,6 +32,7 @@ from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model.dmd_print import (layer_heights, orient_model, raft_shape,
                                                 slice_layer, tile_shifts)
 from imswitch.imcontrol.model.managers.SLMManager import encode_png, fit_frame
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import stepUm
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
 
@@ -156,7 +157,7 @@ def _move_xy(stage, xy: Dict) -> None:
 def _motor_speed(stage, axis: str, um_s: float) -> Tuple[int, float]:
     """The ``speed`` of stage.move for µm/s: motor steps/s where the stage has a step size (no
     faster than its maxSpeed, which would lose steps), else µm/s; and the µm/s it gives."""
-    step = abs((getattr(stage, "stepSizes", None) or {}).get(axis) or 1)
+    step = stepUm(stage, axis)
     fastest = (getattr(stage, "maxSpeed", None) or {}).get(axis) or np.inf
     speed = max(1, round(min(um_s / step, fastest)))
     return speed, speed * step

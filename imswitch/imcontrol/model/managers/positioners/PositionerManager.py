@@ -26,6 +26,11 @@ def mustArrive(what: str, end):
         raise StageLimitError(f"{what} ended with {end!r}", str(end))
 
 
+def stepUm(stage, axis: str) -> float:
+    """µm of one motor step of this axis. Such a stage counts its speed in steps/s; 1 for the others."""
+    return abs((getattr(stage, "stepSizes", None) or {}).get(axis) or 1)
+
+
 class PositionerManager(ABC):
     """ Abstract base class for managers that control positioners. Each type of
     positioner corresponds to a manager derived from this class. """

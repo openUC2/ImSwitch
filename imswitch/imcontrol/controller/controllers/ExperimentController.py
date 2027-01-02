@@ -64,7 +64,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         # The queue is bounded so a slow disk back-pressures the
         # acquisition loop instead of silently consuming RAM.
         # 256 frames (20x RGB: ~4.8 GB): RAM is the real limit, kept by the memory
-        # guard of the BackgroundFinalizer (10 % of the RAM stays free). With 32
+        # guard of the BackgroundFinalizer (20 % of the RAM stays free). With 32
         # frames a 20x scan stood still whenever the SD card fell behind, with half
         # the RAM unused (FRAME, 2026-12-22).
         self._frame_saver = FrameSaveWorker(

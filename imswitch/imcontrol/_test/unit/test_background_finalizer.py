@@ -152,6 +152,20 @@ def test_imaging_waits_for_free_memory_while_the_writer_works():
     assert any("imaging waits" in text for _, text in log.lines)
 
 
+def test_what_waits_for_the_disk_is_not_free(monkeypatch, tmp_path):
+    """The system calls it available; the FRAME stood still for 12 s with 800 MB "available"."""
+    from imswitch.imcontrol.model.io import background_finalizer as module
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemAvailable: 2097152 kB\nDirty: 524288 kB\nWriteback: 262144 kB\nWritebackTmp: 9 kB\n")
+    monkeypatch.setattr(module.psutil, "virtual_memory", lambda: type("M", (), {"available": 2 * GB, "total": 8 * GB}))
+    monkeypatch.setattr(module, "open", lambda *a: open(meminfo), raising=False)
+    monkeypatch.delenv("IMSWITCH_MIN_FREE_RAM_MB", raising=False)
+    assert module.free_bytes() == 1.25 * GB
+    finalizer = BackgroundFinalizer(_FakeSaver(busy=True))
+    assert finalizer.reserve_bytes == int(1.6 * GB)
+    assert finalizer.wait_for_memory(1, should_stop=lambda: finalizer._memory_wait) > 0    # 1.25 GB: it waits
+
+
 def test_low_memory_with_nothing_to_write_lets_the_frame_through():
     log = _Log()
     finalizer = BackgroundFinalizer(_FakeSaver(busy=False), logger=log, reserve_bytes=1 * GB,

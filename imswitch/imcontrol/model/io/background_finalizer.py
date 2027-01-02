@@ -25,8 +25,10 @@ Back-pressure: the scan slows down, nothing is dropped.
   acquisition (``FrameSaveWorker.submit``).
 - The finalize gets a memory budget for its pyramid bands (``NgffImage``).
 
-The reserve is ``IMSWITCH_MIN_FREE_RAM_MB`` when set, else 10 % of the RAM,
-at least 400 MB and at most 2 GB.
+The reserve is ``IMSWITCH_MIN_FREE_RAM_MB`` when set, else 20 % of the RAM,
+at least 400 MB and at most 2 GB. With 10 %, and with what waits for the disk
+counted as free, a 20x scan on the FRAME left the computer so little that it
+stood still for 5 to 12 s at a time (2027-01-01 and -02).
 """
 
 import collections
@@ -46,7 +48,21 @@ def default_reserve_bytes() -> int:
     if env:
         return int(float(env) * MB)
     total = psutil.virtual_memory().total
-    return int(min(max(0.1 * total, 400 * MB), 2048 * MB))
+    return int(min(max(0.2 * total, 400 * MB), 2048 * MB))
+
+
+def free_bytes() -> int:
+    """RAM that can be had at once.
+
+    The system's "available" includes file data that is not on the disk yet: with a slow SD card
+    hundreds of MB that are free only when they are written."""
+    free = psutil.virtual_memory().available
+    try:
+        with open("/proc/meminfo") as f:
+            waiting = sum(int(line.split()[1]) for line in f if line.startswith(("Dirty:", "Writeback:")))
+    except OSError:             # not Linux
+        return free
+    return free - waiting * 1024
 
 
 class BackgroundFinalizer:
@@ -62,7 +78,7 @@ class BackgroundFinalizer:
         self.max_pending = max(1, int(max_pending))
         self.reserve_bytes = (default_reserve_bytes() if reserve_bytes is None
                               else int(reserve_bytes))
-        self._available = available_bytes or (lambda: psutil.virtual_memory().available)
+        self._available = available_bytes or free_bytes
         self._cond = threading.Condition()
         self._queue = collections.deque()
         self._outstanding = 0       # scheduled, not finished (saver queue, here, running)

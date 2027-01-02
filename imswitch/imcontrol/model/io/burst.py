@@ -21,18 +21,17 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 import numpy as np
-import psutil
 
 from imswitch.imcontrol.model.aufgaben.storage import ImageSpec, StackWriter
 
-from .background_finalizer import default_reserve_bytes
+from .background_finalizer import default_reserve_bytes, free_bytes
 
 MIN_FREE_DISK = 2 * 2 ** 30     # stop before the disk is full, or the file cannot be closed
 
 
 def queue_budget() -> int:
     """RAM (bytes) for frames that wait for the disk: half of what is free."""
-    return max(64 * 2 ** 20, (psutil.virtual_memory().available - default_reserve_bytes()) // 2)
+    return max(64 * 2 ** 20, (free_bytes() - default_reserve_bytes()) // 2)
 
 
 class BurstRecorder:

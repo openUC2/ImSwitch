@@ -351,7 +351,7 @@ class FrameSavingMixin:
         # Queue the write. ``submit`` BLOCKS when the queue is full,
         # which is intentional: it lets a slow disk back-pressure the
         # acquisition loop rather than silently dropping frames.
-        # maxsize=32 (see __init__) caps peak RAM at ~32 × frame_size.
+        # The RAM it takes is limited above (wait_for_memory).
         self._frame_saver.submit(
             ome_writer.write_frame,
             img_copy,

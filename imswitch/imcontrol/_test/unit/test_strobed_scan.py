@@ -18,6 +18,7 @@ from imswitch.imcontrol._test.unit.test_stagemap_strobe import StrobeLaser, cont
 from imswitch.imcontrol.controller.controllers.experiment_controller import strobed_sweep
 from imswitch.imcontrol.controller.controllers.experiment_controller.models import (
     Experiment, FocusMapConfig, NeighborPoint, Point)
+from imswitch.imcontrol.model import slide_scan
 from imswitch.imcontrol.model.aufgaben import storage
 
 PX = 100            # µm; a field has 4 x 4 pixels
@@ -172,6 +173,24 @@ def test_every_sweep_has_the_height_of_its_fields(strobed, tmp_path, monkeypatch
     for (_, _, column), (_, _, z) in _shown(_images(tmp_path)[0]).items():
         assert abs(z - 4990 - column) <= 1.5        # the board counts whole µm here
     assert len(c.mDetector.sweeps) == 2 * 3
+
+
+def test_the_slide_scanner_can_scan_strobed(strobed, tmp_path):
+    """The run as SlideScannerController builds it; two sections, one of them with a hole."""
+    c = strobed()
+    tiles = [{"x": 1000.0 + STEP * i, "y": 2000.0 + STEP * j, "iX": i, "iY": j} for j in range(2) for i in range(5)]
+    sections = [slide_scan.Section(id="a", tiles=tiles[:9]),
+                slide_scan.Section(id="b", tiles=[{**tile, "x": tile["x"] + 5000} for tile in tiles])]
+    plan = slide_scan.build_plan(
+        slide_scan.PlanRequest(slides=[slide_scan.SlideToScan(slot=1, sections=sections)], profile=slide_scan.ScanProfile(
+            objectiveSlot=1, light="lamp", intensity=100, focus="none", shading=False, strobed=True)),
+        slide_scan.Instrument(fov=(400, 400), pixel_um=PX, magnification=20, z=FOCUS, sources=["lamp", "red"]), "T1")
+    assert c.startWellplateExperiment(Experiment(**plan["experiment"]))["mode"] == "performance"
+    _over(c)
+    assert c._runError is None
+    first, second = _images(tmp_path)
+    _right(_shown(first), without=[(4, 1)])
+    _right(_shown(second), x0=6000)
 
 
 def test_a_line_is_split_where_it_must_be(monkeypatch):

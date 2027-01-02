@@ -62,9 +62,8 @@ class DigitalIOManager:
 
     def read_input(self, name: str) -> bool:
         line = self._line(self._inputs, name, "input")
-        reply = self._board.digitalin.get_digitalin(digitalinid=line)
-        reply = reply[0] if isinstance(reply, list) else reply
-        return bool(reply["digitalin"]["digitalinval"]) != (name in self._invert)
+        level = self._board.digitalin.get_digitalin(digitalinid=line)["digitalinval"]
+        return bool(level) != (name in self._invert)
 
     def wait_for_input(self, name: str, edge: str, timeout_s: Optional[float] = None) -> bool:
         """Wait for "rising"/"falling" (an edge needs the opposite level first) or

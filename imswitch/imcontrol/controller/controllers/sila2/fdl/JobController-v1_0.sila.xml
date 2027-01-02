@@ -1228,7 +1228,7 @@
   <DefinedExecutionError>
     <Identifier>FocusGuardNotSet</Identifier>
     <DisplayName>Focus Guard Not Set</DisplayName>
-    <Description>The setup of this real stage has no sila2.focusCeilingZ. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must set the focus ceiling.</Description>
+    <Description>This real stage has no Z limit (StageController.FocusCeiling is empty): no focus of an objective is stored, the Z direction toward the sample is not known, or the lens protection is off. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must store the focus of the objectives.</Description>
   </DefinedExecutionError>
   <DefinedExecutionError>
     <Identifier>JobFailed</Identifier>

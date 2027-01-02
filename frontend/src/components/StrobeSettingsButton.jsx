@@ -26,6 +26,7 @@ import {
   apiStageMapGetParams,
   apiStageMapSetParams,
 } from "../backendapi/apiStageMapController";
+import { useT } from "../i18n";
 
 // auto: the backend value an empty field stands for (the field shows empty).
 // scale: shown value = stored value * scale.
@@ -58,11 +59,12 @@ const toDraft = (params) =>
 const ms = (us) => `${(us / 1000).toFixed(1)} ms`;
 
 function CalibrationSummary({ result }) {
+  const t = useT();
   if (!result) return null;
   if (!result.success) {
     return (
       <Typography variant="caption" color="error">
-        {result.error || "Calibration failed"}
+        {result.error || t("Calibration failed")}
       </Typography>
     );
   }
@@ -71,21 +73,20 @@ function CalibrationSummary({ result }) {
   return (
     <Stack spacing={0.25}>
       <Typography variant="caption">
-        Flash delay {ms(result.bestDelayUs)}
-        {range ? ` (all rows lit from ${ms(range[0])} to ${ms(range[1])})` : ""}
+        {t("Flash delay {delay}", { delay: ms(result.bestDelayUs) })}
+        {range ? ` ${t("(all rows lit from {from} to {to})", { from: ms(range[0]), to: ms(range[1]) })}` : ""}
       </Typography>
       {result.widthUs !== undefined && (
         <Typography variant="caption">
-          Flash width {Math.round(result.widthFromUs)} → {Math.round(result.widthUs)} µs,
-          brightness {Math.round((result.level || 0) * 100)} %
+          {t("Flash width {widthFromUs} → {widthUs} µs, brightness {level} %", { widthFromUs: Math.round(result.widthFromUs), widthUs: Math.round(result.widthUs), level: Math.round((result.level || 0) * 100) })}
         </Typography>
       )}
       {result.windowFromUs !== undefined &&
         result.windowUs !== undefined &&
         Math.abs(result.windowUs - result.windowFromUs) > 1 && (
           <Typography variant="caption">
-            Exposure window {ms(result.windowFromUs)} → {ms(result.windowUs)}
-            {result.readoutUs ? ` (sensor readout ≈ ${ms(result.readoutUs)})` : ""}
+            {t("Exposure window {from} → {to}", { from: ms(result.windowFromUs), to: ms(result.windowUs) })}
+            {result.readoutUs ? ` ${t("(sensor readout ≈ {readout})", { readout: ms(result.readoutUs) })}` : ""}
           </Typography>
         )}
       {hints.map((h, i) => (
@@ -101,7 +102,15 @@ function CalibrationSummary({ result }) {
   );
 }
 
+// The computer's trigger comes up to 5 ms late: the exposure window needs the room.
+export const withComputerTrigger = (params, on) => ({
+  ...params,
+  strobeSoftwareTrigger: on,
+  strobeWindowMs: on ? Math.max(40, params.strobeWindowMs) : params.strobeWindowMs,
+});
+
 export default function StrobeSettingsButton({ disabled = false }) {
+  const t = useT();
   const dispatch = useDispatch();
   const lastCalibration = useSelector(
     (state) => stageMapSlice.getStageMapState(state)?.strobeCalibration,
@@ -120,7 +129,7 @@ export default function StrobeSettingsButton({ disabled = false }) {
         setDraft(toDraft(p));
         setError("");
       })
-      .catch(() => setError("Could not load the strobe settings"));
+      .catch(() => setError(t("Could not load the strobe settings")));
 
   const open = (e) => {
     setAnchor(e.currentTarget);
@@ -150,15 +159,17 @@ export default function StrobeSettingsButton({ disabled = false }) {
       setDraft(toDraft(params));
       return;
     }
-    const next = { ...params, [field.key]: value };
+    save({ ...params, [field.key]: value });
+  };
+
+  const save = (next) =>
     apiStageMapSetParams(next)
       .then(() => {
         setParams(next);
         setDraft(toDraft(next));
         setError("");
       })
-      .catch(() => setError("Could not save the strobe settings"));
-  };
+      .catch(() => setError(t("Could not save the strobe settings")));
 
   const calibrate = () => {
     setCalibrating(true);
@@ -171,7 +182,7 @@ export default function StrobeSettingsButton({ disabled = false }) {
         dispatch(
           stageMapSlice.setStrobeCalibration({
             success: false,
-            error: "Calibration request failed",
+            error: t("Calibration request failed"),
           }),
         ),
       )
@@ -180,9 +191,9 @@ export default function StrobeSettingsButton({ disabled = false }) {
 
   return (
     <>
-      <Tooltip title="Strobe timing and calibration" arrow>
+      <Tooltip title={t("Strobe timing and calibration")} arrow>
         <span>
-          <IconButton size="small" onClick={open} disabled={disabled}>
+          <IconButton size="small" aria-label={t("Strobe timing and calibration")} onClick={open} disabled={disabled}>
             <TuneIcon fontSize="small" />
           </IconButton>
         </span>
@@ -195,21 +206,21 @@ export default function StrobeSettingsButton({ disabled = false }) {
       >
         <Box sx={{ p: 2, width: 330 }}>
           <Typography variant="subtitle2" gutterBottom>
-            Strobe timing
+            {t("Strobe timing")}
           </Typography>
           {!params ? (
             <Typography variant="body2" color="text.secondary">
-              {error || "Loading…"}
+              {error || t("Loading…")}
             </Typography>
           ) : (
             <Stack spacing={1.25}>
               {FIELDS.map((f) => (
-                <Tooltip key={f.key} title={f.help} placement="left" arrow>
+                <Tooltip key={f.key} title={t(f.help)} placement="left" arrow>
                   <TextField
                     id={`strobe-${f.key}`}
                     size="small"
-                    label={`${f.label} (${f.unit})`}
-                    placeholder={f.auto !== undefined ? "auto" : undefined}
+                    label={`${t(f.label)} (${f.unit})`}
+                    placeholder={f.auto !== undefined ? t("auto") : undefined}
                     value={draft[f.key] ?? ""}
                     disabled={calibrating}
                     onChange={(e) => setDraft((d) => ({ ...d, [f.key]: e.target.value }))}
@@ -221,6 +232,19 @@ export default function StrobeSettingsButton({ disabled = false }) {
                   />
                 </Tooltip>
               ))}
+              <Tooltip title={t("For a camera without a trigger cable. The board still times the flash, so the frames are just as sharp; the prescan is a little slower.")} placement="left" arrow>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      size="small"
+                      checked={Boolean(params.strobeSoftwareTrigger)}
+                      onChange={(e) => save(withComputerTrigger(params, e.target.checked))}
+                      disabled={calibrating}
+                    />
+                  }
+                  label={<Typography variant="body2">{t("The computer triggers the camera")}</Typography>}
+                />
+              </Tooltip>
               <FormControlLabel
                 control={
                   <Checkbox
@@ -230,10 +254,10 @@ export default function StrobeSettingsButton({ disabled = false }) {
                     disabled={calibrating}
                   />
                 }
-                label={<Typography variant="body2">Adjust flash width to target brightness</Typography>}
+                label={<Typography variant="body2">{t("Adjust flash width to target brightness")}</Typography>}
               />
               <Tooltip
-                title="The stage stays still. Finds the delay at which one flash lights every sensor row, sets the flash width, then checks that each trigger gives one evenly lit frame at the prescan's frame rate. Results are saved."
+                title={t("The stage stays still. Finds the delay at which one flash lights every sensor row, sets the flash width, then checks that each trigger gives one evenly lit frame at the prescan's frame rate. Results are saved.")}
                 arrow
               >
                 <span>
@@ -245,7 +269,7 @@ export default function StrobeSettingsButton({ disabled = false }) {
                     disabled={calibrating}
                     startIcon={calibrating ? <CircularProgress size={16} /> : null}
                   >
-                    {calibrating ? "Calibrating…" : "Calibrate"}
+                    {calibrating ? t("Calibrating…") : t("Calibrate")}
                   </Button>
                 </span>
               </Tooltip>

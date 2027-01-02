@@ -1,9 +1,10 @@
 from imswitch.imcommon.model import initLogger
+from .GuardedStage import GuardedStageMixin
 from .PositionerManager import PositionerManager
 import threading
 import time
 
-class VirtualStageManager(PositionerManager):
+class VirtualStageManager(GuardedStageMixin, PositionerManager):
     # start_stage_scanning only moves: no camera triggers, so a firmware-timed
     # stage scan would wait for frames forever. Aufgaben hides fast_stage_scan.
     scanTriggersFrames = False
@@ -70,8 +71,16 @@ class VirtualStageManager(PositionerManager):
         axes = list(axis) if axis in ("XY", "XYZ") else [axis]
         values = list(value) if len(axes) > 1 else [value]
         offsets = self.stageOffsetPositions
-        self.checkTravelLimits({ax: (v if is_absolute else self._position.get(ax, 0) + v) + offsets.get(ax, 0)
-                                for ax, v in zip(axes, values)})
+        targets = {ax: (v if is_absolute else self._position.get(ax, 0) + v) + offsets.get(ax, 0)
+                   for ax, v in zip(axes, values)}
+        legs = self.guardLegs(targets)
+        if len(legs) > 1:       # one after the other: the lens is never up while XY crosses
+            for leg in legs:
+                name = "".join(leg)
+                user = [v - offsets.get(ax, 0) for ax, v in leg.items()]
+                self.move(user if len(leg) > 1 else user[0], name, is_absolute=True,
+                          is_blocking=is_blocking or leg is not legs[-1], speed=speed)
+            return
         before = dict(self._positioner.position)
         ox = self.stageOffsetPositions.get("X", 0)
         oy = self.stageOffsetPositions.get("Y", 0)
@@ -222,18 +231,22 @@ class VirtualStageManager(PositionerManager):
 
 
     def home_x(self, is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="X", is_absolute=True)
         self.setPosition(axis="X", value=0)
 
     def home_y(self,is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="Y", is_absolute=True)
         self.setPosition(axis="Y", value=0)
 
     def home_z(self,is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="Z", is_absolute=True)
         self.setPosition(axis="Z", value=0)
 
     def home_a(self, is_blocking):
+        self.checkHoming()
         self.move(value=0, axis="A", is_absolute=True)
         self.setPosition(axis="A", value=0)
 
@@ -284,7 +297,6 @@ class VirtualStageManager(PositionerManager):
         distance = target - start
         direction = 1.0 if distance >= 0 else -1.0
         period = periodUs / 1e6
-        stepSize = float(getattr(self, f"stepsize{axis}", 1) or 1)
         batch = []
         n = 0
         t0 = time.monotonic()
@@ -301,24 +313,21 @@ class VirtualStageManager(PositionerManager):
                     self.__logger.debug(f"Strobe trigger listener failed: {e}")
             batch.append((n, x))
             if len(batch) >= report:
-                self._emitStrobe(self._strobeReport(batch, stepSize))
+                self._emitStrobe(self._strobeReport(batch))
                 batch = []
             reached = travelled >= abs(distance)
             if (maxFrames > 0 and n >= maxFrames) or (maxFrames == 0 and reached):
                 break
             time.sleep(max(0.0, t0 + n * period - time.monotonic()))
         if batch:
-            self._emitStrobe(self._strobeReport(batch, stepSize))
-        aborted = self._strobeStop.is_set()
+            self._emitStrobe(self._strobeReport(batch))
         self._emitStrobe({
-            "type": "done", "frames": n, "camera": n, "flashes": n if strobe else 0,
-            "positions": n, "latch": 1, "strobe": int(strobe), "aborted": int(aborted),
-            "success": int(not aborted), "qid": 0})
+            "type": "done", "end": "stopped" if self._strobeStop.is_set() else "reached",
+            "frames": n, "camera": n, "flashes": n if strobe else 0, "positions": n, "latch": 1, "strobe": int(strobe)})
 
     @staticmethod
-    def _strobeReport(batch, stepSize):
-        return {"type": "report", "n": [b[0] for b in batch], "x": [b[1] for b in batch],
-                "x_steps": [int(round(b[1] * stepSize)) for b in batch]}
+    def _strobeReport(batch):
+        return {"type": "report", "n": [b[0] for b in batch], "x": [b[1] for b in batch]}
 
     def _emitStrobe(self, event):
         for cb in list(self._strobeCallbacks):
@@ -333,25 +342,21 @@ class VirtualStageManager(PositionerManager):
             self._strobeThread.join(timeout=2.0)
         return True
 
-    def registerStrobeSweepCallback(self, cb) -> bool:
+    def registerStrobeSweepCallback(self, cb):
         self._strobeCallbacks.append(cb)
-        return True
 
-    def unregisterStrobeSweepCallback(self, cb) -> bool:
-        try:
+    def unregisterStrobeSweepCallback(self, cb):
+        if cb in self._strobeCallbacks:
             self._strobeCallbacks.remove(cb)
-            return True
-        except ValueError:
-            return False
 
-    def start_stage_scanning(self, xstart=0, xstep=1, nx=100,
-                             ystart=0, ystep=1, zstart=0, zstep=1, nz=100, ny=100, tsettle=0.1, tExposure=50, illumination=None, led=None,
+    def start_stage_scanning(self, xstart=None, xstep=1, nx=100,
+                             ystart=None, ystep=1, zstart=None, zstep=1, nz=100, ny=100, tsettle=0.1, tExposure=50, illumination=None, led=None,
                              speed=None, acceleration=None, tTrig=None, **kwargs):
         """
         Start a stage scanning operation with the given parameters.
         Virtual implementation that simulates the scanning process.
         
-        :param xstart: Starting position in X direction.
+        :param xstart: Starting position in X direction (user frame), None: from here. So are ystart and zstart.
         :param xstep: Step size in X direction.
         :param nx: Number of steps in X direction.
         :param ystart: Starting position in Y direction.
@@ -372,6 +377,15 @@ class VirtualStageManager(PositionerManager):
             illumination = (0, 0, 0, 0)  # Default to no illumination
         if led is None:
             led = 0
+
+        xstart, ystart, zstart = (self._position.get(ax, 0) if start is None else start
+                                  for ax, start in (("X", xstart), ("Y", ystart), ("Z", zstart)))
+        area = {}
+        for ax, start, step, n in (("X", xstart, xstep, nx), ("Y", ystart, ystep, ny)):
+            first = start + self.stageOffsetPositions.get(ax, 0)
+            last = first + step * (max(int(n), 1) - 1)
+            area[ax] = (min(first, last), max(first, last))
+        self.checkMove(area)
 
         # For virtual stage, we simulate the scanning by updating positions
         # The actual movement will be handled by the experiment controller

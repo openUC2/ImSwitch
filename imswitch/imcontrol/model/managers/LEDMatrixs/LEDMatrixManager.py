@@ -1,9 +1,13 @@
 from abc import ABC, abstractmethod
-from typing import Union
+from typing import Dict, Optional, Tuple
 
 import numpy as np
 
 from . import ledgeometry
+
+
+class LEDMatrixError(RuntimeError):
+    """ The LEDs did not switch. """
 
 
 class LEDMatrixManager(ABC):
@@ -41,12 +45,17 @@ class LEDMatrixManager(ABC):
         self.valueRangeMax = 255
         self.valueRangeStep = 1
         self.valueUnits = ""
-        self.__currentState = None
+        self._shown = None   # what the LEDs show, see getState
 
 
     def name(self) -> str:
         """ Unique LEDMatrix name, defined in the LEDMatrix's setup info. """
         return self.__name
+
+    @property
+    def isStrip(self) -> bool:
+        """ One row of LEDs: a plain light, without rings, circles or halves. """
+        return 1 in (getattr(self, 'Nx', 0), getattr(self, 'Ny', 0))
 
     def setEnabled(self, enabled: bool) -> None:
         """ Sets whether the LEDMatrix is enabled. """
@@ -90,12 +99,29 @@ class LEDMatrixManager(ABC):
         """ Sets the value of the LEDMatrix. """
         pass
 
-    def getState(self) -> Union[None, str]:
-        """ Returns the state of the LEDMatrix. """
-        return self.__currentState
+    def _shows(self, method: str, *args, led: Optional[int] = None) -> None:
+        """ Remember a command as what the LEDs show now. One for a single LED (its index
+        ``led``) adds to what the others show. """
+        others = (self._shown or {}) if led is not None else {}
+        self._shown = {**others, led: (method, args)}
 
-    def setState(self, state) -> None:
-        """ Sets the state of the LEDMatrix. """
+    def getState(self) -> Optional[Dict]:
+        """ What the LEDs show, for setState; None: not known (no command sent yet). """
+        return self._shown
+
+    def setState(self, state: Optional[Dict]) -> None:
+        """ Show again what getState returned; None switches the LEDs off. """
+        for method, args in (state or {None: ('setAll', ((0, 0, 0),))}).values():
+            getattr(self, method)(*args)
+
+    @property
+    def rgb(self) -> Optional[Tuple[int, int, int]]:
+        """ (r, g, b) of all LEDs, (0, 0, 0) when off; None: a pattern, or not known. """
+        method, args = (self._shown or {}).get(None, (None, ()))
+        if method != 'setAll' or len(self._shown) > 1:
+            return None
+        state, colour = args
+        return tuple(int(v) for v in np.broadcast_to(colour, 3) * (np.sum(state) > 0))
 
     def setRing(self, radius: int, intensity: int) -> None:
         """ Sets the value of the LEDMatrix. """

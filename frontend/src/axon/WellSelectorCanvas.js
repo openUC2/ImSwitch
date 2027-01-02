@@ -1,6 +1,6 @@
-import React, { useRef, useEffect, useState, useMemo } from "react";
+import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
 import { forwardRef, useImperativeHandle } from "react";
-import { useDispatch, useSelector } from "react-redux";
+import { useDispatch, useSelector, useStore } from "react-redux";
 
 import * as wellSelectorSlice from "../state/slices/WellSelectorSlice.js";
 import * as experimentSlice from "../state/slices/ExperimentSlice.js";
@@ -13,6 +13,7 @@ import * as experimentStateSlice from "../state/slices/ExperimentStateSlice.js";
 
 import * as wsUtils from "./WellSelectorUtils.js";
 import * as areaBrush from "./areaBrush.js";
+import useReadPosition from "../hooks/useReadPosition.js";
 import { isScanned, scannedPoints } from "./CoordinateCalculator.js";
 import { fieldGridPositions, plateLayoutToWellLayout, turnCanvasPoint, wellPoint } from "./plateLayout.js";
 import apiExperimentControllerSetPlatePlacement from "../backendapi/apiExperimentControllerSetPlatePlacement.js";
@@ -42,6 +43,7 @@ import {
 import ZoomInIcon from "@mui/icons-material/ZoomIn";
 import ZoomOutIcon from "@mui/icons-material/ZoomOut";
 import FitScreenIcon from "@mui/icons-material/FitScreen";
+import { useT } from "../i18n";
 
 //##################################################################################
 
@@ -89,6 +91,7 @@ const LONG_PRESS_MS = 550; // hold this long without moving -> context menu
 const TAP_SLOP_PX = 10; // finger travel still counted as a tap
 
 const WellSelectorCanvas = forwardRef((props, ref) => {
+  const t = useT();
   const canvasRef = useRef(null);
   const parentRef = useRef(null);
   const isRendering = useRef(false);
@@ -107,8 +110,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   const [mouseDownPosition, setMouseDownPosition] = useState({ x: 0, y: 0 });
   const [mouseMovePosition, setMouseMovePosition] = useState({ x: 0, y: 0 });
 
-  // Position history for trace drawing
-  const [positionHistory, setPositionHistory] = useState([]);
+  // The last 1000 stage positions (Layers: Stage trail)
+  const trailRef = useRef([]);
 
   // "We are here" calibration dialog state. Holds the layout coordinate the
   // user right-clicked. Confirming overwrites the persisted stage offset so
@@ -158,13 +161,21 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   // The map turned round (180°) for a stage whose origin is at the front right
   // as seen by the user (FRAME), so plates look the way they lie.
   const mapTurnDeg = wellSelectorState.mapRotationDeg === 180 ? 180 : 0;
-  const positionState = useSelector(positionSlice.getPositionState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   const focusMapState = useSelector(focusMapSlice.getFocusMapState);
   const focusMapManualPoints = useSelector(focusMapSlice.getManualPoints);
   const overviewRegState = useSelector(overviewRegSlice.getOverviewRegistrationState);
   const stageMapState = useSelector(stageMapSlice.getStageMapState);
-  const runState = useSelector(experimentStateSlice.getExperimentState);
+  const scanPicture = useSelector(
+    (state) => experimentStateSlice.getExperimentState(state)?.scanPicture,
+  );
+  // The stage position and the tiles taken change several times a second during
+  // a run: they are read from the store when the map is painted (see below) or
+  // a point is made, not by rendering this component.
+  const store = useStore();
+  const readPosition = useReadPosition();
+  const readScannedTiles = () =>
+    experimentStateSlice.getExperimentState(store.getState())?.scannedTiles || [];
 
   // Preloaded overlay images cache (HTML Image objects)
   const overlayImagesRef = useRef({});
@@ -207,7 +218,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     },
     resetHistory: () => {
       //clear position history
-      setPositionHistory([]);
+      trailRef.current = [];
+      repaint(false);
     },
     clearFreehand: () => {
       setFreehandPoints([]);
@@ -298,35 +310,61 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   }, []); //TODO maybe add connection change
 
   //##################################################################################
-  useEffect(() => {
-    // Track position changes and add to history
-    if (positionState.x !== undefined && positionState.y !== undefined) {
-      const newPosition = { x: positionState.x, y: positionState.y };
-      
-      // Only add if position actually changed (avoid duplicates)
-      setPositionHistory(prevHistory => {
-        const lastPosition = prevHistory[prevHistory.length - 1];
-        if (!lastPosition || lastPosition.x !== newPosition.x || lastPosition.y !== newPosition.y) {
-          // Limit history to prevent memory issues (keep last 1000 points)
-          const updatedHistory = [...prevHistory, newPosition];
-          return updatedHistory.length > 1000 ? updatedHistory.slice(-1000) : updatedHistory;
-        }
-        return prevHistory;
-      });
-    }
-  }, [positionState.x, positionState.y]);
-
-  //##################################################################################
-  // renderCanvas repaints everything (wells, every tile, overlays, stage-map
-  // images). Mouse moves change state far faster than the screen refreshes, and
-  // repainting once per state change made drawing crawl. Coalesce to at most
-  // one repaint per animation frame, always with the latest closure.
+  // The map is painted in two layers. The base (plate, images, planned tiles:
+  // thousands of rectangles at 20x) is kept in a canvas of its own and painted
+  // again only when one of its inputs changed. What moves during a run (tiles
+  // taken, trail, microscope) and what follows the mouse is drawn over it at
+  // every repaint. At most one repaint per animation frame, with the latest
+  // closure: mouse moves change state far faster than the screen refreshes.
+  const baseRef = useRef({ canvas: null, dirty: true });
   const renderCanvasRef = useRef(null);
   useEffect(() => {
     renderCanvasRef.current = renderCanvas; // after render: renderCanvas is declared below
   });
   const renderFrameRef = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(renderFrameRef.current), []);
+  const repaint = useCallback((base = true) => {
+    if (base) baseRef.current.dirty = true;
+    if (renderFrameRef.current) return;
+    renderFrameRef.current = requestAnimationFrame(() => {
+      renderFrameRef.current = 0;
+      if (canvasRef.current) renderCanvasRef.current?.();
+    });
+  }, []);
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(renderFrameRef.current);
+      renderFrameRef.current = 0;
+    },
+    [],
+  );
+
+  // Follow the stage and the tiles taken without rendering
+  useEffect(() => {
+    // Not into the trail: what the store holds now may be the last session's.
+    let position = positionSlice.getPositionState(store.getState());
+    let tiles = experimentStateSlice.getExperimentState(store.getState())?.scannedTiles;
+    const follow = () => {
+      const state = store.getState();
+      const nextPosition = positionSlice.getPositionState(state);
+      const nextTiles = experimentStateSlice.getExperimentState(state)?.scannedTiles;
+      if (nextPosition === position && nextTiles === tiles) return;
+      // The scan's picture in the base is clipped to the tiles: a new run or
+      // "Clear scanned tiles" empties it, new tiles come with a new picture.
+      const fewer = (nextTiles?.length || 0) < (tiles?.length || 0);
+      position = nextPosition;
+      tiles = nextTiles;
+      const { x, y } = position || {};
+      const trail = trailRef.current;
+      const last = trail[trail.length - 1];
+      if (x != null && y != null && (last?.x !== x || last?.y !== y)) {
+        trail.push({ x, y });
+        if (trail.length > 1000) trail.shift();
+      }
+      repaint(fewer);
+    };
+    return store.subscribe(follow);
+  }, [store, repaint]);
+
   // The canvas takes its size from its box only when it repaints. A window
   // resize, the browser's zoom or another UI size change that box without a
   // state change: until the next repaint the old drawing was stretched over
@@ -334,51 +372,48 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   useEffect(() => {
     const box = canvasRef.current?.parentElement;
     if (!box || typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(() => {
-      if (renderFrameRef.current) return;
-      renderFrameRef.current = requestAnimationFrame(() => {
-        renderFrameRef.current = 0;
-        if (canvasRef.current) renderCanvasRef.current?.();
-      });
-    });
+    const observer = new ResizeObserver(() => repaint());
     observer.observe(box);
     return () => observer.disconnect();
-  }, []);
+  }, [repaint]);
+
+  // the point under the mouse is darker in this mode, and points are in the base
+  const hoverPosition = wellSelectorState.mode === Mode.SINGLE_SELECT ? mouseMovePosition : null;
   useEffect(() => {
-    // Draw canvas content when state changed
-    if (renderFrameRef.current) return;
-    renderFrameRef.current = requestAnimationFrame(() => {
-      renderFrameRef.current = 0;
-      if (canvasRef.current) renderCanvasRef.current();
-    });
+    repaint();
   }, [
-    freehandPoints,
-    freehandClosed,
+    repaint,
     scale,
     offset,
     wellSelectorState,
     experimentState,
-    mouseDownFlag,
-    mouseDownPosition,
-    mouseMovePosition,
-    positionState,
     objectiveState,
-    positionHistory,
+    mouseDownFlag, // the area under the brush leaves the base while it is painted
+    dragPointIndex,
+    hoverPosition,
     overviewRegState.overlayEnabled,
     overviewRegState.overlayOpacity,
     overviewRegState.overlayData,
-    focusMapState,
-    focusMapManualPoints,
     stageMapState.showOnWellplate,
     stageMapState.tiles,
     stageMapState.channels,
-    runState.scannedTiles,
+  ]);
+  useEffect(() => {
+    repaint(false);
+  }, [
+    repaint,
+    freehandPoints,
+    freehandClosed,
+    mouseDownPosition,
+    mouseMovePosition,
+    focusMapState,
+    focusMapManualPoints,
   ]);
 
   // The scan's picture: fetched when the backend says it changed, one request
   // at a time (a newer revision is fetched when it returns), one bitmap kept.
-  const scanPictureRev = runState.scanPicture?.rev ?? 0;
-  const scanPictureHasBox = !!runState.scanPicture?.bbox;
+  const scanPictureRev = scanPicture?.rev ?? 0;
+  const scanPictureHasBox = !!scanPicture?.bbox;
   useEffect(() => {
     apiStageMapGetScanPictureInfo()
       .then((info) => info && dispatch(experimentStateSlice.setScanPicture(info)))
@@ -390,7 +425,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     if (!scanPictureHasBox) {
       scanPictureRef.current.bitmap?.close?.();
       scanPictureRef.current = { bitmap: null, bbox: null, rev: scanPictureRev };
-      requestAnimationFrame(() => renderCanvas());
+      repaint();
       return;
     }
     if (f.busy) return;
@@ -403,7 +438,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           const bitmap = bbox ? await createImageBitmap(blob) : null;
           scanPictureRef.current.bitmap?.close?.();
           scanPictureRef.current = { bitmap, bbox, rev };
-          requestAnimationFrame(() => renderCanvas());
+          repaint();
         }
       } catch (e) {
         scanPictureRef.current.rev = f.wanted; // e.g. 404 before a scan: wait for the next one
@@ -484,7 +519,19 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       ctx.font = "12px Arial";
       ctx.fillStyle = strokeStyle;
       ctx.textAlign = "center";
-      fillTextUpright(ctx, well.name, x, y);
+      // A small circle inside another well (the slide holder's calibration mark
+      // in the middle of slide 1) would print its name over that well's name:
+      // its name goes under the circle instead.
+      const nested =
+        well.shape === "circle" &&
+        (experimentState.wellLayout?.wells || []).some(
+          (o) =>
+            o !== well &&
+            o.shape === "rectangle" &&
+            Math.abs(well.x - o.x) < o.width / 2 &&
+            Math.abs(well.y - o.y) < o.height / 2,
+        );
+      fillTextUpright(ctx, well.name, x, nested ? y + radius + 14 : y);
     }
   };
 
@@ -574,33 +621,57 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
 
     //------------ create canvas
 
+    // Gone (an image decoded after the map closed) or hidden (the plate map
+    // stays mounted under another viewport tab, its box 0 px wide): nothing to
+    // draw, and every µm would map to 0 px. The ResizeObserver repaints it
+    // when it is shown again.
     const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d");
-
-    //ctx.save();
-
-    // Get the parent element's width
-    const offsetWidth = canvas.parentElement.offsetWidth;
-    const clientWidth = canvas.parentElement.clientWidth;
-    //console.log("Parent width:", offsetWidth, clientWidth);
+    const clientWidth = canvas?.parentElement?.clientWidth || 0;
+    if (!canvas || clientWidth <= 0 || !(experimentState.wellLayout?.width > 0)) return;
 
     //set canvas dimensions
     const aspectRatio =
       experimentState.wellLayout.width / experimentState.wellLayout.height;
-    canvas.width = clientWidth;
-    canvas.height = clientWidth / aspectRatio;
-    //console.log("canvas", canvas.width, canvas.height, "---", aspectRatio);
+    const width = clientWidth;
+    const height = Math.floor(clientWidth / aspectRatio);
+    const base = baseRef.current;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      base.dirty = true;
+    }
 
-    let ratioX = canvas.width / experimentState.wellLayout.width;
-    let ratioY = canvas.height / experimentState.wellLayout.height;
-    //console.log("ratio", ratioX, ratioY, calcPixelToPhysicalRatio());
+    if (base.dirty) {
+      base.dirty = false;
+      base.canvas = base.canvas || document.createElement("canvas");
+      base.canvas.width = width; // also clears it and resets its drawing state
+      base.canvas.height = height;
+      drawBase(base.canvas.getContext("2d"));
+    }
 
-    //------------ clear all draws
+    const ctx = canvas.getContext("2d");
+    ctx.save();
+    ctx.clearRect(0, 0, width, height);
+    ctx.drawImage(base.canvas, 0, 0);
+    ctx.translate(offset.x, offset.y);
+    ctx.scale(scale, scale);
+    turnMap(ctx);
+    drawFront(ctx);
+    ctx.restore();
+  };
 
-    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  // The drawing turned round (Layers: "Stage origin at the bottom right"):
+  // everything after it is drawn in stage µm as before and the mouse is turned
+  // back in getLocalMousePosition.
+  const turnMap = (ctx) => {
+    if (mapTurnDeg !== 180) return;
+    ctx.translate(ctx.canvas.width, ctx.canvas.height);
+    ctx.rotate(Math.PI);
+  };
 
-    //------------ apply translation and scaling
-
+  // The base layer: plate, images, planned tiles (see baseRef)
+  const drawBase = (ctx) => {
+    const { canvas } = ctx;
     ctx.translate(offset.x, offset.y);
     ctx.scale(scale, scale);
 
@@ -629,15 +700,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     ctx.stroke(); // Apply the stroke
     ctx.fill();
 
-    //------------ turn the drawing round (Layers: "Stage origin at the bottom
-    // right"); everything below is drawn in stage µm as before and the mouse
-    // is turned back in getLocalMousePosition. The plate outline above stays:
-    // its notch marks where A1 lies on the map.
-    ctx.save();
-    if (mapTurnDeg === 180) {
-      ctx.translate(canvas.width, canvas.height);
-      ctx.rotate(Math.PI);
-    }
+    // The plate outline above is not turned: its notch marks where A1 lies.
+    turnMap(ctx);
 
     //------------ draw raster
     /*
@@ -697,6 +761,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         getRasterWidthAsPx() * (1 - (experimentState.parameterValue.overlapWidth || 0));
       const rasterHeightOverlapedPx =
         getRasterHeightAsPx() * (1 - (experimentState.parameterValue.overlapHeight || 0));
+      // No field yet (objective status not in) or an overlap of 100 %: no
+      // tiles to lay out; the rasters below refuse a step of 0.
+      const rasterOk = rasterWidthOverlapedPx > 0 && rasterHeightOverlapedPx > 0;
 
       //center square
       const pointCenterXpx = calcPhy2Px(itPoint.x); // - Math.min(squareWidth, getRasterWidthAsPx()) / 2;
@@ -724,7 +791,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         }));
 
       // n x n fields around a well's centre (plateLayout.wellPoint)
-      } else if (itPoint.fieldGrid) {
+      } else if (rasterOk && itPoint.fieldGrid) {
         neighborPointList = fieldGridPositions(
           itPoint,
           calcPx2Phy(rasterWidthOverlapedPx),
@@ -743,7 +810,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           iY: pos.iY
         }));
         
-      } else if (itPoint.wellMode === "pattern") {
+      } else if (rasterOk && itPoint.wellMode === "pattern") {
         // Generate pattern within wells
         const intersectingWells = wsUtils.findWellsAtPosition(itPoint, experimentState.wellLayout);
         let patternPositions = [];
@@ -772,7 +839,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           iY: pos.iY
         }));
         
-      } else if (itPoint.shape == Shape.CIRCLE) {
+      } else if (rasterOk && itPoint.shape == Shape.CIRCLE) {
         //calc neighbors
         const rasterCenterPx = {
           x: calcPhy2Px(itPoint.x),
@@ -786,7 +853,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           calcPhy2Px(itPoint.circleRadiusX),
           calcPhy2Px(itPoint.circleRadiusY)
         );
-      } else if (itPoint.shape == Shape.RECTANGLE) {
+      } else if (rasterOk && itPoint.shape == Shape.RECTANGLE) {
         //calc neighbors
         const rasterCenterPx = {
           x: calcPhy2Px(itPoint.x),
@@ -940,7 +1007,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       fillTextUpright(ctx, index, textX, textY);
     });
     ctx.globalAlpha = 1;
+  };
 
+  // What moves or follows the mouse, over the base layer
+  const drawFront = (ctx) => {
     //------------ tiles already taken in the run (filled = done)
     if (wellSelectorState.showScanned !== false) drawScannedTiles(ctx);
 
@@ -950,9 +1020,9 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     //------------ draw mode area select
 
     if (wellSelectorState.mode == Mode.AREA_SELECT) {
-      if (mouseDownFlag) {
-        // Use area select overlap settings from wellSelectorState
-        const areaOverlap = wellSelectorState.areaSelectOverlap || 0;
+      // Use area select overlap settings from wellSelectorState
+      const areaOverlap = wellSelectorState.areaSelectOverlap || 0;
+      if (mouseDownFlag && getRasterWidthAsPx() > 0 && getRasterHeightAsPx() > 0 && areaOverlap < 1) {
         
         // Define the square's position and size
         const rasterWidthOverlaped =
@@ -1153,8 +1223,6 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
 
     //------------ the brush ring follows the mouse
     drawBrushCursor(ctx);
-
-    ctx.restore();
   };
 
   //##################################################################################
@@ -1202,7 +1270,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       if (!slideData.imageBase64 || !slideData.stageBounds) return;
 
       const bounds = slideData.stageBounds;
-      const imgKey = slideData.slotId + "_" + (slideData.updatedAt || "");
+      // Keyed on the picture too: a line-up cuts the slide from another part of
+      // the overview with the same timestamp, and the old crop stayed on the map.
+      const b64 = slideData.imageBase64;
+      const imgKey = `${slideData.slotId}_${slideData.updatedAt || ""}_${b64.length}_${b64.slice(-32)}`;
 
       // Check if image is already cached
       let cachedImg = overlayImagesRef.current[imgKey];
@@ -1212,8 +1283,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         img.src = `data:${slideData.imageMimeType || "image/png"};base64,${slideData.imageBase64}`;
         img.onload = () => {
           overlayImagesRef.current[imgKey] = img;
-          // Trigger re-render by requesting animation frame
-          requestAnimationFrame(() => renderCanvas());
+          repaint();
         };
         return; // Skip this slide until image is loaded
       }
@@ -1257,6 +1327,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
 
     tiles.forEach((tile) => {
       if (tile.x == null || tile.y == null || !tile.image) return;
+      // The overview camera's tray picture is the map's prescan too (tissue
+      // detection works from it), but on the plate map it belongs to the
+      // "Overview camera image" layer, cut into slides and with its opacity.
+      if (tile.source === "overview") return;
       // Respect the channel visibility toggles from the StageMap app
       const channel = stageMapState.channels?.[tile.channel || "default"];
       if (channel && channel.visible === false) return;
@@ -1267,7 +1341,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         img.src = `data:image/jpeg;base64,${tile.image}`;
         img.onload = () => {
           stageMapTileImagesRef.current[tile.id] = img;
-          requestAnimationFrame(() => renderCanvas());
+          repaint();
         };
         return; // Skip this tile until its preview is decoded
       }
@@ -1292,7 +1366,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   // (the picture is a rectangle; outside the tiles it holds nothing).
   const drawScanPicture = (ctx) => {
     const { bitmap, bbox } = scanPictureRef.current;
-    const tiles = runState.scannedTiles || [];
+    const tiles = readScannedTiles();
     if (!bitmap || !bbox || tiles.length === 0) return;
     ctx.save();
     ctx.beginPath();
@@ -1528,7 +1602,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     if (stroke.index < 0) {
       const id = `brush_${Date.now()}`;
       const n = list.filter((p) => String(p.areaId || "").startsWith("brush_")).length + 1;
-      const base = { name: `Brushed area ${n}`, z: positionState?.z ?? 0, areaType: "free_scan", areaId: id, groupId: id };
+      const base = { name: `Brushed area ${n}`, z: readPosition().z ?? 0, areaType: "free_scan", areaId: id, groupId: id };
       const painted = areaBrush.brushedArea(base, stroke.mask, options);
       if (painted) {
         const { area, absorbed } = areaBrush.absorbOverlapping(list, -1, painted, options);
@@ -1598,7 +1672,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
 
   // Tiles the run has taken (sigExperimentTileAcquired), filled.
   const drawScannedTiles = (ctx) => {
-    const tiles = runState.scannedTiles || [];
+    const tiles = readScannedTiles();
     if (!tiles.length) return;
     ctx.fillStyle = MAP_COLORS.scanned;
     tiles.forEach((t) => {
@@ -1628,9 +1702,11 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   // The microscope: its field of view and a dot with a white rim at the centre,
   // the same size at any zoom. Red is used for nothing else on the map.
   const drawMicroscope = (ctx) => {
-    if (positionState?.x == null || positionState?.y == null) return;
-    const x = calcPhy2Px(positionState.x);
-    const y = calcPhy2Px(positionState.y);    const w = getRasterWidthAsPx();
+    const position = readPosition();
+    if (position.x == null || position.y == null) return;
+    const x = calcPhy2Px(position.x);
+    const y = calcPhy2Px(position.y);
+    const w = getRasterWidthAsPx();
     const h = getRasterHeightAsPx();
     ctx.strokeStyle = MAP_COLORS.microscope;
     ctx.lineWidth = 2 / scale;
@@ -1645,7 +1721,8 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
   };
 
   const drawPositionTrace = (ctx) => {
-    if (positionHistory.length < 2) return; // Need at least 2 points to draw a line
+    const trail = trailRef.current;
+    if (trail.length < 2) return; // Need at least 2 points to draw a line
     
     ctx.strokeStyle = MAP_COLORS.trail;
     ctx.lineWidth = 1.5 / scale;
@@ -1655,12 +1732,12 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     ctx.beginPath();
     
     // Convert first position to pixel coordinates and move to it
-    const firstPos = positionHistory[0];
+    const firstPos = trail[0];
     ctx.moveTo(calcPhy2Px(firstPos.x), calcPhy2Px(firstPos.y));
     
     // Draw lines to all subsequent positions
-    for (let i = 1; i < positionHistory.length; i++) {
-      const pos = positionHistory[i];
+    for (let i = 1; i < trail.length; i++) {
+      const pos = trail[i];
       ctx.lineTo(calcPhy2Px(pos.x), calcPhy2Px(pos.y));
     }
     
@@ -1858,14 +1935,13 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
     //drag mouse down
     //const canvasRect = canvasRef.current.getBoundingClientRect();
     const newMousePosition = getLocalMousePosition(e);
-    setMouseDownFlag(true);
     setMouseDownPosition(newMousePosition);
     // A finger has no hover, so the last move position is stale on touch.
     setMouseMovePosition(newMousePosition);
 
-    // Allow dragging only if Ctrl is pressed
+    // Ctrl+drag pans the map. Not a press of the active tool: with the flag
+    // set, releasing a pan in the Area or Well tool added an area or wells.
     if (e.ctrlKey) {
-      //handle drag
       setIsCanvasDragging(true);
       dragCanvasStart.current = {
         x: e.clientX - offset.x,
@@ -1873,6 +1949,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       };
       return;
     }
+    setMouseDownFlag(true);
 
     if (wellSelectorState.mode === Mode.BRUSH) {
       startBrushStroke(calcPxPoint2PhyPoint(newMousePosition), e.altKey);
@@ -2006,7 +2083,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
                 wellPoint(well, {
                   mode: wellSelectorState.wellScanMode || "whole",
                   grid: wellSelectorState.wellGridFields || 2,
-                  z: positionState?.z ?? 0,
+                  z: readPosition().z ?? 0,
                   condition: wellSelectorState.wellCondition || "",
                   loadName: experimentState.wellLayout?.labwareLoadName,
                   cupShape: wellSelectorState.cupSelectShape,
@@ -2051,7 +2128,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
             dispatch(
               experimentSlice.createPoint({
                 ...calcPxPoint2PhyPoint(shiftedPoint),
-                z: positionState?.z ?? 0,
+                z: readPosition().z ?? 0,
               })
             );
           });
@@ -2095,7 +2172,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
             experimentSlice.createPoint({
               x: centerPointPhy.x,
               y: centerPointPhy.y,
-              z: positionState?.z ?? 0,
+              z: readPosition().z ?? 0,
               shape: Shape.RECTANGLE,
               rectPlusX: xPlus,
               rectMinusX: xMinus,
@@ -2174,7 +2251,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           dispatch(
             experimentSlice.createPoint({
               ...calcPxPoint2PhyPoint(localPos),
-              z: positionState?.z ?? 0,
+              z: readPosition().z ?? 0,
             })
           );
         }
@@ -2332,7 +2409,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       // build action list
       if (pointIndex != -1) {
         actionList.push({
-          label: "Remove Point",
+          label: t("Remove Point"),
           action: () => (
             dispatch(experimentSlice.removePoint(pointIndex)),
             setShowMenu(false)
@@ -2340,13 +2417,13 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         });
       } else {
         actionList.push({
-          label: "Create Point",
+          label: t("Create Point"),
           action: () => (
             //createNewPoint(calcPxPoint2PhyPoint(menuPositionLocal)),
             dispatch(
               experimentSlice.createPoint({
                 ...calcPxPoint2PhyPoint(menuPositionLocal),
-                z: positionState?.z ?? 0,
+                z: readPosition().z ?? 0,
               })
             ),
             setShowMenu(false)
@@ -2366,7 +2443,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       const wellId = well?.id || well?.name;
       if (wellId) {
         actionList.push({
-          label: `${wellId} is centred now: place the plate`,
+          label: t("{wellId} is centred now: place the plate", { wellId }),
           action: async () => {
             setShowMenu(false);
             try {
@@ -2385,7 +2462,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
       }
     } else {
       actionList.push({
-        label: "We are here (shift stage coordinates)",
+        label: t("We are here (shift stage coordinates)"),
         action: () => {
           setCalibError("");
           setCalibConfirm({
@@ -2455,14 +2532,14 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
           opacity: 0.92,
         }}
       >
-        <IconButton aria-label="Zoom in" onClick={() => zoomBy(1.4)} disabled={scale >= ZOOM_MAX}>
+        <IconButton aria-label={t("Zoom in")} onClick={() => zoomBy(1.4)} disabled={scale >= ZOOM_MAX}>
           <ZoomInIcon />
         </IconButton>
-        <IconButton aria-label="Zoom out" onClick={() => zoomBy(1 / 1.4)} disabled={scale <= ZOOM_MIN}>
+        <IconButton aria-label={t("Zoom out")} onClick={() => zoomBy(1 / 1.4)} disabled={scale <= ZOOM_MIN}>
           <ZoomOutIcon />
         </IconButton>
         <IconButton
-          aria-label="Reset view"
+          aria-label={t("Reset view")}
           onClick={() => {
             setScale(1);
             setOffset({ x: 0, y: 0 });
@@ -2512,7 +2589,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
               color: "text.secondary",
             }}
           >
-            Cancel
+            {t("Cancel")}
           </Button>
         </Paper>
       )}
@@ -2523,20 +2600,10 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
         open={!!calibConfirm}
         onClose={() => !calibBusy && setCalibConfirm(null)}
       >
-        <DialogTitle>Overwrite stored stage offset?</DialogTitle>
+        <DialogTitle>{t("Overwrite stored stage offset?")}</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            About to record the current physical stage position as the layout
-            coordinate (
-            {calibConfirm ? calibConfirm.x.toFixed(1) : "?"},{" "}
-            {calibConfirm ? calibConfirm.y.toFixed(1) : "?"}
-            ) um. After this the stage will report exactly that coordinate at
-            this physical place. The previously persisted offset will be
-            overwritten, and every position stored in stage coordinates (saved
-            points, plate placements, focus maps) then names another place. The
-            travel limits, the loading and the transport position are kept in
-            motor positions and stay. On a FRAME the calibration wizard measures
-            this offset.
+            {t("About to record the current physical stage position as the layout coordinate ({x}, {y}) um. After this the stage will report exactly that coordinate at this physical place. The previously persisted offset will be overwritten, and every position stored in stage coordinates (saved points, plate placements, focus maps) then names another place. The travel limits, the loading and the transport position are kept in motor positions and stay. On a FRAME the calibration wizard measures this offset.", { x: calibConfirm ? calibConfirm.x.toFixed(1) : "?", y: calibConfirm ? calibConfirm.y.toFixed(1) : "?" })}
           </DialogContentText>
           {calibError && (
             <DialogContentText sx={{ color: "error.main", mt: 1 }}>
@@ -2549,7 +2616,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
             onClick={() => setCalibConfirm(null)}
             disabled={calibBusy}
           >
-            Cancel
+            {t("Cancel")}
           </Button>
           <Button
             onClick={async () => {
@@ -2574,7 +2641,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
                 });
                 setCalibConfirm(null);
               } catch (e) {
-                setCalibError(`Failed: ${e.message || e}`);
+                setCalibError(t("Failed: {message}", { message: e.message || e }));
               } finally {
                 setCalibBusy(false);
               }
@@ -2583,7 +2650,7 @@ const WellSelectorCanvas = forwardRef((props, ref) => {
             color="success"
             disabled={calibBusy}
           >
-            {calibBusy ? "Storing…" : "Confirm & store"}
+            {calibBusy ? t("Storing…") : t("Confirm & store")}
           </Button>
         </DialogActions>
       </Dialog>

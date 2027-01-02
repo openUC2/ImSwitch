@@ -71,6 +71,9 @@ dependencies = [
     # this once an ome-zarr-models release supports it.
     "pydantic-zarr<0.11",
     "ome-types>=0.5",
+    # xsdata 27.1 (2027-01-01) dropped the XmlWriterEvent that ome-types (up to 0.7.0, which
+    # allows any xsdata>=24.4) imports, so ImSwitch did not start. Lift this once ome-types supports it.
+    "xsdata<27",
     "jsonschema>=4.0",
     "aiohttp>=3.9.4",
     # arkitekt releases near-daily with sub-dep bounds that do not hold, and its
@@ -89,7 +92,7 @@ dependencies = [
     "msgpack>=1.0.4",
     "esptool",
     "av==13.1.0",
-    "uc2-rest>=0.2.0.48",  # named stepper ids (axes beyond XYZA)
+    "uc2-rest>=0.3.0.1",  # serial protocol 3
     # the Deconvolve recipe and worker (ProcessingController). A git URL until it is on PyPI;
     # PyPI refuses uploads that depend on URLs, so change it to "uc2-deconvolution>=0.1" then.
     "uc2-deconvolution @ git+https://github.com/openUC2/uc2-deconvolution@v0.2.0",

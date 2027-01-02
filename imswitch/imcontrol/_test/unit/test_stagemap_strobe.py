@@ -14,13 +14,12 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from imswitch.imcontrol._test.unit.simulated_stage import make_stage, wait_for
 from imswitch.imcontrol.controller.controllers.StageMapController import (
-    StageMapController, StageMapParams, estimateProfileShift, pairStrobeFrames,
+    StageMapController, StageMapParams, estimateProfileShift, pairStrobeFrames, spreadBands,
     pickStrobeDelay, strobeAutoDelayUs, strobeFrameKeys, strobeRowScore, strobeSweepResult,
-    strobeVelocity, applyStrobeSettings, strobeSettings, strobeFullScale, strobeLitRange,
+    applyStrobeSettings, strobeSettings, strobeFullScale, strobeLitRange,
     strobeWidthForLevel, strobeFrameCheck, strobeCheckHints, STROBE_PERSISTED_FIELDS)
-from imswitch.imcontrol.model.managers.lasers.ESP32LEDLaserManager import ESP32LEDLaserManager
-from imswitch.imcontrol.model.managers.positioners.ESP32StageManager import ESP32StageManager
 from imswitch.imcontrol.model.managers.positioners.VirtualStageManager import VirtualStageManager
 
 PERIOD_US = 33333.0
@@ -46,6 +45,13 @@ def test_pairing_is_relative_to_the_first_trigger_index():
     assert [p[2] for p in pairs] == pytest.approx(list(x))
 
 
+def test_after_the_last_trigger_the_stage_is_on_its_way_to_the_end():
+    """Three places are too few for a ramp; the flash comes half a period after its trigger."""
+    for end, last in ((500.0, 250.0), (230.0, 230.0)):      # µm; it stops there
+        pairs = pairStrobeFrames([7, 8, 9], [1, 2, 3], [0.0, 100.0, 200.0], 100000, 50000, (0.0, end, 1000.0))
+        assert [x for _, _, x in pairs] == pytest.approx([50, 150, last])
+
+
 def test_pairing_tolerates_gaps_in_frames_and_in_reports():
     n = np.arange(1, 13)
     x = 5.0 * (n - 1)
@@ -64,23 +70,50 @@ def test_pairing_tolerates_gaps_in_frames_and_in_reports():
 
 
 @pytest.mark.parametrize("direction", [1.0, -1.0])
-def test_positions_are_corrected_by_v_times_delay_in_both_directions(direction):
-    speed = 20000.0                     # µm/s
-    delayUs = 5000.0
-    n = np.arange(1, 21)
-    x = 1000.0 + direction * speed * (n - 1) * PERIOD_US * 1e-6
-    v = strobeVelocity(n, x, PERIOD_US)
-    assert v == pytest.approx(np.full(n.size, direction * speed))
+def test_a_frame_belongs_where_the_stage_was_at_its_flash(direction):
+    delayUs = 0.6 * PERIOD_US
+    # speeds up over the first interval, slows down in the last one, then rests
+    x = 1000.0 + direction * np.array([0.0, 40, 140, 240, 340, 400, 420])
+    n = np.arange(1, 8)
     pairs = pairStrobeFrames(n + 7, n, x, PERIOD_US, delayUs)
-    shift = direction * speed * delayUs * 1e-6    # 100 µm ahead in travel direction
-    assert [p[2] for p in pairs] == pytest.approx(list(x + shift))
+    assert [p[2] for p in pairs] == pytest.approx(list(1000 + direction * np.array([24, 100, 200, 300, 376, 412, 420])))
 
 
-def test_velocity_is_taken_across_report_gaps():
+@pytest.mark.parametrize("speed, period", [(25000.0, 0.067), (7800.0, 0.176), (-25000.0, 0.067)])
+def test_the_ramps_at_the_ends_of_a_line_are_followed(speed, period):
+    """Too few positions there to draw a line between two of them: measured on a FRAME, up to 100 um off."""
+    a, length, v = 300000.0, 5500.0, abs(speed)
+    end = length / v + v / a
+
+    def way(t):
+        t = np.clip(t, 0, end)
+        d = np.where(t < v / a, a * t * t / 2, np.where(t < end - v / a, v * (t - v / a / 2), length - a * (end - t) ** 2 / 2))
+        return 1000.0 + d if speed > 0 else 1000.0 + length - d
+
+    n = np.arange(1, 6)
+    x = way((n - 1) * period - 0.003)
+    true, move = way((n - 1) * period - 0.003 + 0.039), (x[0], 6500.0 if speed > 0 else 1000.0, v)
+    placed = [p[2] for p in pairStrobeFrames(n, n, x, period * 1e6, 39000.0, move)]
+    assert placed == pytest.approx(list(true), abs=1)
+    assert np.abs([p[2] for p in pairStrobeFrames(n, n, x, period * 1e6, 39000.0)] - true).max() > 40
+    # a stage that does not move so is placed between its positions
+    odd = x + np.array([0, 0, 400, 0, 0])
+    *between, last = pairStrobeFrames(n, n, odd, period * 1e6, 39000.0, move)
+    assert between == pairStrobeFrames(n, n, odd, period * 1e6, 39000.0)[:-1] and last[2] == move[1]
+
+
+def test_a_lost_report_is_bridged():
     n = np.array([1, 2, 3, 7, 8, 9])
-    x = 3.0 * (n - 1)
-    assert strobeVelocity(n, x, 1e6) == pytest.approx(np.full(6, 3.0))
-    assert strobeVelocity([4], [1.0], PERIOD_US) == pytest.approx([0.0])
+    pairs = pairStrobeFrames(np.arange(9), n, 3.0 * (n - 1), 1e6, 0.5e6)
+    assert [p[2] for p in pairs[:-1]] == pytest.approx([3.0 * (k + 0.5) for k in range(8)])
+
+
+def test_unevenly_spaced_pictures_show_everything_in_its_place():
+    """The ends of a line, where the stage speeds up and slows down: the pictures lie closer there."""
+    world = np.tile(np.arange(400.0), (3, 1))
+    strip = spreadBands([(x, world[:, x - 40:x + 40]) for x in (40, 60, 120, 180, 215)], 0.0, 400.0, 400.0, 1.0)
+    seen = strip.max(axis=0) > 0
+    assert strip[1][seen] == pytest.approx(np.arange(400.0)[seen], abs=1) and seen[1:254].all()
 
 
 def test_frame_keys_fall_back_when_the_camera_reports_no_trigger_index():
@@ -135,7 +168,7 @@ def test_min_period_follows_the_camera_frame_rate_and_the_sweeps_findings():
 
 
 def test_sweep_events_are_merged_in_arrival_order():
-    events = [{"type": "report", "n": [1, 2], "x": [0.0, 5.0], "x_steps": [0, 5]},
+    events = [{"type": "report", "n": [1, 2], "x": [0.0, 5.0]},
               {"type": "report", "n": [3, 4, 5], "x": [10.0, 15.0]},   # short x: cut
               {"type": "done", "frames": 5, "camera": 5}]
     n, x, done = strobeSweepResult(events)
@@ -180,95 +213,34 @@ def test_calibration_picks_a_delay_where_every_row_is_open():
 # Manager pass-throughs
 # --------------------------------------------------------------------------- #
 
-class FakeMotor:
-    def __init__(self):
-        self.started, self.callbacks, self.stopped = [], [], 0
-
-    def has_strobe_sweep(self, timeout=1.0):
-        return True
-
-    def start_strobe_sweep(self, **kwargs):
-        self.started.append(kwargs)
-
-    def stop_strobe_sweep(self):
-        self.stopped += 1
-
-    def register_strobesweep_callback(self, cb):
-        self.callbacks.append(cb)
-
-    def unregister_strobesweep_callback(self, cb):
-        self.callbacks.remove(cb)
-
-
-def esp32_stage(motor, offsetX=0.0):
-    stage = ESP32StageManager.__new__(ESP32StageManager)
-    stage._motor = motor
-    stage._ESP32StageManager__logger = logging.getLogger("test")
-    stage._PositionerManager__name = "ESP32Stage"
-    stage.stageOffsetPositions = {"X": offsetX, "Y": 0, "Z": 0, "A": 0}
-    stage._strobeAxis, stage._strobeCallbacks = "X", {}
-    stage._speed = {"X": 1000, "Y": 1000, "Z": 1000, "A": 1000}
-    stage._axes, stage.axisIds = ["X", "Y", "Z", "A"], {"A": 0, "X": 1, "Y": 2, "Z": 3}
-    stage.limitEnabled = {ax: False for ax in stage._axes}
-    stage.minPos = {ax: -np.inf for ax in stage._axes}
-    stage.maxPos = {ax: np.inf for ax in stage._axes}
-    return stage
-
-
 def test_esp32_stage_sweeps_in_the_user_frame():
-    motor = FakeMotor()
-    stage = esp32_stage(motor, offsetX=500.0)
+    stage, board = make_stage(offsets={"X": 500})
     got = []
-    assert stage.hasStrobeSweep() is True
-    assert stage.registerStrobeSweepCallback(got.append) is True
-    assert stage.startStrobeSweep(axis="X", target=1000.0, speed=15000, period_us=33333,
-                                  laser=4, delay_us=1200, width_us=20, max_frames=0) is True
-    sent = motor.started[0]
-    assert sent["target"] == 1500.0 and sent["is_absolute"] is True   # device = user + offset
-    assert (sent["speed"], sent["laser"]) == (15000, 4)
-    assert (sent["delay_us"], sent["width_us"]) == (1200, 20)
-    motor.callbacks[0]({"type": "report", "n": [1, 2], "x": [1500.0, 1600.0], "x_steps": [0, 0]})
-    motor.callbacks[0]({"type": "done", "frames": 2})
-    assert got[0]["x"] == [1000.0, 1100.0] and got[1]["type"] == "done"
-    assert stage.unregisterStrobeSweepCallback(got.append) is True
-    assert motor.callbacks == []
+    stage.registerStrobeSweepCallback(got.append)
+    stage.move(0, "X", is_absolute=True)
+    assert stage.startStrobeSweep(axis="X", target=1500, speed=50000, period_us=10000, laser=4, delay_us=1200, width_us=20)
+    wait_for(lambda: got and got[-1]["type"] == "done")
+    sent = board.requests[-1]["strobesweep"]
+    assert (sent["axis"], sent["target"], sent["speed"]) == (1, 2000, 50000)       # device = user + offset
+    assert (sent["laser"], sent["delayUs"], sent["widthUs"]) == (4, 1200, 20)
+    assert strobeSweepResult(got) == ([1, 2, 3, 4], [0, 500, 1000, 1500], got[-1])
+    assert (got[-1]["end"], got[-1]["frames"], got[-1]["camera"]) == ("reached", 4, 4)
+    stage.unregisterStrobeSweepCallback(got.append)
+    assert stage.startStrobeSweep(target=0, speed=100)
+    assert stage.stopStrobeSweep() and got[-1]["frames"] == 4
 
 
 def test_esp32_stage_respects_the_soft_limits():
-    motor = FakeMotor()
-    stage = esp32_stage(motor)
-    stage.limitEnabled["X"], stage.minPos["X"], stage.maxPos["X"] = True, 0.0, 5000.0
+    stage, board = make_stage(limitXenabled=True, minX=0, maxX=5000)
     assert stage.startStrobeSweep(axis="X", target=6000.0, speed=1000) is False
-    assert motor.started == []
+    assert not any("strobesweep" in request for request in board.requests)
 
 
-def test_old_uc2rest_reports_no_strobe_support():
-    stage = esp32_stage(object())
-    assert stage.hasStrobeSweep() is False
-    assert stage.startStrobeSweep(target=10.0) is False
-    assert stage.registerStrobeSweepCallback(lambda e: None) is False
-    assert stage.stopStrobeSweep() is False
-
-
-def esp32_laser(laser):
-    manager = ESP32LEDLaserManager.__new__(ESP32LEDLaserManager)
-    manager._laser = laser
-    manager.channel_index = 4
-    manager._ESP32LEDLaserManager__logger = logging.getLogger("test")
-    return manager
-
-
-def test_laser_set_strobe_passes_through_and_degrades():
-    calls = []
-
-    def set_strobe(channel, enable=True, delay_us=0, width_us=20, timeout=2.0):
-        calls.append((channel, enable, delay_us, width_us))
-        return {"strobe": {"supported": 1, "enabled": int(enable)}, "return": 1}
-
-    reply = esp32_laser(SimpleNamespace(set_strobe=set_strobe)).setStrobe(True, 1200.4, 20)
-    assert reply["strobe"]["supported"] == 1
-    assert calls == [(4, True, 1200, 20)]
-    assert esp32_laser(SimpleNamespace()).setStrobe(True) is None   # old uc2rest
+def test_firmware_without_the_strobe_module():
+    stage, board = make_stage()
+    for modules, can in (({"strobesweep": 1}, True), ({}, False)):
+        board.answers["/modules_get"] = {"modules": modules}
+        assert stage.hasStrobeSweep() is can
 
 
 # --------------------------------------------------------------------------- #
@@ -332,7 +304,7 @@ class TriggeredCamera:
         self.pixelSizeUm = [1, 1.0, 1.0]
         self.shape = (self.W, self.H)
         self._buffer, self._lock, self.frameNum = [], threading.Lock(), 0
-        self._start = 0.0
+        self._start, self.cable, self.softwareTriggers = 0.0, True, 0
         stage.strobeTriggerListeners.append(self.onTrigger)
 
     def render(self, x):
@@ -351,6 +323,12 @@ class TriggeredCamera:
 
     def setTriggerSource(self, source):
         self.parameters["trigger_source"].value = source
+
+    def sendSoftwareTrigger(self):
+        self.softwareTriggers += 1
+        if self.parameters["trigger_source"].value == "Internal trigger":
+            n = self.stage.strobeSweepRequest["reported"] = self.stage.strobeSweepRequest.get("reported", 0) + 1
+            self.expose(n, self.stage.getPosition()["X"])
 
     def flushBuffers(self):
         with self._lock:
@@ -372,8 +350,10 @@ class TriggeredCamera:
         return chunk + (np.array(times),) if self.withArrivals else chunk
 
     def onTrigger(self, n, x):
-        if self.parameters["trigger_source"].value != "External trigger":
-            return
+        if self.cable and self.parameters["trigger_source"].value == "External trigger":
+            self.expose(n, x)
+
+    def expose(self, n, x):
         req = self.stage.strobeSweepRequest
         delay = float(req["delay_us"] or 0.0)
         if self.mode == "rolling":
@@ -414,11 +394,11 @@ class Lasers(dict):
 
 class StrobeLaser:
     def __init__(self, channel=4):
-        self.channel_index, self.enabled, self.calls = channel, False, []
+        self.channel_index, self.enabled, self.calls, self.longest = channel, False, [], 1000
 
     def setStrobe(self, enable, delayUs=0, widthUs=20):
         self.calls.append((bool(enable), delayUs, widthUs))
-        return {"strobe": {"supported": 1}}
+        return {"strobe": {"supported": 1, "widthUs": min(widthUs, self.longest)}}
 
 
 def controller(stage, camera, lasers, **params):
@@ -491,6 +471,23 @@ def _strips_of(ctrl):
 def _truth(w, span, strip):
     cols = np.round(np.linspace(0, span, strip.shape[1])).astype(int) + MARGIN
     return np.tile(w[cols], (strip.shape[0], 1))
+
+
+def test_strobed_sweep_counts_the_speed_in_motor_steps():
+    """A motor step of 0.5 µm: 1000 steps/s are 500 µm/s, one 64 µm field per 128 ms,
+    and the camera's limit of 64 µm per 33 ms is twice as many steps."""
+    for speed, expected in ((1000.0, 1000.0), (20000.0, 2 * 64.0 / 0.033)):
+        stage = virtual_stage()
+        stage.stepSizes = {"X": -0.5}
+        ctrl = controller(stage, TriggeredCamera(stage, world(np.random.default_rng(6), 2000), readoutUs=30000.0),
+                          {"LED": StrobeLaser()}, prescanStrobe=True, strobeWindowMs=2.0, strobeDelayUs=100.0)
+        asked = []
+        ctrl._runStrobeSweep = lambda target, speed, periodUs, *a, **k: asked.append((speed, periodUs))
+        ctrl._sweepLine = lambda *a: None
+        ctrl._prescanLoop(0.0, 2000.0, 0.0, 0.0, 100.0, speed, None, 0.0, 4)
+        steps, periodUs = asked[0]
+        assert steps == pytest.approx(expected, rel=1e-3)
+        assert steps * 0.5 * periodUs * 1e-6 <= 64.0 + 1e-6          # no gap between the fields
 
 
 def test_strobed_sweep_paces_itself_by_the_cameras_frame_rate():
@@ -742,6 +739,46 @@ def test_frame_check_classifies_every_way_a_frame_can_miss_its_flash():
     assert good == ["Every trigger gave one frame lit by one flash, at one frame per 31.0 ms."]
     tight = strobeCheckHints(dict(ok, periodUs=31000), (10000, 11000), 30000, 0.6)
     assert tight[0].startswith("Every trigger") and "timing margin" in tight[1]
+
+
+def test_without_a_trigger_cable_the_computer_triggers_the_camera():
+    stage = virtual_stage()
+    camera = TriggeredCamera(stage, world(np.random.default_rng(0), 100), mode="rolling", minPeriodUs=0)
+    camera.cable = False
+    ctrl = controller(stage, camera, {"LED": StrobeLaser()}, strobeWindowMs=2.0)
+    ctrl._emitStatus = lambda: None
+    result = ctrl.calibrateStageMapStrobe(delayStepUs=500, framesPerDelay=2, testFrames=4)
+    assert not result["success"] and "Trigger cable missing" in result["error"]
+    ctrl.params.strobeSoftwareTrigger = True
+    result = ctrl.calibrateStageMapStrobe(delayStepUs=500, framesPerDelay=2, testFrames=4)
+    assert result["success"] and result["matched"], result
+    assert result["periodUs"] == 2000 + 1000 + 5000             # the computer's trigger is not as even
+    assert result["bestDelayUs"] == result["litRangeUs"][1]     # it comes late at times, never early
+    assert camera.softwareTriggers and stage.strobeSweepRequest["report"] == 1
+    assert camera.parameters["trigger_source"].value == "Continous"
+
+
+def test_a_prescan_without_a_trigger_cable_ends_after_its_first_line_and_says_why():
+    stage = virtual_stage()
+    camera = TriggeredCamera(stage, world(np.random.default_rng(0), 500))
+    camera.cable = False
+    ctrl = controller(stage, camera, {"LED": StrobeLaser()}, prescanStrobe=True, strobeWindowMs=2.0)
+    asked, sweep = [], ctrl._runStrobeSweep
+    ctrl._runStrobeSweep = lambda *a, **k: (asked.append(a[0]), sweep(*a, **k))[1]
+    ctrl._prescanLoop(0.0, 500.0, 0.0, 300.0, 100.0, 20000.0, None, 0.0, 4)
+    assert len(asked) == 1 and ctrl._lastError.startswith("Trigger cable missing")
+
+
+def test_the_flash_is_not_calibrated_beyond_what_the_board_allows():
+    stage = virtual_stage()
+    camera = TriggeredCamera(stage, world(np.random.default_rng(0), 100), mode="rolling", perUs=5.0)
+    laser = StrobeLaser()
+    laser.longest = 20
+    ctrl = controller(stage, camera, {"LED": laser}, strobeWindowMs=3.0, strobeWidthUs=15)
+    ctrl._emitStatus = lambda: None
+    result = ctrl.calibrateStageMapStrobe(delayStepUs=250, framesPerDelay=2, testFrames=4)
+    assert result["success"] and result["widthUs"] == 20
+    assert any("dim" in hint for hint in result["hints"])
 
 
 def test_full_calibration_in_simulation_sets_delay_width_and_frame_rate(tmp_path):

@@ -14,6 +14,8 @@ import {
   completeTour,
 } from "../state/slices/OnboardingSlice.js";
 import { getThemeState } from "../state/slices/ThemeSlice.js";
+import { showTourStep } from "../utils/tourStep.js";
+import { useT } from "../i18n";
 
 // Plugin (view) on which the tour is anchored. The first-run tour only makes
 // sense on the Live View, where all highlighted elements live.
@@ -32,16 +34,21 @@ const INTRO_OPTIONS = {
   exitOnEsc: true,
   keyboardNavigation: true,
   disableInteraction: true,
-  scrollToElement: true,
-  nextLabel: "Next",
-  prevLabel: "Back",
-  doneLabel: "Done",
+  scrollToElement: false, // it places the highlight before the panel has scrolled: bringIntoView
   skipLabel: "✕",
   overlayOpacity: 0.6,
   tooltipClass: "imswitch-introjs-tooltip",
   highlightClass: "imswitch-introjs-highlight",
   // Allow simple HTML (bold, line breaks, the group chip) inside step text.
   tooltipRenderAsHtml: true,
+};
+
+// The panels scroll in columns of their own. Bring the step's element into view before the
+// highlight is placed on it.
+const bringIntoView = (element) => {
+  if (!element?.isConnected || !element.scrollIntoView) return;
+  const tall = element.getBoundingClientRect().height > window.innerHeight * 0.7;
+  element.scrollIntoView({ block: tall ? "start" : "center", behavior: "instant" });
 };
 
 const escapeHtml = (value) =>
@@ -67,10 +74,11 @@ const escapeHtml = (value) =>
  * Returns the intro.js `steps` plus a parallel `groups` array used to power the
  * "Skip section" button.
  */
-const buildSteps = () => {
+const buildSteps = (t) => {
   const steps = [];
   const groups = [];
   const targets = [];
+  const ids = [];
 
   for (const step of ONBOARDING_TOUR_STEPS) {
     let element;
@@ -90,15 +98,16 @@ const buildSteps = () => {
 
     steps.push({
       element, // undefined => intro.js renders a centered floating tooltip
-      title: step.title,
-      intro: `<div class="imswitch-tour-group">${escapeHtml(step.group)}</div>${step.intro}`,
+      title: t(step.title),
+      intro: `<div class="imswitch-tour-group">${escapeHtml(t(step.group))}</div>${t(step.intro)}`,
       ...(element ? { position: step.position || "auto" } : {}),
     });
-    groups.push(step.group);
+    groups.push(t(step.group));
     targets.push(step.target || null);
+    ids.push(step.id);
   }
 
-  return { steps, groups, targets };
+  return { steps, groups, targets, ids };
 };
 
 /**
@@ -150,24 +159,26 @@ const resolveCurrentStep = (tour, steps, targets) => {
  * intro.js tooltip, because intro.js v8 renders its tooltip reactively and would
  * discard any node we append to it.
  */
-const computeSkipSection = (current, nextGroupStart, groups) => {
+const computeSkipSection = (current, nextGroupStart, groups, t) => {
   if (current == null) return null;
   const start = nextGroupStart[current];
   // Only offer "skip section" when there is more than one step left in the
   // current group (otherwise it would just duplicate the Next button).
   if (start == null || start - current - 1 < 1) return null;
-  return { label: `Skip to ${groups[start]}`, toStep: start + 1 };
+  return { label: t("Skip to {group}", { group: groups[start] }), toStep: start + 1 };
 };
 
 /**
  * Headless component (renders nothing) that owns the intro.js first-run tour.
  *
  * Mount it once near the top of the app. It:
- *  - auto-starts the tour on the very first visit to the Live View,
+ *  - auto-starts the tour on the very first visit to the Live View, once ``hold`` is false
+ *    (another question is on screen),
  *  - re-starts on demand when `startTour()` is dispatched (settings menu),
  *  - persists a "was done" flag via the onboarding slice so it does not nag.
  */
-export default function OnboardingTour({ selectedPlugin }) {
+export default function OnboardingTour({ selectedPlugin, hold = false }) {
+  const t = useT();
   const dispatch = useDispatch();
   const { completed, version, runToken } = useSelector(getOnboardingState);
   const { isDarkMode } = useSelector(getThemeState);
@@ -196,7 +207,7 @@ export default function OnboardingTour({ selectedPlugin }) {
       // Never run two tours at once.
       if (activeTourRef.current) return;
 
-      const { steps, groups, targets } = buildSteps();
+      const { steps, groups, targets, ids } = buildSteps(t);
       if (steps.length === 0) return;
 
       const nextGroupStart = computeNextGroupStart(groups);
@@ -207,11 +218,33 @@ export default function OnboardingTour({ selectedPlugin }) {
         document.body.classList.add("imswitch-tour-dark");
       }
 
-      tour.setOptions({ ...INTRO_OPTIONS, steps });
+      tour.setOptions({
+        ...INTRO_OPTIONS,
+        nextLabel: t("Next"),
+        prevLabel: t("Back"),
+        doneLabel: t("Done"),
+        steps,
+      });
+
+      tour.onBeforeChange(function onBeforeChange(element) {
+        bringIntoView(element);
+        return true;
+      });
+
+      // The highlight follows its element when a panel scrolls or its content grows.
+      let frame = 0;
+      const follow = () => {
+        cancelAnimationFrame(frame);
+        frame = requestAnimationFrame(() => tour.refresh());
+      };
+      window.addEventListener("scroll", follow, true);
 
       tour.onAfterChange(function onAfterChange() {
+        follow();
+        window.setTimeout(follow, 400);
         const current = resolveCurrentStep(tour, steps, targets);
-        setSkipSection(computeSkipSection(current, nextGroupStart, groups));
+        showTourStep(ids[current] ?? null);
+        setSkipSection(computeSkipSection(current, nextGroupStart, groups, t));
       });
 
       let finished = false;
@@ -219,6 +252,9 @@ export default function OnboardingTour({ selectedPlugin }) {
         if (finished) return;
         finished = true;
         activeTourRef.current = null;
+        window.removeEventListener("scroll", follow, true);
+        cancelAnimationFrame(frame);
+        showTourStep(null);
         setSkipSection(null);
         document.body.classList.remove("imswitch-tour-dark");
         dispatch(completeTour({ version: TOUR_VERSION }));
@@ -229,21 +265,23 @@ export default function OnboardingTour({ selectedPlugin }) {
 
       tour.start();
     },
-    [dispatch, isDarkMode],
+    [dispatch, isDarkMode, t],
   );
 
   // First-run auto-start: only on the Live View, only while the tour has not
   // been completed for the current TOUR_VERSION.
   useEffect(() => {
-    if (selectedPlugin !== TOUR_PLUGIN) return undefined;
+    if (hold || selectedPlugin !== TOUR_PLUGIN) return undefined;
     if (autoStartedRef.current) return undefined;
     const needsTour = !completed || version < TOUR_VERSION;
     if (!needsTour) return undefined;
 
-    autoStartedRef.current = true;
-    const timer = window.setTimeout(() => launch(), 700);
+    const timer = window.setTimeout(() => {
+      autoStartedRef.current = true;
+      launch();
+    }, 700);
     return () => window.clearTimeout(timer);
-  }, [selectedPlugin, completed, version, launch]);
+  }, [hold, selectedPlugin, completed, version, launch]);
 
   // Manual restart: fired by startTour() (runToken increments).
   useEffect(() => {

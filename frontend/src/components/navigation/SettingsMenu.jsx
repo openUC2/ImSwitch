@@ -84,24 +84,27 @@ const POWER_ACTIONS = {
 };
 
 // Auto / On / Off selector used by the touch-related preferences.
-const TriStateToggle = ({ value, onChange }) => (
-  <ToggleButtonGroup
-    size="small"
-    exclusive
-    value={value}
-    onChange={(e, next) => next && onChange(next)}
-  >
-    {TRI_STATE.map((option) => (
-      <ToggleButton
-        key={option}
-        value={option}
-        sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "capitalize" }}
-      >
-        {option}
-      </ToggleButton>
-    ))}
-  </ToggleButtonGroup>
-);
+const TriStateToggle = ({ value, onChange }) => {
+  const t = useT();
+  return (
+    <ToggleButtonGroup
+      size="small"
+      exclusive
+      value={value}
+      onChange={(e, next) => next && onChange(next)}
+    >
+      {TRI_STATE.map((option) => (
+        <ToggleButton
+          key={option}
+          value={option}
+          sx={{ px: 1, py: 0.25, fontSize: "0.7rem", textTransform: "capitalize" }}
+        >
+          {t(option)}
+        </ToggleButton>
+      ))}
+    </ToggleButtonGroup>
+  );
+};
 
 /**
  * ImSwitch Settings Menu Component
@@ -161,12 +164,12 @@ const SettingsMenu = ({ onNavigate }) => {
       const result = await action.run();
       setPowerMessage(
         result?.status === "error"
-          ? `Not possible here: ${result.message}`
-          : `${action.label}: ${result?.status || result?.message || "started"}`,
+          ? t("Not possible here: {message}", { message: result.message })
+          : `${t(action.label)}: ${result?.status || result?.message || t("started")}`,
       );
     } catch (e) {
       // The connection drops while the host goes down; that is expected.
-      setPowerMessage(`${action.label}: request sent (${e.message})`);
+      setPowerMessage(`${t(action.label)}: ${t("request sent")} (${e.message})`);
     }
   };
 
@@ -213,8 +216,8 @@ const SettingsMenu = ({ onNavigate }) => {
       <Tooltip
         title={
           isDeveloperMode
-            ? "Settings & Configuration (🔧 Developer Mode)"
-            : "Settings & Configuration"
+            ? t("Settings & Configuration (🔧 Developer Mode)")
+            : t("Settings & Configuration")
         }
       >
         <IconButton
@@ -229,7 +232,7 @@ const SettingsMenu = ({ onNavigate }) => {
               backgroundColor: "rgba(255, 152, 0, 0.1)",
             }),
           }}
-          aria-label="settings menu"
+          aria-label={t("settings menu")}
         >
           <Badge
             color={
@@ -277,7 +280,7 @@ const SettingsMenu = ({ onNavigate }) => {
         {/* Enhanced Connection Status Header */}
         <Box sx={{ px: 2, py: 1.5, borderBottom: 1, borderColor: "divider" }}>
           <Typography variant="body2" color="text.secondary" gutterBottom>
-            ImSwitch Backend
+            {t("ImSwitch Backend")}
           </Typography>
 
           {/* Connection Status */}
@@ -286,11 +289,11 @@ const SettingsMenu = ({ onNavigate }) => {
               label={
                 isBackendConnected
                   ? isHardwareConnected
-                    ? "Connected"
-                    : "API Connected"
+                    ? t("Connected")
+                    : t("API Connected")
                   : hasConnectionSettings
-                    ? "Connection Failed"
-                    : "Not Configured"
+                    ? t("Connection Failed")
+                    : t("Not Configured")
               }
               color={
                 isBackendConnected
@@ -327,7 +330,7 @@ const SettingsMenu = ({ onNavigate }) => {
               color="text.secondary"
               sx={{ display: "block", mb: 1 }}
             >
-              Click "Backend Connection" to configure
+              {t("Click \"Backend Connection\" to configure")}
             </Typography>
           )}
 
@@ -339,9 +342,9 @@ const SettingsMenu = ({ onNavigate }) => {
               label={
                 isBackendConnected
                   ? storageState.hasReceivedSnapshot
-                    ? (diskUsage ?? "Disk usage unavailable")
-                    : "Disk usage loading..."
-                  : "Disk usage unavailable"
+                    ? (diskUsage ?? t("Disk usage unavailable"))
+                    : t("Disk usage loading...")
+                  : t("Disk usage unavailable")
               }
               color={getDiskUsageColor(diskUsage)}
               sx={{
@@ -376,7 +379,10 @@ const SettingsMenu = ({ onNavigate }) => {
           <ListItemIcon>
             <LanguageIcon fontSize="small" />
           </ListItemIcon>
-          <ListItemText primary={t("Language")} />
+          <ListItemText
+            primary={t("Language")}
+            secondary={language === "en" ? null : t("Pages not translated yet stay in English")}
+          />
           <ToggleButtonGroup
             size="small"
             exclusive
@@ -484,13 +490,13 @@ const SettingsMenu = ({ onNavigate }) => {
             />
           </ListItemIcon>
           <ListItemText
-            primary="System & connection"
+            primary={t("System & connection")}
             secondary={
               isBackendConnected
-                ? "Connection, setup file, firmware, WiFi, logs"
+                ? t("Connection, setup file, firmware, WiFi, logs")
                 : hasConnectionSettings
-                  ? "Connection failed - check settings"
-                  : "Setup required"
+                  ? t("Connection failed - check settings")
+                  : t("Setup required")
             }
           />
         </MenuItem>
@@ -513,13 +519,13 @@ const SettingsMenu = ({ onNavigate }) => {
             />
           </ListItemIcon>
           <ListItemText
-            primary="Motor Settings"
+            primary={t("Motor Settings")}
             secondary={
               allowAccess
                 ? isDeveloperMode && !isBackendConnected
-                  ? "Stepsize, homing, TMC config (Developer Mode)"
-                  : "Stepsize, homing, TMC config"
-                : "Requires backend connection"
+                  ? t("Stepsize, homing, TMC config (Developer Mode)")
+                  : t("Stepsize, homing, TMC config")
+                : t("Requires backend connection")
             }
           />
         </MenuItem>
@@ -542,9 +548,9 @@ const SettingsMenu = ({ onNavigate }) => {
             />
           </ListItemIcon>
           <ListItemText
-            primary="Laser Settings"
+            primary={t("Laser Settings")}
             secondary={
-              allowAccess ? "PWM max value, resolution, frequency" : "Requires backend connection"
+              allowAccess ? t("PWM max value, resolution, frequency") : t("Requires backend connection")
             }
           />
         </MenuItem>
@@ -558,8 +564,8 @@ const SettingsMenu = ({ onNavigate }) => {
               <Build fontSize="small" color="warning" />
             </ListItemIcon>
             <ListItemText
-              primary="Developer Mode"
-              secondary="Click to deactivate (🔧 Active)"
+              primary={t("Developer Mode")}
+              secondary={t("Click to deactivate (🔧 Active)")}
             />
           </MenuItem>
         )}
@@ -572,8 +578,8 @@ const SettingsMenu = ({ onNavigate }) => {
             <School fontSize="small" />
           </ListItemIcon>
           <ListItemText
-            primary="Start Intro Tour"
-            secondary="Replay the guided first-run tour"
+            primary={t("Start Intro Tour")}
+            secondary={t("Replay the guided first-run tour")}
           />
         </MenuItem>
 
@@ -582,8 +588,8 @@ const SettingsMenu = ({ onNavigate }) => {
             <DesktopWindows fontSize="small" color="primary" />
           </ListItemIcon>
           <ListItemText
-            primary="Desktop App"
-            secondary="Install and uninstall PWA app"
+            primary={t("Desktop App")}
+            secondary={t("Install and uninstall PWA app")}
           />
         </MenuItem>
 
@@ -604,7 +610,7 @@ const SettingsMenu = ({ onNavigate }) => {
                 <RestartAlt fontSize="small" />
               )}
             </ListItemIcon>
-            <ListItemText primary={action.label} secondary={action.secondary} />
+            <ListItemText primary={t(action.label)} secondary={t(action.secondary)} />
           </MenuItem>
         ))}
         <Divider />
@@ -615,17 +621,17 @@ const SettingsMenu = ({ onNavigate }) => {
             <Info fontSize="small" />
           </ListItemIcon>
           <ListItemText
-            primary="About ImSwitch"
-            secondary="Version & information"
+            primary={t("About ImSwitch")}
+            secondary={t("Version & information")}
           />
         </MenuItem>
       </Menu>
       <ConfirmDialog
         open={Boolean(powerAction)}
         danger
-        title={POWER_ACTIONS[powerAction]?.title}
-        text={POWER_ACTIONS[powerAction]?.text}
-        confirmLabel={POWER_ACTIONS[powerAction]?.label}
+        title={t(POWER_ACTIONS[powerAction]?.title)}
+        text={t(POWER_ACTIONS[powerAction]?.text)}
+        confirmLabel={t(POWER_ACTIONS[powerAction]?.label)}
         onCancel={() => setPowerAction(null)}
         onConfirm={runPowerAction}
       />

@@ -63,10 +63,9 @@ import CloseIcon from "@mui/icons-material/Close";
 // State slices
 import * as focusMapSlice from "../../state/slices/FocusMapSlice";
 import MeasuredFocusPoints from "./MeasuredFocusPoints";
-import * as experimentUISlice from "../../state/slices/ExperimentUISlice";
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
 import * as parameterRangeSlice from "../../state/slices/ParameterRangeSlice";
-import * as positionSlice from "../../state/slices/PositionSlice";
+import useReadPosition from "../../hooks/useReadPosition";
 import * as wellSelectorSlice from "../../state/slices/WellSelectorSlice";
 import * as objectiveSlice from "../../state/slices/ObjectiveSlice";
 
@@ -91,28 +90,12 @@ import apiExperimentControllerLoadFocusMaps from "../../backendapi/apiExperiment
 import apiPositionerControllerMovePositioner from "../../backendapi/apiPositionerControllerMovePositioner";
 import apiPositionerControllerMovePositionerXYZ from "../../backendapi/apiPositionerControllerMovePositionerXYZ";
 import apiPositionerControllerGetPositions from "../../backendapi/apiPositionerControllerGetPositions";
-import apiAutofocusControllerDoAutofocusBackground, { waitForAutofocusComplete } from "../../backendapi/apiAutofocusControllerDoAutofocusBackground";
+import measureFocusAt, { extractZFromPositions, reasonOf } from "./measureFocusAt";
 
 
 // Visualization
 import FocusMapVisualization, { colorForValue } from "./FocusMapVisualization";
-
-/**
- * Extract Z from positions API response which may be nested:
- * e.g. {VirtualStage: {X: ..., Y: ..., Z: ...}} or {Z: ...}
- * The positioner name ("VirtualStage") is dynamic.
- */
-const extractZFromPositions = (positions) => {
-  if (!positions) return null;
-  if (positions.Z !== undefined) return positions.Z;
-  const keys = Object.keys(positions);
-  for (const key of keys) {
-    if (positions[key] && typeof positions[key] === "object" && positions[key].Z !== undefined) {
-      return positions[key].Z;
-    }
-  }
-  return null;
-};
+import { useT } from "../../i18n";
 
 /**
  * FocusMapDimension – Experiment Designer panel for Focus Mapping configuration.
@@ -133,9 +116,9 @@ const extractZFromPositions = (positions) => {
  */
 // The backend reports no error number when it cannot measure one — below four
 // points the residuals are taken against the very points that were fitted.
-const fitErrorLabel = (stats) =>
+const fitErrorLabel = (stats, t) =>
   stats.mean_abs_error == null
-    ? "not validated"
+    ? t("not validated")
     : `MAE ${stats.mean_abs_error.toFixed(2)} µm`;
 
 const fitErrorColor = (stats) => {
@@ -145,6 +128,7 @@ const fitErrorColor = (stats) => {
 };
 
 const FocusMapDimension = () => {
+  const t = useT();
   const theme = useTheme();
   const dispatch = useDispatch();
 
@@ -155,7 +139,7 @@ const FocusMapDimension = () => {
   const experimentState = useSelector(experimentSlice.getExperimentState);
   const parameterValue = experimentState.parameterValue;
   const parameterRange = useSelector(parameterRangeSlice.getParameterRangeState);
-  const positionState = useSelector(positionSlice.getPositionState);
+  const readPosition = useReadPosition();
   const wellSelectorState = useSelector(wellSelectorSlice.getWellSelectorState);
   const objectiveState = useSelector(objectiveSlice.getObjectiveState);
   const showOverlayOnWellplate = useSelector(focusMapSlice.getShowOverlayOnWellplate);
@@ -180,26 +164,6 @@ const FocusMapDimension = () => {
   const [previewData, setPreviewData] = useState(null);
   const [expandedFitGroup, setExpandedFitGroup] = useState(null);
   const [goToInProgress, setGoToInProgress] = useState(null); // "groupId-pointIndex"
-
-  // ── Dimension summary ────────────────────────────────────────────────
-  useEffect(() => {
-    let summary = "Disabled";
-    if (config.enabled) {
-      const groupCount = Object.keys(results).length;
-      const readyCount = Object.values(results).filter((r) => r.status === "ready").length;
-      if (groupCount > 0) {
-        summary = `${readyCount}/${groupCount} groups mapped (${config.method})`;
-      } else {
-        summary = `${config.rows}×${config.cols} grid, ${config.method}`;
-      }
-    }
-    dispatch(
-      experimentUISlice.setDimensionSummary({
-        dimension: "focusMap",
-        summary,
-      })
-    );
-  }, [config, results, dispatch]);
 
   // Fetch existing focus maps on mount
   useEffect(() => {
@@ -341,11 +305,11 @@ const FocusMapDimension = () => {
       const data = await apiExperimentControllerComputeFocusMap(configWithAreas);
       dispatch(focusMapSlice.setFocusMapResults(data));
     } catch (err) {
-      dispatch(focusMapSlice.setFocusMapError(err.message || "Failed to compute focus map"));
+      dispatch(focusMapSlice.setFocusMapError(err.message || t("Failed to compute focus map")));
     } finally {
       dispatch(focusMapSlice.setFocusMapComputing({ isComputing: false }));
     }
-  }, [config, parameterValue, buildScanAreas, keptPlannedPoints, dispatch]);
+  }, [config, parameterValue, buildScanAreas, keptPlannedPoints, dispatch, t]);
 
   // Interrupt ongoing computation
   const handleInterrupt = useCallback(async () => {
@@ -374,9 +338,9 @@ const FocusMapDimension = () => {
       dispatch(focusMapSlice.setFocusMapEnabled(false));
       setPreviewData(null);
     } catch (err) {
-      dispatch(focusMapSlice.setFocusMapError(err.message || "Failed to clear focus maps"));
+      dispatch(focusMapSlice.setFocusMapError(err.message || t("Failed to clear focus maps")));
     }
-  }, [dispatch]);
+  }, [dispatch, t]);
 
   // Load preview for a specific group
   const handlePreviewGroup = useCallback(
@@ -394,14 +358,9 @@ const FocusMapDimension = () => {
 
   // Add a manual focus point at current stage position
   const handleAddManualPoint = useCallback(() => {
-    dispatch(
-      focusMapSlice.addManualPoint({
-        x: positionState?.x ?? 0,
-        y: positionState?.y ?? 0,
-        z: positionState?.z ?? 0,
-      })
-    );
-  }, [dispatch, positionState]);
+    const { x = 0, y = 0, z = 0 } = readPosition();
+    dispatch(focusMapSlice.addManualPoint({ x, y, z }));
+  }, [dispatch, readPosition]);
 
   // Move stage to a measured focus point
   const handleGoToPoint = useCallback(
@@ -432,33 +391,9 @@ const FocusMapDimension = () => {
     async (pt, groupId, pointIndex) => {
       const key = `${groupId}-${pointIndex}`;
       setGoToInProgress(key);
+      dispatch(focusMapSlice.clearFocusMapError());
       try {
-        // Move stage to point XY
-        await apiPositionerControllerMovePositionerXYZ({
-          x: pt.x, y: pt.y, isAbsolute: true, isBlocking: false, speed: 15000,
-        });
-
-        // Run autofocus with current ExperimentSlice settings
-        // autoFocus starts the AF in a background thread; we must poll until done.
-        await apiAutofocusControllerDoAutofocusBackground({
-          rangez: parameterValue.autoFocusRange ?? 100,
-          resolutionz: parameterValue.autoFocusResolution ?? 10,
-          nCropsize: parameterValue.autoFocusCropsize ?? 2048,
-          focusAlgorithm: parameterValue.autoFocusAlgorithm || "LAPE",
-          tSettle: parameterValue.autoFocusSettleTime ?? 0.1,
-          static_offset: parameterValue.autoFocusStaticOffset ?? 0,
-          twoStage: parameterValue.autoFocusTwoStage ?? false,
-        });
-
-        // Wait for autofocus to finish (polls getAutofocusStatus)
-        const afStatus = await waitForAutofocusComplete(500, 120000);
-
-        // Read resulting Z from AF status or positions API
-        let newZ = afStatus?.currentZ ?? null;
-        if (newZ == null) {
-          const positions = await apiPositionerControllerGetPositions();
-          newZ = extractZFromPositions(positions) ?? pt.z;
-        }
+        const newZ = await measureFocusAt(pt, parameterValue);
 
         // Update the point's Z in Redux
         const result = results[groupId];
@@ -473,12 +408,12 @@ const FocusMapDimension = () => {
           );
         }
       } catch (err) {
-        console.error("Autofocus at point failed:", err);
+        dispatch(focusMapSlice.setFocusMapError(t("Point {pointIndex}: {err}", { pointIndex: pointIndex + 1, err: t(reasonOf(err)) })));
       } finally {
         setGoToInProgress(null);
       }
     },
-    [parameterValue, results, dispatch]
+    [parameterValue, results, dispatch, t]
   );
 
   // ── Manual-point row actions ────────────────────────────────
@@ -504,43 +439,20 @@ const FocusMapDimension = () => {
     }
   }, []);
 
-  // Drive to a manual point's XY, run autofocus with the current settings, and
-  // return the measured Z.
-  const measureManualPointZ = useCallback(async (pt) => {
-    await apiPositionerControllerMovePositionerXYZ({
-      x: pt.x, y: pt.y, isAbsolute: true, isBlocking: false, speed: 15000,
-    });
-    await apiAutofocusControllerDoAutofocusBackground({
-      rangez: parameterValue.autoFocusRange ?? 100,
-      resolutionz: parameterValue.autoFocusResolution ?? 10,
-      nCropsize: parameterValue.autoFocusCropsize ?? 2048,
-      focusAlgorithm: parameterValue.autoFocusAlgorithm || "LAPE",
-      tSettle: parameterValue.autoFocusSettleTime ?? 0.1,
-      static_offset: parameterValue.autoFocusStaticOffset ?? 0,
-      twoStage: parameterValue.autoFocusTwoStage ?? false,
-    });
-    const afStatus = await waitForAutofocusComplete(500, 120000);
-    let newZ = afStatus?.currentZ ?? null;
-    if (newZ == null) {
-      const positions = await apiPositionerControllerGetPositions();
-      newZ = extractZFromPositions(positions) ?? pt.z ?? 0;
-    }
-    return newZ;
-  }, [parameterValue]);
-
   // Autofocus a single manual point and store its measured Z.
   const handleAutofocusManualPoint = useCallback(async (pt, idx) => {
     const key = `manual-${idx}`;
     setGoToInProgress(key);
+    dispatch(focusMapSlice.clearFocusMapError());
     try {
-      const newZ = await measureManualPointZ(pt);
+      const newZ = await measureFocusAt(pt, parameterValue);
       dispatch(focusMapSlice.updateManualPointZ({ index: idx, z: newZ }));
     } catch (err) {
-      console.error("Autofocus at manual point failed:", err);
+      dispatch(focusMapSlice.setFocusMapError(t("Point {idx}: {err}", { idx: idx + 1, err: t(reasonOf(err)) })));
     } finally {
       setGoToInProgress(null);
     }
-  }, [measureManualPointZ, dispatch]);
+  }, [parameterValue, dispatch, t]);
 
   // Measure Z (autofocus) at every manual point's XY and fit, then enable the
   // manual map. The whole move→autofocus→fit loop runs on the BACKEND as one
@@ -576,11 +488,11 @@ const FocusMapDimension = () => {
       }
       dispatch(focusMapSlice.setFocusMapUseManualMap(true));
     } catch (err) {
-      dispatch(focusMapSlice.setFocusMapError(err.message || "Measure & fit failed"));
+      dispatch(focusMapSlice.setFocusMapError(err.message || t("Measure & fit failed")));
     } finally {
       dispatch(focusMapSlice.setFocusMapComputing({ isComputing: false }));
     }
-  }, [manualPoints, config, parameterValue, dispatch]);
+  }, [manualPoints, config, parameterValue, dispatch, t]);
 
   // Step Z up/down by a fixed amount (5 µm) and update the point
   const STEP_Z_SIZE = 5;
@@ -623,10 +535,10 @@ const FocusMapDimension = () => {
     [results, dispatch]
   );
 
-  // Set a point's Z to the current stage Z position (uses Redux state which is always up-to-date)
+  // Set a point's Z to the current stage Z position
   const handleSetCurrentZ = useCallback(
     (pt, groupId, pointIndex) => {
-      const newZ = positionState.z;
+      const newZ = readPosition().z;
 
       const result = results[groupId];
       if (result?.points) {
@@ -640,7 +552,7 @@ const FocusMapDimension = () => {
         );
       }
     },
-    [positionState, results, dispatch]
+    [readPosition, results, dispatch]
   );
 
   // Set a point's XYZ to the current stage position
@@ -649,12 +561,8 @@ const FocusMapDimension = () => {
       const result = results[groupId];
       if (result?.points) {
         const updatedPts = [...result.points];
-        updatedPts[pointIndex] = {
-          ...pt,
-          x: positionState?.x ?? pt.x,
-          y: positionState?.y ?? pt.y,
-          z: positionState?.z ?? pt.z,
-        };
+        const { x = pt.x, y = pt.y, z = pt.z } = readPosition();
+        updatedPts[pointIndex] = { ...pt, x, y, z };
         dispatch(
           focusMapSlice.updateFocusMapGroupResult({
             groupId,
@@ -663,7 +571,7 @@ const FocusMapDimension = () => {
         );
       }
     },
-    [positionState, results, dispatch]
+    [readPosition, results, dispatch]
   );
 
   // Refit a group's focus map using its measured points (possibly with edited Z values)
@@ -688,13 +596,13 @@ const FocusMapDimension = () => {
         setPreviewData({ groupId, ...result });
       } catch (err) {
         dispatch(
-          focusMapSlice.setFocusMapError(err.message || "Failed to refit focus map")
+          focusMapSlice.setFocusMapError(err.message || t("Failed to refit focus map"))
         );
       } finally {
         dispatch(focusMapSlice.setFocusMapComputing({ isComputing: false }));
       }
     },
-    [config, results, dispatch]
+    [config, results, dispatch, t]
   );
 
   // Delete a measured (auto-generated) calibration point, e.g. one that
@@ -773,19 +681,19 @@ const FocusMapDimension = () => {
           }
           label={
             <Typography variant="subtitle1" fontWeight={500}>
-              Enable Focus Mapping
+              {t("Enable Focus Mapping")}
             </Typography>
           }
         />
-        <Tooltip title="Measure focus at a grid of positions per scan region, fit a Z surface, and automatically set Z during acquisition.">
+        <Tooltip title={t("Measure focus at a grid of positions per scan region, fit a Z surface, and automatically set Z during acquisition.")}>
           <InfoIcon fontSize="small" color="action" />
         </Tooltip>
       </Box>
 
       {!config.enabled && (
         <Typography variant="body2" color="text.secondary">
-          When enabled, a Z-focus surface is measured before acquisition to automatically set the
-          correct Z height at every XY position.
+          {t("A slide is never quite flat. The focus map measures the focus at a few points before the scan and works out the height in between. It is faster than an autofocus at every position, so it suits large areas.")}
+          {isAutoFocusPerPosition && ` ${t("Not needed now: the autofocus of the step \"Z / Focus\" already focuses at every position.")}`}
         </Typography>
       )}
 
@@ -806,9 +714,9 @@ const FocusMapDimension = () => {
               label={
                 <Typography variant="body2">
                   {showOverlayOnWellplate ? (
-                    <><VisibilityIcon fontSize="inherit" sx={{ verticalAlign: "middle", mr: 0.5 }} />Show points on wellplate</>
+                    <><VisibilityIcon fontSize="inherit" sx={{ verticalAlign: "middle", mr: 0.5 }} />{t("Show points on wellplate")}</>
                   ) : (
-                    <><VisibilityOffIcon fontSize="inherit" sx={{ verticalAlign: "middle", mr: 0.5 }} />Show points on wellplate</>
+                    <><VisibilityOffIcon fontSize="inherit" sx={{ verticalAlign: "middle", mr: 0.5 }} />{t("Show points on wellplate")}</>
                   )}
                 </Typography>
               }
@@ -822,9 +730,7 @@ const FocusMapDimension = () => {
               icon={<WarningAmberIcon />}
               sx={{ mb: 2 }}
             >
-              <strong>Autofocus per position</strong> is also enabled in the Z/Focus tab.
-              Using both simultaneously is redundant – the focus map already provides Z correction
-              at every position. Consider disabling per-position autofocus for faster acquisition.
+              {t("Autofocus per position is also on in the Z / Focus tab. Both together are redundant: the focus map already corrects Z at every position. Without the autofocus per position the scan is faster.")}
             </Alert>
           )}
 
@@ -845,22 +751,21 @@ const FocusMapDimension = () => {
           >
             <ToggleButton value="grid">
               <GridOnIcon fontSize="small" sx={{ mr: 1 }} />
-              Grid — measure {config.rows}×{config.cols} per region
+              {t("Grid — measure {grid} per region", { grid: `${config.rows}×${config.cols}` })}
             </ToggleButton>
             <ToggleButton value="points">
               <PlaceIcon fontSize="small" sx={{ mr: 1 }} />
-              Points — measure where I put them
+              {t("Points — measure where I put them")}
             </ToggleButton>
           </ToggleButtonGroup>
 
           {isPointsMode && (
             <Alert severity="info" variant="outlined" sx={{ mb: 2 }} icon={<InfoIcon />}>
-              One surface is fitted from your points and interpolated onto every
-              region.{" "}
+              {t("One surface is fitted from your points and interpolated onto every region.")}{" "}
               {hasManualMap ? (
-                <Chip label="Map fitted ✓" size="small" color="success" sx={{ ml: 0.5 }} />
+                <Chip label={t("Map fitted ✓")} size="small" color="success" sx={{ ml: 0.5 }} />
               ) : (
-                <Chip label="No map yet" size="small" color="warning" sx={{ ml: 0.5 }} />
+                <Chip label={t("No map yet")} size="small" color="warning" sx={{ ml: 0.5 }} />
               )}
             </Alert>
           )}
@@ -876,10 +781,10 @@ const FocusMapDimension = () => {
           >
             <AccordionSummary expandIcon={<ExpandMoreIcon />}>
               <Typography variant="body2">
-                Manual Focus Points
+                {t("Manual Focus Points")}
                 {(manualPoints || []).length > 0 && (
                   <Chip
-                    label={`${manualPoints.length} point(s)`}
+                    label={t("{manualPoints} point(s)", { manualPoints: manualPoints.length })}
                     size="small"
                     sx={{ ml: 1 }}
                   />
@@ -888,10 +793,7 @@ const FocusMapDimension = () => {
             </AccordionSummary>
             <AccordionDetails>
               <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: "block" }}>
-                Pick where the focus is measured. "Place on Map" and then click on the
-                plate map (any drawing mode, also with a freehand region; Shift+click works
-                too): XY comes from the click, Z is measured by autofocus in "Measure Z &amp; Fit".
-                "Add Current Position" takes the stage XYZ as it is.
+                {t("Pick where the focus is measured. \"Place on Map\" and then click on the plate map (any drawing mode, also with a freehand region; Shift+click works too): XY comes from the click, Z is measured by autofocus in \"Measure Z & Fit\". \"Add Current Position\" takes the stage XYZ as it is.")}
               </Typography>
 
               {/* Manual points table */}
@@ -924,7 +826,7 @@ const FocusMapDimension = () => {
                             <TextField
                               type="number"
                               size="small"
-                              value={pt.x}
+                              value={Math.round(pt.x * 10) / 10}
                               onChange={(e) => {
                                 const newPts = [...manualPoints];
                                 newPts[idx] = { ...pt, x: parseFloat(e.target.value) || 0 };
@@ -940,7 +842,7 @@ const FocusMapDimension = () => {
                             <TextField
                               type="number"
                               size="small"
-                              value={pt.y}
+                              value={Math.round(pt.y * 10) / 10}
                               onChange={(e) => {
                                 const newPts = [...manualPoints];
                                 newPts[idx] = { ...pt, y: parseFloat(e.target.value) || 0 };
@@ -956,7 +858,7 @@ const FocusMapDimension = () => {
                               type="number"
                               size="small"
                               value={pt.z ?? ""}
-                              placeholder="auto"
+                              placeholder={t("auto")}
                               onChange={(e) =>
                                 dispatch(
                                   focusMapSlice.updateManualPointZ({
@@ -970,7 +872,7 @@ const FocusMapDimension = () => {
                             />
                           </TableCell>
                           <TableCell align="right">
-                            <Tooltip title="Go to this position">
+                            <Tooltip title={t("Go to this position")}>
                               <span>
                                 <IconButton
                                   size="small"
@@ -981,7 +883,7 @@ const FocusMapDimension = () => {
                                 </IconButton>
                               </span>
                             </Tooltip>
-                            <Tooltip title="Use current stage Z">
+                            <Tooltip title={t("Use current stage Z")}>
                               <span>
                                 <IconButton
                                   size="small"
@@ -989,7 +891,7 @@ const FocusMapDimension = () => {
                                     dispatch(
                                       focusMapSlice.updateManualPointZ({
                                         index: idx,
-                                        z: positionState?.z ?? 0,
+                                        z: readPosition().z ?? 0,
                                       })
                                     )
                                   }
@@ -998,7 +900,7 @@ const FocusMapDimension = () => {
                                 </IconButton>
                               </span>
                             </Tooltip>
-                            <Tooltip title="Autofocus here (measure Z)">
+                            <Tooltip title={t("Autofocus here (measure Z)")}>
                               <span>
                                 <IconButton
                                   size="small"
@@ -1025,9 +927,7 @@ const FocusMapDimension = () => {
 
               {manualPlacementActive && (
                 <Alert severity="info" sx={{ mb: 1 }}>
-                  Click on the wellplate / sample map to drop focus points. Only
-                  XY is recorded — Z is measured by autofocus when you press
-                  "Measure Z &amp; Fit". Click "Stop Placing" when done.
+                  {t("Click on the wellplate / sample map to drop focus points. Only XY is recorded — Z is measured by autofocus when you press \"Measure Z & Fit\". Click \"Stop Placing\" when done.")}
                 </Alert>
               )}
 
@@ -1045,7 +945,7 @@ const FocusMapDimension = () => {
                     )
                   }
                 >
-                  {manualPlacementActive ? "Stop Placing" : "Place on Map"}
+                  {manualPlacementActive ? t("Stop Placing") : t("Place on Map")}
                 </Button>
                 <Button
                   size="small"
@@ -1053,7 +953,7 @@ const FocusMapDimension = () => {
                   startIcon={<AddCircleOutlineIcon />}
                   onClick={handleAddManualPoint}
                 >
-                  Add Current Position
+                  {t("Add Current Position")}
                 </Button>
                 {(manualPoints || []).length >= 3 && (
                   <Button
@@ -1068,10 +968,10 @@ const FocusMapDimension = () => {
                       )
                     }
                     disabled={ui.isComputing}
-                    title="Drive to each point, autofocus to measure Z, then fit and enable the manual map"
+                    title={t("Drive to each point, autofocus to measure Z, then fit and enable the manual map")}
                     onClick={handleMeasureAndFitManual}
                   >
-                    Measure Z &amp; Fit
+                    {t("Measure Z & Fit")}
                   </Button>
                 )}
                 {(manualPoints || []).length >= 3 &&
@@ -1081,7 +981,7 @@ const FocusMapDimension = () => {
                     variant="contained"
                     startIcon={<PlayArrowIcon />}
                     disabled={ui.isComputing}
-                    title="Fit using the Z values already in the table (no autofocus)"
+                    title={t("Fit using the Z values already in the table (no autofocus)")}
                     onClick={async () => {
                       dispatch(focusMapSlice.setFocusMapComputing({ isComputing: true, groupId: "manual" }));
                       dispatch(focusMapSlice.clearFocusMapError());
@@ -1101,13 +1001,13 @@ const FocusMapDimension = () => {
                         // Auto-enable "use manual map" so the fitted plane is actually used
                         dispatch(focusMapSlice.setFocusMapUseManualMap(true));
                       } catch (err) {
-                        dispatch(focusMapSlice.setFocusMapError(err.message || "Failed to fit from manual points"));
+                        dispatch(focusMapSlice.setFocusMapError(err.message || t("Failed to fit from manual points")));
                       } finally {
                         dispatch(focusMapSlice.setFocusMapComputing({ isComputing: false }));
                       }
                     }}
                   >
-                    Fit from Points
+                    {t("Fit from Points")}
                   </Button>
                 )}
                 {(manualPoints || []).length > 0 && (
@@ -1118,7 +1018,7 @@ const FocusMapDimension = () => {
                     startIcon={<DeleteIcon />}
                     onClick={() => dispatch(focusMapSlice.clearManualPoints())}
                   >
-                    Clear Points
+                    {t("Clear Points")}
                   </Button>
                 )}
               </Box>
@@ -1131,7 +1031,7 @@ const FocusMapDimension = () => {
           <>
           <Box sx={{ display: "flex", gap: 2, mb: 2, flexWrap: "wrap" }}>
             <TextField
-              label="Grid Rows"
+              label={t("Grid Rows")}
               type="number"
               size="small"
               value={config.rows}
@@ -1140,7 +1040,7 @@ const FocusMapDimension = () => {
               sx={{ width: 100 }}
             />
             <TextField
-              label="Grid Cols"
+              label={t("Grid Cols")}
               type="number"
               size="small"
               value={config.cols}
@@ -1152,10 +1052,10 @@ const FocusMapDimension = () => {
 
           <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 2 }}>
             {config.rows * config.cols < 3
-              ? "At least 3 points are needed for a tilted plane, and they must not lie on one line — below that the map is a flat Z."
+              ? t("At least 3 points are needed for a tilted plane, and they must not lie on one line — below that the map is a flat Z.")
               : config.rows * config.cols < 4
-                ? "3 points give a tilted plane; 4 or more are needed for a curved surface."
-                : `${config.rows * config.cols} points per region — enough for a ${config.method} surface.`}
+                ? t("3 points give a tilted plane; 4 or more are needed for a curved surface.")
+                : t("{rows} points per region — enough for a {method} surface.", { rows: config.rows * config.cols, method: config.method })}
           </Typography>
 
           {/* Fit mode toggles */}
@@ -1170,7 +1070,7 @@ const FocusMapDimension = () => {
                   size="small"
                 />
               }
-              label="Fit per region"
+              label={t("Fit per region")}
             />
             <FormControlLabel
               control={
@@ -1182,7 +1082,7 @@ const FocusMapDimension = () => {
                   size="small"
                 />
               }
-              label="Add margin"
+              label={t("Add margin")}
             />
           </Box>
 
@@ -1196,15 +1096,15 @@ const FocusMapDimension = () => {
             >
               <AccordionSummary expandIcon={<ExpandMoreIcon />}>
                 <Typography variant="body2">
-                  Planned Grid Points
+                  {t("Planned Grid Points")}
                   <Chip
-                    label={`${keptPlannedPoints.length} point(s)`}
+                    label={t("{keptPlannedPoints} point(s)", { keptPlannedPoints: keptPlannedPoints.length })}
                     size="small"
                     sx={{ ml: 1 }}
                   />
                   {removedPlannedCount > 0 && (
                     <Chip
-                      label={`${removedPlannedCount} removed`}
+                      label={t("{removedPlannedCount} removed", { removedPlannedCount })}
                       size="small"
                       color="warning"
                       variant="outlined"
@@ -1219,17 +1119,12 @@ const FocusMapDimension = () => {
                   color="text.secondary"
                   sx={{ mb: 1, display: "block" }}
                 >
-                  Positions "Automatic Measure and Fit" will visit (one{" "}
-                  {config.rows}×{config.cols} grid per scan region), shown as
-                  crosses on the plate map. Remove points that should not be
-                  measured (e.g. outside the sample) before starting the scan;
-                  a region with all points removed is skipped.
+                  {t("Positions \"Automatic Measure and Fit\" will visit (one {rows}×{cols} grid per scan region), shown as crosses on the plate map. Remove points that should not be measured (e.g. outside the sample) before starting the scan; a region with all points removed is skipped.", { rows: config.rows, cols: config.cols })}
                 </Typography>
 
                 {plannedPoints.length === 0 ? (
                   <Typography variant="body2" color="text.secondary">
-                    No scan areas selected yet — select positions on the plate
-                    map first.
+                    {t("No scan areas selected yet — select positions on the plate map first.")}
                   </Typography>
                 ) : (
                   <>
@@ -1242,7 +1137,7 @@ const FocusMapDimension = () => {
                         <TableHead>
                           <TableRow>
                             <TableCell>#</TableCell>
-                            <TableCell>Region</TableCell>
+                            <TableCell>{t("Region")}</TableCell>
                             <TableCell>X (µm)</TableCell>
                             <TableCell>Y (µm)</TableCell>
                             <TableCell align="right"></TableCell>
@@ -1271,7 +1166,7 @@ const FocusMapDimension = () => {
                               <TableCell>{pt.x.toFixed(1)}</TableCell>
                               <TableCell>{pt.y.toFixed(1)}</TableCell>
                               <TableCell align="right">
-                                <Tooltip title="Move stage to this XY">
+                                <Tooltip title={t("Move stage to this XY")}>
                                   <span>
                                     <IconButton
                                       size="small"
@@ -1286,7 +1181,7 @@ const FocusMapDimension = () => {
                                     </IconButton>
                                   </span>
                                 </Tooltip>
-                                <Tooltip title="Remove this point from the automatic scan">
+                                <Tooltip title={t("Remove this point from the automatic scan")}>
                                   <IconButton
                                     size="small"
                                     color="error"
@@ -1311,7 +1206,7 @@ const FocusMapDimension = () => {
                           dispatch(focusMapSlice.restorePlannedPoints())
                         }
                       >
-                        Restore All ({removedPlannedCount})
+                        {t("Restore All ({removedPlannedCount})", { removedPlannedCount })}
                       </Button>
                     )}
                   </>
@@ -1327,9 +1222,7 @@ const FocusMapDimension = () => {
               focus-map phase used its own FocusMapConfig.af_* copy instead of
               the values shown here — so the panel edited settings it ignored. */}
           <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>
-            Focus mapping uses the autofocus configured on the{" "}
-            <strong>Z / Focus</strong> tab — range, step, algorithm and channel
-            are set there.
+            {t("Focus mapping uses the autofocus of the Z / Focus tab: range, step, algorithm and channel are set there.")}
           </Alert>
 
           {/* ── Per-channel Z offsets ─────────────────────────────────── */}
@@ -1341,10 +1234,10 @@ const FocusMapDimension = () => {
           >
             <AccordionSummary expandIcon={<ExpandMoreIcon />}>
               <Typography variant="body2">
-                Per-Channel Z Offsets
+                {t("Per-Channel Z Offsets")}
                 {channelOffsetEntries.length > 0 && (
                   <Chip
-                    label={`${channelOffsetEntries.length} channel(s)`}
+                    label={t("{channelOffsetEntries} channel(s)", { channelOffsetEntries: channelOffsetEntries.length })}
                     size="small"
                     sx={{ ml: 1 }}
                   />
@@ -1353,12 +1246,11 @@ const FocusMapDimension = () => {
             </AccordionSummary>
             <AccordionDetails>
               <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: "block" }}>
-                Add a Z offset per illumination channel to compensate for chromatic focal shift.
-                The offset is added on top of the interpolated Z from the focus map.
+                {t("Add a Z offset per illumination channel to compensate for chromatic focal shift. The offset is added on top of the interpolated Z from the focus map.")}
               </Typography>
               {illuSources.length === 0 ? (
                 <Typography variant="body2" color="text.secondary">
-                  No illumination sources detected. Start the experiment setup first.
+                  {t("No illumination sources detected. Start the experiment setup first.")}
                 </Typography>
               ) : (
                 <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
@@ -1421,27 +1313,27 @@ const FocusMapDimension = () => {
             sx={{ mb: 2 }}
           >
             <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-              <Typography variant="body2">Advanced Settings</Typography>
+              <Typography variant="body2">{t("Advanced Settings")}</Typography>
             </AccordionSummary>
             <AccordionDetails>
               <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
                 <Box sx={{ display: "flex", gap: 2, flexWrap: "wrap" }}>
                   <FormControl size="small" sx={{ minWidth: 120 }}>
-                    <InputLabel>Fit Method</InputLabel>
+                    <InputLabel>{t("Fit Method")}</InputLabel>
                     <Select
                       value={config.method}
-                      label="Fit Method"
+                      label={t("Fit Method")}
                       onChange={(e) =>
                         dispatch(focusMapSlice.setFocusMapMethod(e.target.value))
                       }
                     >
-                      <MenuItem value="spline">Spline</MenuItem>
-                      <MenuItem value="rbf">RBF</MenuItem>
-                      <MenuItem value="constant">Constant</MenuItem>
+                      <MenuItem value="spline">{t("Spline")}</MenuItem>
+                      <MenuItem value="rbf">{t("RBF")}</MenuItem>
+                      <MenuItem value="constant">{t("Constant")}</MenuItem>
                     </Select>
                   </FormControl>
                   <TextField
-                    label="Smoothing"
+                    label={t("Smoothing")}
                     type="number"
                     size="small"
                     value={config.smoothing_factor}
@@ -1454,7 +1346,7 @@ const FocusMapDimension = () => {
                     sx={{ width: 110 }}
                   />
                   <TextField
-                    label="Z Offset (µm)"
+                    label={t("Z Offset (µm)")}
                     type="number"
                     size="small"
                     value={config.z_offset}
@@ -1465,7 +1357,7 @@ const FocusMapDimension = () => {
                     sx={{ width: 120 }}
                   />
                   <TextField
-                    label="Settle (ms)"
+                    label={t("Settle (ms)")}
                     type="number"
                     size="small"
                     value={config.settle_ms}
@@ -1489,12 +1381,12 @@ const FocusMapDimension = () => {
                         size="small"
                       />
                     }
-                    label="Clamp Z"
+                    label={t("Clamp Z")}
                   />
                   {config.clamp_enabled && (
                     <>
                       <TextField
-                        label="Z Min"
+                        label={t("Z Min")}
                         type="number"
                         size="small"
                         value={config.z_min}
@@ -1504,7 +1396,7 @@ const FocusMapDimension = () => {
                         sx={{ width: 100 }}
                       />
                       <TextField
-                        label="Z Max"
+                        label={t("Z Max")}
                         type="number"
                         size="small"
                         value={config.z_max}
@@ -1527,7 +1419,7 @@ const FocusMapDimension = () => {
                       size="small"
                     />
                   }
-                  label="Apply Z correction during scan"
+                  label={t("Apply Z correction during scan")}
                 />
               </Box>
             </AccordionDetails>
@@ -1543,9 +1435,9 @@ const FocusMapDimension = () => {
               }
               onClick={handleComputeAll}
               disabled={ui.isComputing || config.use_manual_map}
-              title={config.use_manual_map ? "Disabled in manual map mode — use 'Fit from Points' instead" : ""}
+              title={config.use_manual_map ? t("Disabled in manual map mode — use 'Fit from Points' instead") : ""}
             >
-              {ui.isComputing ? "Measuring..." : "Automatic Measure and Fit"} {/* TODO: We should only be able to click this button if we have not already entered items for the manual scan*/}
+              {ui.isComputing ? t("Measuring...") : t("Automatic Measure and Fit")} {/* TODO: We should only be able to click this button if we have not already entered items for the manual scan*/}
             </Button>
 
             {/* Interrupt button – only visible during computation */}
@@ -1557,7 +1449,7 @@ const FocusMapDimension = () => {
                 startIcon={<StopIcon />}
                 onClick={handleInterrupt}
               >
-                Interrupt
+                {t("Interrupt")}
               </Button>
             )}
 
@@ -1569,7 +1461,7 @@ const FocusMapDimension = () => {
               disabled={ui.isComputing}
               color="warning"
             >
-              Clear All
+              {t("Clear All")}
             </Button>
             <Button
               variant="outlined"
@@ -1581,11 +1473,11 @@ const FocusMapDimension = () => {
                   .catch(() => {});
               }}
             >
-              Refresh
+              {t("Refresh")}
             </Button>
 
             {/* Save / Load focus maps to/from disk */}
-            <Tooltip title="Save all focus maps to disk (~/ ImSwitch/focus_maps). Allows reuse across sessions." arrow>
+            <Tooltip title={t("Save all focus maps to disk (~/ ImSwitch/focus_maps). Allows reuse across sessions.")} arrow>
               <Button
                 variant="outlined"
                 size="small"
@@ -1594,18 +1486,18 @@ const FocusMapDimension = () => {
                   try {
                     const res = await apiExperimentControllerSaveFocusMaps();
                     dispatch(focusMapSlice.clearFocusMapError());
-                    alert(`Saved ${res.count} focus map(s) to ${res.path}`);
+                    alert(t("Saved {count} focus map(s) to {path}", { count: res.count, path: res.path }));
                   } catch (err) {
-                    dispatch(focusMapSlice.setFocusMapError(err.message || "Failed to save focus maps"));
+                    dispatch(focusMapSlice.setFocusMapError(err.message || t("Failed to save focus maps")));
                   }
                 }}
                 disabled={ui.isComputing || Object.keys(results).length === 0}
               >
-                Save Maps
+                {t("Save Maps")}
               </Button>
             </Tooltip>
 
-            <Tooltip title="Load previously saved focus maps from disk (~/ ImSwitch/focus_maps)." arrow>
+            <Tooltip title={t("Load previously saved focus maps from disk (~/ ImSwitch/focus_maps).")} arrow>
               <Button
                 variant="outlined"
                 size="small"
@@ -1617,14 +1509,14 @@ const FocusMapDimension = () => {
                       dispatch(focusMapSlice.setFocusMapResults(res.maps));
                     }
                     dispatch(focusMapSlice.clearFocusMapError());
-                    alert(`Loaded ${res.loaded_count} focus map(s) from ${res.path}`);
+                    alert(t("Loaded {loadedCount} focus map(s) from {path}", { loadedCount: res.loaded_count, path: res.path }));
                   } catch (err) {
-                    dispatch(focusMapSlice.setFocusMapError(err.message || "Failed to load focus maps"));
+                    dispatch(focusMapSlice.setFocusMapError(err.message || t("Failed to load focus maps")));
                   }
                 }}
                 disabled={ui.isComputing}
               >
-                Load Maps
+                {t("Load Maps")}
               </Button>
             </Tooltip>
           </Box>
@@ -1640,7 +1532,7 @@ const FocusMapDimension = () => {
           {groupEntries.length > 0 && (
             <Box sx={{ mb: 2 }}>
               <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                Focus Map Results
+                {t("Focus Map Results")}
               </Typography>
               {groupEntries.map(([groupId, result]) => (
                 <Box key={groupId} sx={{ mb: 1 }}>
@@ -1679,7 +1571,7 @@ const FocusMapDimension = () => {
                           variant="outlined"
                         />
                         <Chip
-                          label={fitErrorLabel(result.fit_stats)}
+                          label={fitErrorLabel(result.fit_stats, t)}
                           size="small"
                           color={fitErrorColor(result.fit_stats)}
                           variant="outlined"
@@ -1718,28 +1610,28 @@ const FocusMapDimension = () => {
                       }}
                     >
                       <Typography variant="caption" fontWeight={600} sx={{ mb: 1, display: "block" }}>
-                        Fit Statistics
+                        {t("Fit Statistics")}
                       </Typography>
                       <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 0.5 }}>
                         <Typography variant="caption" color="text.secondary">
-                          Method:
+                          {t("Method:")}
                         </Typography>
                         <Typography variant="caption">
                           {result.fit_stats.method}
-                          {result.fit_stats.fallback_used && " (fallback)"}
+                          {result.fit_stats.fallback_used && t(" (fallback)")}
                         </Typography>
 
                         <Typography variant="caption" color="text.secondary">
-                          Points:
+                          {t("Points:")}
                         </Typography>
                         <Typography variant="caption">{result.fit_stats.n_points}</Typography>
 
                         <Typography variant="caption" color="text.secondary">
-                          MAE:
+                          {t("MAE:")}
                         </Typography>
                         <Typography variant="caption">
                           {result.fit_stats.mean_abs_error == null
-                            ? "not enough points to validate"
+                            ? t("not enough points to validate")
                             : `${result.fit_stats.mean_abs_error.toFixed(4)} µm (${
                                 result.fit_stats.error_is_cross_validated
                                   ? "cross-validated"
@@ -1761,7 +1653,7 @@ const FocusMapDimension = () => {
                         {result.fit_stats.max_abs_error !== undefined && (
                           <>
                             <Typography variant="caption" color="text.secondary">
-                              Max Error:
+                              {t("Max Error:")}
                             </Typography>
                             <Typography variant="caption">
                               {result.fit_stats.max_abs_error?.toFixed(4) ?? "N/A"} µm
@@ -1772,7 +1664,7 @@ const FocusMapDimension = () => {
                         {result.fit_stats.bounds_z && (
                           <>
                             <Typography variant="caption" color="text.secondary">
-                              Z Range:
+                              {t("Z Range:")}
                             </Typography>
                             <Typography variant="caption">
                               [{result.fit_stats.bounds_z[0]?.toFixed(1)},
@@ -1784,7 +1676,7 @@ const FocusMapDimension = () => {
                         {result.fit_stats.residuals && result.fit_stats.residuals.length > 0 && (
                           <>
                             <Typography variant="caption" color="text.secondary">
-                              Residuals (std):
+                              {t("Residuals (std):")}
                             </Typography>
                             <Typography variant="caption">
                               {Math.sqrt(
@@ -1799,7 +1691,7 @@ const FocusMapDimension = () => {
                         {result.fit_stats.fallback_reason && (
                           <>
                             <Typography variant="caption" color="text.secondary">
-                              Fallback Reason:
+                              {t("Fallback Reason:")}
                             </Typography>
                             <Typography variant="caption" color="warning.main">
                               {result.fit_stats.fallback_reason}
@@ -1838,7 +1730,7 @@ const FocusMapDimension = () => {
           {previewData && (
             <Box sx={{ mt: 2 }}>
               <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                Focus Map Preview – {previewData.groupId}
+                {t("Focus Map Preview – {groupId}", { groupId: previewData.groupId })}
               </Typography>
               <FocusMapVisualization
                 data={previewData}

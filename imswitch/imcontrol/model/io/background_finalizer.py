@@ -25,8 +25,10 @@ Back-pressure: the scan slows down, nothing is dropped.
   acquisition (``FrameSaveWorker.submit``).
 - The finalize gets a memory budget for its pyramid bands (``NgffImage``).
 
-The reserve is ``IMSWITCH_MIN_FREE_RAM_MB`` when set, else 10 % of the RAM,
-at least 400 MB and at most 2 GB.
+The reserve is ``IMSWITCH_MIN_FREE_RAM_MB`` when set, else 20 % of the RAM,
+at least 400 MB and at most 2 GB. With 10 %, and with what waits for the disk
+counted as free, a 20x scan on the FRAME left the computer so little that it
+stood still for 5 to 12 s at a time (2027-01-01 and -02).
 """
 
 import collections
@@ -46,7 +48,21 @@ def default_reserve_bytes() -> int:
     if env:
         return int(float(env) * MB)
     total = psutil.virtual_memory().total
-    return int(min(max(0.1 * total, 400 * MB), 2048 * MB))
+    return int(min(max(0.2 * total, 400 * MB), 2048 * MB))
+
+
+def free_bytes() -> int:
+    """RAM that can be had at once.
+
+    The system's "available" includes file data that is not on the disk yet: with a slow SD card
+    hundreds of MB that are free only when they are written."""
+    free = psutil.virtual_memory().available
+    try:
+        with open("/proc/meminfo") as f:
+            waiting = sum(int(line.split()[1]) for line in f if line.startswith(("Dirty:", "Writeback:")))
+    except OSError:             # not Linux
+        return free
+    return free - waiting * 1024
 
 
 class BackgroundFinalizer:
@@ -62,7 +78,7 @@ class BackgroundFinalizer:
         self.max_pending = max(1, int(max_pending))
         self.reserve_bytes = (default_reserve_bytes() if reserve_bytes is None
                               else int(reserve_bytes))
-        self._available = available_bytes or (lambda: psutil.virtual_memory().available)
+        self._available = available_bytes or free_bytes
         self._cond = threading.Condition()
         self._queue = collections.deque()
         self._outstanding = 0       # scheduled, not finished (saver queue, here, running)
@@ -150,11 +166,19 @@ class BackgroundFinalizer:
         return self._outstanding > 0
 
     def status(self) -> dict:
+        saver = self._saver.stats() if hasattr(self._saver, "stats") else {}
         with self._cond:
             return {
                 "framesQueued": self._saver.pending(),
+                # how full the frame queue is, and how long imaging waited for the disk
+                "queueCapacity": saver.get("capacity"),
+                "queuedMB": saver.get("queuedMB"),
+                "waitedForDiskS": saver.get("blockedS", 0.0),
                 "stitchedPending": self._outstanding,
                 "writing": self._current,
+                # share of the current stitched image's OME-TIFF export done (None before it)
+                "writingProgress": getattr(getattr(self, "_currentWriter", None), "export_progress", None)
+                if self._current else None,
                 "stitchedDone": self._done,
                 "errors": list(self._errors[-5:]),
                 "waitingForMemory": self._memory_wait,
@@ -169,6 +193,8 @@ class BackgroundFinalizer:
             self._done = 0
             self._errors = []
             self._waited_s = {"pending": 0.0, "memory": 0.0}
+        if hasattr(self._saver, "reset_blocked"):
+            self._saver.reset_blocked()
 
     # -- saver and finalizer threads ----------------------------------------------------------
     def _enqueue(self, writer) -> None:
@@ -194,6 +220,7 @@ class BackgroundFinalizer:
                 paths = getattr(writer, "file_paths", None)
                 name = getattr(paths, "base_dir", None) or repr(writer)
                 self._current = os.path.basename(str(name))
+                self._currentWriter = writer
             t0 = time.monotonic()
             try:
                 writer.finalize(memory_budget=self._budget())
@@ -207,6 +234,7 @@ class BackgroundFinalizer:
                     self._outstanding -= 1
                     self._done += 1
                     self._current = None
+                    self._currentWriter = None
                     self._cond.notify_all()
 
     def _log(self, level: str, text: str) -> None:

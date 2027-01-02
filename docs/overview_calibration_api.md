@@ -725,6 +725,6 @@ Overview calibration results can inform affine calibration parameter choices.
 
 ## See Also
 
-- Affine calibration API: `docs/stage_calibration_api.md`
+- Affine calibration API: `docs/affine_calibration_guide.md`
 - AprilTag detection: `imswitch/imcontrol/controller/controllers/pixelcalibration/overview_calibrator.py`
 - Configuration schema: `imswitch/imcontrol/model/SetupInfo.py`

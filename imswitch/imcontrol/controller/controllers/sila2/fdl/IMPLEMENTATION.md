@@ -25,13 +25,10 @@ Add a `sila2` block to the setup schema (`model/SetupInfo.py`). Add a loader `io
 
 | Key | Default | Unit | Use |
 |---|---|---|---|
-| `zTowardSample` | `positive` | | Z direction toward the sample |
-| `focusCeilingZ` | none | µm, device frame | Sample-side Z bound; required on a real stage |
 | `focusMargin` | 100 | µm | Distance beyond the reference focus |
 | `maxRelativeZ` | 100 | µm | `MoveFocusBy` bound |
 | `maxZOffset` | 200 | µm | `ZOffset`, `ZStack.TowardSample` bound |
 | `maxAutofocusRange` | 200 | µm | Autofocus range bound |
-| `safeZ` | `safePositionZHoming` | µm, device frame | Retract position |
 | `maxObjectiveFocusDifference` | 3,000 | µm | Objective change with focus correction |
 | `requireHoming`, `requireTravelLimits`, `requirePixelSizeCalibration` | true on a real stage, false on a virtual one | | Readiness |
 | `requireCollisionProtection`, `requirePlateForImaging` | false | | Readiness |
@@ -57,12 +54,12 @@ Check: a unit test loads the virtual setup and a setup with an invalid value. Th
 Do these changes in the managers and controllers, not in the SiLA package:
 
 1. `PositionerManager.setTravelLimits` and the FRAME `travel` step emit `sigTravelLimitsChanged(axis, min, max, enabled)`.
-2. `PositionerManager` checks `sila2.focusCeilingZ` next to the travel limits for every Z target toward the sample, from every interface. The HTTP 409 detail gets a reason code: `travelLimit`, `focusCeiling`, `collision`.
+2. The stage asks its limits (`model/stage_limits.py`) before every move, from every interface: the travel ranges, and the one Z limit worked out from the objectives. The HTTP 409 detail gets a reason code: `travelLimit`, `objectiveGuard`, `collision`.
 3. `controller/busy.py` gets the keys `Handover` and `WorkcellLock`. While the `WorkcellLock` key is present, HTTP endpoints that move, light or start return 423. Reads and stops stay open.
 4. `ExperimentController` gets a frame listener registry. A listener receives every stored frame (all channels and planes) with its pixels and indices. It receives the frame after `storage.py` flushed it. `sigExperimentTileAcquired` is not enough: it has no pixels and fires only for the first channel and plane of a tile.
 5. A camera-state snapshot and restore helper (trigger mode, live view, exposure, gain, binning), used around every SiLA run.
 
-Check: the existing tests under `imswitch/imcontrol/_test/` pass. New unit tests cover the signal, the ceiling refusal with its reason code and the 423 response.
+Check: the existing tests under `imswitch/imcontrol/_test/` pass. New unit tests cover the signal, the refusal at the Z limit with its reason code and the 423 response.
 
 ## Step 4. Create the package layout
 
@@ -302,7 +299,7 @@ Run `pytest imswitch/imcontrol/_test/unit` and `pytest imswitch/imcontrol/_test/
 |---|---|
 | Constraints | Bounds from the virtual setup; idempotent start; refresh after `setTravelLimits` on every copy; `ConstraintRevision` + 1 |
 | Relative moves | The server refuses `MoveBy` with a non-zero offset near a limit at initiation |
-| Z safety | Ceiling, reference focus + margin, `FocusGuardNotSet` |
+| Z safety | Z limit, reference focus + margin, `FocusGuardNotSet` |
 | Exclusivity | Start `MoveTo` twice without an await between: the second gets `InstrumentBusy`; `MoveTo` during `ImagePositions` gets `InstrumentBusy`; the reservation is not leaked after a parameter refusal |
 | Cancel | `CancelCommand` during `MoveTo`: `State` is `stopping` until the axes stand still; the body releases the reservation after the cleanup |
 | Stop | `StopAll` during a run gives a `StopReport`; the run ends `stopped` and stays fetchable |
@@ -316,7 +313,7 @@ Run `pytest imswitch/imcontrol/_test/unit` and `pytest imswitch/imcontrol/_test/
 
 These steps move real hardware. Get the operator's approval before each one. Use relative moves of a few µm first. Keep `StopAll` ready.
 
-1. Measure `focusCeilingZ`, `focusMargin`, `maxObjectiveFocusDifference` and the unit of the A axis. Write them into the stand's setup.
+1. Measure `focusMargin`, `maxObjectiveFocusDifference` and the unit of the A axis. Write them into the stand's setup.
 2. Run the FRAME travel calibration and check that `TravelLimits`, the XML bounds and `ConstraintRevision` change while no command runs.
 3. Check, through the UniteLabs cloud endpoint, that a `MoveTo` beyond a bound returns a `ValidationError` that names the parameter, and that the cloud UI shows the bounds.
 4. Measure the p95 time of `FetchImage` for the largest frame and of a 10-image `FetchImages` page on the Raspberry Pi 5. Above about 1 s for one image, add a prepare step.

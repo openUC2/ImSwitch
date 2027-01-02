@@ -1,6 +1,7 @@
 import { createSlice } from "@reduxjs/toolkit";
 import { v4 as uuidv4 } from "uuid";
 import { wellLayoutDevelopment } from "../../axon/WellSelectorUtils.js";
+import { setCurrentObjective } from "./ObjectiveSlice";
 
 const cloneLayout = (layout) => ({
   ...layout,
@@ -92,6 +93,7 @@ const initialExperimentState = {
     performanceMode: false,
     // Performance mode advanced settings
     performanceTriggerMode: "hardware", // "hardware" (external trigger) or "software" (callback-based)
+    performanceStrobe: false, // the stage does not stop, a flash takes each picture
     performanceTPreMs: 90, // Pre-exposure settle time in milliseconds
     performanceTPostMs: 50, // Post-exposure time (exposure) in milliseconds
     ome_write_tiff: false,
@@ -130,6 +132,10 @@ const initialExperimentState = {
     //     "LED Matrix DPC":  { intensityR: 0, intensityG: 255, intensityB: 0 } }
     illuminationParams: {},
   },
+  // A 20x needs about 25 times the exposure of a 4x: every lens (slot) keeps the exposure times
+  // and gains that were set for it. channelsLens: the lens that parameterValue's are for.
+  channelsLens: null,
+  channelsOfLens: {}, // slot: {exposureTimes, gains}
 };
 
 // Create slice
@@ -360,6 +366,9 @@ const experimentSlice = createSlice({
     setPerformanceTriggerMode: (state, action) => {
       console.log("setPerformanceTriggerMode", action.payload);
       state.parameterValue.performanceTriggerMode = action.payload; // "hardware" or "software"
+    },
+    setPerformanceStrobe: (state, action) => {
+      state.parameterValue.performanceStrobe = action.payload;
     },
     setPerformanceTPreMs: (state, action) => {
       console.log("setPerformanceTPreMs", action.payload);
@@ -688,6 +697,20 @@ const experimentSlice = createSlice({
       return initialExperimentState; // Reset to initial state
     },
   },
+  extraReducers: (builder) => {
+    builder.addCase(setCurrentObjective, (state, { payload: lens }) => {
+      const before = state.channelsLens ?? null;
+      if (lens == null || lens === before) return;
+      state.channelsLens = lens;
+      if (before === null) return;
+      const { exposureTimes, gains } = state.parameterValue;
+      state.channelsOfLens = { ...state.channelsOfLens, [before]: { exposureTimes, gains } };
+      // nothing set for this lens yet: what the camera was last used with at this lens
+      const own = state.channelsOfLens[lens];
+      state.parameterValue.exposureTimes = own?.exposureTimes || [];
+      state.parameterValue.gains = own?.gains || [];
+    });
+  },
 });
 
 // Export actions from slice
@@ -744,6 +767,7 @@ export const {
   setExposureTimes,
   setPerformanceMode,
   setPerformanceTriggerMode,
+  setPerformanceStrobe,
   setPerformanceTPreMs,
   setPerformanceTPostMs,
   setOmeWriteTiff,

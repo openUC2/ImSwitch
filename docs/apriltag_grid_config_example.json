@@ -14,8 +14,7 @@
       "start_id": 0,
       "pitch_mm": 40.0,
       "transform": null
-    },
-    "affineCalibrations": {}
+    }
   },
   
   "_example_detector_config": {

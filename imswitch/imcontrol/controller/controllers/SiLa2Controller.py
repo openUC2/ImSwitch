@@ -156,8 +156,6 @@ class SiLa2Controller(ImConWidgetController):
             self._logger.error(f"SiLA2 server not started: {e}")
             return str(e)
         manager.set_error("")
-        if stage is not None and policy.guard_overridden:   # sila2 overrides the calibration;
-            stage.setFocusGuard(policy.focus_ceiling_z, policy.toward_sign)  # every interface
         ctx = ServerContext(
             self._master, policy, self._setupInfo, config_dir=dirtools.UserFileDirs.Config,
             data_dir=dirtools.UserFileDirs.getValidatedDataPath(), logger=self._logger)
@@ -196,10 +194,10 @@ class SiLa2Controller(ImConWidgetController):
             ctx.runs.janitor()
 
     def _onTravelLimitsChanged(self, change: dict) -> None:
-        """A travel calibration or a new focus guard: the validators use the new values at
+        """A travel calibration or another Z direction: the validators use the new values at
         once, the constraints are replaced once no SiLA command moves (DP3)."""
         if self._ctx is not None:
-            self._ctx.policy.sync_guard(_stage(self._master))
+            self._ctx.policy.sync_direction(_stage(self._master))
             threading.Thread(target=refresh_travel_constraints, args=(self._ctx,),
                              daemon=True, name="SiLA2ConstraintRefresh").start()
 
@@ -239,7 +237,8 @@ class SiLa2Controller(ImConWidgetController):
                "cloud": manager.cloud_status(), "locked": bool(self._lock_holder())}
         ctx = self._ctx
         if ctx is not None:
-            lab = ctx.handover.labware or {}
+            lab, stage = ctx.handover.labware or {}, ctx.micro.stage
+            limit = stage.manager.zLimit() if stage.has_stage() else None
             out.update({"state": ctx.state(), "handover": ctx.handover.state,
                         "labwareOnStage": [lab.get("LabwareType", ""),
                                            lab.get("LabwareUniqueId", "")],
@@ -249,7 +248,8 @@ class SiLa2Controller(ImConWidgetController):
                         "lockRemainingS": ctx.lock.remaining(),
                         "focusGuard": {"zTowardSample": ctx.policy.z_toward_sample,
                                        "measured": ctx.policy.direction_measured,
-                                       "focusCeilingZ": ctx.policy.focus_ceiling_z},
+                                       "zLimit": limit and limit.z, "lens": limit and limit.lens.name,
+                                       "retracted": stage.safe_z() if limit else None},
                         "calibratedPlates": self._calibratedPlates()})
         return out
 

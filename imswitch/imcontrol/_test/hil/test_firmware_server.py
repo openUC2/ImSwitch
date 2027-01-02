@@ -65,7 +65,7 @@ def test_master_firmware_is_reported():
         pytest.skip(f"getFirmwareInfo failed: {info.get('message')}")
     print(f"\nmaster: {info}")
     assert info.get("connected") is True, f"master board is not connected: {info}"
-    for field in ("name", "version", "date", "pindef"):
+    for field in ("fwVersion", "fwImage", "pindef", "mac"):
         assert info.get(field), f"master firmware reports no {field}: {info}"
 
 

@@ -79,6 +79,8 @@ class StageMapParams(BaseModel):
     strobeWindowMs: float = 30.0        # camera exposure during strobed sweeps: the window
                                         # that must contain the flash for every sensor row
     strobeTrigUs: float = 100.0         # camera trigger pulse width
+    strobeSoftwareTrigger: bool = False # for a camera without a trigger cable: the computer triggers it
+                                        # when the board reports the frame. The flash stays the board's
     strobeReport: int = 16              # latched positions per report message
     strobeMinPeriodMs: float = 0.0      # shortest frame period the camera kept up with
                                         # (set by calibration); 0 = window + 1 ms
@@ -233,7 +235,7 @@ def spreadBands(samples, t0, t1, span, scale, forward=True):
 
     Each band fills half the distance to its neighbours on either side, so
     the strip is contiguous whatever the cadence; a band narrower than that
-    gap is centred and the remainder left dark rather than stretched.
+    gap leaves the remainder dark rather than stretched.
     """
     stripW = max(2, int(np.ceil(span / scale)))
     first = samples[0][1]
@@ -249,13 +251,12 @@ def spreadBands(samples, t0, t1, span, scale, forward=True):
     for i, (_, band) in enumerate(placed):
         left = 0 if i == 0 else (centres[i - 1] + centres[i]) // 2
         right = stripW if i == len(placed) - 1 else (centres[i] + centres[i + 1]) // 2
-        width = min(right - left, band.shape[1])
-        if width <= 0:
-            continue
-        # Centre the band on its position, clipped to its share of the strip.
-        x0 = max(left, min(right - width, centres[i] - width // 2))
-        bx0 = max(0, band.shape[1] // 2 - width // 2)
-        strip[:band.shape[0], x0:x0 + width] = band[:, bx0:bx0 + width]
+        # The band's middle column stays on its position, also where the share is lopsided
+        # (the stage speeds up and slows down at the ends of a line).
+        start = centres[i] - band.shape[1] // 2
+        x0, x1 = max(left, start), min(right, start + band.shape[1])
+        if x1 > x0:
+            strip[:band.shape[0], x0:x1] = band[:, x0 - start:x1 - start]
     return strip
 
 
@@ -305,22 +306,34 @@ def strobeFrameKeys(triggerIndices, frameIds, arrivalS=None, periodUs: float = 0
     return np.arange(trig.size, dtype=np.int64), "arrival"
 
 
-def strobeVelocity(reportN, reportX, periodUs: float) -> np.ndarray:
-    """Signed axis velocity (µm/s) at each latched position.
+def rampPlaces(times, places, startX, endX, speed, at, within=25.0):
+    """Where the stage was at the times ``at`` (s), from its ``places`` (µm) at ``times``, or None.
 
-    The slope of the latched X over the frame number, divided by the frame
-    period; ``reportN`` must be increasing and unique, and may have gaps. It
-    follows acceleration at the ends of a line. Fewer than two positions give
-    zero: one point has no slope.
+    A stage speeds up evenly from startX, travels at ``speed`` (µm/s) and slows down evenly to endX.
+    When it starts and how fast it speeds up are fitted; a way that misses a place by more than
+    ``within`` µm is none. (On a FRAME: 14 µm at most, where a straight line between two places
+    50 ms apart misses the ends of a line by up to 100.)
     """
-    n = np.asarray(reportN, dtype=np.float64).ravel()
-    x = np.asarray(reportX, dtype=np.float64).ravel()
-    if n.size < 2 or periodUs <= 0:
-        return np.zeros_like(x)
-    return np.gradient(x, n) / (float(periodUs) * 1e-6)
+    from scipy.optimize import least_squares
+    length, sign = abs(endX - startX), np.sign(endX - startX)
+    if len(times) < 4 or not length or speed <= 0:
+        return None
+
+    def way(t, begin, rampS):
+        a = speed / np.exp(rampS)
+        v = min(speed, np.sqrt(length * a))
+        end = length / v + v / a
+        t = np.clip(t - begin, 0.0, end)
+        return startX + sign * np.where(t < v / a, a * t * t / 2, np.where(
+            t < end - v / a, v * (t - v / a / 2), length - a * (end - t) ** 2 / 2))
+
+    fits = [least_squares(lambda p: way(times, *p) - places, (times[0], np.log(ramp)), x_scale=(0.01, 0.1),
+                          loss="soft_l1", f_scale=3.0) for ramp in (0.03, 0.2)]
+    best = min(fits, key=lambda fit: fit.cost).x
+    return way(at, *best) if np.abs(way(times, *best) - places).max() <= within else None
 
 
-def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: float):
+def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: float, move=None):
     """Pair each frame of a strobed sweep with where the stage was at its flash.
 
     Frame keys (see strobeFrameKeys) are taken relative to the lowest one:
@@ -328,8 +341,10 @@ def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: floa
     their SYNC unused. Missing reports (a lost CAN frame) are bridged by
     interpolating the latched positions; frames outside the reported range
     are dropped rather than extrapolated. The latched X is where the stage
-    was at the SYNC; the flash comes ``delayUs`` later, when it is ``v·D``
-    further, with v taken from the latched positions themselves.
+    was at the SYNC; the flash comes ``delayUs`` later: on the ramp of the
+    ``move`` (its startX, endX and speed in µm/s, see rampPlaces), else on the
+    way to the next latched position, after the last one on the way to endX.
+    Without a ``move`` the stage rests at the last one.
 
     Returns ``[(frameIndex, n, x)]`` with frameIndex into ``frameKeys``.
     """
@@ -341,15 +356,22 @@ def pairStrobeFrames(frameKeys, reportN, reportX, periodUs: float, delayUs: floa
     order = np.argsort(n, kind="stable")
     n, first = np.unique(n[order], return_index=True)
     x = x[order][first]
-    xTrue = x + strobeVelocity(n, x, periodUs) * (float(delayUs) * 1e-6)
+    later = float(delayUs) / float(periodUs) if periodUs > 0 else 0.0
+    frames = keys - keys.min() + 1
+    period = periodUs * 1e-6
+    at = rampPlaces(n * period, x, *move, (frames + later) * period) if move and period > 0 else None
+    if at is None:
+        ends = move and period > 0 and move[2] > 0      # so much later than the last one it is at endX
+        after = abs(move[1] - x[-1]) / (move[2] * period) if ends else 0
+        at = np.interp(frames + later, [*n, n[-1] + after], [*x, move[1]]) if after else np.interp(frames + later, n, x)
     pairs = []
     seen = set()
-    for i, frameN in enumerate(keys - keys.min() + 1):
+    for i, frameN in enumerate(frames):
         frameN = int(frameN)
         if frameN in seen or frameN < n[0] or frameN > n[-1]:
             continue
         seen.add(frameN)
-        pairs.append((i, frameN, float(np.interp(frameN, n, xTrue))))
+        pairs.append((i, frameN, float(at[i])))
     return pairs
 
 
@@ -410,10 +432,12 @@ def pickStrobeDelay(delays, scores, tolerance: float = 0.95) -> Optional[float]:
 # Settings that survive a restart (config/stagemap_strobe.json): the strobe's
 # and the map's move speed.
 STROBE_PERSISTED_FIELDS = ("prescanStrobe", "strobeLaser", "strobeWidthUs", "strobeDelayUs",
-                           "strobeWindowMs", "strobeTrigUs", "strobeMinPeriodMs",
+                           "strobeWindowMs", "strobeTrigUs", "strobeSoftwareTrigger", "strobeMinPeriodMs",
                            "strobeTargetLevel", "moveSpeed")
-# Longest flash the firmware produces (PinConfig STROBE_MAX_WIDTH_US).
+# Longest flash the firmware produces (PinConfig STROBE_MAX_WIDTH_US). A board may allow less.
 STROBE_MAX_WIDTH_US = 1000.0
+NO_TRIGGER = ("Trigger cable missing: the board's trigger does not reach the camera. Connect the cable, or let the "
+              "computer trigger the camera (strobe settings).")
 
 
 def strobeSettings(params) -> Dict[str, Any]:
@@ -1171,6 +1195,8 @@ class StageMapController(ImConWidgetController):
                     if strobe is not None:
                         self._prescanStrobedLine(minX, maxX, y, forward, speedX, dx, subsample,
                                                  strobe)
+                        if self._lastError == NO_TRIGGER:
+                            break       # the other lines would have no picture either
                     else:
                         startX, endX = (minX, maxX) if forward else (maxX, minX)
                         sweep = self._sweepLine(startX, endX, y, speedX, dx, subsample)
@@ -1199,6 +1225,25 @@ class StageMapController(ImConWidgetController):
             self._prescanThread = None
             self._emitStatus()
             self._logger.info("Prescan finished")
+            if not self._lastError and not self._shouldStop.is_set():
+                self._lineUpOverview()
+
+    def _lineUpOverview(self):
+        """After a prescan: move the overview camera's picture onto it when they disagree
+        (SlideScannerController.alignOverviewWithMicroscope; it refuses an unclear match).
+        The prescan is the microscope's own picture of the slides."""
+        try:
+            scanner = self._master.getController("SlideScanner")
+        except Exception:
+            return
+        if scanner is None or not hasattr(scanner, "alignOverviewWithMicroscope"):
+            return
+        try:
+            out = scanner.alignOverviewWithMicroscope()
+            self._logger.info(f"Overview lined up with the prescan: moved X {out['shiftX']:+.0f}, "
+                              f"Y {out['shiftY']:+.0f} µm (match {out['score']:.2f})")
+        except Exception as e:
+            self._logger.info(f"Overview not lined up with the prescan: {getattr(e, 'detail', e)}")
 
     # Camera lag of the first prescan after a start (HIK on the FRAME: 42-90 ms);
     # later prescans start from the last one's.
@@ -1325,7 +1370,9 @@ class StageMapController(ImConWidgetController):
             # skipZ=False so the turret's own saved focus for that lens is
             # applied — that is the refocus, and it is the only one available
             # without a sample-dependent autofocus.
-            objective.moveToObjective(slot=objectiveSlot, skipZ=False)
+            answer = objective.moveToObjective(slot=objectiveSlot, skipZ=False)
+            if isinstance(answer, dict) and answer.get("accepted") is False:
+                raise RuntimeError(answer.get("message") or answer.get("reason"))
             self._waitForObjective(objective)
             state["slot"] = current
         except Exception as e:
@@ -1528,6 +1575,8 @@ class StageMapController(ImConWidgetController):
 
     # The next trigger may come this long after the exposure window closes.
     STROBE_PERIOD_MARGIN_US = 1000.0
+    # The computer's trigger comes 3 to 5 ms after the board's (FRAME, 2026-12-30).
+    STROBE_SOFTWARE_JITTER_US = 5000.0
     # Row uniformity below this at the best delay means no delay lit all rows.
     STROBE_MIN_UNIFORMITY = 0.5
     # Calibration lengthens a window no delay can light evenly, this often...
@@ -1539,9 +1588,10 @@ class StageMapController(ImConWidgetController):
     # Delay steps one calibration may try.
     STROBE_CAL_MAX_DELAYS = 200
 
-    def _findStrobeLaser(self):
-        """``params.strobeLaser`` if it can strobe, else the first laser that can."""
-        wanted = (self.params.strobeLaser or "").strip()
+    def _findStrobeLaser(self, wanted=None):
+        """The laser ``wanted`` (``params.strobeLaser``) if it can strobe, without a name the first
+        that can."""
+        wanted = (wanted or self.params.strobeLaser or "").strip()
         try:
             for name in self._master.lasersManager.getAllDeviceNames():
                 laser = self._master.lasersManager[name]
@@ -1551,8 +1601,8 @@ class StageMapController(ImConWidgetController):
             self._logger.debug(f"Could not list lasers: {e}")
         return None
 
-    def _strobeSetup(self):
-        """The laser to flash if a strobed sweep can run here, else why not.
+    def _strobeSetup(self, wanted=None):
+        """The laser to flash if a strobed sweep can run here, else why not. ``wanted``: this one.
 
         Returns ``(laserManager, "")`` or ``(None, reason)``. Cheap checks
         first; the firmware query goes over serial.
@@ -1562,9 +1612,9 @@ class StageMapController(ImConWidgetController):
             return None, "the camera cannot report trigger indices"
         if stage is None or not hasattr(stage, "hasStrobeSweep"):
             return None, "the stage manager has no strobed sweep"
-        laser = self._findStrobeLaser()
+        laser = self._findStrobeLaser(wanted)
         if laser is None:
-            wanted = (self.params.strobeLaser or "").strip()
+            wanted = (wanted or self.params.strobeLaser or "").strip()
             return None, (f"laser '{wanted}' cannot strobe" if wanted
                           else "no laser manager can strobe")
         channel = getattr(laser, "channel_index", None)
@@ -1608,7 +1658,7 @@ class StageMapController(ImConWidgetController):
                 state["embedding"] = bool(det.setTriggerIndexEmbedding(True))
             if hasattr(det, "getTriggerActivation"):
                 state["activation"] = det.getTriggerActivation()
-            det.setTriggerSource("External trigger")
+            det.setTriggerSource("Internal trigger" if self.params.strobeSoftwareTrigger else "External trigger")
             # The firmware's camera pulse is active-high (CAMERA_TRIGGER_INVERTED
             # aside); restored afterwards so normal triggering is unchanged.
             if hasattr(det, "setTriggerActivation"):
@@ -1666,6 +1716,17 @@ class StageMapController(ImConWidgetController):
             self._logger.warning("Strobed prescan: no frame from the detector; "
                                  "running the free-running prescan")
             return None
+        try:
+            return self._beginStrobe(laser, probe.shape)
+        except Exception as e:
+            self._logger.warning(f"Strobed prescan: could not set up camera triggering ({e}); "
+                                 f"running the free-running prescan")
+            return None
+
+    def _beginStrobe(self, laser, frameShape) -> Dict:
+        """The camera waits for triggers with the flash's window as its exposure. What the sweeps
+        need to know (_runStrobeSweep), and _exitStrobeMode to put everything back; its "stopped",
+        when somebody sets it, ends a sweep early."""
         windowUs = max(0.0, float(self.params.strobeWindowMs)) * 1000.0
         widthUs = max(0.0, float(self.params.strobeWidthUs))
         delayUs = strobeAutoDelayUs(windowUs, widthUs, self.params.strobeDelayUs)
@@ -1685,15 +1746,10 @@ class StageMapController(ImConWidgetController):
         except Exception:
             pass
         state = {"laser": laser, "channel": int(laser.channel_index),
-                 "frameShape": (int(probe.shape[0]), int(probe.shape[1])),
+                 "frameShape": (int(frameShape[0]), int(frameShape[1])),
                  "windowUs": windowUs, "widthUs": widthUs, "delayUs": delayUs,
                  "warned": set()}
-        try:
-            state["camera"] = self._enterStrobeCamera()
-        except Exception as e:
-            self._logger.warning(f"Strobed prescan: could not set up camera triggering ({e}); "
-                                 f"running the free-running prescan")
-            return None
+        state["camera"] = self._enterStrobeCamera()
         self._logger.info(
             f"Strobed prescan: {widthUs:.0f} us flash on laser channel {state['channel']} "
             f"{delayUs:.0f} us after each trigger, {windowUs / 1000:.1f} ms window")
@@ -1752,9 +1808,12 @@ class StageMapController(ImConWidgetController):
         events: List[Dict] = []
         lock = threading.Lock()
         done = threading.Event()
+        software = self.params.strobeSoftwareTrigger
 
         def onEvent(event):
             if isinstance(event, dict):
+                if software and event.get("type") == "report":
+                    self._detector.sendSoftwareTrigger()
                 with lock:
                     events.append(event)
                     if event.get("type") == "done":
@@ -1769,8 +1828,9 @@ class StageMapController(ImConWidgetController):
                 period_us=int(round(periodUs)), trig_us=int(round(self.params.strobeTrigUs)),
                 laser=int(strobe["channel"]), delay_us=float(delayUs),
                 width_us=float(strobe["widthUs"]), latch=True,
-                report=max(1, int(self.params.strobeReport)), max_frames=int(maxFrames))
-            failure = (self._collectStrobeFrames(events, lock, done, onChunk, timeoutS)
+                report=1 if software else max(1, int(self.params.strobeReport)), max_frames=int(maxFrames))
+            failure = (self._collectStrobeFrames(events, lock, done, onChunk, timeoutS,
+                                                 strobe.get("stopped") or self._shouldStop.is_set)
                        if started else "the stage refused the strobed sweep")
         finally:
             if not done.is_set():
@@ -1778,21 +1838,21 @@ class StageMapController(ImConWidgetController):
             stage.unregisterStrobeSweepCallback(onEvent)
 
         if failure is not None:
+            strobe["failure"] = failure
             if failure != "stopped":
                 self._logger.error(f"Strobed sweep to X={target:.0f}: {failure}")
             return None
         with lock:
             reportN, reportX, doneEvent = strobeSweepResult(events)
-        if doneEvent.get("aborted") or not doneEvent.get("success", 1):
-            self._logger.warning(
-                f"Strobed sweep to X={target:.0f} ended early: "
-                f"{doneEvent.get('error', 'aborted by the firmware')}")
+        if doneEvent["end"] != "reached":
+            self._logger.warning(f"Strobed sweep to X={target:.0f} ended early ({doneEvent['end']}) "
+                                 f"{doneEvent.get('message', '')}")
         if doneEvent.get("strobe") == 0:
             self._warnOnce(strobe, "nostrobe", "The firmware ran the sweep without "
                                                "flashing; frames show ambient light only")
         return reportN, reportX, doneEvent
 
-    def _collectStrobeFrames(self, events, lock, done, onChunk, timeoutS) -> Optional[str]:
+    def _collectStrobeFrames(self, events, lock, done, onChunk, timeoutS, stopped) -> Optional[str]:
         """Drain the camera while a strobed sweep runs; None when complete, else why not.
 
         The camera buffer holds only a few frames, so it is drained every few
@@ -1808,7 +1868,7 @@ class StageMapController(ImConWidgetController):
                 onChunk(*chunk)
                 nFrames += len(chunk[0])
             now = time.time()
-            if self._shouldStop.is_set():
+            if stopped():
                 return "stopped"
             if done.is_set():
                 tDone = tDone or now
@@ -1861,18 +1921,21 @@ class StageMapController(ImConWidgetController):
             self.PRESCAN_MAX_STRIP_MB * 1024 * 1024, 3)
         wanted = min(self.PRESCAN_MAX_FRAMES, wanted)
         bandPx = min(frameW, int(np.ceil(1.25 * dx / pixelSize)))
-        intervalUs = (span / max(speedX, 1e-6)) / wanted * 1e6  # nominal µs per exposure
+        # the stage counts its speed in motor steps
+        stepUm = abs(getattr(self._stage, "stepSizes", {}).get("X", 1)) or 1
+        umPerS = speedX * stepUm
+        intervalUs = (span / max(umPerS, 1e-6)) / wanted * 1e6  # nominal µs per exposure
         periodUs = max(intervalUs, self._strobeMinPeriodUs(strobe["windowUs"], strobe))
         # The camera sets the pace, the speed follows: faster than one field
         # per frame would leave gaps between the fields, and a locator with
         # holes is worse than a slower one.
-        speedUsed = min(float(speedX), dx / (periodUs * 1e-6))
-        if speedUsed < speedX * 0.99:
+        speedUsed = min(float(umPerS), dx / (periodUs * 1e-6))
+        if speedUsed < umPerS * 0.99:
             self._warnOnce(
                 strobe, "speed",
                 f"Strobed prescan: the camera takes one frame per {periodUs / 1000:.1f} ms at "
                 f"the {strobe['windowUs'] / 1000:.1f} ms window, so the sweep runs at "
-                f"{speedUsed:.0f} um/s instead of {speedX:.0f} to keep the {dx:.0f} um fields "
+                f"{speedUsed:.0f} um/s instead of {umPerS:.0f} to keep the {dx:.0f} um fields "
                 f"contiguous (a shorter window allows a faster prescan)")
 
         bands, frameIds, triggers, arrivals = [], [], [], []
@@ -1886,7 +1949,7 @@ class StageMapController(ImConWidgetController):
                                 else float("nan"))
 
         result = self._runStrobeSweep(
-            endX, speedUsed, periodUs, strobe, strobe["delayUs"], 0, onChunk,
+            endX, speedUsed / stepUm, periodUs, strobe, strobe["delayUs"], 0, onChunk,
             timeoutS=(span / max(speedUsed, 1e-6)) * 3.0 + 10.0)
         if result is None:
             return None
@@ -1894,6 +1957,8 @@ class StageMapController(ImConWidgetController):
         if len(bands) < 2 or len(reportN) < 2:
             self._logger.warning(
                 f"Strobed line y={y:.0f}: {len(bands)} frame(s), {len(reportN)} position(s)")
+            if not bands and not self.params.strobeSoftwareTrigger:
+                self._lastError = NO_TRIGGER
             return None
         times = np.asarray(arrivals, dtype=np.float64)
         keys, source = strobeFrameKeys(triggers, frameIds,
@@ -1923,7 +1988,8 @@ class StageMapController(ImConWidgetController):
             self._logger.warning(
                 f"Strobed line y={y:.0f}: frames span {int(keys.max() - keys.min()) + 1} "
                 f"triggers but only {pulses} were sent; placement may be off by a frame")
-        pairs = pairStrobeFrames(keys, reportN, reportX, periodUs, strobe["delayUs"])
+        pairs = pairStrobeFrames(keys, reportN, reportX, periodUs, strobe["delayUs"],
+                                 (startX, endX, speedUsed))
         if len(pairs) < 2:
             self._logger.warning(f"Strobed line y={y:.0f}: frames and positions do not pair")
             return None
@@ -1936,8 +2002,57 @@ class StageMapController(ImConWidgetController):
                             min(startX, endX), max(startX, endX), span, scale, forward=True)
         return strip, scale
 
+    def setPrescanPicture(self, picture: np.ndarray, bounds: Dict[str, float],
+                          umPerPx: float, source: str = "overview") -> Optional[int]:
+        """Make ``picture`` (row 0 at ``bounds`` minY) the map's prescan, as a finished
+        prescan leaves it: what detectTissue works from. The slide scanner's tray picture
+        from the overview camera; its tile carries ``source``, so the plate map can leave
+        it to its overview layer."""
+        if self._sessionPath is None:
+            self._createSession()
+        self._dropTiles("prescan")
+        if source != "overview":
+            # A new overview is another layer: the last scan's fields stay on the map (they
+            # vanished with every "New overview", 2026-12-22, and the line-up lost its reference)
+            self._resetScanMosaic()
+        return self._addStrip(picture, bounds["minX"], bounds["maxX"],
+                              (bounds["minY"] + bounds["maxY"]) / 2.0, umPerPx, source=source)
+
+    def hasOverviewPrescan(self) -> bool:
+        """The map's prescan is the overview camera's tray picture."""
+        with self._tilesLock:
+            return any(t.get("kind") == "prescan" and t.get("source") == "overview"
+                       for t in self._tiles)
+
+    def microscopePicture(self, upp: float = 50.0):
+        """The microscope's own picture of the slides, to line the overview camera up with:
+        the last scan's picture (every field where the stage took it), else the prescan
+        (composed at ``upp`` µm per pixel; its lines are placed by the camera lag, and a
+        wrong lag combs them: FRAME 2026-12-22, every other line 2 mm off in X). (image,
+        bounds in stage µm, covered pixels, "last scan" or "prescan"), or None."""
+        with self._scanLock:
+            composed = self._scanMosaic.compose(1600)
+        if composed is not None:
+            img, (x0, y0, x1, y1) = composed
+            covered = (img.max(axis=2) if img.ndim == 3 else img) > 0
+            return img, {"minX": x0, "maxX": x1, "minY": y0, "maxY": y1}, covered, "last scan"
+        with self._tilesLock:
+            prescan = [dict(t) for t in self._tiles if t.get("kind") == "prescan"
+                       and t.get("source", "microscope") != "overview" and t.get("preview")]
+        strips = []
+        for tile in prescan:
+            img = self._decodePreview(tile["preview"], colour=True)
+            if img is not None:
+                strips.append(tissue_detection.Strip(img, tile["x"], tile["y"],
+                                                     tile["widthUm"], tile["heightUm"]))
+        if not strips:
+            return None
+        composed = tissue_detection.compose(strips, upp=upp)
+        return composed.image, composed.bounds, composed.covered, "prescan"
+
     def _addStrip(self, strip: np.ndarray, minX: float, maxX: float, y: float,
-                  pixelSize: float, replaceId: Optional[int] = None) -> Optional[int]:
+                  pixelSize: float, replaceId: Optional[int] = None,
+                  source: str = "microscope") -> Optional[int]:
         """Push one prescan line into the existing tile store as a wide tile; its id.
 
         ``pixelSize`` is the strip's own µm/px (coarser than the camera's).
@@ -1962,6 +2077,7 @@ class StageMapController(ImConWidgetController):
             "heightUm": float(strip.shape[0] * pixelSize),
             "channel": self._getActiveChannel(),
             "kind": "prescan",
+            "source": source,
             "rawPath": "",
             "timestamp": time.time(),
             "preview": preview,
@@ -1979,6 +2095,7 @@ class StageMapController(ImConWidgetController):
             "id": tileId, "x": tile["x"], "y": tile["y"],
             "widthUm": tile["widthUm"], "heightUm": tile["heightUm"],
             "channel": tile["channel"], "image": preview, "format": "jpeg",
+            "kind": "prescan", "source": source,
         })
         return tileId
 
@@ -2269,6 +2386,7 @@ class StageMapController(ImConWidgetController):
         # and the picture of an earlier scan with it (a new slide).
         self._dropTiles("prescan")
         self._resetScanMosaic()
+        self._lastError = ""
         self._shouldStop.clear()
         self._prescanThread = threading.Thread(
             target=self._prescanLoop,
@@ -2522,8 +2640,7 @@ class StageMapController(ImConWidgetController):
         result = {"table": table, "windowUs": windowUs, "widthUs": widthUs}
         best = pickStrobeDelay([r["delayUs"] for r in table], [r["score"] for r in table])
         if best is None:
-            return dict(result, success=False,
-                        error="No delay lit the frame: check the strobe laser and the window")
+            return dict(result, success=False, error=self._noFlashSeen(table))
         self.params.strobeDelayUs = best
         self._saveStrobeSettings()
         self._logger.info(f"Strobe delay calibrated: {best:.0f} us ({len(table)} delays tried)")
@@ -2591,6 +2708,8 @@ class StageMapController(ImConWidgetController):
         cameraUs = self._cameraFramePeriodUs()
         if cameraUs > 0:
             period = max(period, cameraUs + self.STROBE_PERIOD_MARGIN_US)
+        if self.params.strobeSoftwareTrigger:
+            period += self.STROBE_SOFTWARE_JITTER_US
         if strobe:
             period *= max(1.0, float(strobe.get("periodScale", 1.0)))
         return period
@@ -2649,7 +2768,7 @@ class StageMapController(ImConWidgetController):
         1. Delay: sweeps the flash delay across the window and keeps the
            middle of the range where one flash lights every sensor row.
         2. Width (``adjustWidth``): scales the flash width so a lit frame's
-           mean lands at ``strobeTargetLevel`` of full scale, within 1..1000 µs.
+           mean lands at ``strobeTargetLevel`` of full scale, within what the board allows.
         3. Frame check: ``testFrames`` frames at the shortest period a prescan
            uses. Each trigger must give one frame, lit evenly by one flash.
            While the camera skips triggers the period is lengthened (up to
@@ -2671,9 +2790,10 @@ class StageMapController(ImConWidgetController):
             return {"success": False, "matched": False,
                     "error": error or "Could not read the stage position"}
         windowUs = max(0.0, float(self.params.strobeWindowMs)) * 1000.0
-        widthUs = min(max(1.0, float(self.params.strobeWidthUs)), STROBE_MAX_WIDTH_US)
+        longest = self._strobeWidthLimit(laser)
+        widthUs = min(max(1.0, float(self.params.strobeWidthUs)), longest)
         strobe = {"laser": laser, "channel": int(laser.channel_index), "widthUs": widthUs,
-                  "warned": set()}
+                  "maxWidthUs": longest, "warned": set()}
         result: Dict[str, Any] = {"windowUs": windowUs, "windowFromUs": windowUs,
                                   "widthFromUs": widthUs}
         framesPerDelay = max(1, int(framesPerDelay))
@@ -2750,8 +2870,7 @@ class StageMapController(ImConWidgetController):
             dl, sc = [r["delayUs"] for r in table], [r["score"] for r in table]
             best = pickStrobeDelay(dl, sc)
             if best is None:
-                return ("No delay lit the frame: check the strobe laser, its intensity and "
-                        "the window")
+                return self._noFlashSeen(table)
             bestRow = next(r for r in table if r["delayUs"] == best)
             if bestRow["uniformity"] >= self.STROBE_MIN_UNIFORMITY:
                 break
@@ -2771,6 +2890,8 @@ class StageMapController(ImConWidgetController):
             step = max(step, (windowUs - widthUs) / self.STROBE_CAL_MAX_DELAYS)
             delays = np.arange(0.0, windowUs - widthUs + 1e-6, step)
         lo, hi = strobeLitRange(dl, sc)
+        if self.params.strobeSoftwareTrigger:
+            best = hi           # the computer's trigger comes late at times, never early
         result["bestDelayUs"], result["litRangeUs"] = best, [lo, hi]
         # Every row is open for window - readout - flash: the lit range measures the readout.
         result["readoutUs"] = max(0.0, windowUs - (hi - lo) - widthUs)
@@ -2788,14 +2909,15 @@ class StageMapController(ImConWidgetController):
             widthCap = width0 + 0.5 * (hi - lo)
             for _ in range(2):
                 wanted = strobeWidthForLevel(strobe["widthUs"], litMean, darkMean, full,
-                                             self.params.strobeTargetLevel)
+                                             self.params.strobeTargetLevel, strobe["maxWidthUs"])
                 if saturated > 0.01:
                     wanted = min(wanted, 0.7 * strobe["widthUs"])
                 wanted = min(wanted, widthCap)
                 if abs(wanted - strobe["widthUs"]) <= 0.1 * strobe["widthUs"]:
                     break
                 strobe["widthUs"] = wanted
-                best = 0.5 * (lo + hi - (wanted - width0))   # re-centre in the shrunk range
+                late = hi - (wanted - width0)
+                best = late if self.params.strobeSoftwareTrigger else 0.5 * (lo + late)    # of the shrunk range
                 burst = self._strobeBurst(x, strobe, best, framesPerDelay, 2.0 * minPeriod)
                 if not burst or not burst[0]:
                     return "No frames after adjusting the flash width"
@@ -2847,6 +2969,20 @@ class StageMapController(ImConWidgetController):
             return None, None, (f"{delays.size} delays; use a larger step "
                                 f"(max {self.STROBE_CAL_MAX_DELAYS})")
         return laser, delays, ""
+
+    def _noFlashSeen(self, table) -> str:
+        if any(row["frames"] for row in table):
+            return "No delay lit the frame: check the strobe laser and the window"
+        if self.params.strobeSoftwareTrigger:
+            return "The camera took no picture when the computer triggered it"
+        return NO_TRIGGER
+
+    def _strobeWidthLimit(self, laser) -> float:
+        """The longest flash of the board that drives this laser: it shortens what is longer."""
+        reply = laser.setStrobe(True, 0, STROBE_MAX_WIDTH_US)
+        laser.setStrobe(False)
+        info = reply.get("strobe", {}) if isinstance(reply, dict) else {}
+        return float(info.get("widthUs") or STROBE_MAX_WIDTH_US)
 
     def _scoreStrobeDelays(self, delays, x, strobe, nFrames, periodUs) -> List[Dict]:
         """One motionless burst of ``nFrames`` per delay, each scored by strobeRowScore."""
@@ -2932,6 +3068,7 @@ class StageMapController(ImConWidgetController):
                     "heightUm": tile["heightUm"],
                     "channel": tile["channel"],
                     "kind": tile.get("kind", "tile"),
+                    "source": tile.get("source", "microscope"),
                     "timestamp": tile["timestamp"],
                 }
                 if includePreviews:
@@ -2940,7 +3077,7 @@ class StageMapController(ImConWidgetController):
                 tiles.append(entry)
         return {"tiles": tiles, "sessionPath": self._sessionPath or ""}
 
-    @APIExport()
+    @APIExport(runInThreadpool=True)
     def gotoStagePosition(self, x: float, y: float, isAbsolute: bool = True,
                           isBlocking: bool = False, speed: float = 0.0) -> bool:
         """Move the XY stage (used for map double-click / arrow-key navigation).

@@ -690,6 +690,9 @@ class Camera:
         self.acquisition_active = False
         self.acquisition_thread = None
         self.acquisition_lock = threading.Lock()
+        self.triggered = False      # one picture per trigger(); see setPropertyValue
+        self._triggers = threading.Semaphore(0)
+        self.frame = np.zeros((self.SensorHeight, self.SensorWidth), np.uint16)     # the last one read
 
         # Cached parameters to avoid locking parent constantly
         self._cached_position = {"X": 0, "Y": 0, "Z": 0, "A": 0}
@@ -704,6 +707,7 @@ class Camera:
         """Start the continuous frame production thread"""
         with self.acquisition_lock:
             if not self.acquisition_active:
+                self._triggers = threading.Semaphore(0)
                 self.acquisition_active = True
                 self.acquisition_thread = threading.Thread(target=self._frame_producer_loop, daemon=True)
                 self.acquisition_thread.start()
@@ -723,6 +727,11 @@ class Camera:
                     except Empty:
                         break
 
+    def trigger(self):
+        """A picture on the computer's word. The cable of an external trigger is not simulated."""
+        if self.triggered and self.acquisition_active and "ext" not in str(self.properties["trigger_source"]).lower():
+            self._triggers.release()
+
     def _update_cached_parameters(self):
         """Update cached parameters from parent to minimize locking overhead"""
         try:
@@ -738,6 +747,8 @@ class Camera:
         due = time.monotonic()
         while self.acquisition_active:
             try:
+                if self.triggered and not self._triggers.acquire(timeout=0.1):
+                    continue
                 if self.smlm is not None:
                     # free-running like a real camera: one frame per exposure
                     now = time.monotonic()
@@ -858,7 +869,8 @@ class Camera:
                     return self.frame
             except Empty:
                 # Queue is empty, fall back to direct generation
-                pass
+                if self.triggered:      # but make none up without a trigger
+                    return (self.frame, self.frameNumber) if returnFrameNumber else self.frame
 
         # Fallback: generate frame directly (legacy behavior for non-acquisition mode)
         position = self._parent.positioner.get_position()
@@ -896,6 +908,8 @@ class Camera:
 
     def setPropertyValue(self, propertyName, propertyValue):
         self.properties[propertyName] = propertyValue
+        if propertyName == "trigger_source":
+            self.triggered = "cont" not in str(propertyValue).lower()
         return propertyValue
 
     def getPropertyValue(self, propertyName):

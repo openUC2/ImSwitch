@@ -124,8 +124,8 @@ class StageControllerImpl(FeatureImpl):
 
     @prop("FocusCeiling")
     def focus_ceiling(self):
-        c = self.policy.focus_ceiling_z
-        return [] if c is None else [float(c)]
+        limit = self.micro.stage.z_limit()
+        return [] if limit is None else [round(limit, 3)]
 
     @prop("FocusMargin")
     def focus_margin(self):

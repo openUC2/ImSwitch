@@ -244,3 +244,21 @@ def test_every_step_succeeds(calibration):
     failed = [f"{step['title']}: {step['detail']}" for step in calibration["steps"]
               if step["status"] in ("failed", "aborted")]
     assert not failed, "steps that failed:\n" + "\n".join(failed)
+
+
+def test_the_z_limit_counts_from_what_it_found(calibration):
+    """The foci of the report are the stored ones; the limit follows the tilt, if that was measured."""
+    response = client.get("/ObjectiveController/getObjectiveGuard")
+    if response.status_code == 404:
+        pytest.skip("the setup has no objectives")
+    guard, result = client.json_of(response), calibration["result"]
+    found = {int(slot): r["z"] for slot, r in result["objectives"].items()}
+    stored = {lens["slot"]: lens["focus"] for lens in guard["lenses"] if lens["slot"] in found}
+    assert stored == pytest.approx(found, abs=1), "the foci of the report are not the stored ones"
+    tilt = (result.get("tilt") or {}).get("after") or (result.get("tilt") or {}).get("before")
+    if tilt:
+        towards, sample = 1 if guard["zTowardSample"] == "positive" else -1, guard["surface"]
+        assert sample["found"] == len(tilt["points"]), sample
+        assert [towards * sample[k] for k in ("tiltX", "tiltY")] == pytest.approx(
+            [tilt["slopeXUmPerMm"], tilt["slopeYUmPerMm"]], abs=0.5), sample
+    hil_report.note(f"Z limit after the calibration: {guard['limit'] and guard['limit']['z']} µm")

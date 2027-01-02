@@ -14,6 +14,8 @@ from .errors import (HomingFailed, LimitReached, MotionFailed, NotAvailable, Obj
                      Stopped)
 
 AXES = ("X", "Y", "Z")
+# why the board of an ESP32 stage did not start or not finish a move, that is not a limit
+BOARD = ("busy", "unreachable", "estop", "bad_request", "replaced", "error")
 
 
 class StageIO:
@@ -85,26 +87,32 @@ class StageIO:
             return tuple(self.policy.fallback_travel[axis])
         return None
 
+    def z_limit(self) -> Optional[float]:
+        """The Z that no move may pass towards the sample here and now: ImSwitch works it out from
+        the foci and working distances of the objectives. None: there is none."""
+        bound = self.manager.zLimit()
+        return None if bound is None else bound.z
+
     def z_target_bounds(self) -> Optional[Tuple[float, float]]:
-        """Z bounds with the sample-side end at the focus ceiling when that is tighter."""
-        b = self.bounds("Z")
-        ceiling = self.policy.focus_ceiling_z
-        if ceiling is None:
+        """Z bounds with the sample-side end at the Z limit when that is tighter."""
+        b, limit = self.bounds("Z"), self.z_limit()
+        if limit is None:
             return b
         lo, hi = b if b is not None else (-frames.WIDE, frames.WIDE)
         if self.policy.toward_sign > 0:
-            return (lo, min(hi, ceiling))
-        return (max(lo, ceiling), hi)
+            return (lo, min(hi, limit))
+        return (max(lo, limit), hi)
 
     def safe_z(self) -> float:
-        """Retract position: sila2.safeZ, else safePositionZHoming, else the away-side end."""
-        if self.policy.safe_z is not None:
-            return float(self.policy.safe_z)
+        """Retract position: where ImSwitch takes the objectives back to, else the away-side end."""
+        back = self.manager.retractZ()
+        if back is not None:
+            return float(back.z)
         b = self.bounds("Z")
         if b is None and self.policy.virtual_stage:
             return self.position()["Z"]   # a simulated stage: retracting is a no-op
         if b is None:
-            raise NotAvailable("No safe Z: set sila2.safeZ or the Z travel limits.")
+            raise NotAvailable("No safe Z: store the focus of the objectives or set the Z travel limits.")
         return b[0] if self.policy.toward_sign > 0 else b[1]
 
     def is_homed(self) -> bool:
@@ -142,7 +150,7 @@ class StageIO:
     def _move(self, targets: Dict[str, float], speed: Optional[float] = None) -> None:
         """Absolute device-frame move of the given axes, blocking."""
         from imswitch.imcontrol.model.managers.positioners.PositionerManager import (
-            StageLimitError)
+            StageLimitError, mustArrive)
         if self.stop_event.is_set():
             raise Stopped("Stopped before the move started.")
         offset = self.offset()
@@ -158,11 +166,13 @@ class StageIO:
                 kwargs = {"is_absolute": True, "is_blocking": True}
                 if speed:
                     kwargs["speed"] = (speed,) * len(axis) if len(axis) > 1 else speed
-                m.move(value=value, axis=axis, **kwargs)
+                end = m.move(value=value, axis=axis, **kwargs)
                 if self.stop_event.is_set():
                     raise Stopped("Stop ended the move; the axes stand still.")
+                mustArrive(f"The move of {axis}", end)
         except StageLimitError as e:
-            raise LimitReached(str(e)) from None
+            kind = Stopped if e.reason == "stopped" else MotionFailed if e.reason in BOARD else LimitReached
+            raise kind(str(e)) from None
         except (Stopped, LimitReached):
             raise
         except Exception as e:
@@ -231,6 +241,10 @@ class StageIO:
         """Home the axes; with X or Y, Z goes away from the sample first (to the safe position
         when Z is homed, else by homing Z)."""
         axes = [ax for ax in ("Z", "X", "Y") if ax in set(axes)]
+        try:
+            self.manager.checkHoming()      # locked: before Z goes away from the sample
+        except Exception as e:
+            raise HomingFailed(str(e)) from None
         self.homing, self.homing_failed = True, False
         try:
             if ("X" in axes or "Y" in axes) and "Z" not in axes:
@@ -259,13 +273,15 @@ class StageIO:
             raise Stopped("Stopped before homing.")
         self.moving += 1
         try:
-            self.manager.doHome(axis, isBlocking=True)
+            end = self.manager.doHome(axis, isBlocking=True)
         except Exception as e:
             raise HomingFailed(f"{axis}: {type(e).__name__}: {e}") from None
         finally:
             self.moving -= 1
         if self.stop_event.is_set():
             raise Stopped(f"Stop ended the homing of {axis}.")
+        if end not in (None, "reached"):
+            raise HomingFailed(f"{axis}: it ended with {end!r}")
 
 
 class ObjectiveIO:

@@ -25,7 +25,6 @@ from imswitch.imcontrol.model import (
     UC2ConfigManager,
     AutofocusManager,
     StresstestManager,
-    PixelCalibrationManager,
     LightsheetManager,
     NidaqManager,
     FOVLockManager,
@@ -92,7 +91,12 @@ class MasterController:
             self.__setupInfo.lasers, self.__commChannel, **lowLevelManagers
         )
         self.positionersManager = PositionersManager(
-            self.__setupInfo.positioners, self.__commChannel, **lowLevelManagers
+            self.__setupInfo.positioners, self.__commChannel,
+            # a printing plate or a vat may stand in the way of an axis that runs to its switch
+            homingLock="" if "SLM" not in self.__setupInfo.availableWidgets else (
+                "the SLM/DMD is active and a printing plate or vat may be in the way. Take it out, "
+                "then allow homing in the DMD 3D Print app (Zero layer)."),
+            **lowLevelManagers
         )
         
         # Initialize galvo scanners manager
@@ -170,13 +174,6 @@ class MasterController:
                     getattr(self.__setupInfo, "spectrometer", None), self.detectorsManager)
             except Exception as e:
                 self.__logger.error(f"SpectrometerManager could not start: {e}")
-        # PixelCalibration is the single source of truth for per-detector
-        # affine calibration (pixel size + flip). Always instantiate so that
-        # downstream code can rely on its presence regardless of the setup
-        # JSON having a "PixelCalibration" entry.
-        self.PixelCalibrationManager = PixelCalibrationManager(
-            self.__setupInfo.PixelCalibration
-        )
         if "AutoFocus" in self.__setupInfo.availableWidgets:
             self.AutoFocusManager = AutofocusManager(self.__setupInfo.autofocus)
         if "FOV" in self.__setupInfo.availableWidgets:

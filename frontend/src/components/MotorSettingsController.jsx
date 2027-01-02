@@ -2,7 +2,7 @@
  * Motor Settings Controller Component
  * 
  * Provides a unified interface for configuring motor parameters per axis including:
- * - Motion settings (stepsize, speed, acceleration, backlash)
+ * - Motion settings (stepsize, speed, acceleration)
  * - Homing settings (direction, speed, endstop polarity, timeout)
  * - TMC driver settings (microsteps, current, stallguard)
  * - Global settings (axis order, CoreXY mode, enable settings)
@@ -63,6 +63,9 @@ import apiUC2ConfigControllerGetJoystickDirection from "../backendapi/apiUC2Conf
 import apiUC2ConfigControllerSetJoystickDirection from "../backendapi/apiUC2ConfigControllerSetJoystickDirection";
 import apiUC2ConfigControllerGetSpeedMultiplier from "../backendapi/apiUC2ConfigControllerGetSpeedMultiplier";
 import apiUC2ConfigControllerSetSpeedMultiplier from "../backendapi/apiUC2ConfigControllerSetSpeedMultiplier";
+import useObjectiveGuard from "./objective/useObjectiveGuard.js";
+import { openApp } from "../utils/openApp.js";
+import SpeedField from "./SpeedField";
 
 // Tab panel component
 const TabPanel = ({ children, value, index, ...other }) => (
@@ -76,6 +79,19 @@ const TabPanel = ({ children, value, index, ...other }) => (
     {value === index && <Box sx={{ pt: 2 }}>{children}</Box>}
   </div>
 );
+
+/** What else stops Z, and where that is set. */
+const ZLimitNote = () => {
+  const { guard } = useObjectiveGuard();
+  if (!guard?.active || !guard.limit) return null;
+  return (
+    <Grid item xs={12}>
+      <Alert severity="info" action={<Button color="inherit" size="small" onClick={() => openApp("objective")}>Objective page</Button>}>
+        Towards the sample Z stops at {Math.round(guard.limit.z).toLocaleString()} µm. The {guard.limit.name} sets that, not this page.
+      </Alert>
+    </Grid>
+  );
+};
 
 // Axis configuration panel component
 const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL, showLimits }) => {
@@ -112,6 +128,7 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
   const motion = localSettings.motion || {};
   const homing = localSettings.homing || {};
   const limits = localSettings.limits || {};
+  const stepUm = Math.abs(motion.stepSize) || undefined;
 
   return (
     <Box>
@@ -128,7 +145,7 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
             <Grid item xs={12} sm={6} md={4}>
               <TextField
                 fullWidth
-                label="Step Size (steps/µm)"
+                label="Step Size (µm per motor step)"
                 type="number"
                 size="small"
                 value={motion.stepSize ?? 1}
@@ -139,86 +156,28 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Max Speed (steps/s)"
-                type="number"
-                size="small"
+              <SpeedField
+                label="Max Speed"
                 value={motion.maxSpeed ?? 10000}
-                onChange={(e) =>
-                  handleChange("motion", "maxSpeed", parseInt(e.target.value))
-                }
+                stepUm={stepUm}
+                onCommit={(v) => handleChange("motion", "maxSpeed", v)}
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Default Speed (steps/s)"
-                type="number"
-                size="small"
+              <SpeedField
+                label="Default Speed"
                 value={motion.speed ?? 10000}
-                onChange={(e) =>
-                  handleChange("motion", "speed", parseInt(e.target.value))
-                }
+                stepUm={stepUm}
+                onCommit={(v) => handleChange("motion", "speed", v)}
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Acceleration (steps/s²)"
-                type="number"
-                size="small"
+              <SpeedField
+                label="Acceleration"
                 value={motion.acceleration ?? 1000000}
-                onChange={(e) =>
-                  handleChange("motion", "acceleration", parseInt(e.target.value))
-                }
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Backlash (steps)"
-                type="number"
-                size="small"
-                value={motion.backlash ?? 0}
-                onChange={(e) =>
-                  handleChange("motion", "backlash", parseInt(e.target.value))
-                }
-                helperText="Compensation for mechanical play"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Min Position"
-                type="number"
-                size="small"
-                value={motion.minPos ?? ""}
-                onChange={(e) =>
-                  handleChange(
-                    "motion",
-                    "minPos",
-                    e.target.value ? parseFloat(e.target.value) : null
-                  )
-                }
-                helperText="Device frame µm (stage offset not applied); empty = no limit"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Max Position"
-                type="number"
-                size="small"
-                value={motion.maxPos ?? ""}
-                onChange={(e) =>
-                  handleChange(
-                    "motion",
-                    "maxPos",
-                    e.target.value ? parseFloat(e.target.value) : null
-                  )
-                }
-                helperText="Device frame µm; measured by the FRAME calibration"
+                stepUm={stepUm}
+                per="s²"
+                onCommit={(v) => handleChange("motion", "acceleration", v)}
               />
             </Grid>
           </Grid>
@@ -252,15 +211,11 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
-              <TextField
-                fullWidth
-                label="Homing Speed (steps/s)"
-                type="number"
-                size="small"
+              <SpeedField
+                label="Homing Speed"
                 value={homing.speed ?? 15000}
-                onChange={(e) =>
-                  handleChange("homing", "speed", parseInt(e.target.value))
-                }
+                stepUm={stepUm}
+                onCommit={(v) => handleChange("homing", "speed", v)}
               />
             </Grid>
             <Grid item xs={12} sm={6} md={4}>
@@ -348,7 +303,7 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
         </AccordionDetails>
       </Accordion>
 
-      {/* Limit Settings */}
+      {/* Travel range */}
       <Accordion
         defaultExpanded={showLimits}
         ref={limitsRef}
@@ -356,7 +311,7 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
         <AccordionSummary expandIcon={<ExpandMore />}>
           <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
             <Warning color="primary" />
-            <Typography variant="subtitle1">Limit Settings</Typography>
+            <Typography variant="subtitle1">Travel range</Typography>
             {(limits.enabled || limits.hardLimitsEnabled) && (
               <Chip label="Active" color="success" size="small" />
             )}
@@ -364,6 +319,40 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
         </AccordionSummary>
         <AccordionDetails>
           <Grid container spacing={2}>
+            <Grid item xs={12} sm={6} md={4}>
+              <TextField
+                fullWidth
+                label="Min Position"
+                type="number"
+                size="small"
+                value={motion.minPos ?? ""}
+                onChange={(e) =>
+                  handleChange(
+                    "motion",
+                    "minPos",
+                    e.target.value ? parseFloat(e.target.value) : null
+                  )
+                }
+                helperText="Device frame µm (stage offset not applied); empty = open on this side"
+              />
+            </Grid>
+            <Grid item xs={12} sm={6} md={4}>
+              <TextField
+                fullWidth
+                label="Max Position"
+                type="number"
+                size="small"
+                value={motion.maxPos ?? ""}
+                onChange={(e) =>
+                  handleChange(
+                    "motion",
+                    "maxPos",
+                    e.target.value ? parseFloat(e.target.value) : null
+                  )
+                }
+                helperText="Device frame µm; measured by the FRAME calibration; empty = open on this side"
+              />
+            </Grid>
             <Grid item xs={12}>
               <FormControlLabel
                 control={
@@ -372,31 +361,10 @@ const AxisSettingsPanel = ({ axis, settings, onChange, onSave, isSaving, baseURL
                     onChange={(e) => handleChange("limits", "enabled", e.target.checked)}
                   />
                 }
-                label="Refuse moves and stop jogs outside Min/Max Position (travel range)"
+                label="Refuse moves and stop jogs outside this range"
               />
             </Grid>
-            {"focusCeiling" in limits && (
-              <Grid item xs={12}>
-                <TextField
-                  label="Focus ceiling (µm, device frame)"
-                  type="number"
-                  size="small"
-                  InputLabelProps={{ shrink: true }}
-                  sx={{ width: 260 }}
-                  value={limits.focusCeiling ?? ""}
-                  placeholder="none"
-                  onChange={(e) =>
-                    handleChange("limits", "focusCeiling", e.target.value === "" ? null : Number(e.target.value))
-                  }
-                />
-                <Typography variant="caption" color="text.secondary" component="div" sx={{ mt: 0.5 }}>
-                  Software limit: Z moves {limits.zTowardSign < 0 ? "below" : "above"} it are refused, whether the travel
-                  range is on or not. Jogging and the gamepad are not stopped by it. The FRAME calibration sets it to the focus
-                  nearest the objective plus a margin, and overwrites it the next time. Empty = no ceiling. Before you
-                  move it: check the gap to the objective, and do not switch objectives while Z is past the old value.
-                </Typography>
-              </Grid>
-            )}
+            {axis === "Z" && <ZLimitNote />}
             <Grid item xs={12}>
               <Divider sx={{ my: 1 }} />
               <Typography variant="caption" color="text.secondary" sx={{ mb: 1, display: 'block' }}>
@@ -566,9 +534,8 @@ const TMCSettingsPanel = ({ axis, onSave, isSaving, baseURL, currentStepSize, on
       const newMsteps = parseInt(value);
       const oldMsteps = previousMsteps;
       if (newMsteps !== oldMsteps && oldMsteps > 0) {
-        // Scale stepsize to maintain physical movement distance
-        // If microsteps increase, stepsize should increase proportionally
-        const newStepSize = currentStepSize * (newMsteps / oldMsteps);
+        // µm per step: with twice the microsteps one step goes half as far
+        const newStepSize = currentStepSize * (oldMsteps / newMsteps);
         onStepSizeChange(axis, newStepSize);
       }
       setPreviousMsteps(newMsteps);

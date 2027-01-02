@@ -11,6 +11,11 @@ const post = async (path, body) => (await createAxiosInstance().post(`${BASE}/${
 const url = (path, query) =>
   `${createAxiosInstance().defaults.baseURL}${BASE}/${path}?${new URLSearchParams(query)}`;
 
+// Light off when the app opens; what was measured on prints
+export const apiPrintDarken = () => post("darkenPrinter");
+export const apiPrintGetCalibration = () => get("getPrintCalibration");
+export const apiPrintSetCalibration = (body) => post("setPrintCalibration", body);
+
 // STL models
 export const apiPrintUploadModel = (name, dataB64) => post("uploadPrintModel", { name, data_b64: dataB64 });
 export const apiPrintListModels = () => get("listPrintModels");
@@ -21,6 +26,7 @@ export const printModelFileUrl = (name, nonce = 0) => url("getPrintModelFile", {
 export const apiPrintGetField = (pixelSizeUm = 0, detectorName = "") =>
   get("getPrintField", { pixelSizeUm, detectorName });
 export const apiPrintPlan = (body) => post("planPrint", body);
+export const apiPrintGetSteps = (layer) => get("getPrintSteps", { layer });
 export const apiPrintShowLayer = (layer) => get("showPrintLayer", { layer });
 export const printLayerUrl = (layer, maxSize = 512, nonce = 0) => url("getPrintLayer", { layer, maxSize, t: nonce });
 

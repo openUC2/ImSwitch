@@ -143,7 +143,7 @@ class SimulatedMicroscope:
 
     # -- scans ----------------------------------------------------------------------
     def fast_stage_scan(self, x0_um, y0_um, nx, ny, step_x_um, step_y_um, sources, intensities,
-                        exposure_ms, settle_ms, timeout_s) -> str:
+                        exposure_ms, settle_ms, timeout_s, trigger="cable") -> str:
         self._call("fast_stage_scan", x0_um, y0_um, nx, ny, step_x_um, step_y_um, list(sources))
         self.position.update(X=x0_um + (nx - 1) * step_x_um, Y=y0_um + (ny - 1) * step_y_um)
         return "/ExperimentController/simulated_FastStageScan.ome.zarr"

@@ -749,7 +749,7 @@
   <DefinedExecutionError>
     <Identifier>StageLimitReached</Identifier>
     <DisplayName>Stage Limit Reached</DisplayName>
-    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or the focus ceiling. This can happen when the limits changed after the command started. The message gives the axis, the target and the limits in the device frame. Read TravelLimits and InstrumentController.ConstraintRevision.</Description>
+    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or past FocusCeiling. This can happen when the limits changed after the command started. The message gives the reason. Read TravelLimits, FocusCeiling and InstrumentController.ConstraintRevision of this server.</Description>
   </DefinedExecutionError>
   <DefinedExecutionError>
     <Identifier>MotionFailed</Identifier>

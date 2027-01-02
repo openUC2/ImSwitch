@@ -5,8 +5,10 @@ Unit tests for enhanced logging functionality.
 import os
 import tempfile
 import shutil
+import threading
+import time
 
-from imswitch.imcommon.model import setup_logging, get_log_folder, initLogger
+from imswitch.imcommon.model import logging as log, setup_logging, get_log_folder, initLogger
 
 
 class TestLoggingSetup:
@@ -23,9 +25,8 @@ class TestLoggingSetup:
             shutil.rmtree(self.test_dir)
 
         # Reset logging handlers
-        from imswitch.imcommon.model.logging import baseLogger
-        for handler in baseLogger.handlers[:]:
-            baseLogger.removeHandler(handler)
+        for handler in log._writer.handlers[:]:
+            log._writer.removeHandler(handler)
             handler.close()
 
     def test_setup_logging_creates_log_folder(self):
@@ -57,6 +58,27 @@ class TestLoggingSetup:
         log_file = log_files[0]
         assert log_file.startswith('imswitch_')
         assert log_file.endswith('.log')
+
+    def test_who_logs_does_not_wait_for_the_disk(self, monkeypatch):
+        """The thread that reads the board's lines logs them: a camera was triggered 2.4 s late while
+        the SD card was busy."""
+        setup_logging(log_folder=self.log_folder)
+        disk, flush = threading.Event(), log._file_handler.flush
+        monkeypatch.setattr(log._file_handler, "flush", lambda: (disk.wait(10), flush()))
+        logger, places = initLogger("test"), [1, 2]
+        began = time.monotonic()
+        logger.info("at %s", places)
+        places.append(3)
+        try:
+            raise ValueError("no light")
+        except ValueError:
+            logger.error("failed", exc_info=True)
+        assert time.monotonic() - began < 1
+        disk.set()
+        while "ValueError: no light" not in (text := open(log._file_handler.baseFilename).read()):
+            assert time.monotonic() - began < 5, text
+            time.sleep(0.01)
+        assert "[test] at [1, 2]\n" in text and "[test] failed\nTraceback" in text
 
     def test_get_log_folder(self):
         """Test get_log_folder function."""

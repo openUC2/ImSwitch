@@ -20,6 +20,7 @@ from imswitch.imcontrol.model.io.lightsheet_volumes import (
     data_relative, fov_um, list_volumes, pack_preview, resolve_data_path, tile_layout,
     volume_preview,
 )
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import stepUm
 
 
 
@@ -43,7 +44,7 @@ class LightsheetScanParameters(BaseModel):
     minPos: float = Field(-500, description="Minimum position for scan axis")
     maxPos: float = Field(500, description="Maximum position for scan axis")
     stepSize: float = Field(10, description="Step size for step-acquire mode (µm)")
-    speed: float = Field(1000, description="Speed for continuous mode")
+    speed: float = Field(1000, description="Speed for continuous mode, as of every stage move (motor steps/s of an ESP32 stage)")
     axis: str = Field("A", description="Scan axis (A, X, Y, Z)")
     illuSource: str = Field("", description="Illumination source name")
     illuValue: float = Field(512, description="Illumination intensity value")
@@ -898,6 +899,7 @@ class LightsheetController(ImConWidgetController):
             totalDistance = params.maxPos - params.minPos
             controller.move_to_position(totalDistance, params.axis, params.speed, is_absolute=False)
             # Z from the linear time relation: polling the stage would block the serial bus
+            umPerS = params.speed * stepUm(self.stages, params.axis)
             startTime = time.time()
             lastNumber, lastFrame = None, None
             with open(spool, "wb") as fh:
@@ -914,7 +916,7 @@ class LightsheetController(ImConWidgetController):
                     if plane.shape != shape:
                         continue
                     fh.write(np.ascontiguousarray(plane, dtype=dtype).tobytes())
-                    zPos = params.minPos + params.speed * (time.time() - startTime)
+                    zPos = params.minPos + umPerS * (time.time() - startTime)
                     zs.append(zPos)
                     if len(zs) % 10 == 0:
                         self._scanStatus.currentFrame = len(zs)

@@ -9,7 +9,6 @@
 import React, { useState, useEffect, useCallback } from "react";
 import {
   Box,
-  Typography,
   Button,
   Table,
   TableHead,
@@ -23,8 +22,11 @@ import apiLaserControllerGetLaserNames from "../backendapi/apiLaserControllerGet
 import apiLaserControllerGetLaserValueRanges from "../backendapi/apiLaserControllerGetLaserValueRanges.js";
 import apiLaserControllerGetLaserPWMSettings from "../backendapi/apiLaserControllerGetLaserPWMSettings.js";
 import apiLaserControllerSetLaserPWMSettings from "../backendapi/apiLaserControllerSetLaserPWMSettings.js";
+import { InfoTitle } from "./InfoHint";
+import { useT } from "../i18n";
 
 const LaserSettingsController = () => {
+  const t = useT();
   const [lasers, setLasers] = useState([]); // [{name, range, pwm, freq, res}]
   const [error, setError] = useState(null);
 
@@ -43,9 +45,9 @@ const LaserSettingsController = () => {
       setLasers(rows);
       setError(null);
     } catch (e) {
-      setError(`Could not load lasers: ${e.message}`);
+      setError(t("Could not load lasers: {message}", { message: e.message }));
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     load();
@@ -59,30 +61,32 @@ const LaserSettingsController = () => {
       await apiLaserControllerSetLaserPWMSettings(l.name, Number(l.freq), Number(l.res));
       await load();
     } catch (e) {
-      setError(`Could not set PWM for ${l.name}: ${e.message}`);
+      setError(t("Could not set PWM for {name}: {message}", { name: l.name, message: e.message }));
     }
   };
 
   return (
     <Box sx={{ p: 2 }}>
-      <Typography variant="h5" gutterBottom>
-        Laser Settings
-      </Typography>
-      <Typography variant="body2" color="text.secondary" gutterBottom>
-        PWM parameters reported by the firmware. Max value = 2^resolution (fully on). Applying
-        new PWM settings switches the laser off; CAN lasers are read-only.
-      </Typography>
+      <InfoTitle variant="h5"
+        info={
+          <>
+            {t("PWM parameters reported by the firmware. Max value = 2^resolution (fully on). Applying new PWM settings switches the laser off; CAN lasers are read-only.")}
+          </>
+        }
+      >
+        {t("Laser Settings")}
+      </InfoTitle>
       {error && <Alert severity="error">{error}</Alert>}
       <Table size="small">
         <TableHead>
           <TableRow>
-            <TableCell>Laser</TableCell>
+            <TableCell>{t("Laser")}</TableCell>
             <TableCell>ID</TableCell>
-            <TableCell>ImSwitch range</TableCell>
-            <TableCell>Value</TableCell>
-            <TableCell>Max</TableCell>
-            <TableCell>Resolution (bit)</TableCell>
-            <TableCell>Frequency (Hz)</TableCell>
+            <TableCell>{t("ImSwitch range")}</TableCell>
+            <TableCell>{t("Value")}</TableCell>
+            <TableCell>{t("Max")}</TableCell>
+            <TableCell>{t("Resolution (bit)")}</TableCell>
+            <TableCell>{t("Frequency (Hz)")}</TableCell>
             <TableCell />
           </TableRow>
         </TableHead>
@@ -123,14 +127,14 @@ const LaserSettingsController = () => {
                     <TableCell>
                       {!remote && (
                         <Button size="small" variant="outlined" onClick={() => apply(l)}>
-                          Apply
+                          {t("Apply")}
                         </Button>
                       )}
                     </TableCell>
                   </>
                 ) : (
                   <TableCell colSpan={5}>
-                    {l.pwm?.error || "Not reported (non-ESP32 laser or old firmware/uc2rest)"}
+                    {l.pwm?.error || t("Not reported (non-ESP32 laser or old firmware/uc2rest)")}
                   </TableCell>
                 )}
               </TableRow>
@@ -139,7 +143,7 @@ const LaserSettingsController = () => {
         </TableBody>
       </Table>
       <Button sx={{ mt: 2 }} variant="contained" onClick={load}>
-        Refresh
+        {t("Refresh")}
       </Button>
     </Box>
   );

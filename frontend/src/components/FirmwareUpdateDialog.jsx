@@ -12,7 +12,6 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  LinearProgress,
   Table,
   TableBody,
   TableCell,
@@ -27,37 +26,24 @@ import apiUC2ConfigControllerStartFirmwareUpdate from "../backendapi/apiUC2Confi
 import apiUC2ConfigControllerGetFirmwareUpdateStatus from "../backendapi/apiUC2ConfigControllerGetFirmwareUpdateStatus";
 import apiUC2ConfigControllerCancelFirmwareUpdate from "../backendapi/apiUC2ConfigControllerCancelFirmwareUpdate";
 import apiUC2ConfigControllerReassignCANId from "../backendapi/apiUC2ConfigControllerReassignCANId";
-import { FIRMWARE_STATUS } from "./firmwareStatus";
+import { FIRMWARE_STATUS, isOutdated } from "./firmwareStatus";
+import FirmwareUpdateRun, { boardLabel, mono, rowKey } from "./FirmwareUpdateRun";
 import UsbFlashWizard from "./UsbFlashWizard";
 import FirmwareSourcePicker, { applyFirmwareSource, loadFirmwareSource } from "./FirmwareSourcePicker";
-import { getCanOtaState } from "../state/slices/canOtaSlice";
 import { getUsbFlashState } from "../state/slices/usbFlashSlice";
 
-const mono = { fontFamily: "monospace", fontSize: "0.8rem", wordBreak: "break-all" };
 const POLL_MS = 1500;
 const METHOD_TITLE = { can: "over the CAN bus", usb: "over a USB cable" };
 
-const rowKey = (d) => (d.connection === "usb" ? "usb" : `can-${d.canId}`);
 const selectable = (d) =>
   Boolean(d.filename) && !["unreachable", "no_firmware"].includes(d.update_status);
-const boardLabel = (d) =>
-  d.connection === "usb" ? `${d.deviceTypeStr} (USB master)` : `${d.deviceTypeStr} ${d.canId}`;
-
-const STEP = {
-  pending: { label: "Waiting", color: "text.secondary" },
-  running: { label: "Updating", color: "text.primary" },
-  done: { label: "Done", color: "success.main" },
-  failed: { label: "Failed", color: "error.main" },
-  skipped: { label: "Not updated", color: "text.secondary" },
-};
-const FINAL = { success: "success", failed: "error", cancelled: "warning" };
 
 // "Update firmware": over the CAN bus (every board, through the master
 // ImSwitch is connected to; the backend compares versions and verifies the
 // result) or over a USB cable (one board on its own port: flash, CAN
-// address, test).
+// address, test). message: why the update is needed.
 const FirmwareUpdateDialog = ({ open, onClose, initialCheck = null, initialMethod = null,
-                                canAvailable = true }) => {
+                                canAvailable = true, message = "" }) => {
   const [method, setMethod] = useState(initialMethod);
   const flashing = useSelector(getUsbFlashState).isFlashing;
 
@@ -77,6 +63,7 @@ const FirmwareUpdateDialog = ({ open, onClose, initialCheck = null, initialMetho
       <DialogTitle>
         Update firmware{METHOD_TITLE[method] ? ` ${METHOD_TITLE[method]}` : ""}
       </DialogTitle>
+      {message && <Alert severity="warning" sx={{ mx: 3, mb: 2 }}>{message}</Alert>}
       {method === null && (
         <MethodChoice onChoose={setMethod} onClose={onClose} canAvailable={canAvailable} />
       )}
@@ -160,13 +147,11 @@ const CanUpdate = ({ initialCheck, onBack, onClose }) => {
   const [run, setRun] = useState(null); // getFirmwareUpdateStatus once started
   const [serverEdit, setServerEdit] = useState(null); // firmware source being edited, or null
   const [reassign, setReassign] = useState(null); // { device, newId, busy, error }
-  const canOta = useSelector(getCanOtaState);
-  const usbFlash = useSelector(getUsbFlashState);
 
   const applyCheck = (result) => {
     setCheck(result);
     setSelected(new Set((result?.devices || [])
-      .filter((d) => selectable(d) && d.update_status === "update_available").map(rowKey)));
+      .filter((d) => selectable(d) && isOutdated(d)).map(rowKey)));
   };
 
   const loadCheck = async (probe = deepScan) => {
@@ -279,14 +264,6 @@ const CanUpdate = ({ initialCheck, onBack, onClose }) => {
     }
   };
 
-  const liveProgress = (step) => {
-    if (step.status !== "running") return null;
-    if (step.connection === "usb") {
-      return { progress: usbFlash.flashProgress, message: usbFlash.flashMessage };
-    }
-    return canOta.updateProgress?.[step.canId] || null;
-  };
-
   const renderServer = () => (
     <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 1 }}>
       <Typography variant="body2" color="text.secondary">Firmware from</Typography>
@@ -373,8 +350,8 @@ const CanUpdate = ({ initialCheck, onBack, onClose }) => {
       />
       <Alert severity="info" sx={{ mt: 1 }}>
         Lasers are switched off first. CAN boards are updated one at a time, the USB master last
-        (ImSwitch reconnects afterwards). Updated boards restart; motors lose their position and
-        need homing. The update stops at the first board that fails. Keep power and USB connected.
+        (ImSwitch reconnects afterwards). Updated boards restart; motors keep their position but count
+        as not homed. The update stops at the first board that fails. Keep power and USB connected.
       </Alert>
       {reasons.length > 0 && (
         <Alert severity="warning" sx={{ mt: 2 }}>
@@ -382,56 +359,6 @@ const CanUpdate = ({ initialCheck, onBack, onClose }) => {
           <Box component="ul" sx={{ m: 0, pl: 2 }}>
             {reasons.map((r) => <li key={r}>{r}</li>)}
           </Box>
-        </Alert>
-      )}
-    </>
-  );
-
-  const renderRun = () => (
-    <>
-      {running && <LinearProgress sx={{ mb: 2 }} />}
-      {!running && FINAL[run?.state] && (
-        <Alert severity={FINAL[run.state]} sx={{ mb: 2 }}>{run.message}</Alert>
-      )}
-      {running && <Typography variant="body2" sx={{ mb: 1 }}>{run.message}</Typography>}
-      <Table size="small">
-        <TableHead>
-          <TableRow>
-            <TableCell>Board</TableCell>
-            <TableCell>From → to</TableCell>
-            <TableCell>Status</TableCell>
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {(run?.steps || []).map((step) => {
-            const live = liveProgress(step);
-            const look = STEP[step.status] || STEP.pending;
-            return (
-              <TableRow key={rowKey(step)}>
-                <TableCell>{boardLabel(step)}</TableCell>
-                <TableCell sx={mono}>{step.from_version || "—"} → {step.to_version || "?"}</TableCell>
-                <TableCell sx={{ minWidth: 180 }}>
-                  <Typography variant="body2" sx={{ color: look.color }}>{look.label}</Typography>
-                  {live && (
-                    <>
-                      <LinearProgress variant="determinate" value={live.progress || 0} sx={{ my: 0.5 }} />
-                      <Typography variant="caption" color="text.secondary">{live.message}</Typography>
-                    </>
-                  )}
-                  {!live && step.message && (
-                    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
-                      {step.message}
-                    </Typography>
-                  )}
-                </TableCell>
-              </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
-      {run?.homing_required && !running && (
-        <Alert severity="warning" sx={{ mt: 2 }}>
-          Motor boards restarted and lost their position. Home the stage before moving it.
         </Alert>
       )}
     </>
@@ -447,7 +374,7 @@ const CanUpdate = ({ initialCheck, onBack, onClose }) => {
             <CircularProgress size={20} />
             <Typography variant="body2">Reading the boards' firmware versions…</Typography>
           </Box>
-        ) : run ? renderRun() : check && renderSelection()}
+        ) : run ? <FirmwareUpdateRun run={run} /> : check && renderSelection()}
       </DialogContent>
       <DialogActions>
         {!run && <Button onClick={onBack} sx={{ mr: "auto" }}>← Other method</Button>}

@@ -10,6 +10,33 @@ The storage management system consists of three main components:
 2. **StoragePathManager** - Manages active storage paths
 3. **StorageController** - Provides REST API endpoints
 
+## Getting recordings off the microscope
+
+In the file manager:
+
+- **Download** sends a file as it is. A folder comes as one ZIP, because a browser can only save one file
+  per download; it is made while it is sent (stored, not compressed) and never lies on the disk.
+- **Copy to → This computer** writes the files one by one into a folder you choose, without a ZIP.
+  Browsers offer this in Chrome and Edge only, and only over HTTPS or on localhost; elsewhere the choice
+  is hidden.
+- **Copy to → a target** lets the microscope copy by itself, so the browser can be closed:
+
+| Target | Needs |
+|---|---|
+| Folder | a path this computer sees: a mounted network share, a USB disk. In the Docker image the share must be mounted into the container |
+| WebDAV | address, user and password, better an app password (Synology, QNAP, Nextcloud, ownCloud) |
+| Dropbox | the key of a Dropbox app with the rights `files.content.write`, `files.content.read` and `account_info.read`. Dropbox then asks its user and shows a code to paste; ImSwitch never sees the password |
+
+One copy runs at a time and pauses while an acquisition runs. Files that are there with the same size are
+left alone, so a copy that broke off goes on when it is started again. Nothing is deleted on either side.
+Targets with their passwords are in `upload_targets.json` in the config folder, readable for ImSwitch's
+user only. `getUploadTargets` returns them without the secrets. Anybody who can open the ImSwitch page
+can use a target: prefer an account that can write to one folder only.
+
+Endpoints (`StorageController`, code `model/upload.py`): `getUploadTargets`, `setUploadTarget`,
+`deleteUploadTarget`, `getDropboxLink`, `startUpload {target, paths}`, `getUploadStatus`, `cancelUpload`. WebDAV
+and Dropbox were tested against local look-alikes of their servers, not yet with a real NAS or account.
+
 ## Architecture
 
 ### StorageScanner

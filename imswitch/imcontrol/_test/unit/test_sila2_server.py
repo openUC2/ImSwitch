@@ -323,8 +323,8 @@ def test_focus_correction_needs_both_foci_taught(tmp_path):
 
 
 def test_a_frame_calibration_reaches_the_sila_constraints():
-    """The FRAME calibration sets travel limits and the focus guard on the stage
-    (setTravelLimits, setFocusGuard -> sigTravelLimitsChanged); SiLa2Controller's handler
+    """The FRAME calibration sets travel limits and the Z direction on the stage
+    (setTravelLimits, setZTowardSample -> sigTravelLimitsChanged); SiLa2Controller's handler
     updates the validators at once and replaces the served bounds."""
     import time
     from imswitch.imcontrol.controller.controllers.SiLa2Controller import SiLa2Controller
@@ -334,14 +334,32 @@ def test_a_frame_calibration_reaches_the_sila_constraints():
     controller._ctx, controller._master = ctx, master
     master.stage.setTravelLimits("X", 100.0, 20000.0, True)
     master.stage.zTowardSign, master.stage.zTowardSampleKnown = 1, True
-    master.stage.focusCeilingZ = 1200.0
     controller._onTravelLimitsChanged({"axis": "Z"})
-    assert ctx.policy.focus_ceiling_z == 1200.0 and ctx.policy.direction_measured
+    assert ctx.policy.direction_measured
     deadline = time.monotonic() + 5
     while ctx.constraint_revision == before and time.monotonic() < deadline:
         time.sleep(0.05)
     assert ctx.constraint_revision == before + 1
     z = features["StageController"].commands["MoveFocusTo"].parameters["Z"].data_type
     x = features["StageController"].commands["MoveTo"].parameters["X"].data_type
-    assert [c.value.value for c in z.constraints[:2]] == [-3000.0, 1200.0]
+    assert [c.value.value for c in z.constraints[:2]] == [-3000.0, 2500.0]
     assert [c.value.value for c in x.constraints[:2]] == [100.0, 20000.0]
+
+
+def test_z_ends_at_the_limit_of_the_present_place():
+    """The stage works out its Z limit for the place where it stands: SiLA asks for it before every
+    Z move, and shows it. A real stage that has none takes no move towards the sample."""
+    from imswitch.imcontrol.controller.controllers.sila2.io.errors import FocusGuardMissing, LimitReached
+    from imswitch.imcontrol.controller.controllers.sila2.server.features import safety
+    master, ctx, _ = make()
+    ceiling = ctx.impls["StageController"].focus_ceiling
+    assert ceiling() == [] and ctx._guard_issues() == []
+    ctx.policy.virtual_stage = False
+    with pytest.raises(FocusGuardMissing, match="store the focus of the objectives"):
+        safety.check_z(ctx, 10.0)
+    safety.check_z(ctx, -10.0)                      # away from the sample
+    assert "Z direction" in ctx._guard_issues()[0]["Message"]
+    master.stage.limit = 800.0
+    assert ceiling() == [800.0] and ctx._guard_issues() == []
+    with pytest.raises(LimitReached, match="outside \\[-3000.0, 800.0\\] µm"):
+        safety.check_z(ctx, 801.0)

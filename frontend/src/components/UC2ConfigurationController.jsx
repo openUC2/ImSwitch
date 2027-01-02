@@ -855,44 +855,31 @@ const UC2ConfigurationController = () => {
         </Typography>
       </Alert>
 
-      {/* Firmware identity of the USB-connected master (build date + pindef are
-          the fields that matter for telling boards/firmwares apart). */}
-      {firmwareInfo &&
-        (firmwareInfo.name || firmwareInfo.date || firmwareInfo.pindef) && (
-          <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
-            <Typography variant="subtitle2" gutterBottom>
-              Master Firmware
-            </Typography>
-            <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
-              {firmwareInfo.name && (
-                <Chip size="small" label={`Name: ${firmwareInfo.name}`} />
-              )}
-              {firmwareInfo.fwVersion && (
-                <Chip size="small" label={`Firmware: ${firmwareInfo.fwVersion}`} />
-              )}
-              {firmwareInfo.version && (
-                <Chip size="small" label={`API: ${firmwareInfo.version}`} />
-              )}
-              {firmwareInfo.date && (
-                <Chip size="small" label={`Build: ${firmwareInfo.date}`} />
-              )}
-              {firmwareInfo.pindef && (
-                <Chip
-                  size="small"
-                  color={firmwareInfo.isMaster ? "success" : "default"}
-                  label={`Pindef: ${firmwareInfo.pindef}`}
-                />
-              )}
-              {firmwareInfo.serialport && (
-                <Chip
-                  size="small"
-                  variant="outlined"
-                  label={`Port: ${firmwareInfo.serialport}`}
-                />
-              )}
-            </Box>
-          </Paper>
-        )}
+      {/* Firmware identity of the USB-connected master. */}
+      {firmwareInfo?.pindef && (
+        <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
+          <Typography variant="subtitle2" gutterBottom>
+            Master Firmware
+          </Typography>
+          <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+            {firmwareInfo.fwVersion && (
+              <Chip size="small" label={`Firmware: ${firmwareInfo.fwVersion}`} />
+            )}
+            <Chip
+              size="small"
+              color={firmwareInfo.isMaster ? "success" : "default"}
+              label={`Pindef: ${firmwareInfo.pindef}`}
+            />
+            {firmwareInfo.serialport && (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={`Port: ${firmwareInfo.serialport}`}
+              />
+            )}
+          </Box>
+        </Paper>
+      )}
 
       <Paper>
         <Tabs

@@ -35,9 +35,11 @@ class PositionerPumpManager(PumpManager):
 
     def _pump_volume(self, volume_ul, rate_ul_min):
         duration_s = abs(volume_ul) / rate_ul_min * 60.0
-        self._stage.move(value=volume_ul * self.stepsPerUl * self._step_size(), axis=self.axis,
-                         is_absolute=False, is_blocking=True,
-                         speed=self._steps_per_s(rate_ul_min), timeout=duration_s * 1.5 + 5)
+        end = self._stage.move(value=volume_ul * self.stepsPerUl * self._step_size(), axis=self.axis,
+                               is_absolute=False, is_blocking=True,
+                               speed=self._steps_per_s(rate_ul_min), timeout=duration_s * 1.5 + 5)
+        if end not in (None, "reached", "stopped"):     # None: this stage does not say
+            raise RuntimeError(f"pump {self.name}: the volume is wrong, the motor's move ended with {end!r}")
 
     def _run(self, rate_ul_min):
         self._stage.moveForever(speed={self.axis: self._steps_per_s(rate_ul_min)})

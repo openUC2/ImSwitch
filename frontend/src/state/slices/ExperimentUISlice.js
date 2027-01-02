@@ -2,8 +2,8 @@ import { createSlice } from "@reduxjs/toolkit";
 
 /**
  * UI State for the Experiment Designer
- * Manages dimension bar state: enabled, expanded, and configuration status
- * for progressive disclosure of acquisition parameters
+ * Manages dimension bar state: enabled and expanded, for progressive disclosure
+ * of acquisition parameters. What stands under each step: experimentSteps.js
  */
 
 // Dimension identifiers
@@ -35,18 +35,12 @@ const initialExperimentUIState = {
   dimensions: {
     [DIMENSIONS.POSITIONS]: {
       enabled: true, // Always enabled by default
-      configured: false,
-      summary: "No positions defined",
     },
     [DIMENSIONS.CHANNELS]: {
-      enabled: false,
-      configured: false,
-      summary: "No channels selected",
+      enabled: true, // Always enabled: a run needs a light
     },
     [DIMENSIONS.Z_FOCUS]: {
       enabled: false,
-      configured: false,
-      summary: "Single Z",
       // Sub-state for Z/Focus mode selection
       mode: Z_FOCUS_MODES.SINGLE_Z,
       // Absolute Z (µm) that a zStack offset of 0 corresponds to, captured
@@ -57,28 +51,18 @@ const initialExperimentUIState = {
     },
     [DIMENSIONS.FOCUS_MAP]: {
       enabled: false,
-      configured: false,
-      summary: "Disabled",
     },
     [DIMENSIONS.TIME]: {
       enabled: false,
-      configured: false,
-      summary: "Single timepoint",
     },
     [DIMENSIONS.TILING]: {
       enabled: false,
-      configured: false,
-      summary: "No tiling",
     },
     [DIMENSIONS.OUTPUT]: {
       enabled: true, // Always enabled
-      configured: false,
-      summary: "Default output",
     },
     [DIMENSIONS.OBJECTIVE]: {
       enabled: true,
-      configured: false,
-      summary: "Default objective",
     },
   },
 
@@ -141,46 +125,9 @@ const experimentUISlice = createSlice({
       }
     },
 
-    // Toggle dimension enabled state
-    toggleDimensionEnabled: (state, action) => {
-      const dimension = action.payload;
-      if (state.dimensions[dimension]) {
-        const newEnabled = !state.dimensions[dimension].enabled;
-        state.dimensions[dimension].enabled = newEnabled;
-        // Auto-expand when enabling
-        if (newEnabled) {
-          state.expandedDimension = dimension;
-        }
-      }
-    },
-
-    // Update dimension summary text
-    setDimensionSummary: (state, action) => {
-      const { dimension, summary } = action.payload;
-      if (state.dimensions[dimension]) {
-        state.dimensions[dimension].summary = summary;
-      }
-    },
-
-    // Mark dimension as configured/unconfigured
-    setDimensionConfigured: (state, action) => {
-      const { dimension, configured } = action.payload;
-      if (state.dimensions[dimension]) {
-        state.dimensions[dimension].configured = configured;
-      }
-    },
-
     // Set Z/Focus mode (mutually exclusive)
     setZFocusMode: (state, action) => {
       state.dimensions[DIMENSIONS.Z_FOCUS].mode = action.payload;
-      // Update summary based on mode
-      const modeSummaries = {
-        [Z_FOCUS_MODES.SINGLE_Z]: "Single Z",
-        [Z_FOCUS_MODES.AUTOFOCUS]: "Autofocus enabled",
-        [Z_FOCUS_MODES.Z_STACK]: "Z-Stack",
-        [Z_FOCUS_MODES.Z_STACK_AUTOFOCUS]: "Z-Stack + Autofocus",
-      };
-      state.dimensions[DIMENSIONS.Z_FOCUS].summary = modeSummaries[action.payload] || "Single Z";
     },
 
     // Set/clear the Z-Stack panel's display anchor (see initial state comment).
@@ -225,9 +172,6 @@ export const {
   setExpandedDimension,
   toggleExpandedDimension,
   setDimensionEnabled,
-  toggleDimensionEnabled,
-  setDimensionSummary,
-  setDimensionConfigured,
   setZFocusMode,
   setZStackAnchorZ,
   setEstimates,

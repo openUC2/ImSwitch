@@ -222,7 +222,7 @@ class SIMController(ImConWidgetController):
         self.simThread.start()
 
     # for timelapse and zstack, check running is still needed also stop
-    @APIExport()
+    @APIExport(runInThreadpool=True)
     def startTimelapse(self, timePeriod: int = 60, nFrames: int = 1, zAntiDrift: float = 0):
         """Run nFrames SIM acquisitions every timePeriod s; move Z by zAntiDrift µm after each."""
         if self.isPCO:

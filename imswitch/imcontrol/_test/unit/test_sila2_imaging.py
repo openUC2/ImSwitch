@@ -113,7 +113,9 @@ def test_stop_run_ends_stopped_and_keeps_images(tmp_path):
             c = await _client(s.port)
             img, data = feat(c, "ImagingController"), feat(c, "RunDataController")
             ex = await img.commands["ImagePositions"].execute(parameters=positions_params(5))
-            await asyncio.sleep(0.4)
+            async with asyncio.timeout(20):     # a busy computer takes longer for its first two
+                while not (run := ctx.runs.active()) or len(run.records) < 2:
+                    await asyncio.sleep(0.02)
             assert (await img.commands["StopRun"].execute(parameters={}))["WasRunning"]
             with pytest.raises(Exception) as e:
                 await _run(ex, timeout=30)

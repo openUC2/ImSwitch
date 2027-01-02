@@ -75,7 +75,8 @@ class OMEWriterConfig:
     write_tiff_single: bool = False
     write_individual_tiffs: bool = False
     write_omero: bool = False
-    pyramid: bool = True   # 2x/4x/8x levels of the canvas at finalize (off: full resolution only)
+    pyramid: bool = True   # 2x/4x/8x levels of the canvas at finalize (off: full resolution
+                           # and, for a large canvas, the overview NgffImage.write makes)
     omero_queue_size: int = 100
     min_period: float = 0.2   # inert: the writer no longer throttles itself
     pixel_size: float = 1.0
@@ -872,20 +873,26 @@ class OMEWriter:
             self.zarr_image.finalize(min_size=64, max_levels=4 if self.config.pyramid else 1,
                                      memory_budget=memory_budget)
             if self.logger:
-                self.logger.info(f"Canvas pyramid: {self.zarr_image.levels} level(s)"
+                self.logger.info(f"Canvas: {self.zarr_image.levels} level(s)"
                                  + ("" if self.config.pyramid else " (pyramid off)"))
         except Exception as err:
             if self.logger:
                 self.logger.error(f"Pyramid generation failed (full resolution is intact): {err}")
         if self.config.wants_tiff and self._frames_written:
             path = os.path.join(self.file_paths.base_dir, "stitched.ome.tif")
+            part = path + ".part"   # minutes for a slide: nobody opens it before it is whole
             try:
-                self.zarr_image.export_ome_tiff(path)
+                # BackgroundFinalizer.status reads it: "stitched image 43 %"
+                self.export_progress = 0.0
+                self.zarr_image.export_ome_tiff(part, progress=lambda share: setattr(self, "export_progress", share))
+                os.replace(part, path)
                 if self.logger:
                     self.logger.info(f"OME-TIFF written ({self._frames_written} frames): {path}")
             except Exception as err:
                 if self.logger:
                     self.logger.error(f"OME-TIFF export failed: {err}")
+                if os.path.isfile(part):
+                    os.remove(part)
         if not self.config.write_zarr:
             shutil.rmtree(self.store, ignore_errors=True)
 

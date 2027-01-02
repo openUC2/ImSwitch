@@ -8,6 +8,8 @@
 // full-resolution tiles can be fused into a stitched OME-TIFF on the backend.
 
 import useTravelLimits from "../utils/useTravelLimits";
+import useMotorSteps from "../hooks/useMotorSteps";
+import SpeedField from "./SpeedField";
 import {
   AddAPhoto as SnapIcon,
   CenterFocusStrong as FitIcon,
@@ -181,6 +183,7 @@ const StageMapController = () => {
   );
 
   const { limits: travelLimits } = useTravelLimits();
+  const { motorSteps } = useMotorSteps();
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -992,16 +995,14 @@ const StageMapController = () => {
                   handleParamChange({ settleTimeS: Math.max(0, Number(e.target.value) || 0.25) })
                 }
               />
-              <TextField
-                size="small"
-                type="number"
-                label="Move speed (steps/s)"
+              <SpeedField
+                label="Move speed"
                 helperText="Double-click and arrow-key moves"
-                inputProps={{ step: 1000, min: 1000 }}
+                fullWidth={false}
+                min={1000}
                 value={params.moveSpeed ?? 20000}
-                onChange={(e) =>
-                  handleParamChange({ moveSpeed: Math.max(1000, Number(e.target.value) || 20000) })
-                }
+                stepUm={motorSteps.X}
+                onCommit={(v) => handleParamChange({ moveSpeed: v })}
               />
               <TextField
                 size="small"

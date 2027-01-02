@@ -7,10 +7,10 @@ illumination lists, output paths, initial stage position, …) and passes
 them as a single object to :class:`ExperimentNormalMode` /
 :class:`ExperimentPerformanceMode`, instead of a 30-keyword call site.
 
-The original keyword-argument interface of ``execute_experiment`` is
-preserved – callers may still pass kwargs directly – but the ``Experiment``
-pydantic model is the source of truth for everything that lives on
-``mExperiment.parameterValue``.
+The original keyword-argument interface of the normal mode's
+``execute_experiment`` is preserved – callers may still pass kwargs directly –
+but the ``Experiment`` pydantic model is the source of truth for everything
+that lives on ``mExperiment.parameterValue``.
 """
 
 from __future__ import annotations
@@ -129,6 +129,8 @@ class ExecutionContext:
             "autofocus_min": p.autoFocusMin,
             "autofocus_max": p.autoFocusMax,
             "autofocus_step_size": p.autoFocusStepSize,
+            # the panel's search with its plane cap and two-stage (one place: autofocus_kwargs)
+            "autofocus_kwargs": p.autofocus_kwargs(),
             "autofocus_illumination_channel": p.autoFocusIlluminationChannel or "",
             "autofocus_mode": p.autoFocusMode,
             "autofocus_software_method": p.autoFocusSoftwareMethod,
@@ -148,26 +150,6 @@ class ExecutionContext:
             "keep_illumination_on": self.keep_illumination_on,
             "illumination_passthrough": self.illumination_passthrough,
             "turn_off_between_timepoints": p.turnOffIlluminationBetweenTimepoints,
-        }
-
-    def performance_experiment_params(self) -> Dict[str, Any]:
-        """Build the legacy ``experiment_params`` dict for performance mode."""
-        return {
-            "mExperiment": self.experiment,
-            "tPeriod": self.t_period,
-            "nTimes": self.n_times,
-            # The run's one and only output folder, created by
-            # startWellplateExperiment. Performance mode used to mint a second
-            # one of its own (with its own timestamp, so they never collided —
-            # they just both existed).
-            "dirPath": self.dir_path,
-            "mFileName": self.file_name,
-            "region_meta": self.region_meta,
-            "exposures": self.exposures,
-            "z_positions": self.z_positions,
-            # Aligned with illumination_intensities: needed to map each
-            # intensity onto its laser's firmware channel_index by name.
-            "illumination_sources": self.illumination_sources,
         }
 
 

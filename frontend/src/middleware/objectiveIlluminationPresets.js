@@ -19,18 +19,14 @@ const writeStoredPresets = (presets) => {
   }
 };
 
+// Only lights that are on: one that is off says nothing about what this lens needs.
 const snapshotLaserState = (laserState) => {
   const lasers = laserState?.lasers || {};
   return Object.entries(lasers).reduce(
     (accumulator, [laserName, laserData]) => {
-      if (!laserName || !laserData || typeof laserData !== "object") {
-        return accumulator;
+      if (laserName && laserData?.enabled && laserData.power > 0) {
+        accumulator[laserName] = { power: laserData.power };
       }
-
-      accumulator[laserName] = {
-        power: laserData.power ?? null,
-        enabled: laserData.enabled ?? null,
-      };
       return accumulator;
     },
     {},
@@ -78,7 +74,7 @@ export const rememberObjectiveIllumination = async ({
   presets[String(objectiveSlot)] = {
     objectiveSlot,
     savedAt: new Date().toISOString(),
-    lasers,
+    lasers: { ...presets[String(objectiveSlot)]?.lasers, ...lasers },
     detector,
   };
   writeStoredPresets(presets);
@@ -147,13 +143,24 @@ export const restoreObjectiveIllumination = async ({
     }
   }
 
+  // A preset lives in the browser: it may name lights of another setup, which
+  // the backend refuses (500s on every objective switch). Only this setup's.
+  let present = null;
+  try {
+    const response = await fetch(`${hostIP}:${hostPort}/imswitch/api/LaserController/getLaserNames`);
+    if (response.ok) present = await response.json();
+  } catch (_e) {
+    present = null;
+  }
+
   for (const [laserName, laserData] of Object.entries(preset.lasers)) {
     if (!laserName || !laserData) continue;
+    if (Array.isArray(present) && !present.includes(laserName)) continue;
 
     const encodedLaserName = encodeURIComponent(laserName);
-    const { power, enabled } = laserData;
+    const { power } = laserData;
 
-    if (power !== null && power !== undefined) {
+    if (power > 0) { // presets of older versions have a 0 where the light was not in use
       try {
         const response = await fetch(
           `${hostIP}:${hostPort}/imswitch/api/LaserController/setLaserValue?laserName=${encodedLaserName}&value=${power}`,

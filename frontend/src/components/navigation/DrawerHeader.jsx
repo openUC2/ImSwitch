@@ -1,8 +1,11 @@
-import { Box, IconButton, Typography, Avatar } from "@mui/material";
+import { Avatar, Box, ButtonBase, IconButton, Tooltip, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import MenuOpen from "@mui/icons-material/MenuOpen";
+import { useT } from "../../i18n";
 
-function DrawerHeader({ sidebarVisible, setSidebarVisible, isMobile }) {
+/** The logo is the home button: it leads to all apps. */
+function DrawerHeader({ sidebarVisible, setSidebarVisible, isMobile, onHome }) {
+  const t = useT();
   const theme = useTheme();
   return (
     <Box
@@ -18,26 +21,32 @@ function DrawerHeader({ sidebarVisible, setSidebarVisible, isMobile }) {
         zIndex: 2,
       }}
     >
-      <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-        <Avatar
-          src={`${process.env.PUBLIC_URL}/logo192.png`}
-          sx={{ width: 36 * (theme.uiScale ?? 1), height: 36 * (theme.uiScale ?? 1) }}
-        />
-        {sidebarVisible && (
-          <Typography
-            variant="h6"
-            sx={{ fontWeight: "bold", fontSize: isMobile ? "1rem" : "1.15rem" }}
-          >
-            openUC2
-          </Typography>
-        )}
-      </Box>
+      <Tooltip title={t("All apps")} placement="right">
+        <ButtonBase
+          onClick={onHome}
+          aria-label={t("All apps")}
+          sx={{ display: "flex", alignItems: "center", gap: 1, p: 0.5, m: -0.5, borderRadius: 1 }}
+        >
+          <Avatar
+            src={`${process.env.PUBLIC_URL}/logo192.png`}
+            sx={{ width: 36 * (theme.uiScale ?? 1), height: 36 * (theme.uiScale ?? 1) }}
+          />
+          {sidebarVisible && (
+            <Typography
+              variant="h6"
+              sx={{ fontWeight: "bold", fontSize: isMobile ? "1rem" : "1.15rem" }}
+            >
+              openUC2
+            </Typography>
+          )}
+        </ButtonBase>
+      </Tooltip>
       <IconButton
         onClick={() => setSidebarVisible(!sidebarVisible)}
         size="large"
         edge="end"
         sx={{ ml: 1 }}
-        aria-label={sidebarVisible ? "Close sidebar" : "Open sidebar"}
+        aria-label={sidebarVisible ? t("Close sidebar") : t("Open sidebar")}
       >
         {sidebarVisible ? (
           <MenuOpen />

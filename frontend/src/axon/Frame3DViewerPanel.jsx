@@ -18,6 +18,7 @@ import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import Frame3DViewer from "../components/Frame3DViewer.jsx";
 import * as frame3DSlice from "../state/slices/Frame3DViewerSlice.js";
 import * as positionSlice from "../state/slices/PositionSlice.js";
+import { useT } from "../i18n";
 
 /**
  * Frame3DViewerPanel – full panel that wraps the 3D viewer with
@@ -36,6 +37,7 @@ const MICROSCOPE_AXES = ["x", "y", "z", "a"];
 const MODEL_AXES = ["x", "y", "z"];
 
 const Frame3DViewerPanel = () => {
+  const t = useT();
   const dispatch = useDispatch();
 
   // Redux state
@@ -65,7 +67,7 @@ const Frame3DViewerPanel = () => {
   return (
     <Box sx={{ p: 1 }}>
       <Typography variant="h6" gutterBottom>
-        FRAME 3D Digital Twin
+        {t("FRAME 3D Digital Twin")}
       </Typography>
 
       {/* Live position readout */}
@@ -97,7 +99,7 @@ const Frame3DViewerPanel = () => {
               size="small"
             />
           }
-          label="Base"
+          label={t("Base")}
         />
         <FormControlLabel
           control={
@@ -107,7 +109,7 @@ const Frame3DViewerPanel = () => {
               size="small"
             />
           }
-          label="XY Stage"
+          label={t("XY Stage")}
         />
         <FormControlLabel
           control={
@@ -117,14 +119,14 @@ const Frame3DViewerPanel = () => {
               size="small"
             />
           }
-          label="Obj. Turret"
+          label={t("Obj. Turret")}
         />
       </Box>
 
       {/* Axis Configuration (collapsible) */}
       <Accordion expanded={configOpen} onChange={() => setConfigOpen(!configOpen)} sx={{ mt: 1 }}>
         <AccordionSummary expandIcon={<ExpandMoreIcon />}>
-          <Typography variant="subtitle2">Axis Mapping Configuration</Typography>
+          <Typography variant="subtitle2">{t("Axis Mapping Configuration")}</Typography>
         </AccordionSummary>
         <AccordionDetails>
           <Grid container spacing={1}>
@@ -144,13 +146,13 @@ const Frame3DViewerPanel = () => {
                     }}
                   >
                     <Typography variant="body2" sx={{ minWidth: 120 }}>
-                      {label}
+                      {t(label)}
                     </Typography>
 
                     {/* Microscope axis selector */}
                     <TextField
                       select
-                      label="Src Axis"
+                      label={t("Src Axis")}
                       size="small"
                       value={cfg.microscopeAxis || "x"}
                       onChange={(e) => updateAxisConfig(key, "microscopeAxis", e.target.value)}
@@ -167,7 +169,7 @@ const Frame3DViewerPanel = () => {
                     {/* Model axis selector */}
                     <TextField
                       select
-                      label="3D Axis"
+                      label={t("3D Axis")}
                       size="small"
                       value={cfg.modelAxis || "x"}
                       onChange={(e) => updateAxisConfig(key, "modelAxis", e.target.value)}
@@ -183,7 +185,7 @@ const Frame3DViewerPanel = () => {
 
                     {/* Offset */}
                     <TextField
-                      label="Offset"
+                      label={t("Offset")}
                       type="number"
                       size="small"
                       value={cfg.offset ?? 0}
@@ -194,7 +196,7 @@ const Frame3DViewerPanel = () => {
 
                     {/* Scale */}
                     <TextField
-                      label="Scale"
+                      label={t("Scale")}
                       type="number"
                       size="small"
                       value={cfg.scale ?? 0.001}

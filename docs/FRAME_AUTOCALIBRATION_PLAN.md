@@ -14,10 +14,10 @@ Status: implemented (FrameCalibrationController + frame_calibration_tools + Fram
 | # | Result | Where it is stored (existing unless marked NEW) |
 |---|--------|--------------------------------------------------|
 | 1 | Stage offset: device → user frame, **user frame = plate frame** (origin = A1-notch corner, X along 127.76 mm, Y along 85.48 mm, µm) | `positioners.ESP32Stage.stageOffsets` via `PositionerController.setStageOffsetAxis` |
-| 2 | Camera↔stage affine per objective (scale x/y, rotation, shear, flip) for `WidefieldCamera` | `PixelCalibration.affineCalibrations["WidefieldCamera::<slot>"]` via `PixelCalibrationController.setCalibrationData` |
-| 3 | Parfocality: plate-surface Z per objective | `objective.zPositions` via `ObjectiveController.saveCurrentZPosition` |
-| 4 | Parcentricity: XY offset of objective 1 relative to objective 0 | NEW `objective.xyOffsets = [[0,0],[dx,dy]]` (µm); optionally applied in `moveToObjective` |
-| 5 | Backlash X/Y (optional step) | positioner backlash via `PixelCalibrationController.applyBacklash` |
+| 2 | Camera↔stage affine per objective (scale x/y, rotation, shear, flip) for `WidefieldCamera` | `objective.slots[<slot>].cameras["WidefieldCamera"]` via `PixelCalibrationController.setCalibrationData` |
+| 3 | Parfocality: plate-surface Z per objective | `objective.slots[<slot>].focusZ` via `ObjectiveController.saveCurrentZPosition` |
+| 4 | Parcentricity: XY offset of objective 1 relative to objective 0 | `objective.slots[<slot>].xyOffset = [dx, dy]` (µm); optionally applied in `moveToObjective` |
+| 5 | Backlash X/Y (optional step) | the run's report (`frameCalibration.result.backlash`); no move adds it |
 | 6 | Overview camera → stage homography `H` with the stage-translation model (see §2) | NEW entry in `overviewRegistration` (`ObservationCamera__FRAME calibration plate`) |
 | 7 | Long-baseline checks: plate-vs-stage rotation θ, stage scale error (stepsize) | NEW `frameCalibration` report block (measure + warn only in v1) |
 | 8 | Report (per step: status, numbers, thresholds, images) | `~/imswitch_calibrations/frame_calibration/<timestamp>/` + summary in setup JSON |
@@ -63,7 +63,7 @@ Phase correlation reported 0 px for the Y move because the fixed LED glare domin
 motion direction is therefore always measured on a landmark (round hole, via).
 
 Measured on the rig (2026-10-30, 4x, Hik 3072x2048, 0.617 µm/px):
-- The plate focuses at Z ≈ -4450 µm, 3.6 mm below the stored 4x `zPositions` (-871,
+- The plate focuses at Z ≈ -4450 µm, 3.6 mm below the stored 4x focus (-871,
   set on another sample). The Laplacian focus metric peaks sharply (FWHM ~300 µm); the
   frame contrast (std/mean) rises monotonically and is useless. Hence: a coarse sweep from
   the homed Z towards the sample that stops after the peak, then a fine sweep; the
@@ -111,18 +111,20 @@ Changes after the Pi runs of 2026-11-03:
   wizard; `getFrameCalibrationReportPdf` (summary + figures) and `getFrameCalibrationReportZip`
   (report folder with the raw 16-bit frames) for download.
 
-Z direction and focus guard (2026-12-05): the direction towards the sample is measured, not
+Z direction and Z limit (2026-12-05, 2026-12-28): the direction towards the sample is measured, not
 taken from this list: step "Z direction towards the sample" (after homing) moves Z `zProbeUm` off
 its end switch and, without an overview camera (`askZDirection` auto) or always, asks the operator
 whether the objective went towards the sample or away from it (away: Z homes towards the sample,
-the run stops); the first objective's focus sweep measures it in any case. The save step stores
-stage properties `zTowardSample` and `focusCeilingZ` = nearest focus of all objectives +
-`focusCeilingMarginUm` (300 µm, device frame) and sets them on the stage, so every interface stops
-there (docs/SILA2.md, "Focus guard").
+the run stops); the first objective's focus sweep measures it in any case. The save step stores it
+as stage property `zTowardSample`. With the foci it gives the one Z limit that every interface stops at
+(docs/LIMITS_AND_OBJECTIVE_MODEL.md). The run itself is kept to that limit, which follows the foci as
+they are measured, and a focus sweep ends there. While the stage has none yet, a lens whose working
+distance is known may pass the focus it is expected at by half of that distance. A run starts as with a
+new sample: surface points measured before are forgotten, the new foci are the reference.
 
 Decisions (2026-10-29): holder repeats within ±1 mm; Z home = farthest from the sample,
 negative Z = towards the sample (on the rig of that day; FRAME 10 homes the other way, see above); manual-focus pause when autofocus fails; parcentricity
-stored as `objective.xyOffsets` and applied with the existing Z-follow toggle; stepsize
+stored as `objective.slots[1].xyOffset` and applied with the existing Z-follow toggle; stepsize
 is trusted (3200 steps/mm), rotation is measured and reported, not applied; the old
 FRAME-Settings calibration tabs and StageCenterCalibration were removed.
 
@@ -160,8 +162,8 @@ Selected with the setting `target` = `"slides"` (wizard: "Calibration target"). 
   full frame height, so it can't be centred or gridded. Parcentricity is measured against
   that pinhole's plate position from the placement step (through the first objective, it
   is centred there).
-- **Search centre, both targets:** the second objective's search starts where the stored
-  `objective.xyOffsets` put the landmark, not at the nominal via. With a previous
+- **Search centre, both targets:** the second objective's search starts where its
+  stored offset put the landmark, not at the nominal via. With a previous
   calibration it is found in the first tiles.
 - **Overview:** the motion check and the overview mapping are skipped (no landmark the
   overview camera sees yet). Follow-up: track the slides' QR codes.
@@ -177,9 +179,26 @@ Measured on the Pi rig (2026-11-04, slides in slots 1 and 4, reports `20261104_1
   point). At the former long exposure `_findLight` centred on them. The spiral now runs at
   `pinholeSearchExposureMs` (0.3 ms, max gain), where only the hole stands out.
 - **Two focus peaks:** the rims of the hole, Z -2300 and -3970, 1670 µm apart (metric 0.014 / 0.028).
-  The first objective sweeps the whole range and takes the higher peak (by the Z direction, the rim
-  away from the objective; not checked by eye). The second objective stops at its peak, and its
-  hint follows the first objective's focus from holder to holder (+440 µm here).
+  Which one is higher depends on the light and the exposure. On the FRAME (4x, 2026-12-31) the bright
+  exposure of the calibration gives 0.255 at 6995 µm and 0.227 at 8750 µm; a short one gives only the
+  second, the rim on the lamp's side, with a shoulder where the first one was. The sample lies on the
+  lens' side, so that rim counts (`near_rim`): of two peaks about one board (`boardUm`, 1.6 mm) apart
+  the one met first. A single peak counts as the lamp's side, and the sample's side lies one board
+  nearer. Before, the higher peak was stored. With the lamp's side the 20x (1 mm of working distance)
+  would have been sent 1.6 mm too far, into the board, and its Z limit moved along with it.
+  The second objective stops at the first peak it meets, which is the near rim (FRAME, 20x: a clear
+  peak at 9850 µm). Its frame is no larger than the smallest hole: the light's edge is found first, and
+  the lens is moved until the light does not come nearer to the middle. Only light about as bright as the
+  hole counts there: beside the hole its halo lies in the frame, often nearer to the middle.
+- **The matrix through a hole as large as the frame** (FRAME, 20x, 2026-12-31): the hole's edge is ragged, and a
+  circle fitted to the part in view moves with that part: 0.132 x 0.148 µm/px, 12 px left over. That is why the
+  20x was refused on 2026-12-08 as well. Where the frame cuts the hole, the nine pictures are now matched by the
+  outline itself (`outline_shifts`): 0.132 x 0.132 µm/px, 2.5 px. On tissue, over 700 µm, it is 0.1324 x 0.1318.
+  A step of X can be 2 µm off, 3 % of this small grid. The stored matrix is therefore the first objective's,
+  scaled and turned to fit (`scaled_matrix`).
+- **Which objective is the first** (2026-12-31): the one with the lowest magnification, in either slot
+  of the turret. It searches the pinhole and travels in focus. Where the focus of a lens is expected
+  comes from its record, which stays with the lens when the slots are changed.
 - Slide focus 4x -3980/-3960, 10x -5300/-5304; the plate had -4420 / -5820.
 - Layout check against the plate offset of 2026-11-03: slot 1's middle pinhole is **(+29, -771) µm**
   from the layout position. Slot 4's sits (+96, -266) µm from it after that shift: insert rotation -0.17°.
@@ -200,6 +219,16 @@ Measured on the Pi rig (2026-11-04, slides in slots 1 and 4, reports `20261104_1
 - **Metered on the hole** (`spot_core_level`): the exposure on the pinhole is set from the inner
   half of the light spot nearest the image centre, not from the frame's brightest pixels. A bright
   rim or a lit edge elsewhere in the frame had set an exposure too short for the hole.
+- **The second objective's image flip** (2026-12-17): a turret change puts the new objective's
+  stored flip on the camera. In the run of 2026-12-08 that happened in the middle of the
+  calibration, so the 20x was measured on a mirrored image and its matrix came out with one sign
+  wrong. The flip now stays off until the results are saved (`PixelCalibrationController.keepRaw`).
+- **A failed second objective leaves nothing behind** (2026-12-17): the same run lost the pinhole
+  at the 20x, reported the step as failed and still stored its matrix (0.131 x 0.138 µm/px,
+  mirrored) as valid. Now its matrix, focus and X/Y offset go back to what they were, the turret
+  returns to the first objective. A second matrix that is
+  mirrored or turned against the first one's, or whose pixels are not square (> 3 %), fails the
+  step. A FRAME calibrated before this needs its second objective calibrated again.
 - **Same-spot parfocal offset:** on the slides, the second objective works on slot 1's 0.2 mm
   pinhole, 19 mm from the via. The first objective is now focused there too, and the stored offset
   is `z1(spot) - z0(spot)`, stored against `z0(via)`. Before, it was `z1(spot) - z0(via)`: on a
@@ -218,11 +247,8 @@ Measured on the Pi rig (2026-11-04, slides in slots 1 and 4, reports `20261104_1
   "Centre via", "Round hole", "Rect hole". Measured positions from the last placement check are used
   where there are any; `getFrameCalibrationPlate().landmarks` lists them. The move is refused while
   anything runs.
-- **Backlash:** measured (X/Y, arriving at the via from both sides), reported, not applied unless
-  `applyBacklash`. Every calibration move arrives from -X/-Y (`approachUm`), so no measurement
-  depends on it. If applied, it lasts only until the next restart (`ESP32StageManager.setBacklash`
-  does not write `backlash<ax>` to the setup). Also, uc2rest adds the overshoot to the motor's
-  position count, so a reversal shifts the reported position by the backlash.
+- **Backlash:** measured (X/Y, arriving at the via from both sides) and reported. No stage move
+  adds it. Every calibration move arrives from -X/-Y (`approachUm`), so no measurement depends on it.
 
 ## 4. The routine (v1), step by step
 
@@ -241,7 +267,7 @@ Estimated total 4–7 min.
 | S6 | Affine, objective 0 (30–60 s) | existing `PixelCalibrationClass.calibrate_affine(pattern="grid", n_steps=3, step=0.25·FOV)` with software trigger + FFT tracking on the sunburst; cross-check: L1 circle-center tracked over the same grid → second affine; validate: existing `validate_calibration` + both methods agree (scale 1 %, rotation 0.5°) + nominal scale ±15 % | valid, consistent | numbers + "texture/exposure" or "scale far from nominal (wrong objective selected?)" |
 | S7 | Stage offset (1 s) | L1 centered → `setStageOffsetAxis(X, knownPosition=63850, currentDevicePosition=d_x)`, same Y | — | — |
 | S8 | Long baseline (20 s, optional) | drive to the 4 edge midpoints of L3 (±X, ±Y, 3.0/3.5 mm from its center); 1-D intensity profile across each straight edge → sub-pixel edge point in user µm (via `A_0`); → L3 center, width, height; AF-refine at L3 if contrast is low | center within 0.3 mm of nominal; width/height within 1 % | warn: plate rotation θ > 0.3° (holder), stepsize error > 0.5 % (measure only in v1) |
-| S9 | Backlash (40 s, optional, default on) | existing `measure_backlash` X and Y at L1; apply with `applyBacklash` when > 2 µm and the fit improves the residual | — | — |
+| S9 | Backlash (40 s, optional, default on) | existing `measure_backlash` X and Y at L1 | — | — |
 | S10 | Objective 1 (60–120 s) | retreat Z 1 mm → `moveToObjective(1, skipZ=True)` → poll `getstatus()` until `lastCompletedObjectiveRequestId` matches; Z: `zPositions[1]` if known else coarse+fine AF from far; spiral for L1 within 1.5 mm (step 0.8·FOV₁); center (circle fit); **parcentricity** Δ = d_now − d_S7 → `objective.xyOffsets[1]`; `saveCurrentZPosition(1)`; affine as S6 with step 0.25·FOV₁; validate scale₁/scale₀ ≈ mag₀/mag₁ ±10 %; switch back to slot 0 and re-center L1 → round-trip residual | residual < 5 µm | "L1 not found after switching (parcentricity > 1.5 mm?)", "objective move timeout" |
 | S11 | Overview homography (5 s) | from frames collected at S1/S3/S7/S8/S10 (stage at known `u_i`, L2/L3 centers + ArUco corners detected) fit `H` with `cv2.findHomography(RANSAC)` on `(p_j − u_i) → o_ij`; store with `rmse_px`; add `overview_px_to_user` / `user_to_overview_px` helpers | ≥ 4 inlier correspondences, rmse < 1.5 px | warn only; later runs use `H` for S1/S2 verification |
 | S12 | Verify + report (10 s) | move to L1 by plate coordinates with slot 0 → detect → residual; write report JSON + PNGs (tiles, focus curves, affine residuals, overview detections); summary into setup JSON | residual < 3 µm | headline fail |

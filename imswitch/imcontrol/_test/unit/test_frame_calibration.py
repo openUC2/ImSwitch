@@ -9,9 +9,16 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
+import pytest
 
+from imswitch.imcontrol.controller.controllers import FrameCalibrationController as fc
 from imswitch.imcontrol.controller.controllers import frame_calibration_tools as fct
 from imswitch.imcontrol.controller.controllers.FrameCalibrationController import FrameCalibrationController
+from imswitch.imcontrol.model.managers.ObjectiveManager import ObjectiveManager
+from imswitch.imcontrol.model.managers.positioners.GuardedStage import GuardedStageMixin
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import PositionerManager, StageLimitError
+from imswitch.imcontrol.model.SetupInfo import ObjectiveInfo
+from imswitch.imcontrol.model.stage_limits import Objective as Lens
 
 PS, ROT = 0.6, math.radians(30)                                  # µm/px, camera rotation
 J_TRUE = (1 / PS) * np.array([[math.cos(ROT), -math.sin(ROT)], [-math.sin(ROT), -math.cos(ROT)]])  # mirrored
@@ -21,16 +28,23 @@ BACKLASH = {"X": 12.0, "Y": 30.0}
 Z_FOCUS = -1500.0                                                  # plate in focus (homed Z = 0)
 H, W = 900, 1200
 GHOST = (540.0, 150.0)                                             # image point the slides' ghost is inverted about
-RIM = 800.0                                                        # the pinhole's other rim, this far from focus
-# second objective: magnification x1.5, optical axis 300/-200 µm off, focus 300 µm lower
-MAG, AXIS_OFF, DZ = [1.0, 1.5], [(0.0, 0.0), (300.0, -200.0)], [0.0, -300.0]
+# second objective: magnification x1.5, optical axis 300/-200 µm off, focus 2.7 mm lower, as the FRAME's 20x:
+# the first one can then look at the far side of a board while the Z limit counts for both
+MAG, AXIS_OFF, DZ = [1.0, 1.5], [(0.0, 0.0), (300.0, -200.0)], [0.0, -2700.0]
 GAIN_MAX = 16.0
 
 
-class Stage:
+class Stage(GuardedStageMixin):
     """z_in: the Z direction towards the sample. -1: Z homes to +Z (Pi rig); +1: Z homes to
     -Z (FRAME 10, 2026-11-12). After homing the Z end stop refuses moves beyond it."""
-    axes = ["X", "Y", "Z"]
+    name, axes, limitEnabled = "S", ["X", "Y", "Z"], {}
+    zTowardSign, zTowardSampleKnown = 1, False
+    setZTowardSample = PositionerManager.setZTowardSample
+    stageOffsetPositions = property(lambda self: self.offset)
+    _position = property(lambda self: self.getPosition())
+
+    def _limitBlocked(self, message, reason="travelLimit", axis=None):
+        return StageLimitError(message, reason)
 
     def __init__(self, z_in=-1, z_focus=Z_FOCUS, tilt=(0.0, 0.0)):
         self.zIn, self.zHomed, self.zFocus = z_in, False, z_focus
@@ -44,14 +58,16 @@ class Stage:
 
     def move(self, value, axis, is_absolute=True, is_blocking=True, **_):
         x = value + self.offset[axis] if is_absolute else self.cmd[axis] + value
+        self.checkMove({axis: x})
         if axis == "Z" and self.zHomed and x * self.zIn < 0:
-            return                                           # into the end stop: the firmware does not move
+            return "limit"                                   # into the end stop: the firmware does not move
         self.cmd[axis] = x
         b, y = BACKLASH.get(axis, 0.0), self.real[axis]
         if x - y > b / 2:
             self.real[axis] = x - b / 2
         elif y - x > b / 2:
             self.real[axis] = x + b / 2
+        return "reached"
 
     def getPosition(self):
         return {a: self.cmd[a] - self.offset[a] for a in self.axes}
@@ -62,7 +78,7 @@ class Stage:
     def doHome(self, axis, isBlocking=False):
         self.cmd[axis] = self.real[axis] = 0.0
         self.zHomed |= axis == "Z"
-        return [{"qid": 1}, {"home": {"stepperid": 1, "status": "done", "pos": 0}, "qid": 1}]
+        return "reached"
 
     def stopAll(self):
         pass
@@ -81,6 +97,7 @@ class Camera:
         self.parameters = {"exposure": SimpleNamespace(value=40.0),
                            "gain": SimpleNamespace(value=1.0, valueMin=1.0, valueMax=GAIN_MAX)}
         self.key = self.scene = None
+        self.flip = (False, False)      # (Y, X), as setFlipImage
         self.log = []          # every setParameter (name, value)
         self.bright = 1.0      # light level of the scene
         # per objective, position-independent: each pixel's stage-frame offset from the optical
@@ -106,6 +123,8 @@ class Camera:
         noise = np.random.default_rng(self.n).standard_normal((H, W))
         img = self.scene * scale + 8 + 3 * noise if self.slides else self.scene * scale + 20 * noise
         img = np.clip(img, 0, 4095)
+        flip_y, flip_x = self.flip
+        img = img[::-1 if flip_y else 1, ::-1 if flip_x else 1]
         return (img, self.n) if returnFrameNumber else img
 
     def _render(self):
@@ -132,9 +151,8 @@ class Camera:
                 halo += 2000 * np.exp(-r / (0.6 * H * PS / m)).astype(np.float32)
                 img[np.hypot(ghost[0] - px, ghost[1] - py) < fct.SLIDES["pinholeDiameters"][i % 3] / 2] = 30000 / 260
                 img[r < fct.SLIDES["pinholeDiameters"][i % 3] / 2] = 30000
-            # two rims, one PCB thickness apart: the far one (met first coming from the homed Z) is the softer
-            rim = RIM if self.slot == 0 else 3 * RIM   # outside the second objective's focus window, as on the rig
-            sigma = min(abs(dz), 2 * abs(dz - rim) + 240) / 40
+            # two rims, one board apart, the one on the lamp's side a little softer (FRAME, 2026-12-31)
+            sigma = min(abs(dz), abs(dz + fct.SLIDES["boardUm"]) + 60) / 40
             if sigma > 0.3:
                 img = cv2.GaussianBlur(img, (0, 0), sigma)
             return img + halo
@@ -157,29 +175,35 @@ class Camera:
 
 class Objective:
     """Turret stub: like ObjectiveController, a switch without skipZ moves Z by the stored
-    parfocal offset and X/Y by the stored parcentricity (setup objective.xyOffsets)."""
+    parfocal offset and X/Y by the stored parcentricity."""
 
-    def __init__(self, stage, cam, objective_info):
-        self.stage, self.cam, self.info, self.req = stage, cam, objective_info, 0
+    def __init__(self, stage, cam, lenses):
+        self.stage, self.cam, self.lenses, self.req = stage, cam, lenses, 0
+        self.inFocus, self.turnedAt = [], []
         self._currentObjective = 0
-        self._zPositions = list(objective_info.zPositions)
-        self._configManager = SimpleNamespace(setObjectiveParameters=lambda **kw: None)
 
     def moveToObjective(self, slot, skipZ=False):
         cur = self._currentObjective
+        if skipZ and cur is not None and cur != slot:
+            self.turnedAt.append(self.stage.getPosition()["Z"])
         if not skipZ and cur is not None and cur != slot:
-            self.stage.move(self._zPositions[slot] - self._zPositions[cur], "Z", is_absolute=False)
+            self.stage.move(self.lenses[slot].focusZ - self.lenses[cur].focusZ, "Z", is_absolute=False)
             for i, ax in enumerate("XY"):
-                self.stage.move(self.info.xyOffsets[slot][i] - self.info.xyOffsets[cur][i], ax, is_absolute=False)
+                self.stage.move(self.lenses[slot].xyOffset[i] - self.lenses[cur].xyOffset[i], ax, is_absolute=False)
         self.cam.slot = self._currentObjective = slot
+        self.changed(slot)
         self.req += 1
         return {"accepted": True, "requestId": self.req}
 
     def getstatus(self):
-        return {"slotConfigured": [True, True], "isMovingObjective": False, "lastCompletedObjectiveRequestId": self.req}
+        return {"slotConfigured": [lens.configured for lens in self.lenses], "isMovingObjective": False,
+                "lastCompletedObjectiveRequestId": self.req}
+
+    def sampleInFocus(self, z, at):
+        self.inFocus.append({"x": at[0], "y": at[1], "z": z})
 
     def saveCurrentZPosition(self, slot):
-        self._zPositions[slot] = self.stage.getPosition()["Z"]
+        self.lenses[slot].focusZ = self.stage.getPosition()["Z"]
 
 
 class SyncStage(Stage):
@@ -212,17 +236,30 @@ def _answer_when_asked(ctrl, answer):
 
 
 def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCUS, tilt=(0.0, 0.0),
-                   settings=None, stage_cls=Stage, answer=None, expect="finished"):
+                   settings=None, stage_cls=Stage, answer=None, expect="finished", stored_flip=None, before=None):
+    """``stored_flip``: {slot: (Y, X)}, the flips of earlier calibrations, which the pixel
+    calibration puts on the camera at every objective change, as on the rig. ``before``: how much
+    higher the sample lay in an earlier calibration (µm): its foci and the working distances of the
+    lenses are known, and the stage's Z limit counts during the run."""
     stage = stage_cls(z_in, z_focus, tilt)
-    stage.name = "S"
     props = {}
+    stage._positionerInfo = SimpleNamespace(managerProperties=props)
     cam = Camera(stage, slides=target == "slides")
     stored = {}                                       # objective id -> setCalibrationData kwargs
     pc = SimpleNamespace(
         _defaultDetectorName=lambda: "Cam", _validateCameraIntensity=lambda n: (True, ""),
-        _resetDetectorFlip=lambda n: None, _restoreAppliedFlip=lambda n: None,
-        getPixelSize=lambda det, obj: (PS, PS), applyBacklash=lambda **kw: None,
+        _restoreAppliedFlip=lambda n: None, raw=False,
         setCalibrationData=lambda **kw: stored.update({kw["objectiveId"]: kw}))
+
+    def keep_raw(name, on):
+        pc.raw = on
+        if on:
+            cam.flip = (False, False)
+
+    def objective_changed(slot):
+        if stored_flip and not pc.raw:
+            cam.flip = stored_flip[slot]
+    pc.keepRaw = keep_raw
 
     def set_offset(knownPosition, axis, currentDevicePosition=None):
         # the controller must pass the device position it verified itself: a fresh read can
@@ -243,11 +280,18 @@ def _run_simulated(target="plate", two_objectives=False, z_in=-1, z_focus=Z_FOCU
 
     ctrl = FrameCalibrationController.__new__(FrameCalibrationController)
     ctrl._master = master
-    objective = (SimpleNamespace(magnifications=[4, 6], zPositions=[0, -z_in * DZ[1]], pixelsizes=[PS, PS / MAG[1]],
-                                 xyOffsets=[[0, 0], [0, 0]]) if two_objectives else
-                 SimpleNamespace(magnifications=[4], zPositions=[0], pixelsizes=[PS], xyOffsets=[[0, 0], [0, 0]]))
-    if two_objectives:
-        controllers["Objective"] = Objective(stage, cam, objective)
+    objective = ObjectiveInfo(slots=[
+        Lens(name=f"{4 * m:.0f}x", magnification=4 * m, focusZ=-z_in * dz, cameras={"Cam": PS} if m == 1 else {})
+        for m, dz in list(zip(MAG, DZ))[:2 if two_objectives else 1]])
+    if before is not None:
+        stage.setZTowardSample(z_in)
+        for lens in objective.slots:
+            lens.focusZ = z_focus + z_in * before - z_in * DZ[lens.slot]
+            lens.workingDistanceMm = 16.0 if lens.magnification == 4 else 1.0
+    stage.objectives = objective            # as the ObjectiveController hands them over
+    master.objectiveManager = ObjectiveManager(objective)
+    controllers["Objective"] = Objective(stage, cam, objective.slots)
+    controllers["Objective"].changed = objective_changed
     ctrl._setupInfo = SimpleNamespace(
         frameCalibration={"settings": {"settleS": 0.0, "secondObjective": two_objectives, "target": target,
                                        "manualFocusFallback": False,       # fail, don't wait for a user
@@ -301,8 +345,9 @@ def test_frame_calibration_with_pinhole_slides():
     focus texture (the pinhole's light is found first), no overview landmark; slot 1's
     0.3 mm pinhole takes the via's place, the other pinholes give the placement. Both
     objectives: the second one's pixel size, parfocal and parcentric offsets, and the
-    switch back with them applied."""
-    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True)
+    switch back with them applied. The stand was calibrated before, with a sample 300 µm higher:
+    the Z limit from then counts from the start and refuses nothing that the run needs."""
+    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True, before=300)
     st, res = ctrl._status, ctrl._status["result"]
     assert res["target"] == "slides"
     for k in (0, 1):
@@ -327,12 +372,90 @@ def test_frame_calibration_with_pinhole_slides():
     assert res["verifyUm"] < 3.0 and cam.parameters["exposure"].value == 40.0
     assert {x["name"]: x["status"] for x in st["steps"]}["axes"] == "skipped"
     assert {"Pinhole light found, objective 0", "Pinhole light found, objective 1"} <= {f["title"] for f in ctrl._figures}
+    assert ctrl._master.getController("Objective").turnedAt == [0.0]        # with Z at its end switch
     assert ctrl.getFrameCalibrationReportPdf().body[:5] == b"%PDF-"
     # never shorter than minExposureMs (2 ms); the 0.3 ms pinhole search ran at a lower gain
     # instead, and the user's exposure and gain come back at the end
     exposures = [v for n, v in cam.log if n == "exposure"]
     assert min(exposures[:-1]) >= 2.0 and exposures[-1] == 40.0, exposures
     assert min(v for n, v in cam.log if n == "gain") < GAIN_MAX and cam.parameters["gain"].value == 1.0
+
+
+def test_the_low_power_lens_comes_first_in_either_slot(monkeypatch):
+    """FRAME, 2026-12-31: the 20x was in the turret's first slot. With 1 mm of working distance it would
+    have searched the pinhole and travelled 90 mm in focus."""
+    for name in ("MAG", "AXIS_OFF", "DZ"):
+        monkeypatch.setitem(globals(), name, globals()[name][::-1])
+    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True, before=300)
+    res = ctrl._status["result"]
+    assert list(res["objectives"]) == ["1", "0"]
+    assert ctrl._master.getController("Objective").turnedAt == [0.0]        # with Z at its end switch
+    for k in (0, 1):
+        A = np.array(stored[str(k)]["affineMatrix"])[:, :2]
+        assert np.allclose(A, -np.linalg.inv(MAG[k] * J_TRUE), rtol=0, atol=2e-3), (k, A)
+    assert np.allclose(res["xyOffsets"][0], -np.array(AXIS_OFF[0]), atol=3.0) and res["xyOffsets"][1] == [0, 0]
+    assert abs(res["focus"]["1"]["z"] - Z_FOCUS) <= 20 and abs(res["focus"]["0"]["z"] - Z_FOCUS - DZ[0]) <= 15, res["focus"]
+
+
+def test_the_second_objective_is_measured_without_its_old_flip():
+    """FRAME, 2026-12-08: the turret change put the 20x's stored flip back on the camera in the
+    middle of the run; its matrix came out mirrored against the 4x's."""
+    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True,
+                                              stored_flip={0: (True, True), 1: (True, False)})
+    assert {x["name"]: x["status"] for x in ctrl._status["steps"]}["objective1"] in ("ok", "warn")
+    for k in (0, 1):
+        A = np.array(stored[str(k)]["affineMatrix"])[:, :2]
+        assert np.allclose(A, -np.linalg.inv(MAG[k] * J_TRUE), rtol=0, atol=2e-3), (k, A)
+
+
+def test_nothing_of_a_failed_second_objective_is_stored():
+    """The same run lost the pinhole at the 20x, said so, and stored its matrix as valid."""
+    def lost(self, *args):
+        raise fc.StepError("lost the via")
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(FrameCalibrationController, "_storeParfocal", lost)
+        ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True)
+    res = ctrl._status["result"]
+    assert "failed: Second objective" in ctrl._status["message"]
+    assert list(stored) == ["0"] and list(res["objectives"]) == ["0"] and "xyOffsets" not in res
+    assert [lens.xyOffset for lens in ctrl._lenses()] == [[0, 0], [0, 0]]
+
+
+def test_a_second_objective_that_cannot_be_is_refused():
+    J0 = np.array([[1.68, 0.02], [-0.02, 1.67]])
+    assert fct.second_objective_problems(J0, 5 * J0) == []
+    assert "mirrored" in fct.second_objective_problems(J0, 5 * J0 @ np.diag([1, -1]))[0]
+    assert "square" in fct.second_objective_problems(J0, 5 * J0 @ np.diag([1, 1.055]))[0]
+    turned = np.array([[0.0, -1.0], [1.0, 0.0]]) @ J0 * 5
+    assert "turned by 90" in fct.second_objective_problems(J0, turned)[0]
+
+
+def test_the_second_matrix_is_the_first_one_scaled():
+    """2 µm of a stage step are 3 % of the 20x's grid: the first objective's matrix knows the axes better."""
+    turn = np.array([[math.cos(0.01), -math.sin(0.01)], [math.sin(0.01), math.cos(0.01)]])
+    J0 = np.array([[1.67, 0.01], [0.0, -1.68]])
+    assert np.allclose(fct.scaled_matrix(J0, 4.5 * turn @ J0), 4.5 * turn @ J0)
+    m, first = fct.J_metrics(fct.scaled_matrix(J0, 4.5 * J0 @ np.diag([0.97, 1.0]))), fct.J_metrics(J0)
+    assert m["condition_number"] == pytest.approx(first["condition_number"], abs=1e-3)
+    assert first["scale_x_um_per_pixel"] / m["scale_x_um_per_pixel"] == pytest.approx(4.5, rel=0.02)
+
+
+def test_a_ragged_hole_larger_than_the_frame():
+    """FRAME, 2026-12-31: the 0.25 mm pinhole through the 20x is as large as the frame, its edge is
+    ragged and part of the light in it stays where the lamp is."""
+    h, w, step = 1024, 1536, 240
+    yy, xx = np.mgrid[:h, :w].astype(np.float32)
+    lamp = 150 + 60 * np.exp(-((xx - 700) ** 2 + (yy - 500) ** 2) / 300 ** 2)
+    imgs, true = [], []
+    for gx in (-1, 0, 1):
+        for gy in (-1, 0, 1):
+            x0, y0 = w / 2 + gx * step, h / 2 + gy * step
+            a = np.arctan2(yy - y0, xx - x0)
+            r = 490 + 12 * np.sin(9 * a) + 8 * np.sin(23 * a + 1) + 25 * np.sin(2 * a)
+            imgs.append((4 + lamp * (np.hypot(xx - x0, yy - y0) < r)).astype(np.uint8))
+            true.append((gx * step, gy * step))
+    shifts, match = fct.outline_shifts(imgs, 4)
+    assert match > 0.3 and np.abs(shifts - true).max() < 2, (match, shifts)
 
 
 def test_parfocal_offset_from_one_spot_on_a_tilted_stage():
@@ -343,7 +466,8 @@ def test_parfocal_offset_from_one_spot_on_a_tilted_stage():
     ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True, tilt=(0.001, 0.005))
     res, oc = ctrl._status["result"], ctrl._master.getController("Objective")
     true_dz = -stage.zIn * (DZ[1] - DZ[0])
-    assert abs(oc._zPositions[1] - oc._zPositions[0] - true_dz) < 10, (oc._zPositions, true_dz)
+    foci = [lens.focusZ for lens in oc.lenses]
+    assert abs(foci[1] - foci[0] - true_dz) < 10, (foci, true_dz)
     assert abs(res["parfocal"]["dzUm"] - true_dz) < 10 and abs(res["parfocal"]["atUm"][1] - fct.SLIDES["via"][1]) > 15000
     assert abs(res["objectives"]["1"]["z"] - res["objectives"]["0"]["z"] - true_dz) < 10, res["objectives"]
 
@@ -363,6 +487,8 @@ def test_z_tilt_measured_and_lifts_resynced():
     assert abs(ctrl._status["result"]["objectives"]["0"]["z"] - z_via) < 10, (ctrl._status["result"]["objectives"], z_via)
     assert {x["name"]: x["status"] for x in ctrl._status["steps"]}["tilt"] == "warn"    # X tilt: adjust by hand
     assert any(f["title"].startswith("Z tilt") for f in ctrl._figures)
+    found = ctrl._master.getController("Objective").inFocus     # the Z limit follows the target's tilt
+    assert found == [{k: p[k] for k in "xyz"} for p in t["after"]["points"]] and len(found) == 6
 
 
 def test_z_tilt_on_the_plate_without_a_lift_sync():
@@ -400,6 +526,9 @@ def test_landmarks_and_go_to():
     assert ctrl.moveToFrameCalibrationLandmark("Right 3")["success"]
     assert moves == [("X", 108350.0), ("Y", 59520.0), ("X", 108450.0), ("Y", 59620.0)] and all(a != "Z" for a, _ in moves)
     assert not ctrl.moveToFrameCalibrationLandmark("Nowhere")["success"]
+    stage.move, really = lambda **kw: "stopped", stage.move
+    assert "ended with 'stopped'" in ctrl.moveToFrameCalibrationLandmark("Right 3")["error"]
+    stage.move = really
     busy = SimpleNamespace(getExperimentStatus=lambda: {"status": "running"})
     ctrl._master.getController = lambda name: busy if name == "Experiment" else None
     r = ctrl.moveToFrameCalibrationLandmark("Right 3")
@@ -457,12 +586,30 @@ def test_spot_core_level_meters_the_hole_not_a_bright_edge():
     assert fct.full_scale(img.astype(np.uint16)) == 4095.0 and fct.full_scale(img.astype(np.uint8)) == 255.0
 
 
+def test_the_halo_beside_a_hole_is_not_the_hole():
+    """Beside the hole only its halo is in the frame, and may lie nearer to the centre than the hole does in
+    the frames that show it (simulated 20x, 2026-12-31: peaks of 107 and 2750): centring led away from it."""
+    at = np.zeros(2)
+    hole = np.array([-400.0, 0.0])
+
+    def find(img):
+        x, y = 500 + hole - at
+        return {"x": x, "y": y, "peak": 2750.0} if 0 <= x < 1000 else {"x": 490, "y": 490, "peak": 107.0}
+    ctrl = SimpleNamespace(_move=lambda x, y: at.__setitem__(slice(None), (x, y)), _grab=lambda: np.zeros((1000, 1000)),
+                           _trace=lambda *a, **k: None)
+    u = np.array([150.0, 0.0])
+    for _ in range(4):
+        u = FrameCalibrationController._roughCentre(ctrl, u, 0, 1000, find=find, fracs=(0.3,))
+    assert np.hypot(*(u - hole)) < 200, u
+
+
 def test_pinhole_slides_on_a_rig_that_homes_z_to_minus():
     """FRAME 10 (2026-11-12): Z homes to -Z, the sample is towards +Z. The focus sweeps must
     go away from the end stop; towards -Z they stalled at once ("Z did not reach -234 µm
     (reads -134 µm)")."""
     ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True, z_in=1)
     res = ctrl._status["result"]
+    assert res["zDirection"]["towardSample"] == "+Z"
     assert abs(res["focus"]["0"]["z"] + Z_FOCUS) <= 20, res["focus"]
     assert abs(res["focus"]["1"]["z"] + Z_FOCUS + DZ[1]) <= 15, res["focus"]
     for k in (0, 1):
@@ -478,6 +625,20 @@ def test_pinhole_focus_beyond_the_sweep_range():
     res = ctrl._status["result"]
     assert abs(res["focus"]["0"]["z"] - 7500) <= 20, res["focus"]
     assert abs(res["focus"]["1"]["z"] - (7500 - DZ[1])) <= 15, res["focus"]
+
+
+def test_the_rim_on_the_sample_side_of_a_pinhole():
+    """Two sweeps of the 4x through the same hole (FRAME, 2026-12-31). Taking the highest peak, the second
+    one would have sent the 20x, with 1 mm of working distance, 1.6 mm into the board."""
+    z = np.arange(6000, 10201, 200)
+    bright = [.150, .165, .185, .207, .235, .254, .199, .180, .190, .193, .198, .204, .210, .222, .226, .198, .176,
+              .160, .147, .134, .123, .118]
+    short = [.058, .066, .074, .085, .089, .089, .100, .117, .131, .141, .144, .156, .170, .170, .155, .132, .111,
+             .097, .085, .075, .066, .058]
+    assert fct.near_rim(z, bright, 1600) == (7000.0, 0.0)
+    assert fct.near_rim(z, short, 1600) == (8400.0, 1600.0)         # the near one is only a shoulder: assumed
+    assert fct.near_rim(-z, bright, 1600) == (-7000.0, 0.0)         # a stand that focuses towards -Z
+    assert fct.near_rim(z, [.45 * v if x > 7400 else v for x, v in zip(z, bright)], 1600) == (7000.0, 1600.0)
 
 
 def test_pinhole_focus_metric_is_exposure_invariant_and_peaks_at_focus():
@@ -537,8 +698,7 @@ def test_second_objective_focus_follows_the_first_to_another_holder():
     2026-11-04: 450 µm). The second objective's sweep must start around the new height, not
     around the stored Z: that is its only protection against a short working distance."""
     ctrl = FrameCalibrationController.__new__(FrameCalibrationController)
-    ctrl._setupInfo = SimpleNamespace(frameCalibration={"result": {"objectives": {"0": {"z": -4420.0}, "1": {"z": -5820.0}}}})
-    ctrl._ctx = {"slot0": 0, "obj": {}}
+    ctrl._ctx = {"slot0": 0, "obj": {}, "zConfig": [-4420.0, -5820.0]}
     assert ctrl._zHint(0) == -4420.0 and ctrl._zHint(1) == -5820.0        # nothing measured yet
     ctrl._ctx["obj"][0] = {"z": -3970.0}
     assert ctrl._zHint(1) == -5370.0
@@ -561,21 +721,17 @@ def test_pixel_size_from_stage_moves():
     assert ctrl._measurePixelSize(0, rays, fov_wrong) is None
 
 
-def test_z_direction_and_focus_ceiling_from_the_focus_sweep():
+def test_the_direction_and_the_foci_of_a_first_calibration_give_the_z_limit():
     """Z homes away from the sample; the first focus lies towards it. The save step stores the
-    direction and the ceiling (nearest focus + margin, device frame) on the stage and in the
-    setup, where every interface (and SiLA) reads them."""
-    ctrl, stage, cam, stored = _run_simulated(two_objectives=True, settings={"focusCeilingMarginUm": 300})
-    guard = ctrl._status["result"]["focusGuard"]
+    direction on the stage and in the setup: with the foci that makes the Z limit."""
+    ctrl, stage, cam, stored = _run_simulated("slides", two_objectives=True)
+    assert ctrl._status["result"]["zDirection"] == {"towardSample": "-Z", "source": "focus sweep"}     # z_in = -1
+    assert ctrl.props == {"zTowardSample": "negative"}
     foci = [r["z"] for r in ctrl._status["result"]["objectives"].values()]
-    assert guard["zTowardSample"] == "negative" and guard["source"] == "focus sweep"   # z_in = -1
-    assert abs(guard["focusCeilingZ"] - (min(foci) - 300)) < 0.2
-    assert ctrl.props == {"zTowardSample": "negative", "focusCeilingZ": guard["focusCeilingZ"]}
-
-
-def test_z_direction_on_a_rig_that_homes_z_to_minus():
-    ctrl, *_ = _run_simulated("slides", two_objectives=True, z_in=1)
-    assert ctrl._status["result"]["focusGuard"]["zTowardSample"] == "positive"
+    limit = stage.zLimit()
+    assert len(foci) == 2 and abs(limit.z - (max(foci) - 300)) < 0.2        # no working distance is known
+    assert (f"Z limit {limit.z:.0f} µm here, set by the {limit.lens.name} (working distance not set)"
+            in ctrl._status["steps"][-1]["detail"])
 
 
 def test_operator_confirms_the_z_direction_without_an_overview_camera():
@@ -602,39 +758,92 @@ def test_a_wrong_answer_is_refused():
     assert ctrl.answerFrameCalibrationQuestion("towards the sample")["success"] and ctrl._continue.is_set()
 
 
-class CeilingStage(Stage):
-    """A stage with the focus ceiling of an earlier calibration: Z beyond it is refused."""
-    focusCeilingZ = None
-
-    def move(self, value, axis, is_absolute=True, is_blocking=True, **kw):
-        from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
-        target = value + self.offset[axis] if is_absolute else self.cmd[axis] + value
-        if axis == "Z" and self.focusCeilingZ is not None and (target - self.focusCeilingZ) * self.zIn > 0:
-            raise StageLimitError(f"Z: target {target:.0f} µm is past the focus ceiling {self.focusCeilingZ:.0f} µm",
-                                  "focusCeiling")
-        super().move(value, axis, is_absolute, is_blocking, **kw)
+def test_an_objective_the_run_skips_keeps_its_stored_focus():
+    """FRAME, 2026-12-22: after a run with the second objective switched off the 4x alone set the
+    limit, and the 20x (its focus 14.5 mm further) could not reach its own focus."""
+    ctrl, stage, *_ = _run_simulated(two_objectives=True, settings={"secondObjective": False}, before=100)
+    assert list(ctrl._status["result"]["objectives"]) == ["0"]
+    first, skipped = (lens.focusZ for lens in stage.objectives.slots)
+    assert abs(first - Z_FOCUS) < 20 and abs(skipped - first - DZ[1]) < 0.1      # it moves along
+    limit = stage.zLimit()
+    assert limit.lens.name == "6x" and limit.z == skipped - 500      # half its working distance of 1 mm
 
 
-def test_an_old_focus_ceiling_does_not_stop_the_new_focus_search():
-    """FRAME 10, 2026-12-08, new objective pair: the ceiling of the last calibration (old focus
-    + 300 µm) refused the first focus sweep ("target 7542 µm is past the focus ceiling 7542 µm").
-    The run lifts it, the save step sets the new one; a run without one puts the old one back."""
+def test_the_working_distance_bounds_the_first_focus_search():
+    """While the stage has no Z limit, a lens with a known working distance is kept half of it past
+    the focus it is expected at; afterwards nothing of that is left."""
     from imswitch.imcontrol.controller.controllers.FrameCalibrationController import StepError
-    stage = CeilingStage(z_in=1)
-    stage.focusCeilingZ = 7542.0
+    stage = Stage(z_in=1)
     ctrl = _bare_controller(stage, Camera(stage))
-    ctrl._suspendFocusCeiling()
-    assert stage.focusCeilingZ is None
-    ctrl._move(z=8121.0)                                   # past the old ceiling: allowed during the run
-    ctrl._restoreFocusCeiling()
-    assert stage.focusCeilingZ == 7542.0                   # no new guard measured: the old one is back
-    try:                                                   # a refused move ends a sweep as a StepError
-        ctrl._move(z=9000.0)
-        raise AssertionError("move past the ceiling not refused")
-    except StepError as e:
-        assert "focus ceiling" in str(e)
-    ctrl._suspendFocusCeiling()
-    ctrl._ctx["focusGuard"] = {"focusCeilingZ": 8421.0}
-    stage.focusCeilingZ = 8421.0                           # the save step's new ceiling stays
-    ctrl._restoreFocusCeiling()
-    assert stage.focusCeilingZ == 8421.0
+    ctrl._zHint = lambda slot: 7000.0
+    ctrl._setupInfo = SimpleNamespace(objective=ObjectiveInfo(slots=[Lens(), Lens(name="20x", workingDistanceMm=1.0)]))
+    ctrl._ctx["zIn"] = 1
+
+    def sweep(slot, s, f, hint, wd):
+        ctrl._move(z=7500)
+        with pytest.raises(StepError, match="Z not moved: the 20x would come too close to the sample: .* Z 7500 µm"):
+            ctrl._move(z=7510)
+        ctrl._move(z=6000)          # back it may always go
+        return hint
+    ctrl._focusSweep = sweep
+    assert ctrl._focus(1, {}, 1.0) == 7000.0
+    ctrl._move(z=7510)
+    stage.zLimit = lambda: "one of the stage's own"         # it does it better
+    ctrl._focusSweep = lambda *args: ctrl._move(z=7600)
+    ctrl._focus(1, {}, 1.0)
+
+
+def test_a_focus_sweep_ends_at_the_limit_only_on_its_way_to_it():
+    stage = Stage(z_in=1)
+    ctrl = _bare_controller(stage, Camera(stage))
+    stage._positionerInfo = SimpleNamespace(managerProperties={})
+    stage.objectives = ObjectiveInfo(slots=[Lens(name="4x", magnification=4, focusZ=1000.0)])
+    stage.setZTowardSample(1)
+    assert ctrl._sweepZ(1000, 100, 9)[0][-1] == 1300
+    stage.setZTowardSample(-1)          # a wrong direction: seen from there the sweep goes away from the sample
+    assert ctrl._sweepZ(1000, 100, 9)[0][-1] == 1800
+
+
+def test_a_stored_direction_that_the_focus_proves_wrong_is_corrected_at_once():
+    stage = Stage(z_in=-1)
+    stage._positionerInfo = SimpleNamespace(managerProperties={})
+    ctrl = _bare_controller(stage, Camera(stage))
+    ctrl._noteZDirection(-1500.0, 0.0, "focus sweep")       # nothing was stored: the save step does it
+    assert not stage.zTowardSampleKnown
+    stage.setZTowardSample(1)
+    ctrl._noteZDirection(-1500.0, 0.0, "focus sweep")
+    assert stage.zTowardSign == -1
+
+
+def test_a_stop_ends_the_step_and_is_not_followed_by_a_second_try():
+    from imswitch.imcontrol.controller.controllers.FrameCalibrationController import StepError
+    stage, moves = Stage(), []
+    ctrl = _bare_controller(stage, Camera(stage))
+    stage.move = lambda value, **kw: moves.append(value) or "stopped"
+    with pytest.raises(StepError, match="X was stopped"):
+        ctrl._move(x=100, y=200, approach=0)
+    assert moves == [100]
+
+
+def test_a_homing_that_did_not_end_at_the_switch_stops_the_run():
+    from imswitch.imcontrol.controller.controllers.FrameCalibrationController import StepError
+    stage = Stage()
+    ctrl = _bare_controller(stage, Camera(stage))
+    stage.doHome = lambda axis, isBlocking: "timeout" if axis == "X" else "reached"
+    with pytest.raises(StepError, match="X homing: timeout"):
+        ctrl._step_homing({"homeTurret": False})
+
+
+def test_a_refusal_by_the_lens_protection_says_how_to_go_on():
+    from imswitch.imcontrol.controller.controllers.FrameCalibrationController import StepError
+    from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+    stage = Stage()
+    ctrl = _bare_controller(stage, Camera(stage))
+
+    def refuse(*args, **kwargs):
+        raise StageLimitError("Move refused: too close.", "objectiveGuard")
+    stage.move = refuse
+    with pytest.raises(StepError, match="too close. After changing a lens"):
+        ctrl._move(z=100)
+    with pytest.raises(StepError, match=r"too close\.$"):       # under the holder: the foci are not the reason
+        ctrl._move(x=100, approach=0)

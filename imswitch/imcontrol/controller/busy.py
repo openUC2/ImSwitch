@@ -8,8 +8,14 @@ Pi, a lab-automation workcell holding the SiLA lock. A check that fails is
 logged and does not block.
 
 ``stage_busy_reasons`` / ``manual_motion_refusal``: the narrower check of what drives the
-stage, which refuses manual stage moves over HTTP (409).
+stage, which refuses manual stage moves over HTTP (409). The same check refuses homing while
+it is locked (SLM/DMD active, PositionersManager.allowHoming), and keeps the gamepad off
+the stage (lock_gamepad).
 """
+import threading
+
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import PositionerManager
+
 BUSY_STATES = ("running", "paused", "stopping")
 
 
@@ -30,11 +36,14 @@ CHECKS = {
     "Workflow": ("a workflow is running", _workflow_busy),
     "Aufgaben": ("an Aufgaben job is running", lambda c: c.isAufgabenRunning()),
     "StageMap": ("the stage map or its prescan is running", lambda c: c.isStageMapBusy()),
+    "SlideScanner": ("the slide scanner looks at the slides", lambda c: c.isSlideScannerBusy()),
     "FocusLock": ("a focus-lock calibration is running", lambda c: c.isCalibrationRunning()),
     "OPM": ("an OPM scan is running", lambda c: c.isOPMScanRunning()),
     "SLM": ("an SLM sequence acquisition or calibration is running", lambda c: c.isSLMBusy()),
     "DMDPrint": ("a DMD print is running", lambda c: c.isPrintRunning()),
     "FrameCalibration": ("a FRAME calibration is running", lambda c: c.isFrameCalibrationRunning()),
+    # a run started during an autofocus fought it for the camera (software-trigger errors)
+    "Autofocus": ("an autofocus is running", lambda c: bool(getattr(c, "isAutofusRunning", False))),
     "Processing": ("a deconvolution is computing on the Pi", lambda c: c.isProcessingBusy()),
     # WorkcellLock: a SiLA client holds the lock; Handover: a plate hand-over is open
     "SiLa2": ("a lab-automation workcell holds the microscope", lambda c: c.isWorkcellLocked()),
@@ -114,6 +123,8 @@ STAGE_CHECKS = {
                  lambda c: c.workflow_manager.get_status().get("status") in DRIVING),
     "Aufgaben": ("an Aufgaben job drives the stage", lambda c: _job_drives(c.getAufgabenStatus())),
     "StageMap": ("a stage-map prescan drives the stage", lambda c: c.isStageMapScanning()),
+    "SlideScanner": ("the slide scanner drives the stage",
+                     lambda c: c.isSlideScannerBusy()),
     "FocusLock": ("a focus-lock calibration moves Z", lambda c: c.isCalibrationRunning()),
     "OPM": ("an OPM scan drives the stage", lambda c: c.isOPMScanRunning()),
     "FrameCalibration": ("a FRAME calibration drives the stage", _frame_calibration_drives),
@@ -130,13 +141,23 @@ MANUAL_MOTION = {
         "moveToSampleLoadingPosition", "moveToTransportPosition", "startZStageSync",
         "startStageScan", "setStageOffsetAxis", "resetStageOffsetAxis"},
     "StageMapController": {"gotoStagePosition"},
-    "ObjectiveController": {"moveToObjective", "calibrateObjective"},
+    "ObjectiveController": {"moveToObjective", "calibrateObjective", "retractObjective", "stepStoredFocus"},
     "ExperimentController": {"homeAllAxes"},
     "UC2ConfigController": {"moveToSampleMountingPosition"},
     "FrameCalibrationController": {"moveToFrameCalibrationLandmark"},
 }
 JOGS = ("movePositionerForever", "movePositionerForeverXYZA")
 _SPEEDS = ("speed", "speedX", "speedY", "speedZ", "speedA")
+
+# controller -> HTTP endpoints that home an axis: refused (409, "homingLocked") while homing is
+# locked (PositionerManager.homingLock), whoever asks. In-process calls meet the managers' own
+# checkHoming().
+HOMING = {
+    "PositionerController": {"homeAxis", "startFrameHoming", "startZStageSync"},
+    "ObjectiveController": {"calibrateObjective"},
+    "ExperimentController": {"homeAllAxes"},
+    "AcceptanceTestController": {"homeAxisX", "homeAxisY", "homeAxisZ", "homeAxisA"},
+}
 
 _motion_guard = None    # (master, on_refusal), installed by PositionerController
 
@@ -166,6 +187,25 @@ def stage_busy_reasons(master, logger=None) -> list:
     return _reasons(master, STAGE_CHECKS, logger) + _stage_procedures(master, logger)
 
 
+def lock_gamepad(master, every=0.5) -> threading.Event:
+    """The gamepad, which goes to the board and not through ImSwitch, moves nothing as long as
+    manual moves are refused. Looks every ``every`` s, until the returned event is set."""
+    over = threading.Event()
+    stages = [stage for _, stage in master.positionersManager if hasattr(stage, "lockJoystick")]
+
+    def follow():
+        locked = None
+        while True:
+            busy = bool(stage_busy_reasons(master))
+            if busy != locked and all([stage.lockJoystick(busy) for stage in stages]):
+                locked = busy
+            if over.wait(every):
+                return
+    if stages:
+        threading.Thread(target=follow, name="GamepadLock", daemon=True).start()
+    return over
+
+
 def guard_manual_motion(master, on_refusal=None) -> None:
     """Install the master manual_motion_refusal checks; ``on_refusal(detail)`` is called for
     every refused request (the toast). ``master`` None removes the guard."""
@@ -187,22 +227,29 @@ def _stops(method, query) -> bool:
 
 def manual_motion_refusal(path: str, query=None):
     """The 409 detail {"reason": "busy", "message", "reasons"} for an HTTP request to ``path``
-    (query: its query parameters) that moves the stage by hand while a run drives it; None to
-    let it through."""
+    (query: its query parameters) that moves the stage by hand while a run drives it, or
+    (reason "homingLocked") that homes an axis while homing is locked; None to let it
+    through."""
     if _motion_guard is None:
         return None
     parts = [p for p in path.split("/") if p]
     if "api" not in parts or len(parts) < 2:
         return None
     controller, method = parts[-2], parts[-1]
-    if method not in MANUAL_MOTION.get(controller, ()) or _stops(method, query or {}):
-        return None
     master, on_refusal = _motion_guard
-    reasons = stage_busy_reasons(master)
-    if not reasons:
-        return None
-    detail = {"reason": "busy", "reasons": reasons,
-              "message": f"Move refused: {', '.join(reasons)}. Pause or stop it to move by hand."}
+    lock = PositionerManager.homingLock
+    if lock and method in HOMING.get(controller, ()):
+        detail = {"reason": "homingLocked", "reasons": [lock],
+                  "message": f"Homing refused: {lock}"}
+    else:
+        if method not in MANUAL_MOTION.get(controller, ()) or _stops(method, query or {}):
+            return None
+        reasons = stage_busy_reasons(master)
+        if not reasons:
+            return None
+        detail = {"reason": "busy", "reasons": reasons,
+                  "message": f"Move refused: {', '.join(reasons)}. Pause or stop it to move by "
+                             "hand."}
     if on_refusal is not None:
         try:
             on_refusal(detail)

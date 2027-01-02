@@ -238,7 +238,7 @@
             "managerName": "ESP32Manager",
             "managerProperties": {
                 "host_": "192.168.43.129",
-                "serialport": "COM3",
+                "serialport": "auto",
                 "baudrate_": 115200,
                 "baudrate": 921600,
                 "debug": true

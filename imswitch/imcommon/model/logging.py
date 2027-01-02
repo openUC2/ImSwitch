@@ -1,6 +1,9 @@
+import atexit
+import copy
 import inspect
 import logging
 import logging.handlers
+import queue
 import weakref
 import time
 import os
@@ -15,23 +18,34 @@ except ImportError:
 
 
 baseLogger = logging.getLogger('imswitch')
+logging.getLogger('uc2rest').parent = baseLogger    # what the UC2 boards say goes to the same places
 _file_handler = None
 _signal_handler = None
+_writer = logging.Logger('imswitch')    # has the console and the file; its thread hands it what baseLogger gets
+_writer_thread = None
 objLoggers = {}
+
+
+class _ToWriter(logging.handlers.QueueHandler):
+    def prepare(self, record):
+        record = copy.copy(record)
+        record.msg, record.args = record.getMessage(), None     # as it is now
+        return record
 
 
 def setup_logging(log_level: str = "INFO", log_to_file: bool = True,
                  log_folder: Optional[str] = None, config_folder: Optional[str] = None):
     """
-    Set up the logging system with configurable log level and file output.
-    
+    Set up the logging system with configurable log level and file output. From then on a thread of
+    its own writes: a busy SD card lets a write wait for seconds, and nobody who logs must wait for it.
+
     Args:
         log_level: Logging level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
         log_to_file: Whether to log to file
         log_folder: Path to log folder (if None, uses config_folder/logs)
         config_folder: Path to config folder (used as fallback for log_folder)
     """
-    global _file_handler, baseLogger
+    global _file_handler, _writer_thread
 
     # Convert log level string to logging level
     numeric_level = getattr(logging, log_level.upper(), logging.INFO)
@@ -39,12 +53,12 @@ def setup_logging(log_level: str = "INFO", log_to_file: bool = True,
 
     # Setup console logging with coloredlogs if available
     if _coloredlogs_available:
-        coloredlogs.install(level=numeric_level, logger=baseLogger,
+        coloredlogs.install(level=numeric_level, logger=_writer,
                             fmt='%(asctime)s %(levelname)s %(message)s',
                             datefmt='%Y-%m-%d %H:%M:%S')
     else:
         # Remove existing handlers to avoid duplicate logs
-        baseLogger.handlers.clear()
+        _writer.handlers.clear()
 
         # Setup console handler
         console_handler = logging.StreamHandler()
@@ -54,7 +68,14 @@ def setup_logging(log_level: str = "INFO", log_to_file: bool = True,
             datefmt='%Y-%m-%d %H:%M:%S'
         )
         console_handler.setFormatter(console_formatter)
-        baseLogger.addHandler(console_handler)
+        _writer.addHandler(console_handler)
+
+    if _writer_thread is None:
+        _writer_thread = logging.handlers.QueueListener(queue.SimpleQueue(), _writer)
+        _writer_thread.start()
+        atexit.register(_writer_thread.stop)        # writes what is left
+        baseLogger.handlers.clear()                 # the console of the start
+        baseLogger.addHandler(_ToWriter(_writer_thread.queue))
 
     # Setup file logging if requested
     if log_to_file:
@@ -75,7 +96,7 @@ def setup_logging(log_level: str = "INFO", log_to_file: bool = True,
 
         # Remove old file handler if it exists
         if _file_handler is not None:
-            baseLogger.removeHandler(_file_handler)
+            _writer.removeHandler(_file_handler)
             _file_handler.close()
 
         # Create new file handler
@@ -86,7 +107,7 @@ def setup_logging(log_level: str = "INFO", log_to_file: bool = True,
             datefmt='%Y-%m-%d %H:%M:%S'
         )
         _file_handler.setFormatter(file_formatter)
-        baseLogger.addHandler(_file_handler)
+        _writer.addHandler(_file_handler)
 
         baseLogger.info(f"Logging to file: {log_filename}")
 

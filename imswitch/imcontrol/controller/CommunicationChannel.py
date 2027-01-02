@@ -121,7 +121,6 @@ class CommunicationChannel(SignalInterface):
 
     sigUpdateLaserPower = Signal(dict)  # (laserPowerDict) - updates laser power values from device callbacks
 
-    sigUpdateCANDevices = Signal(list)  # (canDevicesList) - updates CAN device scan results from callbacks
 
 
     sigNewFrame = Signal()

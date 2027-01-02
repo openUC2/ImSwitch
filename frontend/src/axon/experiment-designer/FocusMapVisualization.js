@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useMemo, useCallback } from "react";
 import { Box, Typography } from "@mui/material";
 import { useTheme, alpha } from "@mui/material/styles";
+import { useT } from "../../i18n";
 
 /**
  * FocusMapVisualization – Canvas-based visualization of measured focus points
@@ -29,6 +30,7 @@ export const colorForValue = (t) => {
 };
 
 const FocusMapVisualization = ({ data, onClickPosition, highlightIndex = null }) => {
+  const t = useT();
   const theme = useTheme();
   const canvasRef = useRef(null);
 
@@ -212,7 +214,7 @@ const FocusMapVisualization = ({ data, onClickPosition, highlightIndex = null })
     return (
       <Box sx={{ p: 2, textAlign: "center" }}>
         <Typography variant="body2" color="text.secondary">
-          No focus map data to display.
+          {t("No focus map data to display.")}
         </Typography>
       </Box>
     );
@@ -233,18 +235,18 @@ const FocusMapVisualization = ({ data, onClickPosition, highlightIndex = null })
       />
       {onClickPosition && (
         <Typography variant="caption" color="text.secondary" sx={{ display: "block", mt: 0.5 }}>
-          Click on the heatmap to move the stage to that XY position.
+          {t("Click on the heatmap to move the stage to that XY position.")}
         </Typography>
       )}
       {/* Stats below canvas */}
       {fit_stats && (
         <Box sx={{ mt: 1, display: "flex", gap: 2, flexWrap: "wrap" }}>
           <Typography variant="caption" color="text.secondary">
-            Method: <strong>{fit_stats.method}</strong>
+            {t("Method:")} <strong>{fit_stats.method}</strong>
           </Typography>
           {fit_stats.z_range != null && (
             <Typography variant="caption" color="text.secondary">
-              Z range: <strong>{fit_stats.z_range.toFixed(2)} µm</strong>
+              {t("Z range:")} <strong>{fit_stats.z_range.toFixed(2)} µm</strong>
             </Typography>
           )}
           {fit_stats.mean_abs_error != null && (
@@ -254,7 +256,7 @@ const FocusMapVisualization = ({ data, onClickPosition, highlightIndex = null })
           )}
           {fit_stats.n_points != null && (
             <Typography variant="caption" color="text.secondary">
-              Points: <strong>{fit_stats.n_points}</strong>
+              {t("Points:")} <strong>{fit_stats.n_points}</strong>
             </Typography>
           )}
         </Box>

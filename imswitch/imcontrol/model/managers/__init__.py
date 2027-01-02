@@ -33,7 +33,6 @@ from .ObjectiveManager import ObjectiveManager
 from .WorkflowManager import WorkflowManager
 from .FlowStopManager import FlowStopManager
 from .LepmonManager import LepmonManager
-from .PixelCalibrationManager import PixelCalibrationManager
 from .ArkitektManager import ArkitektManager
 from .SiLa2Manager import SiLa2Manager
 from .InstrumentMetadataManager import InstrumentMetadataManager

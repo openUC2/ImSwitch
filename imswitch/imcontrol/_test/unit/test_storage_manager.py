@@ -372,3 +372,116 @@ def test_get_storage_manager_singleton():
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+
+def _locked_drive(tmp_path, monkeypatch):
+    """/media/UC2 as an ext4 stick is mounted: its top folder belongs to root."""
+    from imswitch.imcommon.model.storage_scanner import StorageScanner
+    media = tmp_path / "media"
+    drive = media / "UC2"
+    drive.mkdir(parents=True)
+    monkeypatch.setattr(StorageScanner, "MOUNT_ROOTS", {str(media)})
+    monkeypatch.setattr(StorageScanner, "is_mount_point", lambda self, path: path == str(drive))
+    access = os.access
+    monkeypatch.setattr("imswitch.imcommon.model.storage_scanner.os.access",
+                        lambda path, mode: path != str(drive) and access(path, mode))
+    return media, drive
+
+
+def test_a_drive_without_write_access_is_listed_with_the_reason(tmp_path, monkeypatch):
+    """A stick formatted as ext4 was connected and missing from the storage dialog: its top
+    folder belongs to root, and such a drive was left out without a word (2026-12-23)."""
+    from imswitch.imcommon.model.storage_scanner import StorageScanner
+    media, drive = _locked_drive(tmp_path, monkeypatch)
+    (found,) = StorageScanner().scan_external_mounts([str(media)])
+    assert found.path == str(drive) and found.writable is False
+    assert "may not write" in found.note and f"{drive}/ImSwitchData" in found.note
+
+    # with a data folder of ours on it the drive is fine, whoever owns the top folder
+    (drive / "ImSwitchData").mkdir()
+    (found,) = StorageScanner().scan_external_mounts([str(media)])
+    assert found.writable is True and found.note == ""
+    assert os.listdir(drive / "ImSwitchData") == []
+
+
+def test_fat32_is_pointed_out():
+    from imswitch.imcommon.model.storage_scanner import StorageScanner
+    scanner = StorageScanner()
+    assert "4 GB" in scanner.drive_note("/media/usb", True, "vfat")
+    assert scanner.drive_note("/media/usb", True, "exfat") == ""
+
+
+def test_the_file_system_is_the_one_of_the_innermost_mount(monkeypatch):
+    from types import SimpleNamespace as Mount
+    from imswitch.imcommon.model import storage_scanner
+    mounts = [Mount(mountpoint="/", fstype="ext4"), Mount(mountpoint="/media/usb", fstype="exfat"),
+              Mount(mountpoint="/media/usb2", fstype="vfat")]
+    monkeypatch.setattr(storage_scanner.psutil, "disk_partitions", lambda all: mounts)
+    scanner = storage_scanner.StorageScanner()
+    assert scanner.get_filesystem_type("/media/usb/ImSwitchData") == "exfat"
+    assert scanner.get_filesystem_type("/media/usb2") == "vfat"
+    assert scanner.get_filesystem_type("/home") == "ext4"
+    mounts.clear()
+    assert scanner.get_filesystem_type("/home") == "unknown"
+
+
+def _storage_controller(monkeypatch, busy=()):
+    import threading
+    from unittest.mock import MagicMock
+    from imswitch.imcontrol.controller.controllers import StorageController as module
+    c = module.StorageController.__new__(module.StorageController)
+    c._logger = MagicMock()
+    c._master = MagicMock()
+    c._master.getController.return_value.getExperimentStatus.return_value = {
+        "status": "idle", "writer": {"stitchedPending": 0}}
+    c._speedTestLock = threading.Lock()
+    c.sigStorageStatusUpdate = MagicMock()
+    monkeypatch.setattr(module, "busy_reasons", lambda master, logger: list(busy))
+    return module, c
+
+
+def test_a_drive_whose_top_folder_is_not_ours_can_be_selected(tmp_path, monkeypatch):
+    media, drive = _locked_drive(tmp_path, monkeypatch)
+    module, c = _storage_controller(monkeypatch)
+    access = os.access
+    monkeypatch.setattr("imswitch.imcommon.model.storage_paths.os.access",
+                        lambda path, mode: path != str(drive) and access(path, mode))
+    chosen = []
+    monkeypatch.setattr(module, "set_data_path", lambda path: (chosen.append(path), (True, ""))[1])
+    monkeypatch.setattr(module, "get_data_path", lambda: chosen[-1])
+    monkeypatch.setattr("imswitch.imcommon.model.dirtools.UserFileDirs.refresh_paths", lambda: None)
+    import pytest
+    with pytest.raises(module.HTTPException) as refused:
+        c.set_active_path(str(drive))
+    assert refused.value.status_code == 400 and not chosen
+    (drive / "ImSwitchData").mkdir()
+    assert c.set_active_path(str(drive))["active_path"] == str(drive / "ImSwitchData")
+
+
+def test_write_speed_is_measured_and_nothing_is_left(tmp_path, monkeypatch):
+    import pytest
+    module, c = _storage_controller(monkeypatch)
+    monkeypatch.setattr(c, "_get_storage_devices", lambda: [
+        {"path": str(tmp_path), "writable": True, "filesystem": "ext4", "note": ""},
+        {"path": "/media/locked", "writable": False, "filesystem": "ext4", "note": "not yours"}])
+    result = c.test_write_speed(str(tmp_path), seconds=0)     # 1 s at least
+    assert result["writeMBs"] > 0 and result["images"] >= 1
+    assert result["slowestImageS"] >= result["imageS"] and result["filesystem"] == "ext4"
+    assert list(tmp_path.iterdir()) == []
+    for path, status in (("/etc", 404), ("/media/locked", 400)):
+        with pytest.raises(module.HTTPException) as refused:
+            c.test_write_speed(path)
+        assert refused.value.status_code == status
+
+
+def test_no_speed_test_while_images_are_written(tmp_path, monkeypatch):
+    import pytest
+    for busy, pending, text in ((["an experiment is running"], 0, "experiment"), ([], 2, "stitched")):
+        module, c = _storage_controller(monkeypatch, busy)
+        monkeypatch.setattr(c, "_get_storage_devices", lambda: [
+            {"path": str(tmp_path), "writable": True, "filesystem": "ext4", "note": ""}])
+        c._master.getController.return_value.getExperimentStatus.return_value = {
+            "writer": {"stitchedPending": pending}}
+        with pytest.raises(module.HTTPException) as refused:
+            c.test_write_speed(str(tmp_path))
+        assert refused.value.status_code == 409 and text in refused.value.detail

@@ -26,6 +26,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SETUPINFO_PY = REPO_ROOT / "imswitch/imcontrol/model/SetupInfo.py"
 VIEWSETUPINFO_PY = REPO_ROOT / "imswitch/imcontrol/view/guitools/ViewSetupInfo.py"
+STAGE_LIMITS_PY = REPO_ROOT / "imswitch/imcontrol/model/stage_limits.py"      # the record of an objective
 DEFAULT_OUT = REPO_ROOT / "docs/setup-config.schema.json"
 
 PRIMITIVE = {
@@ -133,7 +134,7 @@ def default_literal(default_src):
 def build_class_schema(info, classes):
     props, required = {}, []
     for f in info["fields"]:
-        if f["name"] == "_catchAll":
+        if f["name"] == "_catchAll" or "exclude=" in (f["default"] or ""):
             continue
         schema = parse_type(f["type"], classes)
         if f["doc"]:
@@ -154,6 +155,7 @@ def main():
     classes = {}
     classes.update(parse_classes(SETUPINFO_PY))
     classes.update(parse_classes(VIEWSETUPINFO_PY))
+    classes["Objective"] = parse_classes(STAGE_LIMITS_PY)["Objective"]
 
     defs = {
         cname: build_class_schema(info, classes)

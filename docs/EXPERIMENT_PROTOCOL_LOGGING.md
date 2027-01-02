@@ -9,7 +9,8 @@ ImSwitch now automatically saves detailed experiment protocols and parameters to
 Protocol files are saved in the same directory as your experiment data with the suffix `_protocol.json`:
 
 - **Normal Mode**: `{experiment_dir}/{filename}_t{timepoint:04d}_protocol.json`
-- **Performance Mode**: `{experiment_dir}/{timestamp}_FastStageScan_protocol.json`
+- **Performance Mode**: `{experiment_dir}/{filename}_protocol.json`, one for all time points. A scan
+  started with `startFastStageScanAcquisition` has none.
 
 ## Protocol Contents
 
@@ -69,36 +70,26 @@ Protocol files are saved in the same directory as your experiment data with the 
 
 ```json
 {
-  "timestamp": "2026-01-14T12:30:45.123456",
+  "timestamp": "2026-12-28T12:30:45.123456",
   "mode": "performance",
   "imswitch_version": "unknown",
-  "experiment_name": "performance_scan",
-  "experiment_mode": "performance",
-  "trigger_mode": "hardware",
-  "data_path": "/FastStageScan.ome.zarr",
-  "scan_parameters": {
-    "xstart": 0,
-    "xstep": 500,
-    "nx": 10,
-    "ystart": 0,
-    "ystep": 500,
-    "ny": 10,
-    "zstart": 0,
-    "zstep": 0,
-    "nz": 1,
-    "tsettle": 90,
-    "tExposure": 50,
-    "illumination": [100, 75, 0, 0, 0],
-    "led": 0
-  },
-  "timelapse": {
-    "tPeriod": 1,
-    "nTimes": 1
-  },
-  "illumination_sources": ["Laser488", "Laser561"],
-  "illumination_intensities": [100, 75],
-  "exposures": [50, 50],
-  "total_frames": 100
+  "experiment_name": "my_experiment",
+  "filename": "20261228_123045_my_experiment",
+  "trigger": "software",
+  "total_timepoints": 1,
+  "period_s": 0,
+  "tile_count": 1,
+  "snake_tiles": [[{"iterator": 0, "iX": 0, "iY": 0, "x": 1000.0, "y": 2000.0}, "... one for each field"]],
+  "z_positions": [0.0],
+  "illumination_sources": ["LED"],
+  "illumination_intensities": [1023],
+  "exposures": [14.0],
+  "gains": [0.0],
+  "scans": [{"xstart": 1000.0, "xstep": 500.0, "nx": 3, "ystart": 2000.0, "ystep": 500.0, "ny": 3,
+             "zstart": null, "zstep": 0.0, "nz": 1, "tsettle": 90, "tExposure": 50.0,
+             "illumination": [0, 0, 0, 0, 1023], "led": 0}],
+  "total_frames": 9,
+  "camera": {}
 }
 ```
 
@@ -123,7 +114,7 @@ Protocol files are saved in the same directory as your experiment data with the 
 - Hardware scan parameters (grid size, step sizes)
 - Timing parameters (settle time, exposure)
 - Illumination channel configuration (as list)
-- Trigger mode (hardware vs software)
+- Trigger mode (`hardware`, `software` or `strobed`)
 - Timelapse settings
 - Total frame count
 
@@ -222,7 +213,7 @@ A custom serializer handles non-standard types:
 ### Performance Mode Integration
 - Called after scan completion in `_execute_scan_background()`
 - Extracts parameters from `scan_params` and `experiment_params`
-- Implemented in `_save_performance_protocol()`
+- Implemented in `_save_protocol()`
 
 ## Troubleshooting
 

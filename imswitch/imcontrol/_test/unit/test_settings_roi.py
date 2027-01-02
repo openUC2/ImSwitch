@@ -209,3 +209,14 @@ class TestSetDetectorROI:
         response = client.get("/api/SettingsController/setDetectorROI",
                               params={"fullFrame": "true"})
         assert response.json()["shape"] == [2048, 1536]
+
+    @pytest.mark.parametrize("croppable, region", [
+        (True, {"frameStart": [100, 200], "shape": [512, 256], "fullShape": [2048, 1536]}),
+        (False, None),
+    ])
+    def test_the_parameters_say_which_part_is_read_out(self, croppable, region):
+        det = FakeDetector(croppable=croppable)
+        ctrl = _make_controller(cam=det)
+        ctrl._master.detectorsManager.getCurrentDetector = lambda: det
+        ctrl.setDetectorROI("cam", (100, 200), (512, 256))
+        assert ctrl.getDetectorParameters()["region"] == region

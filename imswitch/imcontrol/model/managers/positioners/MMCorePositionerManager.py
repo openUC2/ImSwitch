@@ -128,13 +128,11 @@ class MMCorePositionerManager(PositionerManager):
                 self._core.waitForDevice(self._z_label)
         else:
             self._logger.warning(f"Ignoring move on unsupported axis '{axis}'")
-            return self._position[axis]
+            return
 
         new_pos = self.getPosition(axis)
         self._position[axis] = new_pos
         self._commChannel.sigUpdateMotorPosition.emit() # TODO: This is a hacky workaround to force Imswitch to update the motor positions in the gui..
-
-        return new_pos
 
     def setPosition(self, position, axis):
         position = float(position)

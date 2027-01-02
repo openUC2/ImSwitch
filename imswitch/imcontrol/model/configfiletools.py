@@ -2,8 +2,10 @@ import glob
 import os
 from pathlib import Path
 import json
+import shutil
 from imswitch.imcommon.model import dirtools
 from .Options import Options
+from .setup_conversion import convertSetup, isOldSetup
 from imswitch import DEFAULT_SETUP_FILE
 import dataclasses
 
@@ -61,7 +63,11 @@ def loadSetupInfo(options, setupInfoType):
         try:
             mFile = setupFile.read()
             print(mFile)
-            mSetupDescription = setupInfoType.from_json(mFile, infer_missing=True)
+            setup = json.loads(mFile)
+            if isOldSetup(setup):
+                print("The objectives in this setup file are lists from before December 2026. They are read as one "
+                      "record per lens, and the Z limit that keeps the lenses off the sample is on (objective.protect).")
+            mSetupDescription = setupInfoType.from_dict(convertSetup(setup), infer_missing=True)
         except json.decoder.JSONDecodeError as e:
             # Print the setupFileName to the console
             print("Error: The setup file was corrupted and has been reset to default values.")
@@ -79,11 +85,24 @@ def loadSetupInfo(options, setupInfoType):
             raise e
         return mSetupDescription
 
+def _keepOldSetup(path):
+    """Keeps a copy of a file that an older ImSwitch can still read: the next save already
+    overwrites the .bak."""
+    copy = path + ".before-objective-records"
+    try:
+        with open(path) as setupFile:
+            if isOldSetup(json.load(setupFile)) and not os.path.exists(copy):
+                shutil.copy2(path, copy)
+    except (OSError, ValueError) as e:
+        print(f"Warning: no copy kept of the old setup file {path}: {e}")
+
+
 def saveSetupInfo(options, setupInfo):
     # 1. Make a backup of the current setup file
     # 2. Save the new setup file
     mFilename = os.path.join(_setupFilesDir, options.setupFileName)
     if os.path.isfile(mFilename):
+        _keepOldSetup(mFilename)
         # make a backup of the current setup file
         backupFileName = mFilename + ".bak"
         if os.path.isfile(backupFileName):

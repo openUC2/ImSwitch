@@ -63,7 +63,7 @@ and the rig measurements in section 3.
    Stored in `result.placement.slides["1"/"4"]`. The app draws "0.2"/"0.4" at the measured
    ends on the map and lists them in "Stored calibration".
 5. **Second objective, both targets:**
-   - The search starts where the stored `objective.xyOffsets` put the landmark (an
+   - The search starts where the stored `xyOffset` of the objectives puts the landmark (an
      objective switch moves the stage by offs[k] − offs[k0]), not at the nominal via.
    - On the slides, the landmark is the smallest pinhole found in the placement step (the
      0.2 mm one): at a real 20x a 0.3 mm hole is ~2000 px, the full frame height.
@@ -120,9 +120,8 @@ What is expected to be weak, and what to do:
   search near focus, so a first plate run helps.
 - **Switch-back residual of about the backlash** (warned above 10 µm). The objective
   switch's XY compensation reverses an axis against the approach direction (simulation:
-  exactly the Y backlash). The alternatives are 'Apply backlash', or making
-  `ObjectiveController` finish its XY offset moves from the negative side. The second
-  changes every objective switch: ask the user first.
+  exactly the Y backlash). The alternative is making `ObjectiveController` finish its XY
+  offset moves from the negative side. That changes every objective switch: ask the user first.
 
 ## 4. Findings from the Mac session that need a decision (not changed yet)
 

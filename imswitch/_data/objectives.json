@@ -1,0 +1,17 @@
+[
+  {"tag": 1, "id": "plan-4x-010", "name": "Plan 4x/0.10", "magnification": 4, "NA": 0.1, "workingDistanceMm": 17.3, "noseDiameterMm": 16, "immersion": "Air"},
+  {"tag": 2, "id": "soptop-4x-010", "name": "Soptop 4x/0.10", "magnification": 4, "NA": 0.1, "workingDistanceMm": 16.0, "noseDiameterMm": 16, "immersion": "Air"},
+  {"tag": 3, "id": "plan-10x-025", "name": "Plan 10x/0.25", "magnification": 10, "NA": 0.25, "workingDistanceMm": 5.5, "noseDiameterMm": 16, "immersion": "Air"},
+  {"tag": 4, "id": "fluor-10x-030", "name": "Plan Fluor 10x/0.30", "magnification": 10, "NA": 0.3, "workingDistanceMm": 7.6, "noseDiameterMm": 18, "immersion": "Air"},
+  {"tag": 5, "id": "plan-20x-040", "name": "Plan 20x/0.40", "magnification": 20, "NA": 0.4, "workingDistanceMm": 3.0, "noseDiameterMm": 16, "immersion": "Air"},
+  {"tag": 6, "id": "plan-40x-065", "name": "Plan 40x/0.65", "magnification": 40, "NA": 0.65, "workingDistanceMm": 0.65, "noseDiameterMm": 12, "immersion": "Air"},
+  {"tag": 9, "id": "nikon-pa-4x-020", "name": "Nikon Plan Apo λ 4x/0.20", "magnification": 4, "NA": 0.2, "workingDistanceMm": 20.0, "noseDiameterMm": 26, "immersion": "Air"},
+  {"tag": 8, "id": "nikon-pa-10x-045", "name": "Nikon Plan Apo λ 10x/0.45", "magnification": 10, "NA": 0.45, "workingDistanceMm": 4.0, "noseDiameterMm": 22, "immersion": "Air"},
+  {"tag": 7, "id": "nikon-pa-20x-075", "name": "Nikon Plan Apo λ 20x/0.75", "magnification": 20, "NA": 0.75, "workingDistanceMm": 1.0, "noseDiameterMm": 22, "immersion": "Air"},
+  {"tag": 10, "id": "nikon-pa-40x-095", "name": "Nikon Plan Apo λ 40x/0.95", "magnification": 40, "NA": 0.95, "workingDistanceMm": 0.16, "noseDiameterMm": 14, "immersion": "Air"},
+  {"tag": 11, "id": "olympus-xapo-10x-040", "name": "Olympus UPLXAPO 10x/0.40", "magnification": 10, "NA": 0.4, "workingDistanceMm": 3.1, "noseDiameterMm": 20, "immersion": "Air"},
+  {"tag": 12, "id": "olympus-xapo-20x-080", "name": "Olympus UPLXAPO 20x/0.80", "magnification": 20, "NA": 0.8, "workingDistanceMm": 0.6, "noseDiameterMm": 18, "immersion": "Air"},
+  {"tag": 13, "id": "olympus-ld-20x-045", "name": "Olympus LUCPLFLN 20x/0.45", "magnification": 20, "NA": 0.45, "workingDistanceMm": 6.6, "noseDiameterMm": 22, "immersion": "Air"},
+  {"tag": 14, "id": "olympus-xapo-40x-095", "name": "Olympus UPLXAPO 40x/0.95", "magnification": 40, "NA": 0.95, "workingDistanceMm": 0.18, "noseDiameterMm": 14, "immersion": "Air"},
+  {"tag": 15, "id": "olympus-xapo-60x-142", "name": "Olympus UPLXAPO 60x/1.42 Oil", "magnification": 60, "NA": 1.42, "workingDistanceMm": 0.15, "noseDiameterMm": 10, "immersion": "Oil"}
+]

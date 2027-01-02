@@ -8,8 +8,9 @@ from ..basecontrollers import ImConWidgetController
 from imswitch.imcommon.model import initLogger
 from typing import Optional
 from imswitch.imcontrol.model import configfiletools
-from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
-from ..busy import guard_manual_motion, stage_busy_reasons
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import (PositionerManager,
+                                                                             StageLimitError, mustArrive)
+from ..busy import guard_manual_motion, lock_gamepad, stage_busy_reasons
 
 
 class PositionerMoveResult(BaseModel):
@@ -28,10 +29,12 @@ class PositionerMoveResult(BaseModel):
                                        description="Positioner position after the move (µm)")
     isAbsolute: bool = Field(description="True when target is an absolute coordinate")
     isBlocking: bool = Field(description="True when the call waited for the motion to finish")
+    end: Optional[str] = Field(None, description='How a motion that was waited for ended: "reached", "stopped", "limit" '
+                                                 '(end switch), "replaced", "error"; null when the stage does not say')
 
 
 def _limit_detail(error) -> dict:
-    """409 detail of a refused move: reason code (travelLimit | focusCeiling) and message."""
+    """409 detail of a refused move: reason code (see StageLimitError) and message."""
     return {"reason": getattr(error, "reason", "travelLimit"), "message": str(error)}
 
 
@@ -70,8 +73,7 @@ class PositionerController(ImConWidgetController):
         # This is the primary mechanism for keeping metadata in sync with hardware state
         self._commChannel.sigUpdateMotorPosition.connect(self._onMotorPositionUpdate)
 
-        # Register a homing-state callback for managers that support it (ESP32). The
-        # firmware "home" messages mark that homing has occurred; the per-axis
+        # Managers that support it (ESP32) say when an axis was homed; the per-axis
         # progress itself is emitted by the manager via sigHomingState.
         for pName, pManager in self._master.positionersManager:
             if hasattr(pManager, 'register_homing_callback'):
@@ -82,20 +84,18 @@ class PositionerController(ImConWidgetController):
 
         # Manual moves over HTTP are refused while a run drives the stage (busy.py, 409)
         guard_manual_motion(self._master, self._onManualMoveRefused)
+        lock_gamepad(self._master)      # the gamepad does not ask us
 
     def _onManualMoveRefused(self, detail):
-        """Toast for a manual move refused while a run drives the stage, like a travel limit."""
+        """Toast for a manual move refused while a run drives the stage (or a homing while it
+        is locked), like a travel limit."""
         names = self._master.positionersManager.getAllDeviceNames()
         self._commChannel.sigStageLimit.emit({"positioner": names[0] if names else "",
-                                              "message": detail["message"], "reason": "busy"})
+                                              "message": detail["message"],
+                                              "reason": detail["reason"]})
 
-    def _onHomingDeviceUpdate(self, isHomed):
-        """Firmware home-status callback (best-effort).
-
-        Fired by the ESP32 home module with an isHomed[] array whenever a home
-        message arrives. Used only to flag that homing has happened; authoritative
-        per-axis progress is broadcast by the manager via sigHomingState.
-        """
+    def _onHomingDeviceUpdate(self):
+        """An axis was homed."""
         self._hasHomedSinceStartup = True
         self._homingRecommendationDismissed = False
 
@@ -120,27 +120,9 @@ class PositionerController(ImConWidgetController):
         For non-blocking moves, the position will be updated asynchronously via 
         sigUpdateMotorPosition signal from the positioner manager.
         """
-        if positionerName is None or positionerName == "" or positionerName not in self._master.positionersManager:
-            positionerName = self._master.positionersManager.getAllDeviceNames()[0]
-
-        # get all speed values from the GUI
-        if speed is None:
-            speed = 5000 # FIXME: default speed for headless mode
-        # set speed for the positioner
-        # self.setSpeed(positionerName=positionerName, speed=speed, axis=axis)
-                
-        try:
-            # special case for UC2 positioner that takes more arguments
-            self._master.positionersManager[positionerName].move(value=dist, axis=axis, is_absolute=isAbsolute, is_blocking=isBlocking, speed=speed)
-            if dist is None:
-                self.__logger.info(f"Moving {positionerName}, axis {axis}, at speed {str(speed)}")
-                self._master.positionersManager[positionerName].moveForeverByAxis(speed=speed, axis=axis, is_stop=abs(speed) == 0)
-        except StageLimitError:
-            raise   # refused: never retry as another move
-        except Exception as e:
-            # if the positioner does not have the move method, use the default move method
-            self._logger.error(e)
-            self._master.positionersManager[positionerName].move(value=dist, axis=axis)
+        manager = self._master.positionersManager[self._resolvePositionerName(positionerName)]
+        manager.move(value=dist, axis=axis, is_absolute=bool(isAbsolute), is_blocking=isBlocking,
+                     speed=5000 if speed is None else speed)     # FIXME: default speed for headless mode
         # self._commChannel.sigUpdateMotorPosition.emit(self.getPos()) # TODO: Unsure if this is needed - for the ESP motor not as it will update the position itself asynchronously
 
     # ------------------------------------------------------------------
@@ -182,25 +164,16 @@ class PositionerController(ImConWidgetController):
         return groups
 
     def _moveAxisGroup(self, manager, axis: str, value, isAbsolute: bool,
-                       isBlocking: bool, speed: Optional[float]) -> None:
-        """Send one (possibly combined) move to the manager.
+                       isBlocking: bool, speed: Optional[float]) -> Optional[str]:
+        """Send one (possibly combined) move to the manager. Returns how it ended, if it says so.
 
         A scalar ``speed`` is expanded to one entry per axis of a combined
-        group, since the managers expect a tuple there. Managers whose ``move``
-        predates the speed/blocking kwargs raise TypeError; only then do we
-        retry with the minimal signature — the motion cannot have started yet,
-        so this can never double-move.
+        group, since the managers expect a tuple there.
         """
         kwargs = {"is_absolute": isAbsolute, "is_blocking": isBlocking}
         if speed is not None:
             kwargs["speed"] = (speed,) * len(axis) if len(axis) > 1 else speed
-        try:
-            manager.move(value=value, axis=axis, **kwargs)
-        except TypeError:
-            self.__logger.debug(
-                f"{manager.name}.move() does not accept {sorted(kwargs)}; retrying without them"
-            )
-            manager.move(value=value, axis=axis)
+        return manager.move(value=value, axis=axis, **kwargs)
 
     def _readPosition(self, manager) -> Dict[str, float]:
         """Best-effort current position as a plain {axis: µm} dict."""
@@ -275,20 +248,16 @@ class PositionerController(ImConWidgetController):
         newSpeed = self._master.positionersManager[positionerName].speed[axis]
         self.setSharedAttr(positionerName, axis, _speedAttr, newSpeed)
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def homeAxis(self, positionerName:str=None, axis:str="X", isBlocking:bool=False, homeDirection:int=None, homeSpeed:float=None, homeEndstoppolarity:int=None, homeEndposRelease:float=None, homeTimeout:int=None, hardHome:bool=None):
         self.__logger.debug(f"Homing axis {axis}")
         if positionerName is None or positionerName == "" or positionerName not in self._master.positionersManager:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
-        self._master.positionersManager[positionerName].doHome(axis, 
-                                                               isBlocking=isBlocking, 
-                                                               homeDirection=homeDirection, 
-                                                               homeSpeed=homeSpeed, 
-                                                               homeEndstoppolarity=homeEndstoppolarity, 
-                                                               homeEndposRelease=homeEndposRelease, 
-                                                               homeTimeout=homeTimeout,
-                                                               # only forwarded when set: other managers' doHome lack the kwarg
-                                                               **({} if hardHome is None else {"hardHome": hardHome}))
+        mustArrive(f"Homing {axis}", self._master.positionersManager[positionerName].doHome(
+            axis, isBlocking=isBlocking, homeDirection=homeDirection, homeSpeed=homeSpeed,
+            homeEndstoppolarity=homeEndstoppolarity, homeEndposRelease=homeEndposRelease, homeTimeout=homeTimeout,
+            # only forwarded when set: other managers' doHome lack the kwarg
+            **({} if hardHome is None else {"hardHome": hardHome})))
         self._hasHomedSinceStartup = True
         self._homingRecommendationDismissed = False
         #self.updatePosition(positionerName, axis)
@@ -296,10 +265,27 @@ class PositionerController(ImConWidgetController):
 
     @APIExport(runOnUIThread=False)
     def getHomingStatus(self):
+        """Whether anything was homed since ImSwitch started, ``homed``: per axis of the first
+        positioner what its board says (None = it does not), and ``homingLocked``: why homing is
+        refused now ("" = it is not; setHomingAllowed, or there is no stage)."""
+        manager = self._master.positionersManager
+        names = manager.getAllDeviceNames()
+        asks = getattr(manager[names[0]], "isAxisHomed", None) if names else None
         return {
             "hasHomedSinceStartup": self._hasHomedSinceStartup,
-            "homingRecommendationDismissed": self._homingRecommendationDismissed
+            "homingRecommendationDismissed": self._homingRecommendationDismissed,
+            "homingLocked": PositionerManager.homingLock if names else "There is no stage.",
+            "homed": {axis: asks(axis) for axis in manager[names[0]].axes} if asks else {},
         }
+
+    @APIExport(runOnUIThread=False, requestType="POST")
+    def setHomingAllowed(self, allowed: bool):
+        """Lift the homing lock of a setup with an SLM/DMD (True: nothing stands in the way of
+        the axes, the vat and the plate are out), or put it back (False). The next DMD print and
+        the next start of ImSwitch put it back as well. Moves nothing. Returns getHomingStatus."""
+        lock = self._master.positionersManager.allowHoming(allowed)
+        self.__logger.warning(f"Homing locked: {lock}" if lock else "Homing allowed by the user")
+        return self.getHomingStatus()
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def dismissHomingRecommendation(self):
@@ -312,7 +298,7 @@ class PositionerController(ImConWidgetController):
     @APIExport()
     def stopAxis(self, positionerName=None, axis="X"):
         self.__logger.debug(f"Stopping axis {axis}")
-        if positionerName is None:
+        if not positionerName:      # also "": a page that does not know the stage yet
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         self._master.positionersManager[positionerName].forceStop(axis)
 
@@ -369,6 +355,17 @@ class PositionerController(ImConWidgetController):
             lambda p: p.getTravelLimitsUser() if hasattr(p, 'getTravelLimitsUser') else {})
 
     @APIExport()
+    def getPositionerMotorSteps(self) -> Dict[str, Dict[str, float]]:
+        """The smallest move of every axis in µm, one step of its motor: {positioner: {axis: µm}}.
+        An axis is missing where the positioner does not say (then treat 1 µm as the smallest).
+        Moves nothing."""
+        def steps(positioner):
+            sizes = getattr(positioner, 'stepSizes', None) or {}
+            return {axis: round(abs(float(size)), 6) for axis, size in sizes.items()
+                    if axis in positioner.axes and size}
+        return self._master.positionersManager.execOnAll(steps)
+
+    @APIExport()
     def getStageMotionLock(self) -> Dict[str, Any]:
         """Whether manual stage moves (jog pad, move buttons, HTTP move endpoints) are refused
         now because a run drives the stage: {"locked": bool, "reasons": [lower-case text]}.
@@ -381,23 +378,18 @@ class PositionerController(ImConWidgetController):
         """Step size in µm used by stepPositionerUp/Down for this positioner."""
         self._stepSizes[positionerName] = float(stepSize)
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def movePositioner(self, positionerName: Optional[str]=None, axis: Optional[str]="X", dist: Optional[float] = None, isAbsolute: bool = False, isBlocking: bool=False, speed: float=None) -> None:
         """ Moves the specified positioner axis by the specified number of
         micrometers. """
         if axis is None or dist is None:
             raise ValueError("Both axis and dist must be specified.")
-        if positionerName is None:
-            positionerName = self._master.positionersManager.getAllDeviceNames()[0]
-        try: # uc2 only
+        try:
             self.move(positionerName, axis, dist, isAbsolute=isAbsolute, isBlocking=isBlocking, speed=speed)
         except StageLimitError as e:
             raise HTTPException(status_code=409, detail=_limit_detail(e))
-        except Exception as e:
-            self.__logger.error(e)
-            self.move(positionerName, axis, dist)
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def movePositionerXYZ(self,
                           positionerName: Optional[str] = None,
                           x: Optional[float] = None,
@@ -447,26 +439,36 @@ class PositionerController(ImConWidgetController):
             f"Moving {positionerName} {'to' if isAbsolute else 'by'} "
             f"{targets} as {[g[0] for g in groups]}"
         )
+        moved, end = [], None
         try:
             for axis, value in groups:
-                self._moveAxisGroup(manager, axis, value, isAbsolute, isBlocking, speed)
+                moved.append(axis)
+                end = self._moveAxisGroup(manager, axis, value, isAbsolute, isBlocking, speed)
+                if end not in (None, "reached"):
+                    break
         except StageLimitError as e:
             raise HTTPException(status_code=409, detail=_limit_detail(e))
 
         return PositionerMoveResult(
             positionerName=positionerName,
-            movedAxes=[axis for axis, _ in groups],
+            movedAxes=moved,
             target={ax: float(val) for ax, val in targets.items()},
             position=self._readPosition(manager),
             isAbsolute=isAbsolute,
             isBlocking=isBlocking,
+            end=end,
         )
 
     @APIExport(runOnUIThread=True)
     def movePositionerForever(self, positionerName: str=None, axis: str="X", speed: int=0, is_stop: bool=False):
+        """Jogs one axis until it gets speed 0, or is_stop, which ends whatever moves it."""
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
+        manager = self._master.positionersManager[positionerName]
         speed = float(speed)
+        if hasattr(manager, "moveForeverByAxis"):       # the others go on with what they do
+            manager.moveForeverByAxis(speed=speed, axis=axis, is_stop=is_stop)
+            return
         if axis == "X": speed = (0, speed, 0, 0)
         elif axis == "Y": speed = (0, 0, speed, 0)
         elif axis == "Z": speed = (0, 0, 0, speed)
@@ -643,15 +645,15 @@ class PositionerController(ImConWidgetController):
             traceback.print_exc()
 
     @APIExport(runOnUIThread=True, requestType="POST")
-    def startStageScan(self, positionerName=None, xstart:float=0, xstep:float=1000, nx:int=20, ystart:float=0,
+    def startStageScan(self, positionerName=None, xstart:Optional[float]=None, xstep:float=1000, nx:int=20, ystart:Optional[float]=None,
                        ystep:float=1000, ny:int=10, tsettle:int=5, tExposure:int=50, illumination0: int=0,
                        illumination1: int=0, illumination2: int=0, illumination3: int=0, led:int=0):
         """ Starts a stage scan with the specified parameters.
         Parameters:
-            xstart (int): Starting position in X direction.
+            xstart (float): Starting position in X direction (µm); left out: from where the stage is.
             xstep (int): Step size in X direction.
             nx (int): Number of steps in X direction.
-            ystart (int): Starting position in Y direction.
+            ystart (float): Starting position in Y direction (µm); left out: from where the stage is.
             ystep (int): Step size in Y direction.
             ny (int): Number of steps in Y direction.
             settle (int): Settle time after each move in seconds.
@@ -667,10 +669,13 @@ class PositionerController(ImConWidgetController):
         self.__logger.debug(f"Starting stage scan with parameters: xstart={xstart}, xstep={xstep}, nx={nx}, "
                             f"ystart={ystart}, ystep={ystep}, ny={ny}, settle={tsettle}, illumination={illumination}, led={led}")
 
-        self._master.positionersManager[positionerName].start_stage_scanning(xstart=xstart, xstep=xstep, nx=nx,
-                                                                              ystart=ystart, ystep=ystep, ny=ny,
-                                                                              tsettle=tsettle, tExposure=tExposure, illumination=illumination,
-                                                                              led=led)
+        try:
+            self._master.positionersManager[positionerName].start_stage_scanning(
+                xstart=xstart, xstep=xstep, nx=nx, ystart=ystart, ystep=ystep, ny=ny,
+                tsettle=tsettle, tExposure=tExposure, illumination=illumination, led=led)
+        except StageLimitError as e:
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
+
     @APIExport(runOnUIThread=True)
     def stopStageScan(self, positionerName=None):
         """ Stops the current stage scan if one is running. """
@@ -679,19 +684,22 @@ class PositionerController(ImConWidgetController):
         self.__logger.debug(f"Stopping stage scan for positioner {positionerName}")
         self._master.positionersManager[positionerName].stop_stage_scanning()
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def moveToSampleLoadingPosition(self, positionerName=None, speed=10000, is_blocking=True):
         """ Move to sample loading position. """
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         self.__logger.debug(f"Moving to sample loading position for positioner {positionerName}")
-        self._master.positionersManager[positionerName].moveToSampleLoadingPosition(speed=speed, is_blocking=is_blocking)
+        try:
+            self._master.positionersManager[positionerName].moveToSampleLoadingPosition(speed=speed, is_blocking=is_blocking)
+        except StageLimitError as e:
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
 
     # ========================================================================
     # Frame homing (collision-safe Z-first global homing) and transport position
     # ========================================================================
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def startFrameHoming(self, positionerName: Optional[str] = None, isBlocking: bool = False):
         """Run the collision-safe global homing procedure (Z first, lift, then XY).
 
@@ -731,16 +739,27 @@ class PositionerController(ImConWidgetController):
             return manager.getFrameHomingState()
         return {"active": False, "axes": {}, "phase": "idle", "message": "", "cancelled": False}
 
-    @APIExport(runOnUIThread=True)
-    def moveToTransportPosition(self, positionerName: Optional[str] = None, speed: float = 10000, isBlocking: bool = True):
-        """Move the stage to the stored transportation (locking) position."""
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
+    def moveToTransportPosition(self, positionerName: Optional[str] = None, speed: float = 10000, isBlocking: bool = True,
+                                sampleRemoved: bool = False):
+        """Move the stage to the stored transportation (locking) position. With the lens
+        protection on it is refused (409) where it would bring a lens to the sample, unless
+        ``sampleRemoved`` says that the sample is out."""
         if positionerName is None:
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         manager = self._master.positionersManager[positionerName]
         if not hasattr(manager, 'moveToTransportPosition'):
             return {"success": False, "error": "Transport position not supported"}
         self.__logger.debug(f"Moving to transport position for positioner {positionerName}")
-        manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking)
+        if not manager.asksLimits:
+            manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking)
+            return {"success": True}
+        try:
+            manager.moveToTransportPosition(speed=speed, is_blocking=isBlocking, sampleRemoved=sampleRemoved)
+            if sampleRemoved:
+                self._master.getController("Objective").forgetSample()
+        except StageLimitError as e:
+            raise HTTPException(status_code=409, detail=_limit_detail(e))
         return {"success": True}
 
     @APIExport(runOnUIThread=False)
@@ -816,7 +835,7 @@ class PositionerController(ImConWidgetController):
     @APIExport(runOnUIThread=True)
     def stopAllAxes(self, positionerName: Optional[str] = None):
         """Immediately stop all axes of the positioner."""
-        if positionerName is None:
+        if not positionerName:      # also "": a page that does not know the stage yet
             positionerName = self._master.positionersManager.getAllDeviceNames()[0]
         self.__logger.debug(f"Stopping all axes for positioner {positionerName}")
         self._master.positionersManager[positionerName].forceStop("all")

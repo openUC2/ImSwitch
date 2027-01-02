@@ -5,6 +5,7 @@ import { useTheme } from "@mui/material/styles";
 import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as positionSlice from "../state/slices/PositionSlice.js";
 import { TURRET_OUTLINE } from "./objectiveTurretOutline.js";
+import { useT } from "../i18n";
 
 /*
  * Side view of the linear two-slot objective turret, traced from its CAD
@@ -36,8 +37,8 @@ const COLOR = {
 };
 const ENGRAVING = "#35383c";
 
-// Front lens -> focus from the cone half-angle asin(NA / n): a schematic
-// working distance, but ordered like real ones (4x far off, oil close).
+// Front lens -> focus where the working distance is not set (lens protection): from the cone
+// half-angle asin(NA / n), schematic, but ordered like real ones (4x far off, oil close).
 const workingDistance = (na) => {
   const n = na > 1 ? 1.515 : 1; // immersion oil above NA 1
   const sinTheta = Math.min((na > 0 ? na : 0.25) / n, 0.97);
@@ -73,6 +74,7 @@ const Readout = ({ label, value, warn }) => (
 );
 
 export default function ObjectiveTurretView() {
+  const t = useT();
   const theme = useTheme();
   const id = useId().replace(/:/g, "");
   const obj = useSelector(objectiveSlice.getObjectiveState);
@@ -87,6 +89,7 @@ export default function ObjectiveTurretView() {
     na: num(obj.availableObjectiveNAs?.[i]),
     pixelSize: num(obj.availableObjectivePixelSizes?.[i]),
     configured: obj.slotConfigured?.[i] !== false,
+    wd: num(obj.guard?.lenses?.find((l) => l.slot === i)?.workingDistance),
   }));
   const current =
     obj.currentObjective === 0 || obj.currentObjective === 1
@@ -123,13 +126,13 @@ export default function ObjectiveTurretView() {
   // optical axis at A = x_i, linear in between, clamped when far outside
   const c0 = bodyOf(slots[0]).axis;
   const c1 = bodyOf(slots[1]).axis;
-  const t =
+  const along =
     span > 0 ? (a - slots[0].x) / (slots[1].x - slots[0].x) : current === 1 ? 1 : 0;
-  const plateX = Math.max(-45, Math.min(45, -(c0 + t * (c1 - c0))));
+  const plateX = Math.max(-45, Math.min(45, -(c0 + along * (c1 - c0))));
 
   // --- Z: where the objective in the beam focuses, and how far off we are
   const ref = inBeam ?? slots[current ?? 0];
-  const focusZ = Math.min(MAX_FOCUS_Z, bodyOf(ref).top + workingDistance(ref.na));
+  const focusZ = Math.min(MAX_FOCUS_Z, bodyOf(ref).top + (ref.wd > 0 ? ref.wd : workingDistance(ref.na)));
   const z = num(pos.z);
   const focusStored =
     Number.isFinite(ref.z) && !(slots[0].z === 0 && slots[1].z === 0); // both 0 = never set
@@ -140,16 +143,16 @@ export default function ObjectiveTurretView() {
 
   // --- readouts ----------------------------------------------------------
   const beamOk = inBeam !== null && inBeam.i === current;
-  let beamText = inBeam ? inBeam.name : "between slots";
-  if (inBeam && current === null) beamText += " (not confirmed by the backend)";
-  else if (inBeam && !beamOk) beamText += ` (backend: ${slots[current].name})`;
-  const aText = obj.hasMotor === false ? "no motor" : `${fmt(a)} µm`;
+  let beamText = inBeam ? inBeam.name : t("between slots");
+  if (inBeam && current === null) beamText += ` ${t("(not confirmed by the backend)")}`;
+  else if (inBeam && !beamOk) beamText += ` ${t("(backend: {name})", { name: slots[current].name })}`;
+  const aText = obj.hasMotor === false ? t("no motor") : `${fmt(a)} µm`;
   const zText = `${fmt(z)} µm · ${
     !focusStored
-      ? "no stored focus"
+      ? t("no stored focus")
       : atFocus
-        ? "at stored focus"
-        : `${dz > 0 ? "+" : ""}${fmt(dz)} µm from stored focus`
+        ? t("at stored focus")
+        : t("{dz} µm from stored focus", { dz: `${dz > 0 ? "+" : ""}${fmt(dz)}` })
   }`;
 
   // --- drawing -----------------------------------------------------------
@@ -220,7 +223,7 @@ export default function ObjectiveTurretView() {
         component="svg"
         viewBox={`0 0 ${W} ${H}`}
         role="img"
-        aria-label={`Objective turret. In beam: ${beamText}. A ${aText}. Z ${zText}.`}
+        aria-label={t("Objective turret. In beam: {beamText}. A {aText}. Z {zText}.", { beamText, aText, zText })}
         sx={{ width: "100%", maxWidth: 720, display: "block", mx: "auto" }}
       >
         <defs>
@@ -263,11 +266,11 @@ export default function ObjectiveTurretView() {
           fill={dark ? "#33434d" : "#d4e5ee"} fillOpacity={0.85}
           stroke={dark ? "#62808f" : "#94b5c6"} strokeWidth={0.75} />
         <text x={W - 14} y={SAMPLE_Y - 5} textAnchor="end" fontSize={10} fill={line}>
-          sample
+          {t("sample")}
         </text>
       </Box>
       <Box sx={{ display: "flex", gap: 3, rowGap: 0.5, flexWrap: "wrap", justifyContent: "center", mt: 1 }}>
-        <Readout label="In beam" value={beamText} warn={!beamOk} />
+        <Readout label={t("In beam")} value={beamText} warn={!beamOk} />
         <Readout label="A" value={aText} />
         <Readout label="Z" value={zText} />
       </Box>

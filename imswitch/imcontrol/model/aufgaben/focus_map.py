@@ -19,6 +19,10 @@ from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, field, asdict
 from enum import Enum
 
+from ..stage_limits import fit_plane
+
+SAME_AREA_UM = 10.0     # an area this much past the measured one is still covered by its map
+
 # Attempt imports for surface fitting
 try:
     from scipy.interpolate import RBFInterpolator, RectBivariateSpline
@@ -116,6 +120,59 @@ class FocusMapResult:
         }
 
 
+def keep_grid_on_fields(grid: List[Tuple[float, float]],
+                        fields: Optional[List[List[Dict[str, float]]]]) -> List[Tuple[float, float]]:
+    """Move grid points that lie off the scanned fields onto them.
+
+    A hand-drawn area does not fill its bounding box: a grid over the box puts
+    points on bare glass, where there is nothing to focus on. As soon as one
+    point misses the fields, every point that is not on an inner field (one with
+    scanned fields on all four sides) goes to the nearest inner field; without
+    inner fields (a strip one field wide) to the nearest field. A filled
+    rectangle keeps its grid.
+
+    The plate map previews the same points: ``keepGridOnFields`` in
+    frontend/src/axon/experiment-designer/plannedFocusGrid.js, tested with the
+    same example.
+
+    Args:
+        grid: (x, y) points
+        fields: the scanned fields {x, y, iX, iY}, one list per area (each area
+            has a raster of its own)
+    """
+    areas = []
+    for positions in fields or []:
+        if not positions:
+            continue
+        xy = np.array([(p["x"], p["y"]) for p in positions], dtype=float)
+        index = np.array([(p.get("iX") or 0, p.get("iY") or 0) for p in positions], dtype=int)
+        span = np.ptp(index, axis=0)
+        # 0.6 of a step: on a field or in the overlap between two, no farther
+        reach = np.where(span > 0, 0.6 * np.ptp(xy, axis=0) / np.maximum(span, 1), 1.0)
+        taken = {tuple(i) for i in index.tolist()}
+        inner = np.array([all((ix + dx, iy + dy) in taken
+                              for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+                          for ix, iy in index.tolist()])
+        areas.append((xy, reach, inner))
+    if not grid or not areas:
+        return grid
+
+    def on_fields(point, inner_only=False):
+        return any(bool(np.any(np.all(np.abs((xy[inner] if inner_only else xy) - point)
+                                      <= reach + 1e-6, axis=1)))
+                   for xy, reach, inner in areas)
+
+    if all(on_fields(g) for g in grid):
+        return grid
+    targets = np.concatenate([xy[inner] for xy, _, inner in areas])
+    inner_only = len(targets) > 0
+    if not inner_only:
+        targets = np.concatenate([xy for xy, _, _ in areas])
+    return [g if on_fields(g, inner_only)
+            else tuple(targets[np.argmin(((targets - g) ** 2).sum(axis=1))].tolist())
+            for g in grid]
+
+
 class FocusMap:
     """
     Manages focus-surface estimation for a single region.
@@ -152,7 +209,22 @@ class FocusMap:
         self._fit_stats = FitStats()
         self._is_fitted = False
         self._constant_z: Optional[float] = None
-        self._plane_coeffs: Optional[np.ndarray] = None  # (a, b, c): z = a*x + b*y + c
+        self._plane_coeffs: Optional[Tuple[float, float, float]] = None  # (a, b, c): z = a*x + b*y + c
+        self._made_for = None           # (lens, bounds), see made_for
+
+    def made_for(self, lens: Optional[int], bounds: Optional[Dict[str, float]] = None) -> None:
+        """The heights are those of this lens, over this area (None: wherever the operator uses them)."""
+        self._made_for = (lens, bounds)
+
+    def holds_for(self, lens: Optional[int], bounds: Optional[Dict[str, float]] = None) -> bool:
+        """Whether it can be used with this lens for this area. A map loaded from a file is the
+        operator's choice."""
+        if self._made_for is None:
+            return True
+        made_with, over = self._made_for
+        return made_with == lens and (over is None or bounds is None or (
+            all(bounds[key] >= over[key] - SAME_AREA_UM for key in ("minX", "minY"))
+            and all(bounds[key] <= over[key] + SAME_AREA_UM for key in ("maxX", "maxY"))))
 
     # ------------------------------------------------------------------
     # Grid generation
@@ -163,7 +235,9 @@ class FocusMap:
                       rows: int = 3,
                       cols: int = 3,
                       add_margin: bool = False,
-                      margin_fraction: float = 0.05) -> List[Tuple[float, float]]:
+                      margin_fraction: float = 0.05,
+                      fields: Optional[List[List[Dict[str, float]]]] = None,
+                      ) -> List[Tuple[float, float]]:
         """
         Generate a uniform measurement grid within the given bounds.
 
@@ -173,6 +247,8 @@ class FocusMap:
             cols: number of grid columns
             add_margin: if True, shrink the grid inward by margin_fraction
             margin_fraction: fraction of width/height to use as margin
+            fields: the fields scanned in these bounds, one list per area;
+                keeps the points on them (see keep_grid_on_fields)
 
         Returns:
             List of (x, y) tuples representing measurement positions
@@ -201,6 +277,7 @@ class FocusMap:
         for y in ys:
             for x in xs:
                 grid.append((float(x), float(y)))
+        grid = keep_grid_on_fields(grid, fields)
 
         # Deduplicate grid points (handles degenerate single-FOV bounds where
         # e.g. minX == maxX produces identical columns in the grid)
@@ -344,7 +421,7 @@ class FocusMap:
                     zs, "the points lie on one line, which does not define a "
                         "plane - using constant Z")
             else:
-                self._fit_plane(xs, ys, zs)
+                self._plane_coeffs = fit_plane(np.column_stack([xs, ys, zs]))
                 self._fit_stats.method = "plane"
                 self._fit_stats.fallback_used = True
                 self._fit_stats.fallback_reason = (
@@ -443,20 +520,6 @@ class FocusMap:
         self._is_fitted = True
         if reason and self._logger:
             self._logger.warning(f"FocusMap [{self.group_id}]: {reason}")
-
-    def _fit_plane(self, xs: np.ndarray, ys: np.ndarray, zs: np.ndarray) -> None:
-        """Least-squares tilted plane: z = a*x + b*y + c.
-
-        Used for 2-3 points, where a spline/RBF surface is not defined. For 3
-        non-collinear points this is the exact interpolating plane; for 2 points
-        or collinear points np.linalg.lstsq returns the minimum-norm solution
-        (a sensible ramp / flat surface).
-        """
-        A = np.column_stack([xs, ys, np.ones_like(xs, dtype=float)])
-        coeffs, *_ = np.linalg.lstsq(A, zs, rcond=None)
-        self._plane_coeffs = coeffs
-        self._interpolator = None
-        self._constant_z = None
 
     def _fit_spline(self, xs: np.ndarray, ys: np.ndarray, zs: np.ndarray) -> None:
         """Fit using scipy griddata (linear interpolation) as a practical spline substitute."""
@@ -587,6 +650,7 @@ class FocusMap:
         rows: int = 3,
         cols: int = 3,
         logger=None,
+        fields: Optional[List[List[Dict[str, float]]]] = None,
     ) -> "FocusMap":
         """
         Create a new FocusMap for a different region by sampling this fitted
@@ -602,6 +666,7 @@ class FocusMap:
             rows:       number of sample rows
             cols:       number of sample columns
             logger:     optional logger
+            fields:     the scanned fields of the region, one list per area
 
         Returns:
             A new FocusMap instance with interpolated points, already fitted.
@@ -611,7 +676,7 @@ class FocusMap:
                 f"FocusMap [{self.group_id}]: cannot interpolate – not fitted yet"
             )
 
-        grid = FocusMap.generate_grid(bounds=bounds, rows=rows, cols=cols)
+        grid = FocusMap.generate_grid(bounds=bounds, rows=rows, cols=cols, fields=fields)
 
         new_fm = FocusMap(
             group_id=group_id,
@@ -844,10 +909,16 @@ class FocusMapManager:
         else:
             self._maps.clear()
 
-    def has_fitted_map(self, group_id: str) -> bool:
-        """Check if a group has a fitted focus map."""
+    def clear_measured(self) -> None:
+        """Another sample is in: the maps measured on the one before are gone. One that the operator
+        loaded from a file stays."""
+        self._maps = {gid: fm for gid, fm in self._maps.items() if fm._made_for is None}
+
+    def has_fitted_map(self, group_id: str, lens: Optional[int], bounds: Optional[Dict[str, float]] = None) -> bool:
+        """Whether a group has a fitted focus map that holds for this lens and area. Group ids are
+        running numbers ("area_0"), which another experiment uses again."""
         fm = self._maps.get(group_id)
-        return fm is not None and fm.is_fitted
+        return fm is not None and fm.is_fitted and fm.holds_for(lens, bounds)
 
     def interpolate(self, x: float, y: float, group_id: str) -> Optional[float]:
         """

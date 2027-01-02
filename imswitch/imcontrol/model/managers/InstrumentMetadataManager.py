@@ -204,19 +204,12 @@ class InstrumentMetadataManager(SignalInterface):
             self.__logger.warning(f"Error loading instrument config: {e}")
     
     def _load_firmware_version(self):
-        """Try to load firmware version from ESP32."""
+        """The firmware of the UC2 board, if this setup has one."""
         try:
-            if 'rs232sManager' in self._lowLevelManagers:
-                rs232_manager = self._lowLevelManagers['rs232sManager']
-                if 'ESP32' in rs232_manager:
-                    esp32 = rs232_manager['ESP32']._esp32
-                    if hasattr(esp32, 'state') and hasattr(esp32.state, 'get_state'):
-                        state = esp32.state.get_state()
-                        if 'firmware_version' in state:
-                            self._instrument_info.firmware_version = state['firmware_version']
-                            self.__logger.info(f"ESP32 firmware version: {self._instrument_info.firmware_version}")
-        except Exception as e:
-            self.__logger.debug(f"Could not get ESP32 firmware version: {e}")
+            board = self._lowLevelManagers['rs232sManager']['ESP32'].info()
+        except (KeyError, AttributeError):
+            return
+        self._instrument_info.firmware_version = board.get('firmware', '')
     
     def load_uc2_optikit_config(self, config_path: str) -> bool:
         """

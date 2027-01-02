@@ -8,6 +8,7 @@ getChunkWithTriggerIndex. No native library, no camera.
 
 import ctypes
 import logging
+import threading
 import time
 
 import numpy as np
@@ -106,6 +107,34 @@ def test_trigger_index_reaches_getChunkWithTriggerIndex_in_order(cam):
     assert list(trigs) == [504] and int(frames[0][0, 0]) == 30 and len(arrivals) == 1
 
 
+def test_one_picture_after_another_run_of_one(cam):
+    """The camera numbers from 0 again at every start: the picture must not be waited for in vain."""
+    cam.setTriggerSource("software")
+    cam.send_trigger = lambda: push(cam, 10, frame_num=0, trigger_index=-1) or True
+    for _ in range(2):
+        cam.start_live()
+        assert cam.getFrameNumber() == -1
+        t0 = time.time()
+        assert int(cam.snapSoftwareTrigger(timeout=1.0)[0, 0]) == 10
+        assert time.time() - t0 < 0.5 and cam.getFrameNumber() == 0
+        cam.stop_live()
+
+
+def test_a_picture_begun_before_its_trigger_is_dropped(cam):
+    """Leaving free running the camera still sends the exposure that was running; ours follows it."""
+    cam.setTriggerSource("software")
+    cam.start_live()
+    cam.get_exposuretime = lambda: (100_000.0, 0.0, 0.0)    # 0.1 s
+
+    def trigger():
+        threading.Timer(0.03, push, (cam, 10, 0, -1)).start()       # nobody asked for this one
+        threading.Timer(0.14, push, (cam, 20, 1, -1)).start()
+        return True
+
+    cam.send_trigger = trigger
+    assert int(cam.snapSoftwareTrigger(timeout=1.0)[0, 0]) == 20
+
+
 def test_buffers_stay_in_lock_step_when_the_ring_overflows(cam):
     for k in range(cam.NBuffer + 4):
         push(cam, k, frame_num=k, trigger_index=100 + k)
@@ -123,8 +152,10 @@ def test_flush_clears_the_trigger_indices_too(cam):
     assert len(frames) == len(ids) == len(trigs) == len(arrivals) == 0
 
 
-def test_getChunk_and_getLastChunk_are_unchanged(cam):
+def test_getChunk_loses_no_picture_on_its_way(cam):
+    """It used to empty the SDK's queue as well: a caller that takes every picture lost some."""
     mgr = manager(cam)
+    cam.camera.MV_CC_ClearImageBuffer = lambda: pytest.fail("pictures thrown away")
     push(cam, 5, frame_num=11, trigger_index=1)
     push(cam, 6, frame_num=12, trigger_index=2)
     chunk = mgr.getChunk()

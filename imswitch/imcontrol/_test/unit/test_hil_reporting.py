@@ -277,7 +277,8 @@ def test_a_test_does_not_start_after_a_failure_it_depends_on(tmp_path, failing, 
     (tmp_path / f"test_{watched}.py").write_text(
         "from pathlib import Path\ndef test_it(live):\n    live('LIVE LINE')\n"
         "    Path(__file__).with_suffix('.ran').touch()\n")
-    env = dict(os.environ, PYTHONPATH=str(HIL), PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    path = os.pathsep.join(filter(None, [str(HIL), os.environ.get("PYTHONPATH")]))  # pytest may come from there
+    env = dict(os.environ, PYTHONPATH=path, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
     result = subprocess.run([sys.executable, "-m", "pytest", str(tmp_path), "--confcutdir", str(tmp_path), "-q", "-rs"],
                             env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 1, result.stdout + result.stderr

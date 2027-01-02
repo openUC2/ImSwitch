@@ -18,14 +18,12 @@ def test_synthetic_channels_append_in_lockstep():
     plan = resolve_channels(_p(
         illumination=["LED", "Laser"], illuIntensities=[100, 0], exposureTimes=[10, 20], gains=[1, 2],
         syntheticChannels=[SyntheticChannel(name="ring", kind="ring", enabled=True, intensityR=200, radius=3),
-                           SyntheticChannel(name="dpc", kind="dpc", enabled=False, intensityG=50)],
-        performanceMode=True))
+                           SyntheticChannel(name="dpc", kind="dpc", enabled=False, intensityG=50)]))
     assert plan.sources == ["LED", "Laser", "ring"]
     assert plan.kinds == ["default", "default", "ring"]
     assert plan.intensities == [100, 0, 200]
     assert len(plan.gains) == len(plan.exposures) == 3
     assert plan.params["ring"]["radius"] == 3 and plan.params["ring"]["intensityR"] == 200
-    assert plan.performance_mode is False          # LED-matrix channel forces normal mode
     assert plan.keep_illumination_on is False      # auto + 2 active channels
     assert not plan.passthrough
 
@@ -65,15 +63,12 @@ def test_single_position_scan_never_stitches():
     assert grid["write_stitched_tiff"] and not grid["write_single_tiff"]
 
 
-def test_performance_mode_reads_the_plan_not_phantom_fields():
-    # zStackEnabled/zStackStart/illuExposures never existed on ParameterValue: perf
-    # mode scanned one plane at a 50 ms default until it was pointed at the plan.
-    from imswitch.imcontrol.controller.controllers.experiment_controller.experiment_performance_mode import (
-        ExperimentPerformanceMode)
-    perf = object.__new__(ExperimentPerformanceMode)
-    assert perf._extract_z_stack_parameters({"z_positions": [-10.0, 0.0, 10.0]}) == {"zstart": -10.0, "zstep": 10.0, "nz": 3}
-    assert perf._extract_z_stack_parameters({}) == {"zstart": 0.0, "zstep": 0.0, "nz": 1}
-    assert perf._exposures_ms({"exposures": [20, 0, None, 35.5]}) == [20.0, 35.5]
+def test_single_position_scan_is_saved_with_only_the_stitched_tiff_chosen():
+    """The default format; such a run used to end without any image."""
+    single = writer_flags(_p(ome_write_stitched_tiff=True, ome_write_zarr=False), [[{}], [{}]])
+    assert single["write_tiff"] and not single["write_stitched_tiff"]
+    grid = writer_flags(_p(ome_write_stitched_tiff=True, ome_write_zarr=False), [[{}, {}]])
+    assert grid["write_stitched_tiff"] and not grid["write_tiff"]
 
 
 def test_period_0_at_one_position_is_a_burst():

@@ -5,13 +5,11 @@ import createAxiosInstance from "./createAxiosInstance";
  * Use this to verify that firmware is running correctly after flashing.
  * @param {string} port - Serial port device path (e.g. "/dev/ttyACM0")
  * @param {number} baud - Serial baudrate (115200 or 921600)
- * @param {number} timeout - Serial read timeout in seconds (default 2.0)
  * @returns {Promise<Object>} Result with status, state_response, and firmware_ok
  */
 const apiUC2ConfigControllerProbeDeviceState = async (
   port,
-  baud = 115200,
-  timeout = 2.0
+  baud = 115200
 ) => {
   const axiosInstance = createAxiosInstance();
   const response = await axiosInstance.get(
@@ -20,7 +18,6 @@ const apiUC2ConfigControllerProbeDeviceState = async (
       params: {
         port: port,
         baud: baud,
-        timeout: timeout,
       },
       timeout: 15000, // 15 seconds
     }

@@ -13,6 +13,7 @@ import {
 import { alpha } from "@mui/material/styles";
 import CheckCircleRoundedIcon from "@mui/icons-material/CheckCircleRounded";
 import { fmt, opticsLabel } from "./objectiveSlots";
+import { useT } from "../../i18n";
 
 export default function ObjectiveSlotButtons({
   slots,
@@ -23,6 +24,7 @@ export default function ObjectiveSlotButtons({
   onWithZChange,
   compact = false,
 }) {
+  const t = useT();
   const busy = pendingSlot !== null && pendingSlot !== undefined;
 
   return (
@@ -73,7 +75,7 @@ export default function ObjectiveSlotButtons({
                 {pending && <CircularProgress size={18} />}
               </Box>
               <Typography variant="caption" sx={{ color: "text.secondary", lineHeight: 1.3 }}>
-                {slot.label}
+                {t("Slot {n}", { n: slot.index + 1 })}
                 {slot.magnification > 0 && slot.name ? ` · ${slot.name}` : ""}
               </Typography>
               <Typography
@@ -81,14 +83,14 @@ export default function ObjectiveSlotButtons({
                 sx={{ fontWeight: 600, color: inBeam ? "primary.main" : "text.secondary" }}
               >
                 {!slot.configured
-                  ? "Not configured"
+                  ? t("Not configured")
                   : pending
-                    ? "Switching…"
+                    ? t("Switching…")
                     : inBeam
-                      ? "In beam"
+                      ? t("In beam")
                       : slot.pixelSize > 0
-                        ? `${fmt(slot.pixelSize, 3)} µm/px · tap to switch`
-                        : "Tap to switch"}
+                        ? t("{pixelSize} µm/px · tap to switch", { pixelSize: fmt(slot.pixelSize, 3) })
+                        : t("Tap to switch")}
               </Typography>
             </ButtonBase>
           );
@@ -104,11 +106,11 @@ export default function ObjectiveSlotButtons({
         }
         label={
           <Typography variant="body2">
-            Keep focus (Z leveling)
+            {t("Keep focus (Z leveling)")}
             <Typography component="span" variant="caption" sx={{ color: "text.secondary", ml: 0.75 }}>
               {withZ
-                ? "moves Z, and the positions, by the focus difference"
-                : "Z stays where it is"}
+                ? t("moves Z, and the positions, by the focus difference")
+                : t("Z stays where it is")}
             </Typography>
           </Typography>
         }

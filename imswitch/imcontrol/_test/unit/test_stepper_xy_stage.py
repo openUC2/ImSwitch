@@ -11,6 +11,11 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
+import pytest
+
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import (
+    PositionerManager, StageLimitError,
+)
 from imswitch.imcontrol.model.managers.positioners.StepperXYStageManager import (
     StepperXYStageManager,
 )
@@ -163,6 +168,16 @@ def test_scan_hints_full_step():
     h = stage.getScanHints()
     assert abs(h["fullStepUm"]["X"] - 4157.0 / 4) < 1e-9 and abs(h["fullStepUm"]["Y"] - 977.0) < 1e-9
     assert h["recommendedPattern"] == "raster"
+
+
+def test_a_locked_homing_moves_nothing(monkeypatch):
+    fw = FakeFirmware()
+    stage = make_stage(fw, homeSpeedSteps=50, homeTimeS=0.05)
+    monkeypatch.setattr(PositionerManager, "homingLock", "a vat is in the way.")
+    for home in (stage.home, lambda: stage.doHome("X")):    # home(): the ShitScope scan calls it
+        with pytest.raises(StageLimitError, match="a vat is in the way"):
+            home()
+    assert not fw.cmds("MOVE")
 
 
 def test_home_drives_negative_and_zeroes_only_homed_axes():

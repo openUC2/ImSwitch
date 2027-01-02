@@ -239,7 +239,7 @@
   <Property>
     <Identifier>ConstraintRevision</Identifier>
     <DisplayName>Constraint Revision</DisplayName>
-    <Description>Increments each time the server replaces a startup constraint (travel calibration, new focus ceiling). A client that caches feature definitions keys the cache on (SessionId, ConstraintRevision) and reads the definitions again when either changes. The value starts at 0 in each session.</Description>
+    <Description>Increments each time the server replaces a startup constraint (travel calibration). A client that caches feature definitions keys the cache on (SessionId, ConstraintRevision) and reads the definitions again when either changes. The value starts at 0 in each session.</Description>
     <Observable>Yes</Observable>
     <DataType>
       <Constrained>

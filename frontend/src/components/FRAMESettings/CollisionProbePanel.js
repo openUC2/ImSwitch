@@ -30,6 +30,8 @@ import apiRezero from "../../backendapi/apiUC2ConfigControllerRezeroCollisionSen
 import apiGetOnStart from "../../backendapi/apiUC2ConfigControllerGetCollisionProtectionOnStart";
 import apiSetOnStart from "../../backendapi/apiUC2ConfigControllerSetCollisionProtectionOnStart";
 import apiSetThreshold from "../../backendapi/apiUC2ConfigControllerSetCollisionThreshold";
+import InfoHint from "../InfoHint";
+import { useT } from "../../i18n";
 
 const POLL_MS = 500;
 const STATUS_TEXT = {
@@ -46,6 +48,7 @@ const STATUS_TEXT = {
 
 /** Deviation over travel, with the contact level; plain SVG, no chart library. */
 function ProbePlot({ samples, contactLevel, contactTravel }) {
+  const t = useT();
   const theme = useTheme();
   const W = 520;
   const H = 160;
@@ -59,11 +62,11 @@ function ProbePlot({ samples, contactLevel, contactTravel }) {
   const axis = theme.palette.text.secondary;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ maxWidth: W }} role="img"
-      aria-label="Sensor deviation over travel">
+      aria-label={t("Sensor deviation over travel")}>
       <line x1={pad} y1={H - pad + 8} x2={W - 8} y2={H - pad + 8} stroke={axis} strokeWidth="1" />
       <line x1={pad} y1={8} x2={pad} y2={H - pad + 8} stroke={axis} strokeWidth="1" />
-      <text x={W - 8} y={H - 6} fontSize="11" textAnchor="end" fill={axis}>{`travel ${maxX.toFixed(0)} µm`}</text>
-      <text x={4} y={14} fontSize="11" fill={axis}>counts</text>
+      <text x={W - 8} y={H - 6} fontSize="11" textAnchor="end" fill={axis}>{t("travel {maxX} µm", { maxX: maxX.toFixed(0) })}</text>
+      <text x={4} y={14} fontSize="11" fill={axis}>{t("counts")}</text>
       {contactLevel ? (
         <line x1={pad} x2={W - 8} y1={y(contactLevel)} y2={y(contactLevel)}
           stroke={theme.palette.warning.main} strokeDasharray="4 3" strokeWidth="1" />
@@ -80,6 +83,7 @@ function ProbePlot({ samples, contactLevel, contactTravel }) {
 const fmt = (v, d = 0) => (v == null || !Number.isFinite(Number(v)) ? "—" : Number(v).toFixed(d));
 
 export default function CollisionProbePanel({ armed }) {
+  const t = useT();
   const [axis, setAxis] = useState("Z");
   const [direction, setDirection] = useState(1);
   const [stepUm, setStepUm] = useState(5);
@@ -102,9 +106,9 @@ export default function CollisionProbePanel({ armed }) {
         timer.current = null;
       }
     } catch (e) {
-      setMessage({ severity: "error", text: `Status: ${e?.message || e}` });
+      setMessage({ severity: "error", text: t("Status: {message}", { message: e?.message || e }) });
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     poll();
@@ -118,23 +122,23 @@ export default function CollisionProbePanel({ armed }) {
       const r = await apiStart({ axis, direction, stepUm: Number(stepUm),
         maxTravelUm: Number(maxTravelUm), pushUm: Number(pushUm) });
       if (r?.status !== "started") {
-        setMessage({ severity: "error", text: r?.message || "The probe did not start" });
+        setMessage({ severity: "error", text: r?.message || t("The probe did not start") });
         return;
       }
       clearInterval(timer.current);
       timer.current = setInterval(poll, POLL_MS);
       poll();
     } catch (e) {
-      setMessage({ severity: "error", text: `Start: ${e?.message || e}` });
+      setMessage({ severity: "error", text: t("Start: {message}", { message: e?.message || e }) });
     }
   };
 
   const applyThreshold = async () => {
     try {
       await apiSetThreshold(result.recommendedThreshold);
-      setMessage({ severity: "success", text: `Threshold set to ${result.recommendedThreshold} counts on the board` });
+      setMessage({ severity: "success", text: t("Threshold set to {recommendedThreshold} counts on the board", { recommendedThreshold: result.recommendedThreshold }) });
     } catch (e) {
-      setMessage({ severity: "error", text: `Threshold: ${e?.message || e}` });
+      setMessage({ severity: "error", text: t("Threshold: {message}", { message: e?.message || e }) });
     }
   };
 
@@ -142,10 +146,10 @@ export default function CollisionProbePanel({ armed }) {
     try {
       const r = await apiRezero();
       setMessage(r?.status === "ok"
-        ? { severity: "success", text: "Sensor re-zeroed at its current level" }
-        : { severity: "error", text: r?.message || "Re-zero failed" });
+        ? { severity: "success", text: t("Sensor re-zeroed at its current level") }
+        : { severity: "error", text: r?.message || t("Re-zero failed") });
     } catch (e) {
-      setMessage({ severity: "error", text: `Re-zero: ${e?.message || e}` });
+      setMessage({ severity: "error", text: t("Re-zero: {message}", { message: e?.message || e }) });
     }
   };
 
@@ -156,7 +160,7 @@ export default function CollisionProbePanel({ armed }) {
       if (r?.status === "error") throw new Error(r.message);
       setArmOnStart(enabled);
     } catch (err) {
-      setMessage({ severity: "error", text: `Setting: ${err?.message || err}` });
+      setMessage({ severity: "error", text: t("Setting: {message}", { message: err?.message || err }) });
     }
   };
 
@@ -165,51 +169,50 @@ export default function CollisionProbePanel({ armed }) {
   return (
     <Paper sx={{ p: 2 }}>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 1 }}>
-        <Typography variant="subtitle1">Contact probe</Typography>
-        <Chip size="small" label="experimental" color="warning" variant="outlined" />
+        <Typography variant="subtitle1">{t("Contact probe")}</Typography>
+        <InfoHint>
+          {t("Moves one axis in small steps towards a boundary (Z: the slide or stage plate; X/Y: the side of the stage) and reads the sensor after every step. At contact it pushes a few µm further to measure the sensor's answer, then returns to the start.")}
+        </InfoHint>
+        <Chip size="small" label={t("experimental")} color="warning" variant="outlined" />
         {status && status !== "idle" && (
-          <Chip size="small" label={STATUS_TEXT[status] || status}
+          <Chip size="small" label={t(STATUS_TEXT[status] || status)}
             color={done ? "success" : status === "error" || status === "tripped" ? "error" : "default"} />
         )}
       </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-        Moves one axis in small steps towards a boundary (Z: the slide or stage plate; X/Y: the
-        side of the stage) and reads the sensor after every step. At contact it pushes a few µm
-        further to measure the sensor's answer, then returns to the start. Use it with a
-        protective cap on the objective, slowly, and watch the stage.
+        {t("Use it with a protective cap on the objective, slowly, and watch the stage.")}
       </Typography>
       {armed && (
         <Alert severity="warning" sx={{ mb: 1.5 }}>
-          The auto-stop is armed: if the board trips during the probe, bus power is cut and the
-          stage stays at the contact until you reset the alarm.
+          {t("The auto-stop is armed: if the board trips during the probe, bus power is cut and the stage stays at the contact until you reset the alarm.")}
         </Alert>
       )}
       <Grid container spacing={1.5} sx={{ mb: 1 }}>
         <Grid item xs={6} sm={2}>
-          <TextField select fullWidth size="small" label="Axis" value={axis}
+          <TextField select fullWidth size="small" label={t("Axis")} value={axis}
             onChange={(e) => setAxis(e.target.value)} disabled={running}>
             {["Z", "X", "Y"].map((a) => <MenuItem key={a} value={a}>{a}</MenuItem>)}
           </TextField>
         </Grid>
         <Grid item xs={6} sm={2}>
-          <TextField select fullWidth size="small" label="Towards" value={direction}
+          <TextField select fullWidth size="small" label={t("Towards")} value={direction}
             onChange={(e) => setDirection(Number(e.target.value))} disabled={running}>
             <MenuItem value={1}>{`+${axis}`}</MenuItem>
             <MenuItem value={-1}>{`-${axis}`}</MenuItem>
           </TextField>
         </Grid>
         <Grid item xs={4} sm={2}>
-          <TextField fullWidth size="small" type="number" label="Step (µm)" value={stepUm}
+          <TextField fullWidth size="small" type="number" label={t("Step (µm)")} value={stepUm}
             onChange={(e) => setStepUm(e.target.value)} disabled={running}
             inputProps={{ min: 0.5, max: 50, step: 0.5 }} />
         </Grid>
         <Grid item xs={4} sm={3}>
-          <TextField fullWidth size="small" type="number" label="Max travel (µm)" value={maxTravelUm}
+          <TextField fullWidth size="small" type="number" label={t("Max travel (µm)")} value={maxTravelUm}
             onChange={(e) => setMaxTravelUm(e.target.value)} disabled={running}
             inputProps={{ min: 1, max: 20000, step: 50 }} />
         </Grid>
         <Grid item xs={4} sm={3}>
-          <TextField fullWidth size="small" type="number" label="Push past contact (µm)" value={pushUm}
+          <TextField fullWidth size="small" type="number" label={t("Push past contact (µm)")} value={pushUm}
             onChange={(e) => setPushUm(e.target.value)} disabled={running}
             inputProps={{ min: 0, max: 50, step: 1 }} />
         </Grid>
@@ -217,16 +220,16 @@ export default function CollisionProbePanel({ armed }) {
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", mb: 1 }}>
         <FormControlLabel
           control={<Checkbox checked={capOn} onChange={(e) => setCapOn(e.target.checked)} disabled={running} />}
-          label="The objective has its protective cap on"
+          label={t("The objective has its protective cap on")}
         />
         <Button variant="contained" color="warning" onClick={start} disabled={!capOn || running}>
-          Start probe
+          {t("Start probe")}
         </Button>
         <Button variant="outlined" onClick={() => apiStop().then(poll)} disabled={!running}>
-          Stop
+          {t("Stop")}
         </Button>
         <Button variant="text" onClick={rezero} disabled={running}>
-          Re-zero sensor
+          {t("Re-zero sensor")}
         </Button>
       </Box>
 
@@ -236,25 +239,27 @@ export default function CollisionProbePanel({ armed }) {
       )}
       {result && result.status !== "idle" && (
         <Typography variant="body2" sx={{ mt: 1, fontVariantNumeric: "tabular-nums" }}>
-          Rest {fmt(result.rest)} counts, noise {fmt(result.noise, 1)}, contact level {fmt(result.contactLevel)}
+          {t("Rest {rest} counts, noise {noise}, contact level {level}", { rest: fmt(result.rest), noise: fmt(result.noise, 1), level: fmt(result.contactLevel) })}
           {result.contactTravelUm != null &&
-            ` · contact after ${fmt(result.contactTravelUm, 1)} µm (${result.params?.axis} = ${fmt(result.contactPosition, 1)} µm)`}
-          {result.countsPerUm != null && ` · ${fmt(result.countsPerUm, 1)} counts/µm`}
+            ` · ${t("contact after {travel} µm ({axis} = {position} µm)", { travel: fmt(result.contactTravelUm, 1), axis: result.params?.axis, position: fmt(result.contactPosition, 1) })}`}
+          {result.countsPerUm != null && ` · ${t("{n} counts/µm", { n: fmt(result.countsPerUm, 1) })}`}
           {result.message ? ` · ${result.message}` : ""}
         </Typography>
       )}
       {result?.recommendedThreshold != null && !running && (
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, mt: 1 }}>
           <Typography variant="body2">
-            Recommended threshold: <b>{result.recommendedThreshold}</b> counts
-            {result.deviationAfterPush != null && ` (half the ${fmt(result.deviationAfterPush)} counts ${fmt(result.pushedUm)} µm past contact)`}
+            {t("Recommended threshold:")} <b>{result.recommendedThreshold}</b>{" "}
+            {result.deviationAfterPush != null
+              ? t("counts (half the {counts} counts {um} µm past contact)", { counts: fmt(result.deviationAfterPush), um: fmt(result.pushedUm) })
+              : t("counts")}
           </Typography>
-          <Button size="small" variant="outlined" onClick={applyThreshold}>Apply</Button>
+          <Button size="small" variant="outlined" onClick={applyThreshold}>{t("Apply")}</Button>
         </Box>
       )}
       <FormControlLabel sx={{ mt: 1 }}
         control={<Switch checked={armOnStart} onChange={toggleArmOnStart} />}
-        label="Arm the auto-stop whenever ImSwitch starts (experimental, saved in the setup)"
+        label={t("Arm the auto-stop whenever ImSwitch starts (experimental, saved in the setup)")}
       />
       {message && <Alert severity={message.severity} sx={{ mt: 1 }}>{message.text}</Alert>}
     </Paper>

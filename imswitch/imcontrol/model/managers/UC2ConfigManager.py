@@ -1,10 +1,12 @@
-
+import uc2rest
 
 from imswitch.imcommon.framework import SignalInterface
 from imswitch.imcommon.model import initLogger
+from imswitch.imcontrol.model.canbus import board_identity
 
 
 class UC2ConfigManager(SignalInterface):
+    """The UC2 board that the setup calls "ESP32", for everything that is not a stage, laser or LED."""
 
     def __init__(self, Info, lowLevelManagers, setupInfo=None, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -15,126 +17,82 @@ class UC2ConfigManager(SignalInterface):
         self._setupInfo = setupInfo
 
         # TODO: HARDCODED!!
+        self._board = None
         try:
-            self.ESP32 = lowLevelManagers["rs232sManager"]["ESP32"]._esp32
+            self._board = lowLevelManagers["rs232sManager"]["ESP32"]
         except Exception as e:
-            self.__logger.error(f"Could not connect to ESP32 low level manager: {e}")
-            return
+            self.__logger.error(f"There is no board \"ESP32\": {e}")
 
-        # Grab DigitalIn/Out Controller
-        self._digitalIn = self.ESP32.digitalin
-        self._digitalOut = self.ESP32.digitalout
+    @property
+    def ESP32(self):
+        """The uc2rest client. Until a board is connected there is none (AttributeError)."""
+        client = getattr(self._board, "client", None)
+        if client is None:
+            raise AttributeError("No UC2 board is connected")
+        return client
 
-    '''
-    def saveState(self, state_general=None, state_pos=None, state_aber=None):
-        if state_general is not None:
-            self.state_general = state_general
-        if state_pos is not None:
-            self.state_pos = state_pos
-        if state_aber is not None:
-            self.state_aber = state_aber
-    def loadDefaultConfig(self):
-        return self.ESP32.config.loadDefaultConfig()
-    '''
+    def problem(self):
+        """Why the stage, lasers and LEDs of the board are missing: {"message", "solution"}, or None."""
+        return self._board.problem() if self._board is not None else None
+
     def closeSerial(self):
-        return self.ESP32.serial.closeSerial()
+        self.ESP32.close()
 
     def isConnected(self):
         try:
-            return self.ESP32.serial.is_connected
-        except:
+            return self.ESP32.is_connected
+        except AttributeError:
             return False
 
     def ping(self, timeout=0.5):
-        """Active health-check (sends /state_get, waits for response)."""
-        try:
-            return self.ESP32.serial.ping(timeout=timeout)
-        except Exception:
-            # Older UC2-REST builds may not have .ping yet — fall back to flag.
-            return self.isConnected()
+        """Does the board answer (/state_get)?"""
+        return self.isConnected() and self.ESP32.serial.ping(timeout=timeout)
 
-    def getFirmwareInfo(self, timeout=2):
-        """Identity of the USB-connected ESP32 master.
+    @property
+    def serialport(self):
+        """The port of the board, None without one."""
+        return self._board.info().get("port") if self._board is not None else None
 
-        Returns {name, version, fwVersion, date, author, pindef, isMaster,
-        connected, serialport}. fwVersion (the release the firmware was built
-        from) and pindef are the fields that matter for telling boards apart. Best-effort: returns a mostly-empty dict if the
-        firmware/serial layer is unavailable.
-        """
-        info = {}
-        try:
-            info = self.ESP32.state.get_firmware_info(timeout=timeout) or {}
-        except Exception as e:
-            self.__logger.debug(f"getFirmwareInfo via state failed: {e}")
-        # enrich with what mserial already captured at connect time (no round-trip)
-        try:
-            cached = getattr(self.ESP32.serial, "firmware_info", None) or {}
-            for k, v in cached.items():
-                if v and not info.get(k):
-                    info[k] = v
-        except Exception:
-            pass
-        try:
-            info["connected"] = bool(self.ESP32.serial.is_connected)
-            port = getattr(self.ESP32.serial, "serialport", None)
-            info["serialport"] = getattr(port, "device", port) if port else None
-        except Exception:
-            pass
-        return info
+    def getFirmwareInfo(self):
+        """The board on USB: {fwVersion, fwImage, pindef, isMaster, canId, mac, connected, serialport}.
 
-    def setJoystickDirection(self, axis, inverted=False, timeout=1):
-        """Invert (or un-invert) the PS-controller joystick for one motor axis.
+        fwVersion is the release its firmware was built from (the same string as in version.json on the
+        firmware server), fwImage the name of its image. {} without a board."""
+        info = self._board.info() if self._board is not None else {}
+        if not info:
+            return {}
+        return {**board_identity(info), "connected": self.isConnected(), "serialport": info["port"]}
 
-        axis: "A"/"X"/"Y"/"Z" (or 0..3). Maps to motor.set_joystick_direction.
-        """
-        return self.ESP32.motor.set_joystick_direction(axis=axis, inverted=bool(inverted), timeout=timeout)
+    def setJoystickDirection(self, axis, inverted=False):
+        """Invert (or un-invert) the PS-controller joystick for one motor axis ("A"/"X"/"Y"/"Z")."""
+        return self.ESP32.motor.set_joystick_direction(axis=axis, inverted=bool(inverted))
 
-    def getJoystickDirection(self, axis=None, timeout=1):
-        """Read joystick inversion. With axis=None returns a list of
-        {axis, inverted} for all axes; otherwise the bool for that axis."""
-        return self.ESP32.motor.get_joystick_direction(axis=axis, timeout=timeout)
-
-    def setSpeedMultiplier(self, axis, multiplier=1, timeout=1):
-        """Set the joystick-jog speed multiplier for one motor axis.
-
-        axis: "A"/"X"/"Y"/"Z" (or 0..3). Maps to motor.set_speed_multiplier.
-        """
-        return self.ESP32.motor.set_speed_multiplier(axis=axis, multiplier=multiplier, timeout=timeout)
-
-    def getSpeedMultiplier(self, axis=None, timeout=1):
-        """Read the joystick-jog speed multiplier. With axis=None returns a
-        list of {axis, multiplier} for all axes; otherwise the value for that
-        axis."""
-        return self.ESP32.motor.get_speed_multiplier(axis=axis, timeout=timeout)
-
-    def interruptSerialCommunication(self):
-        self.ESP32.serial.interruptCurrentSerialCommunication()
+    def setSpeedMultiplier(self, axis, multiplier=1):
+        """Set the joystick-jog speed multiplier for one motor axis ("A"/"X"/"Y"/"Z")."""
+        return self.ESP32.motor.set_speed_multiplier(axis=axis, multiplier=multiplier)
 
     def initSerial(self, port=None, baudrate=None):
-        if not hasattr(self, "ESP32"):
+        """Connects again; without arguments as before. Raises uc2rest.UC2Error."""
+        if self._board is None:
             self.__logger.info("we do not have any esp32 initiliazed")
             return
-        try:
-            self.ESP32.serial.reconnect(port=port, baudrate=baudrate)
-        except TypeError:
-            # Older UC2-REST builds: reconnect(baudrate=...) only
-            try:
-                self.ESP32.serial.reconnect(baudrate=baudrate)
-            except Exception:
-                self.ESP32.serial.reconnect()
-        except Exception:
-            # last-ditch fallback to keep behaviour compatible
-            self.ESP32.serial.reconnect()
+        self._board.connect(port, baudrate)
 
     def setSerialConfig(self, port=None, baudrate=None, persist=True):
-        """Apply (and optionally persist) a new serial port / baudrate.
+        """Apply (and optionally persist) a new serial port ("auto": the first with a UC2 board) / baudrate.
 
         - Reconnects the running serial link via ``initSerial``.
         - When ``persist`` is True, writes the new values into
           ``setupInfo.rs232devices["ESP32"].managerProperties`` and saves
           the setup JSON so the change survives a restart.
+
+        Raises uc2rest.UC2Error and saves nothing when there is no UC2 board on
+        that port. One whose firmware does not fit is one: see problem().
         """
-        self.initSerial(port=port, baudrate=baudrate)
+        try:
+            self.initSerial(port=port, baudrate=baudrate)
+        except uc2rest.FirmwareMismatch as e:
+            self.__logger.error(e)
         connected = self.isConnected()
 
         if persist and self._setupInfo is not None:
@@ -164,31 +122,15 @@ class UC2ConfigManager(SignalInterface):
 
         return {
             "connected": connected,
-            "port": port,
+            "port": self.serialport,
             "baudrate": baudrate,
         }
 
     def pairBT(self):
         self.ESP32.state.pairBT()
 
-    def setDebug(self, debug):
-        self.ESP32.serial.DEBUG = debug
-
     def restartESP(self):
         self.ESP32.state.espRestart()
-
-    def restartCANDevice(self, device_id):
-        """
-        Restart a CAN device by sending a reboot command to the ESP32.
-
-        0 - Master
-        10-19 - Motor
-        20-29 - Laser
-        30-39 - LED
-        Args:
-            device_id (_type_): _description_
-        """
-        self.ESP32.can.reboot_remote(can_address=device_id, isBlocking=True, timeout=1)
 
     # ──────────────────────────────────────────────────────────────────────
     # CAN-bus power & emergency-stop (safety)
@@ -201,14 +143,14 @@ class UC2ConfigManager(SignalInterface):
     def getBusPower(self):
         """Current CAN-bus power state: 1=ON, 0=OFF, or None if unavailable."""
         try:
-            return int(self.ESP32.state.get_power())
+            return self.ESP32.state.get_power()
         except Exception:
             return None
 
     def getEstop(self):
-        """E-stop diagnostics dict {estopPolarity, estopRaw, estopActive}."""
+        """The emergency stop as the board reads it now: {active, polarity, raw}; {} if unavailable."""
         try:
-            return self.ESP32.state.get_estop()
+            return self.ESP32.state.get_estop() or {}
         except Exception:
             return {}
 
@@ -221,9 +163,8 @@ class UC2ConfigManager(SignalInterface):
             return False
 
     def registerEmergencyCallback(self, callbackfct):
-        """Register a callback invoked on emergency (E-stop) events. The callback
-        receives the firmware "emergency" dict, e.g.
-        {"active":1,"reason":"estop","msg":"..."}."""
+        """Register a callback invoked when the emergency stop is pressed or
+        released: {"event": "estop", "active": 1}."""
         try:
             self.ESP32.state.register_emergency_callback(callbackfct)
             return True
@@ -237,7 +178,7 @@ class UC2ConfigManager(SignalInterface):
     def registerCollisionCallback(self, callbackfct):
         """Register a callback invoked on asynchronously pushed GPIO events
         (collision trip/clear, E-stop edge on the GPIO slave). The callback
-        receives the event dict, e.g. {"event":1,"trip":1,"filtered":2365,...}."""
+        receives the event dict, e.g. {"event":"gpio","trip":1,"filtered":2365,...}."""
         try:
             self.ESP32.gpio.register_collision_callback(callbackfct)
             return True
@@ -270,14 +211,8 @@ class UC2ConfigManager(SignalInterface):
 
     def setCollisionAutoStop(self, enabled):
         """Arm the CAN master's own collision stop (it cuts bus power on a trip,
-        without the host). Returns the board's answer, or None when the
-        firmware/uc2rest has no such switch."""
-        gpio = self.ESP32.gpio
-        if hasattr(gpio, "set_autostop"):
-            return gpio.set_autostop(bool(enabled))
-        if hasattr(gpio, "_act"):          # uc2rest before set_autostop
-            return gpio._act(autostop=1 if enabled else 0)
-        return None
+        without the host)."""
+        return self.ESP32.gpio.set_autostop(bool(enabled))
 
     def calibrateCollisionReference(self, node=None):
         """Slave takes its current rolling mean as the new reference (NVS).
@@ -291,7 +226,7 @@ class UC2ConfigManager(SignalInterface):
         """Register a callback invoked on every asynchronously pushed PTZ key
         event (preset call/set/clear, AUX on/off, iris, …) from the keyboard
         bridge. The callback receives the event dict, e.g.
-        {"event":1,"node":61,"type":1,"name":"preset_call","arg":1,"seq":7}."""
+        {"event":"ptz","node":61,"type":1,"name":"preset_call","arg":1,"seq":7}."""
         try:
             self.ESP32.ptz.register_event_callback(callbackfct)
             return True
@@ -320,10 +255,10 @@ class UC2ConfigManager(SignalInterface):
     # ──────────────────────────────────────────────────────────────────────
     # Fan & board temperature
     # ──────────────────────────────────────────────────────────────────────
-    def getFan(self, blocking=True):
+    def getFan(self):
         """Fan state dict {mode,wiper,manual,rpm,stalled,kick,tempC,curve}."""
         try:
-            return self.ESP32.fan.get_fan(blocking=blocking)
+            return self.ESP32.fan.get_fan()
         except Exception:
             return {}
 

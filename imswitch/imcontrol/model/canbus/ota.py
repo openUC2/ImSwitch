@@ -43,13 +43,13 @@ class CanOta:
 
     # ── public ──────────────────────────────────────────────────────────────
 
-    def start(self, can_id, baud=None) -> dict:
+    def start(self, can_id) -> dict:
         """One node, refusing ({"status": "busy"}) while the port is in use."""
         busy = self.guard.claim_can()
         if busy:
             return {"status": "busy", "message": busy}
         try:
-            return self.upload(can_id, baud=baud)
+            return self.upload(can_id)
         finally:
             self.guard.can.release()
 
@@ -69,19 +69,17 @@ class CanOta:
         return {"status": "success", "results": results,
                 "message": f"CAN streaming OTA completed for {len(can_ids)} devices"}
 
-    def upload(self, can_id, filename=None, expected_version=None, baud=None, cancel=None) -> dict:
+    def upload(self, can_id, filename=None, expected_version=None, cancel=None) -> dict:
         """Download, stream (with retries) and verify one node. The caller
         holds guard.can. *filename* defaults to the node's image on the server
         (custom id_<N>_*.bin or its fixed role), *expected_version* to that
-        image's version in version.json, *baud* to the live link's baud (the
-        master never switches). "success" means the rebooted node reports the
-        new version — or, without version.json, that the transfer completed."""
+        image's version in version.json. "success" means the rebooted node
+        reports the new version — or, without version.json, that the transfer
+        completed."""
         try:
             client = self._client()
             if client is None or not hasattr(client, "canota"):
                 raise RuntimeError("CAN OTA module not available in UC2 client")
-            if baud is None:
-                baud = getattr(getattr(client, "serial", None), "baudrate", None) or 921600
             self._emit(can_id, "initializing", "Starting CAN streaming upload...", 0)
             manifest = self.server.manifest()
             filename = filename or self.server.can_image(can_id)
@@ -92,7 +90,7 @@ class CanOta:
                 expected_version = self.server.file_version(manifest, path.name)
 
             self._emit(can_id, "uploading", "Uploading firmware via CAN streaming...", 5)
-            error = self._stream(client.canota, can_id, path, baud)
+            error = self._stream(client.canota, can_id, path)
             if error:
                 raise RuntimeError(error)
 
@@ -127,7 +125,7 @@ class CanOta:
 
     # ── internals ───────────────────────────────────────────────────────────
 
-    def _stream(self, canota, can_id, path, baud):
+    def _stream(self, canota, can_id, path):
         """Up to RETRIES attempts; None on success, else the error message. A
         failure inside an attempt is reported as "attempt_failed", not as the
         terminal "error" (the UI would count the device as failed)."""
@@ -140,10 +138,9 @@ class CanOta:
             self._emit(can_id, "uploading" if ok else "attempt_failed", message)
 
         for attempt in range(1, self.RETRIES + 1):
-            canota._cancel_event.clear()
             if canota.start_can_streaming_ota_blocking(
                     can_id=can_id, firmware_path=str(path), progress_callback=progress,
-                    status_callback=attempt_status, baud=baud):
+                    status_callback=attempt_status):
                 return None
             if canota._cancel_event.is_set():
                 return "Upload cancelled by user"

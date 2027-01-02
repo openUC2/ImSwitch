@@ -51,7 +51,7 @@
     "ESP32": {
       "managerName": "ESP32Manager",
       "managerProperties": {
-        "serialport": "COM3",
+        "serialport": "auto",
         "debug": 1
       }
     }

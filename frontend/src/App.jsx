@@ -8,74 +8,38 @@ import useDeviceProfile from "./hooks/useDeviceProfile";
 import { getUIPreferences } from "./state/slices/UIPreferencesSlice";
 import TouchKeypadHost from "./components/touch/TouchKeypadHost.jsx";
 
-import AboutPage from "./components/AboutPage.js";
-import DesktopAppSettings from "./components/DesktopAppSettings.jsx";
-import DetectorTriggerController from "./components/DetectorTriggerController.js";
-import ExtendedLEDMatrixController from "./components/ExtendedLEDMatrixController.jsx";
-import FlowStopController from "./components/FlowStopController.js";
-import FocusLockController from "./components/FocusLockController.js";
-import I2CSensorController from "./components/I2CSensorController.jsx";
-import HoloController from "./components/HoloController.js";
-import OffAxisHoloController from "./components/OffAxisHoloController.js";
-import DPCController from "./components/DPCController.js";
-import GoniometerController from "./components/GoniometerController.js";
-import ImJoyView from "./components/ImJoyView.js";
-import JupyterExecutor from "./components/JupyterExecutor.js";
-import LepMonController from "./components/LepmonController.js";
-import LightsheetController from "./components/LightsheetController.jsx";
 import LiveView from "./components/LiveView.js";
-import MazeGameController from "./components/MazeGameController.js";
-import MotorSettingsController from "./components/MotorSettingsController.jsx";
-import LaserSettingsController from "./components/LaserSettingsController.jsx";
-import ObjectiveController from "./components/ObjectiveController.js";
-import SocketView from "./components/SocketView.js";
-import MMCoreController from "./components/MMCoreController.jsx";
 
-import FRAMESettingsController from "./components/FRAMESettingsController.js";
-import FrameCalibrationApp from "./components/FrameCalibrationApp.jsx";
-import STORMController from "./components/storm/STORMController.jsx";
-import StresstestController from "./components/StresstestController.js";
 import SystemPage, { SYSTEM_PAGE_KEYS } from "./components/SystemPage.jsx";
-import SerialDebugController from "./components/SerialDebugController.jsx";
-import VizarrViewer from "./components/VizarrViewer.jsx";
+import RunNotifier from "./components/RunNotifier.jsx";
 import { JupyterProvider } from "./context/JupyterContext.js";
 import { PWAProvider } from "./context/PWAContext.js";
-import DemoController from "./components/DemoController.js";
-import StageMapController from "./components/StageMapController.jsx";
-import OPMController from "./components/OPMController.jsx";
-import SpectrometerController from "./components/spectrometer/SpectrometerController.jsx";
-import AufgabenController from "./components/aufgaben/AufgabenController.jsx";
-import ArkitektController from "./components/ArkitektController.jsx";
-import AcceptanceTestComponent from "./components/AcceptanceTestComponent.jsx";
-import GalvoScannerController from "./components/GalvoScannerController.jsx";
-import SLMController from "./components/SLMController.jsx";
-import DMDPrintController from "./components/dmdprint/DMDPrintController.jsx";
-import ShitScopeComponent from "./components/ShitScopeComponent.js";
 
 // ImSwitch Navigation Drawer
 import { NavigationDrawer, TopBar } from "./components/navigation";
 
 // Kiosk/touchscreen UI (#/mobile)
-import MobileApp from "./mobile/MobileApp";
 import { useMobileRoute } from "./mobile/mobileRoutes";
 import AppManagerPage from "./components/AppManagerPage.jsx";
 import OnboardingTour from "./components/OnboardingTour.jsx";
+import HomingPrompt, { homingNeeded } from "./components/HomingPrompt.jsx";
 import FirmwareUpdatePrompt from "./components/FirmwareUpdatePrompt";
+import { getFirmwareUpdateState } from "./state/slices/FirmwareUpdateSlice";
 import EmergencyStopBar from "./components/EmergencyStopBar.jsx";
 
 //axon
-import AxonTabComponent from "./axon/AxonTabComponent.js";
 import WebSocketHandler from "./middleware/WebSocketHandler.js";
-import CompositeAcquisitionComponent from "./axon/CompositeAcquisitionComponent.js";
-import CompositeStreamViewer from "./axon/CompositeStreamViewer.js";
-import CompositeComponent from "./axon/CompositeComponent";
 
 //redux
 import { useDispatch, useSelector } from "react-redux";
 import * as connectionSettingsSlice from "./state/slices/ConnectionSettingsSlice.js";
 import * as vizarrViewerSlice from "./state/slices/VizarrViewerSlice.js";
-import { OPEN_FILE_MANAGER_EVENT } from "./utils/openInFileManager.js";
+import { OPEN_FILE_MANAGER_EVENT, openInFileManager } from "./utils/openInFileManager.js";
+import { useT } from "./i18n";
+import lazyPage from "./utils/lazyPage";
 import { OPEN_MOTOR_SETTINGS_EVENT, openMotorSettings } from "./utils/openMotorSettings.js";
+import { OPEN_APP_EVENT, openApp } from "./utils/openApp.js";
+import { APP_REGISTRY } from "./constants/appRegistry.js";
 import {
   clearNotification,
   getNotificationState,
@@ -97,11 +61,11 @@ import { downloadFile } from "./FileManager/api/downloadFileAPI.js";
 import { copyItemAPI, moveItemAPI } from "./FileManager/api/fileTransferAPI.js";
 import { getAllFilesAPI } from "./FileManager/api/getAllFilesAPI.js";
 import { renameAPI } from "./FileManager/api/renameAPI.js";
-import FileManager from "./FileManager/FileManager/FileManager.jsx";
 
 import {
   Box,
   Button,
+  CircularProgress,
   CssBaseline,
   GlobalStyles,
   Dialog,
@@ -115,8 +79,56 @@ import IconButton from "@mui/material/IconButton";
 import CloseIcon from "@mui/icons-material/Close";
 import { ThemeProvider } from "@mui/material/styles";
 
+// Loaded when they are first opened, see lazyPage
+const AboutPage = lazyPage(() => import("./components/AboutPage.js"));
+const DesktopAppSettings = lazyPage(() => import("./components/DesktopAppSettings.jsx"));
+const DetectorTriggerController = lazyPage(() => import("./components/DetectorTriggerController.js"));
+const ExtendedLEDMatrixController = lazyPage(() => import("./components/ExtendedLEDMatrixController.jsx"));
+const FlowStopController = lazyPage(() => import("./components/FlowStopController.js"));
+const FocusLockController = lazyPage(() => import("./components/FocusLockController.js"));
+const I2CSensorController = lazyPage(() => import("./components/I2CSensorController.jsx"));
+const HoloController = lazyPage(() => import("./components/HoloController.js"));
+const OffAxisHoloController = lazyPage(() => import("./components/OffAxisHoloController.js"));
+const DPCController = lazyPage(() => import("./components/DPCController.js"));
+const GoniometerController = lazyPage(() => import("./components/GoniometerController.js"));
+const ImJoyView = lazyPage(() => import("./components/ImJoyView.js"));
+const JupyterExecutor = lazyPage(() => import("./components/JupyterExecutor.js"));
+const LepMonController = lazyPage(() => import("./components/LepmonController.js"));
+const LightsheetController = lazyPage(() => import("./components/LightsheetController.jsx"));
+const MazeGameController = lazyPage(() => import("./components/MazeGameController.js"));
+const MotorSettingsController = lazyPage(() => import("./components/MotorSettingsController.jsx"));
+const LaserSettingsController = lazyPage(() => import("./components/LaserSettingsController.jsx"));
+const ObjectiveController = lazyPage(() => import("./components/ObjectiveController.js"));
+const SocketView = lazyPage(() => import("./components/SocketView.js"));
+const MMCoreController = lazyPage(() => import("./components/MMCoreController.jsx"));
+const FRAMESettingsController = lazyPage(() => import("./components/FRAMESettingsController.js"));
+const FrameCalibrationApp = lazyPage(() => import("./components/FrameCalibrationApp.jsx"));
+const STORMController = lazyPage(() => import("./components/storm/STORMController.jsx"));
+const StresstestController = lazyPage(() => import("./components/StresstestController.js"));
+const SerialDebugController = lazyPage(() => import("./components/SerialDebugController.jsx"));
+const VizarrViewer = lazyPage(() => import("./components/VizarrViewer.jsx"));
+const DemoController = lazyPage(() => import("./components/DemoController.js"));
+const StageMapController = lazyPage(() => import("./components/StageMapController.jsx"));
+const SlideScanner = lazyPage(() => import("./components/slidescanner/SlideScanner.jsx"));
+const OPMController = lazyPage(() => import("./components/OPMController.jsx"));
+const SpectrometerController = lazyPage(() => import("./components/spectrometer/SpectrometerController.jsx"));
+const AufgabenController = lazyPage(() => import("./components/aufgaben/AufgabenController.jsx"));
+const ArkitektController = lazyPage(() => import("./components/ArkitektController.jsx"));
+const AcceptanceTestComponent = lazyPage(() => import("./components/AcceptanceTestComponent.jsx"));
+const GalvoScannerController = lazyPage(() => import("./components/GalvoScannerController.jsx"));
+const SLMController = lazyPage(() => import("./components/SLMController.jsx"));
+const DMDPrintController = lazyPage(() => import("./components/dmdprint/DMDPrintController.jsx"));
+const ShitScopeComponent = lazyPage(() => import("./components/ShitScopeComponent.js"));
+const MobileApp = lazyPage(() => import("./mobile/MobileApp"));
+const AxonTabComponent = lazyPage(() => import("./axon/AxonTabComponent.js"));
+const CompositeAcquisitionComponent = lazyPage(() => import("./axon/CompositeAcquisitionComponent.js"));
+const CompositeStreamViewer = lazyPage(() => import("./axon/CompositeStreamViewer.js"));
+const CompositeComponent = lazyPage(() => import("./axon/CompositeComponent"));
+const FileManager = lazyPage(() => import("./FileManager/FileManager/FileManager.jsx"));
+
 /** offerSettings: toasts of refused moves lead to the limit (there is no settings page in the kiosk). */
 function ReduxNotificationBridge({ offerSettings = false }) {
+  const t = useT();
   const notification = useSelector(getNotificationState);
   const dispatch = useDispatch();
   const { enqueueSnackbar, closeSnackbar } = useSnackbar();
@@ -140,24 +152,52 @@ function ReduxNotificationBridge({ offerSettings = false }) {
         variant: item.type || "info",
         autoHideDuration:
           item.autoHideDuration ?? (item.type === "error" ? 10000 : 6000),
+        persist: item.persist,
         anchorOrigin: { vertical: "top", horizontal: "center" },
         action: (snackbarKey) => (
           <>
-            {offerSettings && item.limitAxis && (
+            {offerSettings && ["objectiveGuard", "travelLimit"].includes(item.limitReason) && (
               <Button
                 size="small"
                 color="inherit"
                 onClick={() => {
-                  openMotorSettings(item.limitAxis);
+                  if (item.limitReason === "objectiveGuard") openApp("objective");
+                  else openMotorSettings(item.limitAxis);
                   closeSnackbar(snackbarKey);
                 }}
               >
-                Change limit
+                {item.limitReason === "objectiveGuard" ? t("Objective page") : t("Travel range")}
+              </Button>
+            )}
+            {item.image && (
+              <Button
+                size="small"
+                color="inherit"
+                variant="outlined"
+                onClick={() => {
+                  dispatch(vizarrViewerSlice.openViewer(item.image));
+                  closeSnackbar(snackbarKey);
+                }}
+              >
+                {t("See the result")}
+              </Button>
+            )}
+            {item.folder && (
+              <Button
+                size="small"
+                color="inherit"
+                variant="outlined"
+                onClick={() => {
+                  openInFileManager(item.folder);
+                  closeSnackbar(snackbarKey);
+                }}
+              >
+                {t("Show the files")}
               </Button>
             )}
             <IconButton
               size="small"
-              aria-label="close notification"
+              aria-label={t("Close")}
               color="inherit"
               onClick={() => closeSnackbar(snackbarKey)}
             >
@@ -172,7 +212,7 @@ function ReduxNotificationBridge({ offerSettings = false }) {
         },
       });
     });
-  }, [notification.notifications, enqueueSnackbar, closeSnackbar, dispatch, offerSettings]);
+  }, [notification.notifications, enqueueSnackbar, closeSnackbar, dispatch, offerSettings, t]);
 
   useEffect(() => {
     const activeIds = new Set(
@@ -273,6 +313,8 @@ function App() {
   const [files, setFiles] = useState([]);
   const [motorLimitsAxis, setMotorLimitsAxis] = useState(null); // Motor Settings opens at its limits
   const [homingDialogOpen, setHomingDialogOpen] = useState(false);
+  const [homingAsked, setHomingAsked] = useState(false); // whether to ask is known
+  const noBoard = Boolean(useSelector(getFirmwareUpdateState).prompt?.problem); // FirmwareUpdatePrompt says why
   const [homingDialogBusy, setHomingDialogBusy] = useState(false);
   const [napariCommandDialog, setNapariCommandDialog] = useState({ open: false, command: "" });
 
@@ -283,14 +325,18 @@ function App() {
     setSelectedPlugin,
   });
 
-  // QR-code deep link: "?app=holo" opens that app and pins it into the drawer
-  // (the appManager slice is persisted, so it stays there after the link is
-  // gone). Runs once on mount — after that the user is in charge of navigation.
+  // Whatever way an app was opened (App Manager, a link, a button in another app): it stays
+  // in the side menu until it is taken out in the App Manager. The list is persisted.
+  useEffect(() => {
+    const app = Object.values(APP_REGISTRY).find((a) => a.pluginId === selectedPlugin);
+    if (app) dispatch(enableApp(app.id));
+  }, [selectedPlugin, dispatch]);
+
+  // QR-code deep link: "?app=holo" opens that app. Runs once on mount — after that the user
+  // is in charge of navigation.
   useEffect(() => {
     const app = getDeepLinkApp();
-    if (!app) return;
-    dispatch(enableApp(app.id));
-    setSelectedPlugin(app.pluginId);
+    if (app) setSelectedPlugin(app.pluginId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -300,16 +346,11 @@ function App() {
     const checkHomingStatus = async () => {
       try {
         const homingStatus = await apiPositionerControllerGetHomingStatus();
-        if (
-          !cancelled &&
-          !homingStatus?.hasHomedSinceStartup &&
-          !homingStatus?.homingRecommendationDismissed
-        ) {
-          setHomingDialogOpen(true);
-        }
+        if (!cancelled && homingNeeded(homingStatus)) setHomingDialogOpen(true);
       } catch (error) {
         console.warn("Failed to fetch homing status on connect", error);
       }
+      if (!cancelled) setHomingAsked(true);
     };
 
     checkHomingStatus();
@@ -341,10 +382,8 @@ function App() {
     }
   };
 
-  // Route the startup homing recommendation to the FRAME-specific homing
-  // procedure (FRAME Settings → "Frame Homing & Transport") rather than a
-  // generic X/Y home call. FRAMESettingsController consumes the localStorage
-  // key on mount to pre-select that tab.
+  // "Details" of the homing prompt: FRAME Settings → "Frame Homing & Transport".
+  // FRAMESettingsController consumes the localStorage key on mount to pre-select that tab.
   const handleOpenFrameHoming = () => {
     localStorage.setItem("frameSettings.initialTab", "frameHoming");
     setSelectedPlugin("FRAMESettings");
@@ -421,7 +460,7 @@ function App() {
   };
 
   const handleDownload = async (files) => {
-    await downloadFile(files, hostIP, apiPort);
+    await downloadFile(files);
   };
 
   const handleRefresh = () => getFiles();
@@ -493,25 +532,26 @@ function App() {
         fileName: file.name,
       }),
     );
-
-    // Switch to the Vizarr viewer tab
-    setSelectedPlugin("VizarrViewer");
   };
 
   // Get Vizarr viewer state
   const vizarrViewerState = useSelector(vizarrViewerSlice.getVizarrViewerState);
 
-  // Any openViewer dispatch (e.g. the experiment's "Open Vizarr (offline)") shows the viewer.
+  // Any openViewer dispatch (e.g. "See the result" after a scan) shows the viewer.
   const lastViewerOpen = vizarrViewerState.recentFiles[0]?.timestamp;
+  const viewerOpenedFrom = useRef("FileManager");
   useEffect(() => {
-    if (lastViewerOpen) setSelectedPlugin("VizarrViewer");
+    if (!lastViewerOpen) return;
+    setSelectedPlugin((app) => {
+      if (app !== "VizarrViewer") viewerOpenedFrom.current = app;
+      return "VizarrViewer";
+    });
   }, [lastViewerOpen]);
 
-  // Handler to close Vizarr viewer
+  // Closing the viewer leads back to the app it was opened from
   const handleCloseVizarr = () => {
     dispatch(vizarrViewerSlice.closeViewer());
-    // Optionally switch back to FileManager
-    setSelectedPlugin("FileManager");
+    setSelectedPlugin(viewerOpenedFrom.current);
   };
 
   // change API url/port and update filelist
@@ -540,7 +580,17 @@ function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // "Change limit" in the toast of a refused move
+  // Any component can open another app (openApp)
+  useEffect(() => {
+    const onOpen = (e) => {
+      const app = APP_REGISTRY[e.detail?.id];
+      if (app) setSelectedPlugin(app.pluginId);
+    };
+    window.addEventListener(OPEN_APP_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_APP_EVENT, onOpen);
+  }, []);
+
+  // "Travel range" in the toast of a refused move
   useEffect(() => {
     const onOpen = (e) => {
       setMotorLimitsAxis(e.detail?.axis || null);
@@ -556,6 +606,12 @@ function App() {
     setSelectedPlugin(plugin);
     if (navOverlay) setSidebarVisible(false);
   };
+
+  const mainRef = useRef(null);
+  // Every app opens at its top, not where the one before was scrolled to
+  useEffect(() => {
+    if (mainRef.current) mainRef.current.scrollTop = 0;
+  }, [selectedPlugin]);
 
   // Refresh files whenever the FileManager view is opened
   useEffect(() => {
@@ -661,7 +717,9 @@ function App() {
             <ReduxNotificationBridge />
             <WebSocketHandler />
             <TouchKeypadHost />
-            <MobileApp />
+            <Suspense fallback={null}>
+              <MobileApp />
+            </Suspense>
             <EmergencyStopBar />
           </SnackbarProvider>
         </ThemeProvider>
@@ -677,8 +735,10 @@ function App() {
         <SnackbarProvider maxSnack={6} dense>
           <ReduxNotificationBridge offerSettings />
           <WebSocketHandler />
+          <RunNotifier quiet={selectedPlugin === "SlideScanner"} />
           <TouchKeypadHost />
-          <OnboardingTour selectedPlugin={selectedPlugin} />
+          {/* one thing at a time: the guide waits for the homing prompt, and while there is no board */}
+          <OnboardingTour selectedPlugin={selectedPlugin} hold={!homingAsked || homingDialogOpen || noBoard} />
           <FirmwareUpdatePrompt />
           <EmergencyStopBar />
           <CssBaseline />
@@ -728,34 +788,13 @@ function App() {
             </DialogActions>
           </Dialog>
 
-          <Dialog
+          <HomingPrompt
             open={homingDialogOpen}
-            onClose={handleDismissHomingDialog}
-            disableEscapeKeyDown={homingDialogBusy}
-          >
-            <DialogTitle>Homing Recommended</DialogTitle>
-            <DialogContent>
-              <DialogContentText>
-                The machine has not been homed since backend startup. Homing is
-                recommended before moving the stage.
-              </DialogContentText>
-            </DialogContent>
-            <DialogActions>
-              <Button
-                onClick={handleDismissHomingDialog}
-                disabled={homingDialogBusy}
-              >
-                Continue without homing
-              </Button>
-              <Button
-                variant="contained"
-                onClick={handleOpenFrameHoming}
-                disabled={homingDialogBusy}
-              >
-                Open Frame Homing
-              </Button>
-            </DialogActions>
-          </Dialog>
+            busy={homingDialogBusy}
+            onDismiss={handleDismissHomingDialog}
+            onClose={() => setHomingDialogOpen(false)}
+            onDetails={handleOpenFrameHoming}
+          />
 
           <Box sx={{ display: "flex" }}>
             <NavigationDrawer
@@ -781,6 +820,7 @@ function App() {
 
             <Box
               component="main"
+              ref={mainRef}
               sx={{
                 top: topBarHeight,
                 flexGrow: 1,
@@ -788,7 +828,8 @@ function App() {
                 position: "absolute",
                 p:
                   selectedPlugin === "JupyterNotebook" ||
-                  selectedPlugin === "ImJoy"
+                  selectedPlugin === "ImJoy" ||
+                  selectedPlugin === "SlideScanner"
                     ? 0
                     : isMobile || compactLayout
                       ? 1
@@ -805,11 +846,13 @@ function App() {
                 minHeight: `calc(100vh - ${topBarHeight}px)`,
                 overflow:
                   selectedPlugin === "JupyterNotebook" ||
-                  selectedPlugin === "ImJoy"
+                  selectedPlugin === "ImJoy" ||
+                  selectedPlugin === "SlideScanner"
                     ? "hidden"
                     : "auto",
               }}
             >
+              <Suspense fallback={<CircularProgress sx={{ m: "auto" }} />}>
               {selectedPlugin === "LiveView" && (
                 <LiveView
                   // pass down a setter or context for the image if needed
@@ -895,7 +938,7 @@ function App() {
                 />
               )}
               {selectedPlugin === "VizarrViewer" && (
-                <Box sx={{ width: "100%", height: `calc(100vh - ${topBarHeight}px)` }}>
+                <Box sx={{ width: "100%", height: "100%", minHeight: 0 }}>
                   <VizarrViewer
                     zarrUrl={vizarrViewerState.currentUrl}
                     onClose={handleCloseVizarr}
@@ -920,6 +963,7 @@ function App() {
               )}
               {selectedPlugin === "DemoController" && <DemoController />}
               {selectedPlugin === "StageMap" && <StageMapController />}
+              {selectedPlugin === "SlideScanner" && <SlideScanner />}
               {selectedPlugin === "OPM" && <OPMController />}
               {selectedPlugin === "Spectrometer" && <SpectrometerController />}
               {selectedPlugin === "Aufgaben" && <AufgabenController />}
@@ -946,6 +990,7 @@ function App() {
               {selectedPlugin === "MazeGame" && <MazeGameController />}
               {selectedPlugin === "SocketView" && <SocketView />}
               {selectedPlugin === "DesktopApp" && <DesktopAppSettings />}
+              </Suspense>
             </Box>
           </Box>
         </SnackbarProvider>

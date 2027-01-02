@@ -26,6 +26,7 @@ import * as positionSlice from "../../state/slices/PositionSlice.js";
 import apiObjectiveControllerMoveToObjective from "../../backendapi/apiObjectiveControllerMoveToObjective.js";
 import apiPositionerControllerGetPositions from "../../backendapi/apiPositionerControllerGetPositions.js";
 import apiObjectiveControllerSetPositions from "../../backendapi/apiObjectiveControllerSetPositions.js";
+import { useT } from "../../i18n";
 
 const WizardStep4 = ({
   hostIP,
@@ -35,6 +36,7 @@ const WizardStep4 = ({
   activeStep,
   totalSteps,
 }) => {
+  const t = useT();
   const dispatch = useDispatch();
   const positionState = useSelector(positionSlice.getPositionState);
 
@@ -125,7 +127,7 @@ const WizardStep4 = ({
   const handleSaveZ0Position = () => {
     const zVal = currentPositions.Z ?? positionState.z;
     if (zVal == null) return;
-    if (!window.confirm(`Save Z0 focus position as ${zVal}?`)) return;
+    if (!window.confirm(t("Save Z0 focus position as {zVal}?", { zVal }))) return;
     apiObjectiveControllerSetPositions({
       z0: zVal,
       isBlocking: false,
@@ -141,12 +143,11 @@ const WizardStep4 = ({
   return (
     <Box sx={{ p: 2 }}>
       <Typography variant="h5" gutterBottom>
-        Step 4: Calibrate Focus Position Z0
+        {t("Step 4: Calibrate Focus Position Z0")}
       </Typography>
 
       <Alert severity="info" sx={{ mb: 3 }}>
-        Insert objectives into slots 1 and 2, add a sample, switch to objective
-        1, find a feature to focus on, and save the Z0 focus position.
+        {t("Insert objectives into slots 1 and 2, add a sample, switch to objective 1, find a feature to focus on, and save the Z0 focus position.")}
       </Alert>
 
       <Grid container spacing={3}>
@@ -154,7 +155,7 @@ const WizardStep4 = ({
         <Grid item xs={12} md={6}>
           <Paper elevation={2} sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
-              Live View with XYZ Controls
+              {t("Live View with XYZ Controls")}
             </Typography>
             <Box sx={{ height: "400px", border: "1px solid #ccc" }}>
               <LiveViewControlWrapper />
@@ -170,7 +171,7 @@ const WizardStep4 = ({
         <Grid item xs={12} md={6}>
           <Paper elevation={2} sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
-              1. Hardware Setup
+              {t("1. Hardware Setup")}
             </Typography>
             <List dense>
               <ListItem>
@@ -178,8 +179,8 @@ const WizardStep4 = ({
                   <CheckIcon color={setupComplete ? "success" : "disabled"} />
                 </ListItemIcon>
                 <ListItemText
-                  primary="Insert objective lenses into slots 1 and 2"
-                  secondary="Screw in both objectives securely"
+                  primary={t("Insert objective lenses into slots 1 and 2")}
+                  secondary={t("Screw in both objectives securely")}
                 />
               </ListItem>
               <ListItem>
@@ -187,8 +188,8 @@ const WizardStep4 = ({
                   <CheckIcon color={setupComplete ? "success" : "disabled"} />
                 </ListItemIcon>
                 <ListItemText
-                  primary="Insert a sample"
-                  secondary="Place a sample with visible features under the objectives"
+                  primary={t("Insert a sample")}
+                  secondary={t("Place a sample with visible features under the objectives")}
                 />
               </ListItem>
             </List>
@@ -198,13 +199,13 @@ const WizardStep4 = ({
               onClick={() => setSetupComplete(true)}
               disabled={setupComplete}
             >
-              {setupComplete ? "Setup Complete ✓" : "Mark Setup Complete"}
+              {setupComplete ? t("Setup Complete ✓") : t("Mark Setup Complete")}
             </Button>
           </Paper>
 
           <Paper elevation={2} sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
-              2. Switch to Objective 1
+              {t("2. Switch to Objective 1")}
             </Typography>
             <Button
               variant="contained"
@@ -212,29 +213,29 @@ const WizardStep4 = ({
               onClick={handleSwitchToObjective1}
               disabled={!setupComplete || movedToObjective1}
             >
-              {movedToObjective1 ? "On Objective 1 ✓" : "Switch to Objective 1"}
+              {movedToObjective1 ? t("On Objective 1 ✓") : t("Switch to Objective 1")}
             </Button>
           </Paper>
 
           <Paper elevation={2} sx={{ p: 2, mb: 2 }}>
             <Typography variant="h6" gutterBottom>
               <FocusIcon sx={{ mr: 1, verticalAlign: "middle" }} />
-              3. Find Focus
+              {t("3. Find Focus")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 2 }}>
-              Use the XYZ joystick controls below the live view to:
+              {t("Use the XYZ joystick controls below the live view to:")}
             </Typography>
             <List dense>
               <ListItem>
                 <ListItemText
-                  primary="• Move X/Y to find a feature on your sample"
-                  secondary="Use the arrow buttons for X/Y movement"
+                  primary={t("• Move X/Y to find a feature on your sample")}
+                  secondary={t("Use the arrow buttons for X/Y movement")}
                 />
               </ListItem>
               <ListItem>
                 <ListItemText
-                  primary="• Adjust Z to achieve sharp focus"
-                  secondary="Use the +/- buttons for Z movement (focus)"
+                  primary={t("• Adjust Z to achieve sharp focus")}
+                  secondary={t("Use the +/- buttons for Z movement (focus)")}
                 />
               </ListItem>
             </List>
@@ -243,10 +244,10 @@ const WizardStep4 = ({
           <Paper elevation={2} sx={{ p: 2 }}>
             <Typography variant="h6" gutterBottom>
               <SaveIcon sx={{ mr: 1, verticalAlign: "middle" }} />
-              4. Save Z0 Focus Position
+              {t("4. Save Z0 Focus Position")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 2 }}>
-              Current Positions:
+              {t("Current Positions:")}
             </Typography>
             <Typography variant="body2" sx={{ mb: 1 }}>
               X: <strong>{positionState.x ?? currentPositions.X ?? "—"}</strong>, Y:{" "}
@@ -263,15 +264,15 @@ const WizardStep4 = ({
               disabled={!movedToObjective1 || (currentPositions.Z == null && positionState.z == null)}
               startIcon={<SaveIcon />}
             >
-              Save Current Z as Z0
+              {t("Save Current Z as Z0")}
             </Button>
           </Paper>
         </Grid>
       </Grid>
 
       <Alert severity="success" sx={{ mt: 3 }}>
-        <strong>Tip:</strong> Once you have a sharp focus on a feature, click
-        "Save Current Z as Z0" to store this focus position for objective 1.
+        <strong>{t("Tip:")}</strong>{" "}
+        {t("Once you have a sharp focus on a feature, click “Save Current Z as Z0” to store this focus position for objective 1.")}
       </Alert>
     </Box>
   );

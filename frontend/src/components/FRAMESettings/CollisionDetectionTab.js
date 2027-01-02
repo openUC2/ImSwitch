@@ -36,6 +36,8 @@ import apiUC2ConfigControllerResetCollisionAlarm from "../../backendapi/apiUC2Co
 import apiUC2ConfigControllerConfirmSafeHoming from "../../backendapi/apiUC2ConfigControllerConfirmSafeHoming";
 import CollisionProbePanel from "./CollisionProbePanel";
 import CollisionTracePlot, { limits } from "./CollisionTracePlot";
+import { InfoTitle } from "../InfoHint";
+import { useT } from "../../i18n";
 
 /**
  * CollisionDetectionTab — microscope collision sensor (GPIO CAN slave)
@@ -56,6 +58,7 @@ const MODE_AUTO = 0;
 const MODE_MANUAL = 1;
 
 const CollisionDetectionTab = () => {
+  const t = useT();
   const uc2State = useSelector(getUc2State);
   const collisionLatched = uc2State?.collisionLatched ?? false;
   const collisionTrip = uc2State?.collisionTrip ?? false;
@@ -126,27 +129,27 @@ const CollisionDetectionTab = () => {
     withBusy(
       () => apiUC2ConfigControllerSetCollisionMode(newMode === MODE_MANUAL ? "manual" : "auto"),
       newMode === MODE_MANUAL
-        ? "Switched to MANUAL (fixed reference + threshold)"
-        : "Switched to AUTO (adaptive, parameter-free)",
+        ? t("Switched to MANUAL (fixed reference + threshold)")
+        : t("Switched to AUTO (adaptive, parameter-free)"),
     );
   };
 
   const handleCalibrate = () =>
     withBusy(
       () => apiUC2ConfigControllerCalibrateCollisionReference(),
-      "Reference calibrated to current mean",
+      t("Reference calibrated to current mean"),
     );
 
   const handleApplyThreshold = () =>
     withBusy(
       () => apiUC2ConfigControllerSetCollisionThreshold(parseInt(thresholdInput, 10)),
-      `Threshold set to ${thresholdInput} counts`,
+      t("Threshold set to {n} counts", { n: thresholdInput }),
     );
 
   const handleApplySensitivity = () =>
     withBusy(
       () => apiUC2ConfigControllerSetCollisionSensitivity(parseInt(sensitivityInput, 10)),
-      `Sensitivity set to ${sensitivityInput} samples`,
+      t("Sensitivity set to {n} samples", { n: sensitivityInput }),
     );
 
   const handleArmToggle = (event) => {
@@ -155,11 +158,11 @@ const CollisionDetectionTab = () => {
       async () => {
         const res = await apiUC2ConfigControllerArmCollisionProtection(arm);
         // Refused while the sensor already reports a collision (no new edge would come)
-        if (arm && res?.armRefused) throw new Error(`Not armed: ${res.armRefused}`);
+        if (arm && res?.armRefused) throw new Error(t("Not armed: {reason}", { reason: res.armRefused }));
       },
       arm
-        ? "Auto-stop ARMED — a collision cuts bus power and stops all motors"
-        : "Auto-stop disarmed",
+        ? t("Auto-stop ARMED — a collision cuts bus power and stops all motors")
+        : t("Auto-stop disarmed"),
     );
   };
 
@@ -167,12 +170,12 @@ const CollisionDetectionTab = () => {
     withBusy(async () => {
       await apiUC2ConfigControllerResetCollisionAlarm();
       setCrashDialogOpen(false);
-    }, "Collision alarm reset — bus power restored. Run safe frame homing next.");
+    }, t("Collision alarm reset — bus power restored. Run safe frame homing next."));
 
   const handleConfirmHoming = () =>
     withBusy(
       () => apiUC2ConfigControllerConfirmSafeHoming(),
-      "Safe homing confirmed — collision recovery complete",
+      t("Safe homing confirmed — collision recovery complete"),
     );
 
   // ── Derived display ──────────────────────────────────────────────────
@@ -189,14 +192,15 @@ const CollisionDetectionTab = () => {
 
   return (
     <Box>
-      <Typography variant="h6" gutterBottom>
-        Collision Detection
-      </Typography>
-      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        Resistive collision sensor on the CAN GPIO node. In Automatic mode the
-        detector tracks the (slowly drifting) idle level itself and trips on a
-        fast deflection — no calibration required.
-      </Typography>
+      <InfoTitle
+        info={
+          <>
+            {t("Resistive collision sensor on the CAN GPIO node. In Automatic mode the detector tracks the (slowly drifting) idle level itself and trips on a fast deflection — no calibration required.")}
+          </>
+        }
+      >
+        {t("Collision Detection")}
+      </InfoTitle>
 
       {/* ── Post-crash recovery ────────────────────────────────────── */}
       {collisionRequiresHoming && (
@@ -205,13 +209,12 @@ const CollisionDetectionTab = () => {
           sx={{ mb: 2 }}
           action={
             <Button color="inherit" size="small" onClick={handleConfirmHoming} disabled={busy}>
-              HOMING DONE
+              {t("HOMING DONE")}
             </Button>
           }
         >
-          <AlertTitle>Safe homing required</AlertTitle>
-          A collision invalidated the stage position. Run{" "}
-          <b>Frame Homing &amp; Transport</b>, then confirm here to complete recovery.
+          <AlertTitle>{t("Safe homing required")}</AlertTitle>
+          {t("A collision invalidated the stage position. Run “Frame Homing & Transport”, then confirm here to complete recovery.")}
         </Alert>
       )}
 
@@ -223,15 +226,15 @@ const CollisionDetectionTab = () => {
           sx={{ mb: 2 }}
           action={
             <Button color="inherit" size="small" onClick={handleResetAlarm} disabled={busy}>
-              RESET ALARM
+              {t("RESET ALARM")}
             </Button>
           }
         >
-          Collision detected{collisionEvent?.filtered !== undefined
-            ? ` (sensor=${collisionEvent.filtered})`
-            : ""}
-          . {collisionArmedLive ? "Bus power cut, motors stopped." : "Auto-stop was NOT armed."}{" "}
-          Inspect the stage, clear the obstruction, then reset (restores power).
+          {collisionEvent?.filtered !== undefined
+            ? t("Collision detected (sensor value {value}).", { value: collisionEvent.filtered })
+            : t("Collision detected.")}{" "}
+          {collisionArmedLive ? t("Bus power cut, motors stopped.") : t("Auto-stop was NOT armed.")}{" "}
+          {t("Inspect the stage, clear the obstruction, then reset (restores power).")}
         </Alert>
       ) : (
         <Alert
@@ -239,7 +242,7 @@ const CollisionDetectionTab = () => {
           icon={tripped ? <WarningAmberIcon /> : <CheckCircleIcon />}
           sx={{ mb: 2 }}
         >
-          {tripped ? "Sensor currently out of band" : "No collision — sensor within idle band"}
+          {tripped ? t("Sensor currently out of band") : t("No collision — sensor within idle band")}
         </Alert>
       )}
 
@@ -252,8 +255,8 @@ const CollisionDetectionTab = () => {
           size="small"
           disabled={busy}
         >
-          <ToggleButton value={MODE_AUTO}>Automatic (recommended)</ToggleButton>
-          <ToggleButton value={MODE_MANUAL}>Manual</ToggleButton>
+          <ToggleButton value={MODE_AUTO}>{t("Automatic (recommended)")}</ToggleButton>
+          <ToggleButton value={MODE_MANUAL}>{t("Manual")}</ToggleButton>
         </ToggleButtonGroup>
       </Box>
 
@@ -266,11 +269,11 @@ const CollisionDetectionTab = () => {
         <Grid item xs={12} md={6}>
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle1" gutterBottom>
-              Live sensor values
+              {t("Live sensor values")}
             </Typography>
             {pollError && (
               <Alert severity="warning" sx={{ mb: 1 }}>
-                Poll failed: {pollError}
+                {t("Poll failed: {pollError}", { pollError })}
               </Alert>
             )}
             {!status && !pollError && <CircularProgress size={24} />}
@@ -278,19 +281,19 @@ const CollisionDetectionTab = () => {
               <Grid container spacing={1}>
                 <Grid item xs={6}>
                   <Typography variant="body2">
-                    Filtered: <b>{status.filtered}</b>
+                    {t("Filtered:")} <b>{status.filtered}</b>
                   </Typography>
                 </Grid>
                 <Grid item xs={6}>
-                  <Tooltip title={isAuto ? "Adaptive baseline (tracks slow drift)" : "Rolling mean — calibration source"}>
+                  <Tooltip title={isAuto ? t("Adaptive baseline (tracks slow drift)") : t("Rolling mean — calibration source")}>
                     <Typography variant="body2">
-                      {isAuto ? "Baseline" : "Mean"}: <b>{isAuto ? baseline : mean}</b>
+                      {isAuto ? t("Baseline") : t("Mean")}: <b>{isAuto ? baseline : mean}</b>
                     </Typography>
                   </Tooltip>
                 </Grid>
                 <Grid item xs={6}>
                   <Typography variant="body2">
-                    Deviation:{" "}
+                    {t("Deviation:")}{" "}
                     <Chip
                       size="small"
                       label={
@@ -310,20 +313,20 @@ const CollisionDetectionTab = () => {
                 </Grid>
                 <Grid item xs={6}>
                   {isAuto ? (
-                    <Tooltip title="Robust noise scale (sigma). Trip band = max(10·sigma, 40).">
+                    <Tooltip title={t("Robust noise scale (sigma). Trip band = max(10·sigma, 40).")}>
                       <Typography variant="body2">
-                        Noise σ: <b>{sigma}</b>
+                        {t("Noise σ:")} <b>{sigma}</b>
                       </Typography>
                     </Tooltip>
                   ) : (
                     <Typography variant="body2">
-                      Reference: <b>{reference}</b>
+                      {t("Reference:")} <b>{reference}</b>
                     </Typography>
                   )}
                 </Grid>
                 <Grid item xs={6}>
                   <Typography variant="body2">
-                    E-stop: <b>{status.estop ? "PRESSED" : "released"}</b>
+                    {t("E-stop:")} <b>{status.estop ? t("PRESSED") : t("released")}</b>
                   </Typography>
                 </Grid>
                 <Grid item xs={6}>
@@ -335,7 +338,7 @@ const CollisionDetectionTab = () => {
                         onChange={(e) => setPollingPaused(e.target.checked)}
                       />
                     }
-                    label="Pause polling"
+                    label={t("Pause polling")}
                   />
                 </Grid>
               </Grid>
@@ -348,13 +351,12 @@ const CollisionDetectionTab = () => {
                 disabled={busy || collisionLatched}
                 fullWidth
               >
-                Calibrate — use current mean ({mean ?? "…"}) as reference
+                {t("Calibrate — use current mean ({mean}) as reference", { mean: mean ?? "…" })}
               </Button>
             )}
             {isAuto && (
               <Typography variant="caption" color="text.secondary" sx={{ mt: 2, display: "block" }}>
-                Automatic mode needs no calibration — the baseline and noise
-                scale adapt continuously; the threshold caps the trip band.
+                {t("Automatic mode needs no calibration — the baseline and noise scale adapt continuously; the threshold caps the trip band.")}
               </Typography>
             )}
           </Paper>
@@ -364,44 +366,44 @@ const CollisionDetectionTab = () => {
         <Grid item xs={12} md={6}>
           <Paper sx={{ p: 2 }}>
             <Typography variant="subtitle1" gutterBottom>
-              {isAuto ? "Protection" : "Detection settings"}
+              {isAuto ? t("Protection") : t("Detection settings")}
             </Typography>
 
             <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
               <Grid item xs={8}>
                 <TextField
-                  label="Threshold (ADC counts)"
+                  label={t("Threshold (ADC counts)")}
                   type="number"
                   size="small"
                   fullWidth
                   value={thresholdInput}
                   onChange={(e) => setThresholdInput(e.target.value)}
                   helperText={isAuto
-                    ? "The trip band stays between half of this and this (6σ in between). Raise it if moving the turret trips"
-                    : "Allowed deviation from the reference"}
+                    ? t("The trip band stays between half of this and this (6σ in between). Raise it if moving the turret trips")
+                    : t("Allowed deviation from the reference")}
                 />
               </Grid>
               <Grid item xs={4}>
                 <Button variant="outlined" onClick={handleApplyThreshold} disabled={busy || thresholdInput === ""} fullWidth>
-                  Apply
+                  {t("Apply")}
                 </Button>
               </Grid>
             </Grid>
             <Grid container spacing={1} alignItems="center" sx={{ mb: 1 }}>
               <Grid item xs={8}>
                 <TextField
-                  label="Sensitivity (samples)"
+                  label={t("Sensitivity (samples)")}
                   type="number"
                   size="small"
                   fullWidth
                   value={sensitivityInput}
                   onChange={(e) => setSensitivityInput(e.target.value)}
-                  helperText="Consecutive readings (50/s) beyond the band to trip: a brief jolt, e.g. the turret starting, does not count"
+                  helperText={t("Consecutive readings (50/s) beyond the band to trip: a brief jolt, e.g. the turret starting, does not count")}
                 />
               </Grid>
               <Grid item xs={4}>
                 <Button variant="outlined" onClick={handleApplySensitivity} disabled={busy || sensitivityInput === ""} fullWidth>
-                  Apply
+                  {t("Apply")}
                 </Button>
               </Grid>
             </Grid>
@@ -415,14 +417,14 @@ const CollisionDetectionTab = () => {
                   disabled={busy}
                 />
               }
-              label="Arm auto-stop: a collision cuts bus power and stops ALL motors"
+              label={t("Arm auto-stop: a collision cuts bus power and stops ALL motors")}
             />
             <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>
               {status?.autostop === undefined
-                ? "The CAN master's own stop: not in this firmware (ImSwitch stops alone)."
+                ? t("The CAN master's own stop: not in this firmware (ImSwitch stops alone).")
                 : status.autostop
-                  ? "The CAN master stops on its own too, without waiting for ImSwitch."
-                  : "The CAN master's own stop is off (it follows this switch)."}
+                  ? t("The CAN master stops on its own too, without waiting for ImSwitch.")
+                  : t("The CAN master's own stop is off (it follows this switch).")}
             </Typography>
 
             {feedback && (
@@ -441,27 +443,25 @@ const CollisionDetectionTab = () => {
       {/* ── Crash popup ─────────────────────────────────────────────── */}
       <Dialog open={crashDialogOpen} onClose={() => setCrashDialogOpen(false)}>
         <DialogTitle sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-          <WarningAmberIcon color="error" /> Crash detected
+          <WarningAmberIcon color="error" />{" "}{t("Crash detected")}
         </DialogTitle>
         <DialogContent>
           <DialogContentText>
-            The collision sensor detected a crash
-            {collisionEvent?.filtered !== undefined ? ` (sensor value ${collisionEvent.filtered})` : ""}.{" "}
+            {collisionEvent?.filtered !== undefined
+              ? t("The collision sensor detected a crash (sensor value {value}).", { value: collisionEvent.filtered })
+              : t("The collision sensor detected a crash.")}{" "}
             {collisionArmedLive
-              ? "Bus power was cut and all motors stopped."
-              : "Auto-stop was not armed — check the stage immediately."}
+              ? t("Bus power was cut and all motors stopped.")
+              : t("Auto-stop was not armed — check the stage immediately.")}
             <br />
             <br />
-            Recovery: inspect the microscope and remove the obstruction, then
-            reset the alarm (this restores bus power). Afterwards run a safe{" "}
-            <b>Frame Homing &amp; Transport</b> — motor positions are no longer
-            trustworthy after a crash.
+            {t("Recovery: inspect the microscope and remove the obstruction, then reset the alarm (this restores bus power). Afterwards run a safe “Frame Homing & Transport” — motor positions are no longer trustworthy after a crash.")}
           </DialogContentText>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setCrashDialogOpen(false)}>Close</Button>
+          <Button onClick={() => setCrashDialogOpen(false)}>{t("Close")}</Button>
           <Button variant="contained" color="error" onClick={handleResetAlarm} disabled={busy}>
-            Situation cleared — reset &amp; restore power
+            {t("Situation cleared — reset & restore power")}
           </Button>
         </DialogActions>
       </Dialog>

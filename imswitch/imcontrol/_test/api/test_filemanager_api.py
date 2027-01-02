@@ -1,11 +1,13 @@
 """
 FileManager API tests for ImSwitch backend.
 """
+import io
 import os
 import shutil
 from pathlib import Path
 import uuid
 import tempfile
+import zipfile
 
 import pytest
 
@@ -104,7 +106,7 @@ def test_filemanager_flow(api_server, filemanager_root):
     # Delete renamed file
     response = api_server.delete(
         "/imswitch/api/FileManager",
-        json={"ids": [str(Path(dest_rel) / new_name)]},
+        json={"ids": [f"{dest_rel}/{new_name}"]},
     )
     assert response.status_code == 200
 
@@ -186,3 +188,23 @@ def test_filemanager_download_and_preview(api_server, filemanager_root):
     response = api_server.get(f"/imswitch/api/FileManager/preview{uploaded_rel}")
     assert response.status_code == 200
     assert b"preview-data" in response.content
+
+
+def test_filemanager_folder_download_leaves_nothing_behind(api_server, filemanager_root):
+    root_rel = _create_folder(api_server, filemanager_root)["path"]
+    _upload_file(api_server, root_rel, "a.txt", b"first")
+    sub_rel = _create_folder(api_server, "sub", root_rel)["path"]
+    _upload_file(api_server, sub_rel, "b.txt", b"second")
+
+    response = api_server.get(f"/imswitch/api/FileManager/download{root_rel}")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert int(response.headers["content-length"]) == len(response.content)
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.read(f"{filemanager_root}/a.txt") == b"first"
+        assert archive.read(f"{filemanager_root}/sub/b.txt") == b"second"
+    assert not (_base_data_path() / f"{filemanager_root}.zip").exists()
+
+    response = api_server.get("/imswitch/api/FileManager/files", params={"path": root_rel})
+    assert response.json() == [{"path": f"{root_rel}/a.txt", "size": 5},
+                               {"path": f"{root_rel}/sub/b.txt", "size": 6}]

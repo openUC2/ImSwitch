@@ -9,9 +9,12 @@ setup-JSON options and the optional check after connect.
 """
 import tempfile
 import threading
+import time
 from pathlib import Path
 
-from imswitch.imcommon.model import APIExport
+from uc2rest import PROTOCOL
+
+from imswitch.imcommon.model import APIExport, ostools
 from imswitch.imcontrol.controller.busy import busy_reasons
 from imswitch.imcontrol.model.canbus import CanNetwork, UpdateHooks, device_mapping
 from imswitch.imcontrol.model.canbus.firmware_server import DEFAULT_GITHUB_REPO
@@ -20,9 +23,10 @@ from imswitch.imcontrol.model.canbus.firmware_server import DEFAULT_GITHUB_REPO
 from imswitch.imcontrol.model.SetupInfo import UC2ConfigInfo
 
 DEFAULT_FIRMWARE_URL = "http://host.docker.internal/firmware"
-# Seconds after startup before the opt-in firmware check: lets the serial
+# Seconds after startup before the firmware check: lets the serial
 # link, the CAN nodes' boot-up and the HTTP server settle.
 STARTUP_CHECK_DELAY_S = 20
+RESTART_NOTICE_S = 3  # the web app asks every 2 s how far the automatic update is
 
 
 class _ManagerLink:
@@ -33,18 +37,17 @@ class _ManagerLink:
         self._manager, self._log = manager, logger
 
     def release(self):
-        for step in ("interruptSerialCommunication", "closeSerial"):
-            try:
-                getattr(self._manager, step)()
-            except Exception as e:
-                self._log.warning(f"{step} before USB flashing failed (non-fatal): {e}")
+        try:
+            self._manager.closeSerial()
+        except AttributeError:
+            pass        # no connection
 
     def restore(self):
         self._log.info("Reconnecting ImSwitch to master after flashing…")
-        self._manager.initSerial(baudrate=None)
+        self._manager.initSerial()
 
     def current_port(self):
-        return getattr(self._manager, "serialport", None)
+        return self._manager.serialport
 
 
 class CanNetworkApiMixin:
@@ -61,24 +64,16 @@ class CanNetworkApiMixin:
                               before_update=self._lasers_off, motor_restarted=self._rearm_homing),
             emit_ota=self.sigOTAStatusUpdate.emit, emit_usb=self.sigUSBFlashStatusUpdate.emit,
             logger=self._logger, firmware_release=getattr(uc2, "firmwareRelease", None),
-            github_repo=getattr(uc2, "firmwareGithubRepo", None))
+            github_repo=getattr(uc2, "firmwareGithubRepo", None), protocol=PROTOCOL)
         self._fw_prompt = None  # result of the check after connect
-        self._register_can_scan_callback()
-        if self._check_firmware_on_connect():
-            timer = threading.Timer(STARTUP_CHECK_DELAY_S, self._startup_firmware_check)
+        self._fw_automatic = None  # the update of boards that do not fit: getFirmwareUpdatePrompt
+        check = self._startup_firmware_check if self._check_firmware_on_connect() else None
+        if (manager.problem() or {}).get("solution") == "update" and getattr(uc2, "autoUpdateFirmware", False):
+            self._fw_automatic, check = {"state": "waiting"}, self._update_misfits
+        if check:
+            timer = threading.Timer(STARTUP_CHECK_DELAY_S, check)
             timer.daemon = True
             timer.start()
-
-    def _register_can_scan_callback(self):
-        """Forward scan results the firmware pushes to sigUpdateCANDevices."""
-        can = getattr(getattr(self._master.UC2ConfigManager, "ESP32", None), "can", None)
-        if can is None:
-            self._logger.warning("ESP32 CAN not available - CAN scan callbacks won't work")
-            return
-        try:
-            can.register_callback(0, self._commChannel.sigUpdateCANDevices.emit)
-        except Exception as e:
-            self._logger.error(f"Could not register CAN callback: {e}")
 
     # ── bus ─────────────────────────────────────────────────────────────────
 
@@ -166,13 +161,12 @@ class CanNetworkApiMixin:
     # ── CAN streaming OTA ───────────────────────────────────────────────────
 
     @APIExport(runOnUIThread=False)
-    def startCANStreamingOTA(self, can_id: int, firmware_url: str = None, baud: int = None):
+    def startCANStreamingOTA(self, can_id: int):
         """Update one node over CAN (blocks until done): download + sha256
         check, stream with up to 3 attempts, wait for the node to report the
         new version. {"status": "busy"} while another upload or a USB flash
-        uses the port. *firmware_url* is ignored; *baud* defaults to the link's.
-        Progress on sigOTAStatusUpdate."""
-        return self._can_network.ota.start(int(can_id), baud=baud)
+        uses the port. Progress on sigOTAStatusUpdate."""
+        return self._can_network.ota.start(int(can_id))
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def startMultipleCANStreamingOTA(self, can_ids: list[int], delay_between: int = 5):
@@ -255,21 +249,18 @@ class CanNetworkApiMixin:
         return self._can_network.usb.cancel_request()
 
     @APIExport(runOnUIThread=False, requestType="POST")
-    def sendCanAddress(self, port: str = "", address: int = 1, baud: int = 115200,
-                       timeout: float = 2.0, skip_flash: bool = False):
+    def sendCanAddress(self, port: str = "", address: int = 1, baud: int = 115200):
         """Assign CAN *address* to a freshly flashed board on its own serial
-        *port*; detects boot loops and checks /state_get afterwards.
-        *skip_flash* is accepted for compatibility and ignored."""
-        return self._can_network.usb.send_can_address(port, address=address, baud=baud,
-                                                      timeout=timeout)
+        *port*, if a firmware runs there that fits this ImSwitch."""
+        return self._can_network.usb.send_can_address(port, address=address, baud=baud)
 
     @APIExport(runOnUIThread=False)
-    def probeDeviceState(self, port: str = "", baud: int = 115200, timeout: float = 2.0):
+    def probeDeviceState(self, port: str = "", baud: int = 115200):
         """/state_get on a board's own serial port: is the firmware running?"""
-        return self._can_network.usb.probe_state(port, baud=baud, timeout=timeout)
+        return self._can_network.usb.probe_state(port, baud=baud)
 
     @APIExport(runOnUIThread=False)
-    def getRecommendedFirmware(self, port: str = "", baud: int = 115200, timeout: float = 2.0):
+    def getRecommendedFirmware(self, port: str = "", baud: int = 115200):
         """Which image on the firmware server fits a board, from what its
         firmware reports over serial (/state_get: fwImage, pindef, CAN id).
 
@@ -286,17 +277,15 @@ class CanNetworkApiMixin:
         own_port = usb.link.current_port()
         if not port or port == own_port:
             identity = self.getFirmwareInfo() or {}
-            if identity.get("status") == "error" or not identity.get("connected"):
+            if not identity.get("pindef"):
                 return {"status": "error", "source": "imswitch", "port": own_port,
                         "message": "ImSwitch is not connected to a board. Pick the board's "
                                    "serial port to probe it directly."}
-            if identity.get("isMaster") and not identity.get("canId"):
-                identity = {**identity, "canId": 1}
             found = {"status": "success", "source": "imswitch", "port": own_port,
                      "chip": usb.detect_chip(own_port) if own_port else None,
                      "identity": identity}
         else:
-            found = usb.identify(port, baud=baud, timeout=timeout)
+            found = usb.identify(port, baud=baud)
             if found.get("status") != "success":
                 return {**found, "source": "port"}
             found["source"] = "port"
@@ -304,16 +293,15 @@ class CanNetworkApiMixin:
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def testDeviceAction(self, port: str = "", device_type: str = "motor", baud: int = 115200,
-                         timeout: float = 2.0, stepperid: int = 1, speed: int = 2000,
-                         position: int = 1000, isabs: int = 0, r: int = 25, g: int = 25,
-                         b: int = 25, led_action: str = "fill", laserid: int = 1,
-                         laserval: int = 118):
+                         stepperid: int = 1, speed: int = 2000, position: int = 1000,
+                         r: int = 25, g: int = 25, b: int = 25, led_action: str = "fill",
+                         laserid: int = 1, laserval: int = 118):
         """Make a freshly flashed slave on its own serial *port* do something
-        visible: device_type "motor" (moves!), "ledarray" or "laser"."""
+        visible: device_type "motor" (moves by *position* steps!), "ledarray" or "laser"."""
         return self._can_network.usb.test_action(
-            port, device_type=device_type, baud=baud, timeout=timeout, stepperid=stepperid,
-            speed=speed, position=position, isabs=isabs, r=r, g=g, b=b, led_action=led_action,
-            laserid=laserid, laserval=laserval)
+            port, device_type=device_type, baud=baud, stepperid=stepperid, speed=speed,
+            position=position, r=r, g=g, b=b, led_action=led_action, laserid=laserid,
+            laserval=laserval)
 
     # ── versions and the prompted update ────────────────────────────────────
 
@@ -323,13 +311,15 @@ class CanNetworkApiMixin:
         {status, firmware_server, server_version, server_commit_time,
         updates_available, devices: [{canId, deviceTypeStr, connection
         ("usb"|"can"), installed_version, build, mac, filename, image_source,
-        available_version, update_status}]}. update_status: up_to_date |
-        update_available | device_newer | unknown | no_firmware | unreachable."""
+        available_version, protocol, update_status}]}. update_status: up_to_date |
+        update_available | device_newer | unknown | no_firmware | unreachable |
+        misfit (its firmware does not fit this ImSwitch)."""
         return self._can_network.updater.check(timeout=timeout, probe_range=probe_range)
 
     @APIExport(runOnUIThread=False, requestType="POST")
     def startFirmwareUpdate(self, can_ids: list[int] = None, include_master: bool = False) -> dict:
-        """Update boards to the server's version, unattended (background).
+        """Update boards to the server's version, unattended (background). Nothing
+        is flashed when an image speaks another protocol than this ImSwitch.
 
         Refused ({"status": "refused", "reasons"}) while an experiment,
         recording, workflow or timelapse runs, a stage or the objective moves,
@@ -341,7 +331,7 @@ class CanNetworkApiMixin:
         boards must then be listed explicitly and are not verified.
 
         :param can_ids: nodes to update (body: JSON array; default: every
-                        node whose status is update_available)
+                        node whose status is update_available or misfit)
         :param include_master: also flash the USB-connected master, last
         """
         return self._can_network.updater.start(can_ids=can_ids, include_master=include_master)
@@ -380,14 +370,14 @@ class CanNetworkApiMixin:
         return reasons
 
     def _stage_moving(self) -> bool:
-        """Frame homing, or a motor the firmware reports busy (/motor_get isbusy)."""
+        """Frame homing, or a motor that the board says is moving."""
         manager = getattr(self._master, "positionersManager", None)
         for name in (manager.getAllDeviceNames() if manager else []):
             positioner = manager[name]
             if getattr(positioner, "isFrameHomingActive", lambda: False)():
                 return True
             motor = getattr(positioner, "_motor", None)
-            if motor is not None and hasattr(motor, "isBusy") and motor.isBusy(None):
+            if hasattr(motor, "state") and any(axis.moving for axis in motor.state().values()):
                 return True
         return False
 
@@ -433,18 +423,66 @@ class CanNetworkApiMixin:
             result = self.checkFirmwareUpdates()
             if result.get("updates_available"):
                 self._fw_prompt = result
-                self.sigFirmwareUpdatesAvailable.emit(result)
+                self.sigFirmwareUpdatesAvailable.emit(self.getFirmwareUpdatePrompt())
                 self._logger.info(f"{result['updates_available']} board(s) can be updated to "
                                   f"{result.get('server_version')}")
         except Exception as e:
             self._logger.warning(f"Firmware check after connect failed: {e}")
 
+    def _update_misfits(self):
+        """Boards whose firmware does not fit this ImSwitch get one that does: until then there is no
+        stage, laser or LED. The user starts it (updateFirmwareToFit), or it starts by itself, once
+        (uc2Config.autoUpdateFirmware). ImSwitch restarts afterwards, to find them."""
+        updater = self._can_network.updater
+        try:
+            started = updater.start(only_misfits=True)
+            if started["status"] == "refused":
+                raise RuntimeError(" ".join(started["reasons"]))
+            self._tell_automatic("running")
+            updater.thread.join()
+            if updater.state["state"] != "success":
+                raise RuntimeError(" ".join([updater.state["message"], *(
+                    step["message"] for step in updater.state["steps"] if step["status"] == "failed")]))
+            problem = self._master.UC2ConfigManager.problem() or {}
+            if problem.get("solution") != "restart" or updater.blockers():
+                return self._tell_automatic("done")
+            self._logger.warning("The firmware of every board fits now. ImSwitch restarts")
+            self._tell_automatic("restarting")
+            time.sleep(RESTART_NOTICE_S)
+            ostools.restartSoftware(forceConfigFile=True)  # the same setup: the start homes axes
+        except Exception as e:
+            self._logger.error(f"The firmware does not fit, and the update did not work: {e}")
+            self._tell_automatic("failed", str(e))
+
+    @APIExport(runOnUIThread=False, requestType="POST")
+    def updateFirmwareToFit(self) -> dict:
+        """Flash every board whose firmware speaks an older protocol than this ImSwitch, the one on
+        USB first, then restart ImSwitch, which may home axes. Returns at once;
+        getFirmwareUpdatePrompt() says how far it is ("automatic")."""
+        problem = self._master.UC2ConfigManager.problem() or {}
+        if problem.get("solution") == "update" and (self._fw_automatic or {}).get("state") not in ("waiting", "running"):
+            self._tell_automatic("waiting")
+            threading.Thread(target=self._update_misfits, name="FirmwareToFit", daemon=True).start()
+        return self.getFirmwareUpdatePrompt()
+
+    def _tell_automatic(self, state, message=""):
+        self._fw_automatic = {"state": state, "message": message}
+        self.sigFirmwareUpdatesAvailable.emit(self.getFirmwareUpdatePrompt())
+
     @APIExport(runOnUIThread=False)
     def getFirmwareUpdatePrompt(self) -> dict:
         """Result of the check after connect when it found updates, else
         {"updates_available": 0}. The frontend reads it on connect
-        (sigFirmwareUpdatesAvailable is lost if no browser was open)."""
-        return self._fw_prompt or {"updates_available": 0}
+        (sigFirmwareUpdatesAvailable is lost if no browser was open).
+
+        "problem" is there while the stage, lasers and LEDs of the board are
+        missing: {"message", "solution": "update" its firmware, "restart"
+        ImSwitch because the board fits by now, or None, "automatic": {"state":
+        waiting|running|restarting|done|failed, "message"} of that update once
+        updateFirmwareToFit or ImSwitch itself has started it, or None}."""
+        prompt = self._fw_prompt or {"updates_available": 0}
+        problem = self._master.UC2ConfigManager.problem()
+        return {**prompt, "problem": {**problem, "automatic": self._fw_automatic}} if problem else prompt
 
     @APIExport(runOnUIThread=False)
     def getFirmwareCheckOnConnect(self) -> dict:

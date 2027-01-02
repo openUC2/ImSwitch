@@ -7,6 +7,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Box, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import createAxiosInstance from "../../backendapi/createAxiosInstance";
+import { useT } from "../../i18n";
 
 const POLL_MS = 1000;
 const W = 720;
@@ -72,6 +73,7 @@ function Panel({ samples, t0, t1, series, yLabel, trips, theme }) {
 }
 
 export default function CollisionTracePlot({ paused = false, onStatus }) {
+  const t = useT();
   const theme = useTheme();
   const [windowS, setWindowS] = useState(60);
   const [samples, setSamples] = useState([]);
@@ -121,36 +123,34 @@ export default function CollisionTracePlot({ paused = false, onStatus }) {
     <Box>
       <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.5 }}>
         <Typography variant="subtitle2" sx={{ flex: 1 }}>
-          Sensor signal (last {windowS} s, 5 readings/s)
+          {t("Sensor signal (last {windowS} s, 5 readings/s)", { windowS })}
         </Typography>
         <ToggleButtonGroup size="small" exclusive value={windowS}
           onChange={(_e, v) => v && setWindowS(v)}>
           {[30, 60, 300].map((v) => (
-            <ToggleButton key={v} value={v}>{v < 60 ? `${v} s` : `${v / 60} min`}</ToggleButton>
+            <ToggleButton key={v} value={v}>{v < 60 ? `${v} s` : t("{v} min", { v: v / 60 })}</ToggleButton>
           ))}
         </ToggleButtonGroup>
       </Box>
       {shown.length < 2 ? (
-        <Typography variant="body2" color="text.secondary">Waiting for the sensor…</Typography>
+        <Typography variant="body2" color="text.secondary">{t("Waiting for the sensor…")}</Typography>
       ) : (
         <>
-          <Panel samples={shown} t0={t0} t1={t1} theme={theme} trips={trips} yLabel="counts"
+          <Panel samples={shown} t0={t0} t1={t1} theme={theme} trips={trips} yLabel={t("counts")}
             series={[
               { name: "raw", get: (s) => s.raw, color: theme.palette.text.disabled, width: 0.8 },
               { name: "filtered", get: (s) => s.filtered, color: blue },
               { name: "rest", get: (s) => (Number(s.mode) === 1 ? s.reference : s.mean),
                 color: theme.palette.text.primary, dash: "5 3" },
             ]} />
-          <Panel samples={shown} t0={t0} t1={t1} theme={theme} trips={trips} yLabel="deviation"
+          <Panel samples={shown} t0={t0} t1={t1} theme={theme} trips={trips} yLabel={t("deviation")}
             series={[
               { name: "deviation", get: (s) => s.deviation, color: blue },
               { name: "trip", get: (s) => limits(s).trip, color: red },
               { name: "clear", get: (s) => limits(s).clear, color: red, dash: "4 3", width: 1 },
             ]} />
           <Typography variant="caption" color="text.secondary">
-            Top: raw (grey), filtered (blue), rest level (dashed: AUTO baseline or MANUAL reference).
-            Bottom: deviation from the rest level (blue), trip limit (red) and clear limit (dashed);
-            red background: the board reports a collision.
+            {t("Top: raw (grey), filtered (blue), rest level (dashed: AUTO baseline or MANUAL reference). Bottom: deviation from the rest level (blue), trip limit (red) and clear limit (dashed); red background: the board reports a collision.")}
           </Typography>
         </>
       )}

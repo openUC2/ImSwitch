@@ -39,7 +39,7 @@ class TravelLimitsMissing(SilaIOError):
 
 
 class LimitReached(SilaIOError):
-    """ImSwitch refused the target: travel limit or focus ceiling."""
+    """ImSwitch refused the target: travel range or Z limit."""
     code = "StageLimitReached"
 
 
@@ -49,7 +49,7 @@ class FocusSafety(SilaIOError):
 
 
 class FocusGuardMissing(SilaIOError):
-    """No focus ceiling on a real stage."""
+    """No Z limit on a real stage."""
     code = "FocusGuardNotSet"
 
 

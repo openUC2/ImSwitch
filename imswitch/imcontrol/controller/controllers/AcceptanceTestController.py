@@ -204,7 +204,7 @@ class AcceptanceTestController(ImConWidgetController):
             }
 
 
-    @APIExport(runOnUIThread=True)
+    @APIExport(runOnUIThread=True, runInThreadpool=True)
     def moveToTestPosition(self, positionerName: str = None, x: float = 10000, y: float = 10000, z: float = -1000, a: float = 1000) -> Dict:
         """
         Move stage to a predefined test position.

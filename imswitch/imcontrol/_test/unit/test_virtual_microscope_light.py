@@ -1,6 +1,13 @@
-"""Virtual microscope: one light channel does not switch another off; snaps are fresh."""
+"""Virtual microscope: one light channel does not switch another off; snaps are fresh; the camera
+takes a picture for every software trigger."""
+import time
+from types import SimpleNamespace
+
 import numpy as np
 
+from imswitch.imcontrol._test.unit.simulated_stage import wait_for
+from imswitch.imcontrol.model import DetectorInfo
+from imswitch.imcontrol.model.managers.detectors.VirtualCameraManager import VirtualCameraManager
 from imswitch.imcontrol.model.managers.rs232.VirtualMicroscopeManager import VirtualMicroscopy
 
 
@@ -22,3 +29,29 @@ def test_get_last_returns_the_newest_queued_frame():
     frame, number = camera.getLast(returnFrameNumber=True)
     assert number == 2 and frame[0, 0] == 2 and camera.frame_queue.empty()
     camera.acquisition_active = False
+
+
+def test_a_picture_for_every_software_trigger_and_none_without():
+    scope, numbers = VirtualMicroscopy("smlm"), []
+    camera = VirtualCameraManager(DetectorInfo(None, None, "VirtualCameraManager", {"virtcam": {}}, forAcquisition=True),
+                                  "cam", rs232sManager={"VirtualMicroscope": SimpleNamespace(_camera=scope.camera)})
+    camera.setFrameTap(lambda picture, number, timestamp: numbers.append(number))
+    assert camera.setTriggerSource("Internal trigger")
+    camera.startAcquisition()
+    assert camera._running
+    camera.getLatestFrame()                 # the live view asks for pictures all the time
+    time.sleep(0.3)
+    assert numbers == []
+    for n in range(1, 4):
+        camera.sendSoftwareTrigger()
+        wait_for(lambda: len(numbers) == n)
+        camera.getLatestFrame()
+    assert numbers == [1, 2, 3]             # no gap: that would be a lost picture
+    camera.setTriggerSource("External trigger")
+    camera.sendSoftwareTrigger()
+    time.sleep(0.3)
+    assert len(numbers) == 3
+    camera.setTriggerSource("Continuous")
+    wait_for(lambda: len(numbers) > 5)
+    camera.stopAcquisition()
+    assert not camera._running

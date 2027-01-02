@@ -16,7 +16,7 @@ const apiObjectiveControllerMoveToObjective = async (slot, skipZ = false) => {
 
     if (!ack.accepted) {
       const reason = ack.reason ? ` (${ack.reason})` : "";
-      throw new Error(`Objective move rejected${reason}`);
+      throw new Error(ack.message || `Objective move rejected${reason}`);
     }
 
     return ack;

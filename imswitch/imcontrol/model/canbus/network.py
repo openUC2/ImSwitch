@@ -23,13 +23,15 @@ class CanNetwork:
                  release() / restore() / current_port() — esptool needs the
                  port to itself
     :param hooks: what the host contributes to an update (UpdateHooks)
+    :param protocol: the number of the protocol the host speaks; the update brings no image of
+                     another one onto a board. None = not checked
     :param emit_ota: called with every CAN OTA status payload
     :param emit_usb: called with every USB flash status payload
     """
 
     def __init__(self, client, firmware_url: str, cache_dir: Path, link,
                  hooks: UpdateHooks = None, emit_ota=None, emit_usb=None, logger=None,
-                 firmware_release: str = None, github_repo: str = None):
+                 firmware_release: str = None, github_repo: str = None, protocol: int = None):
         self.guard = SerialPortGuard()
         self.server = FirmwareServer(firmware_url, cache_dir, logger, github_repo=github_repo,
                                      release=firmware_release)
@@ -37,4 +39,4 @@ class CanNetwork:
         self.ota = CanOta(client, self.server, self.bus, self.guard, emit_ota, logger)
         self.usb = UsbFlasher(self.server, self.guard, link, emit_usb, logger)
         self.updater = FirmwareUpdater(self.server, self.bus, self.ota, self.usb, self.guard,
-                                       hooks or UpdateHooks(), logger)
+                                       hooks or UpdateHooks(), logger, protocol)

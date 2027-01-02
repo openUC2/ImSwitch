@@ -111,3 +111,17 @@ def test_unknown_plates_are_404():
     with pytest.raises(HTTPException) as e:
         Harness().getPlateLayout("no_such_plate")
     assert e.value.status_code == 404
+
+
+@pytest.mark.parametrize("name, radius", [
+    ("petri_dish_35mm", 17000), ("petri_dish_35mm_window_14mm", 7000),
+    ("petri_dish_35mm_window_21mm", 10500)])
+def test_a_petri_dish_is_one_round_well_placed_by_its_rim(name, radius):
+    c = Harness()
+    lay = c.getPlateLayout(name)                          # unmeasured: the middle of the insert
+    assert len(lay["wells"]) == 1 and lay["wells"][0]["radius"] == radius
+    assert close(well(lay, "A1"), (63880, 42740))
+    x, y = 61234.0, 40111.0                               # the dish stands a little off
+    rim = [[x + radius * math.cos(a), y + radius * math.sin(a)] for a in (0.2, 2.1, 4.4)]
+    c.setPlatePlacement(PlatePlacementRequest(load_name=name, rim_well="A1", rim_points=rim))
+    assert close(well(c.getPlateLayout(name), "A1"), (x, y), 1e-3)

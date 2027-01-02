@@ -163,9 +163,10 @@ def test_spread_leaves_a_gap_dark_rather_than_stretching_a_narrow_band():
     c = _controller(pixel_size=1.0)
     c._spreadSamples = types.MethodType(StageMapController._spreadSamples, c)
     band = lambda v: np.full((2, 10), v, np.uint16)   # 10 px bands, 500 px apart
-    strip = c._spreadSamples([(0.0, band(1)), (1.0, band(2))], 0.0, 1.0, 1000.0, 1.0)
-    filled = np.count_nonzero(strip[0])
-    assert filled == 20                       # exactly the two bands, unstretched
+    strip = c._spreadSamples([(0.25, band(1)), (0.75, band(2))], 0.0, 1.0, 1000.0, 1.0)
+    # exactly the two bands, unstretched, each with its middle where it was taken
+    assert np.flatnonzero(strip[0] == 1).tolist() == list(range(245, 255))
+    assert np.flatnonzero(strip[0] == 2).tolist() == list(range(744, 754))
 
 
 def _recording_controller(pixel_size=1.0):
@@ -175,6 +176,8 @@ def _recording_controller(pixel_size=1.0):
     c.strips = []
     c._shouldStop = types.SimpleNamespace(is_set=lambda: False)
     c._prescanThread = None
+    c._lastError = ""
+    c._lineUpOverview = lambda: None
     c._emitStatus = lambda: None
     c._master = types.SimpleNamespace(getController=lambda name: None)
     c._detector = None

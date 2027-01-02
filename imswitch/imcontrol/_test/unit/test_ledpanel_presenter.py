@@ -58,6 +58,9 @@ def test_setup_block():
     assert cfg.settings() == {"brightness": 255, "idle": 300, "interleave": 0, "flip": 0,
                               "advert": {"url": "openuc2.com"}}
     assert lp.LedPanelConfig.from_setup({"node": None}).node is None
+    assert lp.LedPanelConfig.from_setup({"name": "Lab ü " + "x" * 40}).settings()["name"] == \
+        "Lab ue " + "x" * 24                            # the panel's 31 characters
+    assert lp.LedPanelConfig.from_setup({"name": None}).name is None
     with pytest.raises(ValueError):
         lp.LedPanelConfig.from_setup({"node": 200})
     with pytest.raises(ValueError):

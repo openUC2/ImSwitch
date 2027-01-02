@@ -291,16 +291,17 @@ setup declares its hardware.
 | `getPositionerNames()` | List of configured positioners |
 | `getPositionerPositions()` | `{name: {X: µm, Y: …, Z: …, A: …}}` — **call this first** |
 | `movePositioner(positionerName, axis="X", dist, isAbsolute=False, isBlocking=False, speed=None)` | Distances in **µm** |
-| `movePositionerXYZ(positionerName, x, y, z, a, isAbsolute, isBlocking, speed)` | Coordinated multi-axis move |
+| `movePositionerXYZ(positionerName, x, y, z, a, isAbsolute, isBlocking, speed)` | Coordinated multi-axis move. With `isBlocking` the answer has `end`: `reached`, or why it did not arrive (`stopped`, `limit`, `replaced`, `error`) |
 | `setPositioner(positionerName, axis, position)` | Sets the *reported* position; does not move |
 | `setPositionerSpeed(positionerName, axis, speed)` | |
+| `getPositionerMotorSteps()` | Smallest move per axis in µm (one motor step) |
 | `setPositionerStepSize(positionerName, stepSize)` | |
 | `stepPositionerUp/Down(positionerName, axis)` | One configured step |
 | `movePositionerForever(positionerName, axis, speed, is_stop)` | Constant-velocity; **you must stop it** |
 | `movePositionerForeverXYZA(...)` | Same, all axes |
-| `stopAxis(positionerName, axis)` / `stopAllAxes(positionerName)` | Emergency stop for a move |
-| `homeAxis(positionerName, axis, isBlocking, homeDirection, homeSpeed, …)` | **Ask first.** Drives to endstop |
-| `getHomingStatus()` / `dismissHomingRecommendation()` | |
+| `stopAxis(positionerName, axis)` / `stopAllAxes(positionerName)` | Emergency stop for a move, a homing or a scan. 200 means that the axes stand; 409 `unreachable`: a motor board did not confirm it |
+| `homeAxis(positionerName, axis, isBlocking, homeDirection, homeSpeed, …)` | **Ask first.** Drives to endstop. With `isBlocking` a homing that failed is a 409 |
+| `getHomingStatus()` / `dismissHomingRecommendation()` | `homed` per axis is what its motor board says: homed since that board started |
 | `startFrameHoming` / `cancelFrameHoming` / `getFrameHomingState` | Full-frame homing routine |
 | `moveToSampleLoadingPosition(positionerName, speed, is_blocking)` | **Ask first** |
 | `moveToTransportPosition` / `getTransportPosition` / `setTransportPosition` | **Ask first**. Motor positions (device frame), like the loading position; "save current" takes the motor positions |
@@ -308,7 +309,7 @@ setup declares its hardware.
 | `getStageOffsetAxis` / `setStageOffsetAxis` / `resetStageOffsetAxis` | User-frame ↔ device-frame offset |
 | `getStageTravelLimits()` | Per positioner and axis `{min, max, enabled}` in the user frame; moves outside an enabled range are refused (409, `sigStageLimit`) |
 | `getDevicePositionAxis` / `getTruePositionerPositionWithoutOffset` | Raw device frame |
-| `startStageScan(xstart, xstep, nx, ystart, ystep, ny, tsettle)` (POST) / `stopStageScan` | Firmware-timed raster |
+| `startStageScan(xstart, xstep, nx, ystart, ystep, ny, tsettle)` (POST) / `stopStageScan` | Firmware-timed raster in the user frame; without a start from where the stage is. One at a time |
 | `startZStageSync` / `cancelZStageSync` / `getZStageSyncState` | |
 
 **Coordinate frames.** ImSwitch reports positions in a *user frame* = device frame − stage
@@ -316,19 +317,36 @@ offset (`ESP32StageManager.getPosition`; an absolute move adds the offset back).
 device frame. Absolute moves are interpreted in the user frame. If the two disagree,
 investigate the offset before moving.
 
+**The board refuses.** What a motion endpoint cannot do is a **409** with `{reason, message}`. Besides the
+limits below, `reason` can be a word of the board: `busy` (a scan or an update runs), `limit` (an end switch
+locks this direction), `unreachable` (the motor board does not answer), `estop` (the emergency stop is
+pressed). Any other endpoint that asks the board returns **503** with the reason when the board refuses or
+does not answer. Without stage, lasers and LEDs `getFirmwareUpdatePrompt()` says what is wrong and what helps.
+
+**Boards whose firmware speaks an older protocol** than ImSwitch give no stage, laser or LED. The web app asks,
+and `updateFirmwareToFit` flashes them from the firmware source, the master first, and restarts ImSwitch: ask
+first, as before every flashing. Only with `uc2Config.autoUpdateFirmware: true` in the setup does ImSwitch start
+that by itself, 20 s after its own start (`docs/FIRMWARE_VERSIONING.md`).
+
 **Travel limits.** `min<ax>` / `max<ax>` / `limit<ax>enabled` (setup managerProperties, measured for X/Y by
 the FRAME calibration step `travel`) are in the **device frame**, like the loading and the transport position. A move outside them returns **409** with the
-reason and a `sigStageLimit` toast; a jog stops at the limit. Homing, transport, sample loading and firmware
-stage scans are not checked. A 409 is the answer — do not disable the limit to get past it.
+reason and a `sigStageLimit` toast; a jog stops at the limit. Homing and the moves to the transport and the
+loading position are not checked. A 409 is the answer — do not disable the limit to get past it.
 
-**Focus guard.** The stage's `zTowardSample` (`positive` / `negative`) and `focusCeilingZ` (device
-frame, µm; managerProperties) are measured by the FRAME calibration (step "Z direction towards the
-sample", then the save step: nearest focus + `focusCeilingMarginUm`) and set with
-`PositionerManager.setFocusGuard`. A Z target past the ceiling towards the sample is refused for
-every interface (409 `{reason: "focusCeiling"}`). Do not move or clear the ceiling to get past it;
-recalibrate or ask. The calibration's Z-direction question (`getFrameCalibrationStatus` →
-`question`, answered with `answerFrameCalibrationQuestion(answer)`) is for the operator who sees
-the objective: never answer it on their behalf.
+**Z limit (lens protection).** There is one Z limit towards the sample. Every objective on the turret
+may pass its stored focus by half its working distance and stays below the sample holder; the one that
+would touch first sets the limit, whether it is in the beam or beside it (`model/stage_limits.py`,
+`docs/LIMITS_AND_OBJECTIVE_MODEL.md`). It counts as soon as a focus is stored and the stage knows which
+Z direction leads to the sample (`zTowardSample` in its managerProperties, measured by the FRAME
+calibration or set on the Objective page). It follows the height and the tilt of the sample in place:
+every autofocus that finds it, a scan's focus map and "The sample is in focus here" on the Objective page
+are points of its surface, until the transport position or `clearObjectiveGuardSurface` says that another
+sample is in. Asked before every move, for every interface; checked is the way, not only the target. A
+move that brings a lens too close returns 409 `{reason: "objectiveGuard"}`: retract
+(`ObjectiveController/retractObjective`) or stop and report. Never switch the protection off or add a
+surface point to get a move through. The calibration's Z-direction question
+(`getFrameCalibrationStatus` → `question`, answered with `answerFrameCalibrationQuestion(answer)`) is
+for the operator who sees the objective: never answer it on their behalf.
 
 **Manual moves during a run.** While an experiment, Aufgaben job, workflow, stage-map prescan, FRAME
 calibration, focus-lock calibration, OPM scan, autofocus / find sample, frame homing, Z-stage sync or a DMD
@@ -336,14 +354,16 @@ print drives the stage, the HTTP move endpoints (`busy.MANUAL_MOTION`: moves, jo
 offsets, `StageMapController/gotoStagePosition`, `ObjectiveController/moveToObjective`) return **409**
 `{reason: "busy"}` with a `sigStageLimit` toast. Stops, jog stops and reads stay open; a paused run or one
 waiting for the user (FRAME "focus with the Z buttons") lets moves through. `getStageMotionLock()` says
-whether and why. The run's own moves are in-process calls and pass.
+whether and why. The run's own moves are in-process calls and pass. The gamepad, which goes to the board
+and not through ImSwitch, is locked for the same time (`busy.lock_gamepad`); outside a run the board keeps
+it off an axis as long as ImSwitch moves that axis.
 
 ### 4.2 Cameras and detectors — `SettingsController`
 
 | Function | Notes |
 |---|---|
 | `getDetectorNames()` | |
-| `getDetectorParameters()` / `getDetectorParameter(detectorName, parameterName)` | `bitDepth` = bits of the raw frames (from `previewMaxValue`; null if the camera does not say) |
+| `getDetectorParameters()` / `getDetectorParameter(detectorName, parameterName)` | `bitDepth` = bits of the raw frames (from `previewMaxValue`; null if the camera does not say); `region` = `{frameStart, shape, fullShape}` (px) the camera reads out, null when it cannot be cropped |
 | `getDetectorParameterTree(detectorName)` | Structured, typed parameter tree — best for agents |
 | `setDetectorParameterValue(body)` (POST) | Typed setter |
 | `setDetectorParameter(detectorName, parameterName, value)` | Generic setter |
@@ -372,12 +392,19 @@ Backends live in `model/managers/detectors/`: `HikCamManager`, `ToupCamManager`,
 - `getLaserValue` / `setLaserValue(laserName, value)`
 - `getLaserActive` / `setLaserActive(laserName, active)`
 - `setLaserChannelIndex` / `getLaserChannelIndex`
+- `sigUpdateLaserPower {name: {power, enabled}}` announces every change within half a second, whoever
+  made it (runs, jobs, other clients), and all lights every 10 s
 
 `LEDController` covers the simple `LEDs` block: `getLEDNames`, `getLEDValueRange(ledName)`,
 `setLEDValue(ledName, value)`, `setLEDActive(ledName, active)`.
 
-`LEDMatrixController` drives the UC2 8×8 RGB matrix:
+`LEDMatrixController` drives the LED matrices of the `LEDMatrixs` block: the UC2 8×8 RGB matrix
+(the lamp) and other LED boards on the CAN bus, named by `managerProperties.ledNodeId`, such as the
+light strip of the overview camera (node 31, `docs/OVERVIEW_CAMERA.md` §5.8):
 
+- `getLEDMatrices()` — `[{name, nLedsX, nLedsY, isStrip, rgb}]`. All endpoints below take
+  `ledMatrixName`; without it they mean the lamp, the first matrix that is no strip (one row).
+  503: the board at its own node did not confirm
 - `setAllLEDOn` / `setAllLEDOff` / `setAllLED(state, intensity, intensity_r/g/b)`
 - `setLED(LEDid, state)`, `setIntensity(intensity)`
 - `setRing(ringRadius, intensity, r, g, b)`, `setCircle(...)` — darkfield / oblique
@@ -392,7 +419,11 @@ Backends live in `model/managers/detectors/`: `HikCamManager`, `ToupCamManager`,
 - `getLiveViewActive()`, `getActiveStreams()`, `getStreamStatus()`,
   `getCurrentStreamProtocol()`
 - `setStreamParameters(protocol, params)` (POST) / `getStreamParameters`
-- `setDetectorStreamParameters(detectorName, params)` (POST)
+- `setDetectorStreamParameters(detectorName, params)` (POST) — kept per camera over a restart
+  (`liveview_streams.json` in the config folder). Levels of the 8-bit streams in camera counts
+  (`auto_contrast`, `window_low`, `window_high`), detail window at full resolution (`crop_size` px, `crop_x`,
+  `crop_y` as fractions), `subsampling_factor` 0 = automatic, about 800 px. Changes the picture only,
+  not the camera or recordings (`docs/LIVE_VIEW.md`)
 - `getStreamDiagnostics(detectorName)` — FPS, drops, backpressure
 - `getCameraHealth()` — per camera `placeholder` (the real camera did not open; a simulated one
   stands in and its images are fake) and `stalled` (the live stream gets no new frames, e.g.
@@ -459,8 +490,8 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
 - `runFocusCalibrationDynamic(scan_range_um, num_steps, settle_time, …)` /
   `stopFocusCalibration` / `getCalibrationStatus` / `getCalibrationResults` — the calibration
   moves Z; it is refused while an experiment, job, recording or stage-map scan runs
-- `setZStepLimit(limit_nm)` / `getZStepLimit` — **the safety clamp on lock-driven Z moves.
-  Do not raise it to make the lock converge.**
+- A step is at most `safety_move_limit` µm (`getPIControllerParams`) and asks the stage's limits like
+  every move; one that is refused ends the lock. **Do not raise the limit to make the lock converge.**
 - `returnLastImage` / `returnLastCroppedImage` — the spot image, for diagnosing a bad lock
 
 ### 4.7 Objectives — `ObjectiveController`
@@ -469,13 +500,24 @@ Hardware focus lock (`FocusLockController`, astigmatism/reflection based):
 - `moveToObjective(slot, skipZ=False)` — **ask first**; the turret sweeps across the sample.
   Without skipZ it moves Z by the difference of the stored foci (`z0`/`z1`): measure both on
   the same spot first, a stale difference drives the high magnification into the slide. The
-  turret keeps each objective's camera exposure and gain (`objective.exposures`/`gains`,
+  turret keeps each objective's camera exposure and gain (`exposureMs`/`gain` of its record,
   `getstatus` → `availableObjectiveExposures`) and sets them on arrival. Turret and Z go in one
   blocking `ZA` move where the stage has it (ESP32 stage), else Z then A; a refused Z still
   switches the turret and shows in `getstatus` → `lastFocusError`. `saveCurrentZPosition(slot)`
   stores the current Z as that objective's focus (Live View: "Store focus")
-- `calibrateObjective(homeDirection, homePolarity)` — **ask first**
-- `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`
+- `calibrateObjective(homeDirection, homePolarity)` — **ask first**. ImSwitch does the same by itself at its start
+  when the turret was not homed since its motor board started (power, reset, flash): it homes Z, homes
+  the turret and turns it to slot 0. So **ask first** before such a start as well
+- `setObjectiveParameters(objectiveSlot, pixelsize, objectiveName, NA, magnification, …)`; for the
+  Z limit `workingDistance` (mm) and `noseDiameter` (mm). When the pixel size of a lens was measured:
+  `getstatus` → `availableObjectiveCalibrated` (None: typed in, or not known)
+- Lens protection: `getObjectiveGuard()` (state, the Z limit here and the distance to it),
+  `getObjectiveGuardMap(slot, nx, ny)`, `getObjectiveLibrary()`, `readLensTags()` (POST; which lenses the
+  observation camera sees by their stickers, stores nothing); **ask first**:
+  `setObjectiveGuardEnabled(enabled)`, `setObjectiveGuardSettings`, `addObjectiveGuardPoint`,
+  `clearObjectiveGuardSurface`, `teachHolderEdge(edge)`, `setHolderModel`, `clearHolderModel`.
+  `stepStoredFocus(distance)` (moves the lens **and its limit** up to 100 µm towards the sample: only
+  with somebody watching). `retractObjective()` only moves Z away from the sample
 - `setPositions(x0, x1, z0, z1, isBlocking)`, `setObjectivePosition(slot, position)`,
   `saveCurrentZPosition(slot)`, `setMoveSpeed(speed)`
 
@@ -508,7 +550,10 @@ Capabilities and setup:
 
 Running:
 
-- `startWellplateExperiment(mExperiment: Experiment)` — the primary call. `Experiment` =
+- `startWellplateExperiment(mExperiment: Experiment)` — the primary call. Answers
+  `{"status": "running", "mode": "normal" | "performance", "note"}`; `note` says why a run with
+  `performanceMode` runs in normal mode after all. With `performanceStrobe` too the stage does not
+  stop and a flash takes each picture: one light, `docs/SLIDE_SCANNER.md`. `Experiment` =
   `{name, parameterValue: {illumination, illuIntensities, timeLapsePeriod, numberOfImages,
   autoFocus, …}, pointList: [{name, x, y, z, iX, iY, wellId, …}], scanAreas?, scanMetadata?,
   focusMap?, timepoints}`
@@ -518,19 +563,22 @@ Running:
   (until `stopExperiment`); the last two are refused for any other run. It cannot be paused.
   `getExperimentStatus().burst`: frames, fps, lost frames
 - `getExperimentStatus()` (`running` with `phase: "preparing"` while the focus map and the
-  shading reference are measured), `pauseWorkflow()`, `resumeExperiment()`, `stopExperiment()`,
+  shading reference are measured), `pauseWorkflow()`, `resumeExperiment()` (in performance mode the
+  stage waits before its next field, lights off; a burst refuses), `stopExperiment()`,
   `forceStopExperiment()`; signal `sigExperimentTileAcquired` {x, y, w, h (stage µm), t, run}
   once per taken tile
 - Each scan area's stitched image (OME-TIFF export, pyramid, OMERO) is written in the background
   while the next area is imaged (`model/io/background_finalizer.py`), after the area's queued
   frames; the run's last step waits for it. Imaging waits instead of losing data: at most two
   areas in the writer, and before each frame while free RAM would drop below the reserve
-  (`IMSWITCH_MIN_FREE_RAM_MB`, default 10 % of the RAM, 400 MB to 2 GB) and the writer still has
+  (`IMSWITCH_MIN_FREE_RAM_MB`, default 20 % of the RAM, 400 MB to 2 GB) and the writer still has
   work. `getExperimentStatus().writer`: frames queued, stitched images pending, the waits
 - `homeAllAxes()` — **ask first**
 - `startFastStageScanAcquisition(xstart, xstep, nx, ystart, ystep, ny, zstart, …)` /
-  `stopFastStageScanAcquisition` / `startFastStageScanAcquisitionFilePath` — firmware-timed,
-  fastest path
+  `stopFastStageScanAcquisition` — performance mode without an experiment: the stage controller
+  moves, switches the light and triggers the camera on its own (`docs/SLIDE_SCANNER.md`). A start
+  that is left out is where the stage stands. Returns the path of the OME-Zarr at once;
+  `getExperimentStatus` tells when it is over
 - `getLastScanAsOMEZARR()`; `getExperimentRuns(limit)` — recent runs with their images (paths
   below the data folder), tile count, flat-field and timing
 - Flat-field (shading) reference (`model/flatfield.py`, `docs/SLIDE_SCANNER.md`):
@@ -562,14 +610,10 @@ Focus maps (tilt/curvature compensation over a large scan):
 - `getFocusMap(group_id)`, `getFocusMapPreview(group_id, resolution)`, `clearFocusMap`,
   `interruptFocusMap`, `saveFocusMaps(path)`, `loadFocusMaps(path)`
 
-Overview / slide registration and stitching:
+Overview camera and stitching (the tray overview itself is in SlideScannerController):
 
-- `snapOverviewImage(slot_id, camera_name)`, `recaptureSlot`, `refreshOverviewSlideImage`
-- `registerOverviewSlide(registration_data)`, `getOverviewRegistrationStatus`,
-  `getOverviewOverlayData`, `getOverviewOverlayImage`
-- `runAutonomousOverviewScan(camera_name, layout_name, settle_time_s, …)`
-- `getKnownCalibrationLayouts`, `getKnownCalibrationPoint`,
-  `getOverviewRegistrationConfig` / `…ConfigData` / `updateOverviewRegistrationConfig`
+- `snapOverviewImage()`: one overview frame, lights untouched
+- `getOverviewOverlayData(camera_name, layout_name)`: the tray overview's slides for the plate map
 - `runAshlarStitching(pixelSize, maximumShift, alignChannel, experimentDir)` /
   `stopAshlarStitching`
 
@@ -657,6 +701,11 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
   `sigScanPictureUpdated {rev, bbox}` (at most every 3 s) tells the plate map to fetch
   `getScanPicture(maxSize)` (one JPEG, extent in the `X-Scan-Bbox` header) / `getScanPictureInfo`.
   A new prescan or `clearStageMap` clears it
+- The overview camera's light (`SlideScannerController`): `setOverviewLight(light{name, value})`
+  (POST) saves a laser/LED channel or LED matrix as `experiment.overviewLight` and switches nothing.
+  `snapOverviewCamera`, `captureTrayOverview` and `calibrateOverviewWithStage` then switch it on and
+  all other lights off while they take pictures, and put all back (`controller/lights.py`,
+  `only_light`)
 - `detectTissue(request{slides, overlap, odThreshold, rejectInk, …})` (POST) — tissue on the
   prescanned slides (`model/tissue_detection.py`): per slide regions (outlines, tiles, focus
   points, `scanPolygon`, stage µm), pen ink (colour only) and a clear-glass spot; moves
@@ -681,10 +730,17 @@ prescan and firmware stage scans, digital I/O, temperature; plan and format in
 - `get_storage_status()`, `list_external_drives()`, `set_active_path(path, persist)`,
   `get_config_paths()`, `update_config_paths(config_path, data_path, persist)`
 
+- Copies of recordings to a NAS (mounted folder or WebDAV) or Dropbox (`model/upload.py`,
+  `docs/storage_management.md`): `getUploadTargets` (without secrets), `setUploadTarget` (POST),
+  `deleteUploadTarget(name)`, `getDropboxLink(app_key)`, `startUpload({target, paths})` (POST, paths below the
+  data folder), `getUploadStatus`, `cancelUpload` (POST). **Ask first** before starting an upload: it sends
+  data out of the house. Pauses while an acquisition runs; deletes nothing
+
 File manager (plain FastAPI routes, not `@APIExport`) under `/imswitch/api/FileManager/…`:
 list (`?path&offset&limit`: one folder level, newest first, one page; the folder's entry count in
 the `X-Total-Count` header; a `*.zarr` store is one entry), `datasets` (OME-Zarr stores and
-OME-TIFF files, for the viewer), `folder` (POST), `upload`, `download/{path}`, rename, copy/move,
+OME-TIFF files, for the viewer), `folder` (POST), `upload`, `download/{path}` (a folder as one ZIP that is made while it is
+sent), `files?path=` (every file below a folder, with size), rename, copy/move,
 delete, `tiffzarr/{file}/{key}` (a TIFF read as a Zarr v2 store, one tile per chunk; the OME-Zarr
 viewer opens OME-TIFF through it). `/imswitch/data/…` serves the data folder as it is now, also
 after `set_active_path`.
@@ -776,10 +832,11 @@ Confirm before calling:
   `setAxisEncoderMode(axis, mode)` (0 OPEN_LOOP, 1 MONITOR, 2 CORRECT, 3 SERVO; 2 and 3 move the
   axis on their own: **ask first**), `resetAxisEncoder(axis, policy)`, `calibrateAxisEncoder(axis)`
   (**moves the axis**). CAN node per axis A=10, X=11, Y=12, Z=13 or `uc2Config.axisNodes`
-- Transport: `reconnect(port, baudrate)`, `setSerialConfig(port, baudrate, persist)`,
-  `writeSerial(payload)`, `probeDeviceState`
-- Triggers/GPIO: `setDigitalOut`, `setupDigitalOutPin`, `setTrigger(...)`, `sendTrigger`,
-  `resetTriggerTable`, `getDigitalIn`, `actDigitalIn`
+- Transport: `reconnect(port, baudrate)`, `setSerialConfig(port, baudrate, persist)` (`port="auto"`
+  searches all ports, now and at every start; a port in the setup that this computer does not have is
+  searched for as well),
+  `writeSerial(payload)` (one JSON command, returns the board's reply, also a refusal), `probeDeviceState`
+- Triggers/GPIO: `setDigitalOut`, `setTrigger(...)`, `sendTrigger`, `resetTriggerTable`, `getDigitalIn`
 - Lifecycle: `espRestart`, `restartCANDevice`, `stopImSwitch`, `restartImSwitch`,
   `powerOffHost(reboot)` (POST; stops motors, lights off, then logind power-off/reboot on the host),
   `moveToSampleMountingPosition`
@@ -816,7 +873,7 @@ Present only when the setup enables them. Discover with `getAvailableControllers
 | Controller | Purpose |
 |---|---|
 | `SIMController` | Structured illumination microscopy |
-| `STORMReconController` | SMLM / STORM (`docs/STORM_INLOOP_ANALYSIS.md`): `startSTORMReconstructionLocal` (POST `{session_id, acquisition_parameters, processing_parameters, save_enabled}`) records every camera frame and localizes meanwhile (`model/smlm.py`; leaves frames out when slower than the camera, the recording does not); 409 while anything else runs; moves nothing, switches no light. `stopSTORMReconstructionLocal`, `getSTORMReconstructionStatus` (recording, analysis, webSMLM, `data_folder` for the File Manager), `getSTORMImage(kind=reconstruction\|widefield\|frame)` (JPEG), `get`/`setSTORMProcessingParameters`. WebSocket `/imswitch/ws/websmlm`: the running acquisition for the bundled webSMLM page (`model/websmlm.py`) |
+| `STORMReconController` | SMLM / STORM (`docs/STORM_INLOOP_ANALYSIS.md`): `startSTORMReconstructionLocal` (POST `{session_id, acquisition_parameters, processing_parameters, save_enabled}`) records every camera frame and localizes meanwhile (`model/smlm.py`; leaves frames out when slower than the camera, the recording does not); 409 while anything else runs. Switches no light on, and **all lights off at the end** unless `lights_off_after: false`. With `focus: {every_s, step_um, limit_um}` it **moves Z by itself**, at most `limit_um` (3 µm) from the start: **ask first**. `stopSTORMReconstructionLocal`, `getSTORMReconstructionStatus` (recording, analysis with `drift`, `focus`, webSMLM, `system` load, `data_folder` for the File Manager), `getSTORMImage(kind=reconstruction\|widefield\|frame)` (JPEG), `get`/`setSTORMProcessingParameters`. `snapSTORMTestFrames` (POST `{lights, frames}`; **switches the named lights on** for these frames, like a laser: **ask first**) and `fitSTORMTestFrames` (POST) set the analysis up. `setSTORMRegion(width, height, x, y)` crops the camera, `restoreSTORMRegion` gives the region of before back. Stored runs: `listSTORMRuns`, `startSTORMReanalysis` (POST `{path, process_locally, websmlm}`; no camera, no light), `analyseSTORMRun(path)` (POST) → `getSTORMRunAnalysis` (quality, drift, FRC); for whole folders `python -m imswitch.imcontrol.model.smlm_report <folder> --out <dir>`. WebSocket `/imswitch/ws/websmlm`: the frames for the bundled webSMLM page (`model/websmlm.py`) |
 | `DPCController` | Differential phase contrast (LED-matrix halves) |
 | `InLineHoloController`, `OffAxisHoloController`, `HoloController` | Digital holography. Off-axis also has `find_sideband_offaxisholo` (selects the +1 order, returns the fringe period) and a fringe trace for interferometer drift: `start_fringe_trace_offaxisholo(x_frac, y_frac, radius)` / `get_fringe_trace_offaxisholo(since)` / `stop_…` (one pixel box per frame, only while a live stream delivers frames). Snapshot reconstruction, the simulator and the build guides run in the browser (`frontend/src/components/holo/`) |
 | `LightsheetController` | Light-sheet scanning |
@@ -854,9 +911,8 @@ the device frame. Every command that moves, lights or acquires is observable, SI
 server-wide motion reservation (a second one gets InstrumentBusy); StopAll stops SiLA, HTTP and
 UI work. Runs go to `<data>/SiLA/<date>_<RunId>/` (OME-Zarr + run.json; ImageWells as one NGFF
 plate, `plate.ome.zarr`). The `sila2` block also
-holds the policy (`focusCeilingZ`, `zTowardSample`, margins, limits; `io/config.py` refuses an
-invalid value by key); `focusCeilingZ` is enforced by `PositionerManager` for every interface
-(409 detail `{reason: focusCeiling}`). While a SiLA client holds the lock or a plate hand-over is
+holds the policy (margins, limits; `io/config.py` refuses an invalid value by key); SiLA's
+FocusCeiling is the stage's Z limit at the present place (§4.1). While a SiLA client holds the lock or a plate hand-over is
 open, HTTP requests that move, light or start return **423**; reads and stops stay open — a 423
 is the answer, do not release the lock to get past it unless the user says the workcell is gone.
 `getSiLA2Status` / `releaseWorkcellLock` over HTTP. `imswitch-sila-check --host H --port P`
@@ -941,11 +997,11 @@ role with physical consequences.
     startup for every other user.
   - Every manager needs a mock/virtual counterpart or a documented degradation path.
   - Respect units: stage distances are **µm** at the ImSwitch layer, **steps** at the
-    firmware layer. Conversion (`stepSize`, direction sign, backlash) belongs in the manager
+    firmware layer. Conversion (`stepSize`, direction sign) belongs in the manager
     or in `uc2rest`, never sprinkled through controllers.
 - **Always:** test with the device absent as well as present.
 - **Ask first:** editing setup JSONs that describe a user's real instrument; changing
-  `stepSize`, `homeDirection`, `homeEndstoppolarity`, or backlash values.
+  `stepSize`, `homeDirection` or `homeEndstoppolarity`.
 - **Never:** hardcode COM ports, IPs, or serial numbers into managers — those are setup-JSON
   properties.
 
@@ -989,6 +1045,8 @@ npm run build
 
 - **Reads/writes:** `imswitch/imcontrol/_test/`, `examples/conftest.py`. Reads application
   code.
+- `imswitch/conftest.py` gives every test run a config folder of its own, so that tests never write into
+  the user's `~/ImSwitchConfig`. Keep it.
 - **Commands:**
 
 ```bash
@@ -1068,30 +1126,26 @@ pip install uc2rest
 ```python
 import uc2rest
 
-esp = uc2rest.UC2Client(serialport="COM3")          # Windows
-# esp = uc2rest.UC2Client(serialport="/dev/ttyUSB0")  # Linux / macOS
-
-print(esp.is_connected)
-print(esp.state.get_firmware_info())
+esp = uc2rest.UC2Client(serialport="/dev/ttyUSB0", baudrate=921600)   # a FRAME; Windows: "COM3"
+print(esp.serial.info)      # firmware, image, role and MAC address, as the board says them
 ```
 
-Constructor arguments worth knowing:
+`UC2Client` returns connected or raises (both are a `UC2Error`):
+
+- `NoAnswer`: the port cannot be opened, or no UC2 board answers there. It never takes another port instead.
+- `FirmwareMismatch`: the firmware on the board speaks another serial protocol than this `uc2rest`. The
+  text says what is on the board and how to flash the firmware that fits.
 
 | Argument | Meaning |
 |---|---|
-| `serialport` | Port name. **Required** — this is the only transport |
-| `baudrate` | Default `115200` |
-| `identity` | Expected device identity string, default `"UC2_Feather"` |
+| `serialport` | Port name. `None` or `"auto"`: the first USB serial port with a UC2 board. `"mock"`: a simulated board |
+| `baudrate` | 921600 for a FRAME master and the CAN HAT, 115200 (default) for most other boards |
+| `device_id`, `requireMaster` | With `"auto"`: only the board with this USB serial number, only a CAN master |
 | `NLeds` | LED-matrix pixel count, default `64` |
-| `DEBUG` | Log every serial exchange |
-| `skipFirmwareCheck` | Skip the version handshake |
-| `device_id`, `requireMaster` | Select a specific board / require the CAN master |
-| `SerialManager` | Browser transport (PyScript / Web Serial) |
-| `isPyScript` | Running under PyScript |
+| `DEBUG` | Log every line that goes over the cable |
 
-**Wi-Fi/HTTP has been removed.** The `host` / `port` arguments are deprecated and ignored;
-passing `host=` without `serialport=` only logs a warning and leaves you unconnected. Serial
-is the only supported transport.
+`esp.outdated_nodes` lists the boards on the CAN bus whose firmware does not fit. The master does not
+move their motors: update them first.
 
 On Linux the user must be in the `dialout` group:
 
@@ -1101,79 +1155,66 @@ sudo usermod -a -G dialout $USER
 
 ### 6.2 Device model
 
-Every hardware block is an attribute on the client
-(`uc2rest/UC2Client.py`, one module per block):
+Every hardware block is an attribute on the client, one module per block in `uc2rest/`. The README of
+UC2-REST lists them all.
 
-| Attribute | Module | Representative calls |
-|---|---|---|
-| `esp.motor` | `motor.py` | `move_x/y/z/t`, `move_xy`, `move_xyz`, `move_xyzt`, `move_axis_by_name`, `move_forever`, `stop`, `get_position`, `set_position`, `setup_motor`, `set_backlash`, `set_motor_acceleration`, `set_motor_enable`, `startStageScanning`, `startFocusScanning`, `setTrigger`, `setAxisMode`, `getAxisFeedback`, `calibrateAxis` |
-| `esp.home` | `home.py` | `home_x/y/z/a`, `home_xy`, `home(axis, …)`, `stop_home` |
-| `esp.led` | `ledmatrix.py` | `setAll`, `setSingle`, `setIntensity`, `setPattern`, `send_LEDMatrix_rings`, `send_LEDMatrix_circles`, `send_LEDMatrix_halves`, `send_LEDMatrix_off`, `send_LEDMatrix_status` |
-| `esp.laser` | `laser.py` | `set_laser(channel, value)`, `set_laserpin`, `set_servo` |
-| `esp.galvo` | `galvo.py` | `set_dac`, `set_galvo_scan`, `stop_galvo_scan`, `set_position`, `set_arbitrary_points`, `generate_circle_points`, `generate_grid_points`, `set_trigger_mode` |
-| `esp.objective` | `objective.py` | `home`, `calibrate`, `move(slot)`, `toggle`, `setPositions`, `getstatus` |
-| `esp.rotator` | `rotator.py` | filter wheel / rotation stage |
-| `esp.gripper` | `gripper.py` | open / close |
-| `esp.state` | `state.py` | `get_state`, `get_firmware_info`, `is_master`, `isBusy`, `set_power`, `get_estop`, `set_estop_polarity`, `register_emergency_callback`, `espRestart`, `pairBT`, `getHeap` |
-| `esp.can` / `esp.canota` | `can.py`, `canota.py` | CAN bus scan/addressing; OTA firmware updates |
-| `esp.digitalout` / `esp.digitalin` / `esp.gpio` | | TTL I/O |
-| `esp.analog` | `analog.py` | analogue outputs |
-| `esp.temperature` / `esp.fan` | | NTC sensor, fan control |
-| `esp.i2c` / `esp.lcd` / `esp.ptz` | | I²C bus, LCD, pan-tilt-zoom |
-| `esp.camera` / `esp.camera_trigger` | | ESP32-camera and trigger lines |
-| `esp.wifi` | `wifi.py` | ESP32 network helpers |
-| `esp.message` | `message.py` | generic callbacks / triggers |
-| `esp.cmdRecorder` | `cmdrecorder.py` | record and replay command sequences |
+| Attribute | Representative calls |
+|---|---|
+| `esp.motor` | `setup_motor(axis, stepSize, direction)`, `move({"X": 1000, "Y": 500}, speed, absolute, wait)`, `jog`, `stop`, `home`, `scan`, `state`, `set_motor_enable` |
+| `esp.laser`, `esp.led`, `esp.get_led(node)`, `esp.display`, `esp.galvo` | `set_laser(channel, value)`; `setAll`, `setPattern`, `send_LEDMatrix_rings`; `set_galvo_scan` |
+| `esp.state` | `get_state`, `set_power`, `get_estop`, `register_emergency_callback` |
+| `esp.can`, `esp.canota` | the boards on the CAN bus and their firmware updates |
+| `esp.gpio`, `esp.digitalin`, `esp.digitalout`, `esp.camera_trigger`, `esp.message` | lines, triggers and what the gamepad sends |
+| `esp.temperature`, `esp.fan`, `esp.i2c`, `esp.ptz` | |
+
+`move`, `jog`, `home` and `scan` return a `Move`: `end` says how it ended (`reached`, `stopped`, `limit`,
+`replaced`, `timeout`, `error`; `None` while it runs), `wait()` waits for that.
 
 ### 6.3 Protocol
 
-Three JSON endpoints per device block, sent as newline-delimited JSON over serial:
-
-```
-/<device>_act   perform an action   (move, flash, trigger)
-/<device>_set   configure           (speed, pin mapping, limits)
-/<device>_get   query state         (position, temperature, status)
-```
-
-A motor move on the wire:
+One page in the firmware repository describes it: `DOCS/SERIAL_PROTOCOL.md`. In short, one JSON object
+per line:
 
 ```json
-{"task": "/motor_act",
- "motor": {"steppers": [{"stepperid": 1, "position": 1000, "speed": 15000,
-                         "isabs": 0, "isaccel": 1, "isen": 1, "accel": 40000}]}}
+{"task": "/motor_act", "qid": 5, "motor": {"steppers": [{"stepperid": 1, "position": 1000, "speed": 20000}]}}
+{"qid": 5, "ok": 1}
+{"qid": 5, "end": "reached", "steppers": [{"stepperid": 1, "position": 1000, "end": "reached"}]}
 ```
 
-Axis indexing at the firmware layer is `XYZT → 1,2,3,0` (`xyztTo1230`). Responses are JSON;
-blocking calls wait for `nResponses` messages or a QID-completion marker.
+- Every request gets one **reply** with its `qid`: `"ok": 1`, or `"ok": 0` with `error` (`busy`, `limit`,
+  `unreachable`, `estop`, `bad_request`, `unknown_task`) and a `message`. Then nothing was done.
+- Whatever takes time also gets one **end** when it is over.
+- What nobody asked for is an **event**, without a `qid`.
+- Axes are A 0, X 1, Y 2, Z 3. Positions are absolute steps.
 
-Raw access when you need it:
+In Python a refusal raises `Refused` (`.error` is the word), a missing answer `NoAnswer`. Raw access:
 
 ```python
-esp.serial.post_json("/motor_get", {"task": "/motor_get"}, getReturn=True, timeout=1)
+esp.post_json("/motor_get")             # returns the reply
 ```
 
-### 6.4 Units, direction, backlash
+`uc2` in the reply to `/state_get` is the number of the protocol, `uc2rest.PROTOCOL` the one this library
+speaks. Firmware, UC2-REST and ImSwitch change together: there is no layer for older ones.
 
-`uc2rest` operates in **steps**, not µm. `Motor` applies per-axis `stepSize`, direction sign,
-and backlash compensation on top (`move_stepper`), so wiring polarity stays hidden from
-callers. µm ↔ step conversion for the microscope lives in ImSwitch's `ESP32StageManager`, not
-here. When comparing an ImSwitch position with a `uc2rest` position, expect them to differ by
-the step size and the stage offset — that is not a bug.
+### 6.4 Units and direction
+
+`esp.motor` takes and returns **µm** once `setup_motor` has told it the step size of an axis, and steps
+before that. It applies the direction sign as well, so wiring polarity stays hidden from callers.
+`speed` and `acceleration` are in steps/s and steps/s². A move is the way that was asked for: no backlash is
+added. An ImSwitch position differs from the one of `uc2rest` by the stage offset (user frame, §4.1).
 
 ### 6.5 Working without hardware
 
-`uc2rest/MockSerial.py` provides a fake serial device. `uc2rest/TEST/` holds ~20 runnable
-scripts (`TEST_ESP32_LEDarray.py`, `TEST_HOME_XY.py`, `TEST_ESP32_Serial.py`, …) that double
-as usage examples. `DOCUMENTATION/` has notebooks (`DOC_UC2Client.ipynb`,
-`DOC_UC2Client-PinConfigurator.ipynb`) and protocol notes
-(`HARD_LIMITS_DOCUMENTATION.md`, `CAN_OTA_STREAMING_PROTOCOL.md`, `QID_TRACKING_DOCUMENTATION.md`).
+`UC2Client(serialport="mock")` talks to a simulated board (`uc2rest/simulated.py`): moves take time, end
+switches close, a Stop stops. In ImSwitch the same is `"serialport": "mock"` in the `rs232devices` entry of a setup.
+Tests set up a `SimulatedBoard` of their own and look into it: `tests/` in UC2-REST,
+`imcontrol/_test/unit/simulated_stage.py` here.
 
 ### 6.6 Do not mix ImSwitch and UC2-REST
 
 A serial port has one owner. If ImSwitch is running with an `ESP32Manager` / `ESP32StageManager`
-bound to `COM3`, a second `UC2Client(serialport="COM3")` will either fail to open or corrupt
-the command stream mid-move — a stage that is moving when its command stream breaks does not
-stop cleanly.
+bound to `COM3`, a second `UC2Client(serialport="COM3")` will either fail to open or take away
+replies that ImSwitch waits for, in the middle of a move.
 
 Before opening a `UC2Client`, either:
 
@@ -1191,12 +1232,14 @@ down.**
 - **Reads/writes:** `UC2-REST/uc2rest/`. Reads firmware docs.
 - **Stack:** Python, `pyserial`, `numpy`.
 - **Responsibilities:** wrap firmware endpoints in typed, documented Python; keep step/µm
-  conversion and direction handling in one place; never raise on missing firmware features —
-  degrade to a documented default (the encoder/axis helpers are the pattern to follow).
-- **Always:** verify against `MockSerial` or a bench board, never a mounted sample.
+  conversion and direction handling in one place. What the board refuses raises: never return a
+  default in its place.
+- **Always:** verify against `SimulatedBoard` or a bench board, never a mounted sample. A change of
+  the protocol changes the firmware, `uc2rest` and ImSwitch together, and the protocol number.
 - **Ask first:** any `esp.canota.*`, `esp.can.*` addressing change, `espRestart`, or
   `state.set_power`.
-- **Never:** open a serial port that ImSwitch may already hold.
+- **Never:** open a serial port that ImSwitch may already hold. Never push to `master` of UC2-REST:
+  every push there is released to PyPI at once.
 
 ---
 
@@ -1254,7 +1297,7 @@ while True:
 ```
 
 `getExperimentStatus` returns `{"status": "idle" | "running" | "paused" | "stopping"}`; in
-performance mode it also carries `running`, `frames_received`, and `expected_frames`.
+performance mode it also carries `running`, `triggers`, `frames_received`, and `expected_frames`.
 
 Stop with `stopExperiment` (graceful) or `forceStopExperiment` (immediate).
 
@@ -1294,7 +1337,7 @@ sio.wait()
 | 404 on an endpoint you expect | The controller is not instantiated — its hardware group is missing from the loaded setup. Check `getAvailableControllers` |
 | `NameError: API method name "..." is already in use` at startup | Two controllers export the same method name. Exported names are global |
 | Server starts but no camera | Vendor SDK missing or camera claimed by another process. Check the log via `LogController/listLogFiles` |
-| `SerialException` on startup | Board not present, wrong port, or missing `dialout` membership |
+| No stage, laser or LED; endpoints answer 503 | No connection to the board. The log and the web app say why: wrong port in the setup, another program holds the port, missing `dialout` membership, or firmware that does not fit (`FirmwareMismatch`: ImSwitch updates it after the start, or says why it could not) |
 | Stage reports a position that does not match reality | Stage offset (user frame vs device frame). Compare `getPositionerPositions` with `getDevicePositionAxis` |
 | Move returns immediately, hardware still moving | `isBlocking=False`. Pass `isBlocking=True` or poll |
 | Live view frozen during a long exposure | Expected — see `getLongExposureInfo` / `stopLiveViewForLongExposure` |

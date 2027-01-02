@@ -32,3 +32,17 @@ def test_map_move_speed_is_a_setting_and_a_call_can_override_it():
 def test_map_move_speed_survives_a_restart():
     saved = strobeSettings(StageMapParams(moveSpeed=12000.0))
     assert applyStrobeSettings(StageMapParams(), saved).moveSpeed == 12000.0
+
+
+def test_a_prescan_keeps_its_lens_when_the_turret_refuses():
+    """No waiting for a turret that does not move, and nothing to switch back afterwards."""
+    c = _controller()
+    c._stage = types.SimpleNamespace(getPosition=lambda: {"X": 1, "Y": 2, "Z": 3})
+    waited = []
+    c._waitForObjective = waited.append
+    turret = types.SimpleNamespace(
+        getCurrentObjective=lambda: (0, "4x"),
+        moveToObjective=lambda slot, skipZ: {"accepted": False, "reason": "turret_not_homed"})
+    c._objectiveController = lambda: turret
+    assert c._enterPrescanOptics(1) == {"xyz": (1.0, 2.0, 3.0), "slot": None}
+    assert waited == []

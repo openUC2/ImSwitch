@@ -4,10 +4,12 @@ No SiLA library needed: io/ has no SiLA imports.
 """
 import pytest
 
+from imswitch.imcontrol._test.unit.sila2_fakes import FakeMaster
 from imswitch.imcontrol.controller.controllers.sila2.io import frames
 from imswitch.imcontrol.controller.controllers.sila2.io.config import ConfigError, load_policy
-from imswitch.imcontrol.controller.controllers.sila2.io.errors import Busy
+from imswitch.imcontrol.controller.controllers.sila2.io.errors import Busy, HomingFailed, NotAvailable
 from imswitch.imcontrol.controller.controllers.sila2.io.motion import MotionReservation
+from imswitch.imcontrol.controller.controllers.sila2.io.stage import StageIO
 from imswitch.imcontrol.model.SetupInfo import SiLA2Info
 
 
@@ -22,13 +24,7 @@ def test_defaults_follow_the_stage_kind():
     assert virtual.max_relative_z == 100 and virtual.max_positions == 10000
 
 
-def test_safe_z_from_the_stage_when_not_set():
-    assert load_policy(SiLA2Info(), {"safePositionZHoming": -5000}).safe_z == -5000
-    assert load_policy(SiLA2Info(safeZ=-100.0), {"safePositionZHoming": -5000}).safe_z == -100
-
-
 @pytest.mark.parametrize("key,value", [
-    ("zTowardSample", "up"),
     ("focusMargin", -1.0),
     ("maxRelativeZ", "100"),
     ("maxPositions", 0),
@@ -44,8 +40,8 @@ def test_invalid_value_names_the_key(key, value):
 
 
 def test_toward_sample_direction():
-    pos = load_policy(SiLA2Info(zTowardSample="positive"))
-    neg = load_policy(SiLA2Info(zTowardSample="negative"))
+    pos = load_policy(SiLA2Info(), {"zTowardSample": "positive"})
+    neg = load_policy(SiLA2Info(), {"zTowardSample": "negative"})
     assert pos.is_toward_sample(0, 10) and not pos.is_toward_sample(10, 0)
     assert neg.is_toward_sample(10, 0) and neg.beyond(-5, 0) and pos.beyond(5, 0)
 
@@ -155,3 +151,27 @@ def test_wait_idle_takes_it_when_free():
 
 def test_finite():
     assert frames.finite([1.0, 2]) and not frames.finite([float("nan")])
+
+
+# --- homing ---------------------------------------------------------------------------------
+
+def test_it_retracts_to_where_the_stage_takes_the_lenses_back():
+    master = FakeMaster()
+    stage = StageIO(master, load_policy(SiLA2Info(), virtual_stage=False))
+    assert stage.safe_z() == -3000                  # no focus is stored: the end of the Z travel
+    master.stage.back = -1500.0
+    assert stage.safe_z() == -1500 and stage.retract()["Z"] == -1500
+    master.stage.back, master.stage.limitEnabled["Z"] = None, False
+    with pytest.raises(NotAvailable, match="store the focus"):
+        stage.safe_z()
+
+
+def test_a_locked_homing_is_refused_before_z_moves():
+    """The SLM/DMD locks homing: Z must not go away from the sample first, and nothing failed."""
+    master = FakeMaster()
+    stage = StageIO(master, policy=None)
+    stage.homed = {"Z"}
+    master.stage.homingLock = "the SLM/DMD is active"
+    with pytest.raises(HomingFailed, match="the SLM/DMD is active"):
+        stage.home(["X"])
+    assert master.stage.moves == [] and not stage.homing and not stage.homing_failed

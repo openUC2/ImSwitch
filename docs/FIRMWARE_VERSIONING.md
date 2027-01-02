@@ -3,45 +3,82 @@
 Every uc2-esp32 image carries the release it was built from and the image name it is published as.
 The firmware server publishes the same release in `version.json`. ImSwitch compares the two for each
 connected board. On request it updates the outdated boards in one run and counts a board as done only
-when it reports the new version afterwards. Nothing is ever flashed without an explicit user action.
+when it reports the new version afterwards. One update starts without a request: that of boards whose
+[protocol number](#a-new-protocol-number) is older than ImSwitch's, because nothing works with them.
+
+Besides the version there is the **protocol number** (`uc2` in `/state_get` and in the bus scan, now 3). It
+changes when ImSwitch, UC2-REST and the firmware can only be changed together, see
+[A new protocol number](#a-new-protocol-number).
 
 ## Identity baked into every build
 
 | Macro | Example | Reported as |
 |---|---|---|
-| `UC2_FW_VERSION` | `v2026.0.0-beta.4-6-g2108590-t20260930092622` | `/state_get` `identifier_version`, OD `0x2500`, scan `fwVersion` |
-| `UC2_FW_IMAGE` | `esp32_UC2_canopen_slave_motor_release_motY.bin` | `/state_get` `identifier_image`, OD `0x2501`, scan `fwImage` |
+| `UC2_FW_VERSION` | `v2026.0.0-beta.4-6-g2108590-t20260930092622` | `/state_get` `firmware`, OD `0x2500`, scan `fwVersion` |
+| `UC2_FW_IMAGE` | `esp32_UC2_canopen_slave_motor_release_motY.bin` | `/state_get` `image`, OD `0x2501`, scan `fwImage`, and at `0x120` of the `.bin` file itself |
+| `UC2_PROTOCOL` | `3` | `/state_get` `uc2`, OD `0x250B`, scan `uc2`, and in the file behind the name, at `0x15F` |
 
 `UC2_FW_VERSION` forms:
 
 | Build | Example |
 |---|---|
 | Tagged commit | `v2026.1.0` |
-| Untagged commit | `v2026.0.0-beta.4-6-g2108590-t20260930092622` (`git describe` + author time, UTC) |
+| Untagged commit | `v2026.0.0-beta.4-6-g2108590-t20260930092622` (`git describe` + commit time, UTC) |
 | Pull request | `…-t20260930092622-pr123` |
 | Local build with uncommitted changes | `…-t20260930092622-dirty` |
 
 Where the two macros come from:
 
-- **CI** (`uc2-esp32/.github/workflows/build-frame.yaml`): the `fw-version` job computes the version
-  once for the whole run. Each image build gets `UC2_FW_VERSION`, plus `UC2_FW_IMAGE` set to the file
-  name it is published under (`esp32_<env>[_mot<axis>].bin`).
-- **Local PlatformIO builds**: `tools/fw_version.py` (a `pre:` extra script in every env) derives the
-  same formats from git, the env name and `-DCAN_AXIS_ID=CAN_ID_MOT_<X>`. It writes the gitignored
-  `main/uc2_fw_version.h` and rewrites it only when a string changes, so only `State.cpp` and
-  `CANopenModule.cpp` recompile.
+- `tools/fw_version.py` of uc2-esp32 (a `pre:` extra script in every env) derives them from git, the env
+  name and the axis of a motor image (`UC2_CAN_AXIS=A|X|Y|Z` in the environment, which also sets the
+  node id a new board starts with). It writes the gitignored `main/uc2_fw_version.h` and rewrites it only
+  when a string changes, so only the few files that include it recompile.
+- **CI** (`.github/workflows/build-frame.yaml`) computes the version once for the whole run (`fw-version`
+  job) and hands it to the same script.
+- `tools/build_frame_images.sh` builds every image of a FRAME, in CI and on the Pi alike, and writes them
+  with `version.json` to `build/fw-images/` under the names they are published with
+  (`esp32_<env>[_mot<axis>].bin`).
 
 Two boards with the same `UC2_FW_VERSION` run the same build. For untagged builds the `-t` part also
-orders builds in time. `identifier_id` stays `"V2.0"` (the API generation), and `identifier_date` /
-OD `0x2508` stay the compile timestamp.
+orders builds in time. OD `0x2508` is the compile timestamp.
 
-Compatibility:
-- Firmware built before these changes reports `"UC2-ESP v2.0"` (CAN) or no `identifier_version`
-  (serial), and no image name. The version never matches a server version, so these boards show as
-  *update available*. Their image is taken from `_get_can_id_firmware_mapping()` (CAN) or the pindef
-  (USB).
-- OD `0x2500`/`0x2501` are 64 bytes. A master built before that reads at most 39 characters of a
-  newer node's strings, so update the master too.
+A CAN node with firmware from before these strings reports `"UC2-ESP v2.0"` and no image name. That never
+matches a server version, so it shows as *update available*, and its image is taken from its CAN id
+(`images.CAN_NODES`).
+
+## A new protocol number
+
+ImSwitch (through UC2-REST) works only with a board of its own protocol number. There is no layer for
+older ones.
+
+| What does not fit | What happens | What to do |
+|---|---|---|
+| the board on USB | no stage, laser or LED | *Update now*, or *Over a USB cable*, which works in any state of the board |
+| a CAN node behind a master that fits | the same, and the master does not move that node's motor | *Update now*, or *Over the CAN bus*; the update of a node does not depend on the number |
+
+**The web app asks, and *Update now* brings all of them up to date** (`updateFirmwareToFit`,
+`FirmwareUpdater.start(only_misfits=True)`). With `uc2Config.autoUpdateFirmware: true` this starts by itself, 20 s
+after ImSwitch, once per start:
+
+1. It downloads the images it needs from the firmware source and reads the protocol in each. When one
+   does not fit, or the source has none for a board, nothing is flashed and the web app says so:
+   choose another source there. A board that runs a debug image gets the release image of its role: no
+   source has the debug ones.
+2. **The master first, then the nodes**, the reverse of a normal update: the nodes can only be asked
+   through a master that fits. Lasers off, one board at a time, and the end at the first failure, as in
+   every update.
+3. ImSwitch restarts, to find the boards. This is a start like after switching the microscope on: it
+   homes by itself what the setup says.
+
+A board that is **newer** than ImSwitch is never put back: update ImSwitch.
+
+Without ImSwitch, `tools/flash_frame.py` of uc2-esp32 does the same in one go: master over USB, each node
+through it, then a bus scan that compares the versions. Stop ImSwitch before, the port has one owner:
+
+```bash
+tools/build_frame_images.sh
+/home/pi/ImSwitch/.venv/bin/python tools/flash_frame.py build/fw-images --port /dev/ttyUSB0
+```
 
 ## version.json on the firmware server
 
@@ -80,6 +117,8 @@ access. `FirmwareServer` builds the same `version.json` from the GitHub API:
   `<id>-manifest.json`, such as `can-hat-master-v2.bin`) are left out. They are merged images without
   the `_merged` suffix, so ImSwitch would flash them at the app offset, and their names match no
   board.
+  - A release whose firmware has another protocol number than this ImSwitch does not fit. The update
+    reads the number in the images and refuses before the first board is touched.
   - Releases before `v2026.0.0-alpha.8` (including `v2026.01.19-3`) have only web-flasher images.
     They are listed with `image_count: 0` and refused.
 - **`latest`.** The newest non-draft release that has images, pre-releases included. GitHub's own
@@ -119,19 +158,16 @@ a uc2rest client and a few callbacks, so it can be split out as a package of its
 `/UC2ConfigController/<name>`. That file adds what only ImSwitch knows: the serial link, busy checks,
 lasers off, the homing prompt, and the setup-JSON options.
 
-WiFi OTA was removed on 2026-09-30, along with its endpoints, wizard step and docs. In that mode a
-node joined WiFi and pulled its image over ArduinoOTA. Restore it from git history if ever needed.
-
 | Endpoint | What it does |
 |---|---|
 | `checkFirmwareUpdates(timeout=5, probe_range=False)` | Read-only. Returns `{server_version, updates_available, devices: [{canId, deviceTypeStr, connection, installed_version, filename, image_source, available_version, update_status}]}` |
 | `startFirmwareUpdate(can_ids, include_master)` (POST, body = JSON array) | Returns `{"status": "started"}` and runs in the background, or `{"status": "refused", "reasons": [...]}` |
 | `getFirmwareUpdateStatus()` | `{state, message, steps: [{canId, connection, from_version, to_version, status, message}], homing_required}` |
 | `cancelFirmwareUpdate()` (POST) | Stops after the current board |
-| `getFirmwareUpdatePrompt()` | Result of the check after connect, if it found updates |
+| `getFirmwareUpdatePrompt()` | Result of the check after connect, if it found updates. `problem`: why there is no stage, laser or LED, what helps (`update`, `restart`), and how far the update that ImSwitch started by itself is (`automatic`) |
 | `getFirmwareCheckOnConnect()` / `setFirmwareCheckOnConnect(enabled)` | Opt-in for the check after connect; persisted in the setup JSON |
 | `listAllFirmwareFiles()` / `listAvailableFirmware()` | Also return `server_version`, plus `version` and `sha256` per file |
-| `getFirmwareInfo()` | Also returns `fwVersion` and `fwImage` (needs the current uc2rest) |
+| `getFirmwareInfo()` | `fwVersion`, `fwImage`, `pindef`, `mac`, `isMaster` and `canId` of the board on USB |
 
 `update_status`:
 
@@ -139,6 +175,7 @@ node joined WiFi and pulled its image over ArduinoOTA. Restore it from git histo
 |---|---|
 | `up_to_date` | installed == server |
 | `update_available` | differs (includes firmware too old to report a version) |
+| `misfit` | the board has another protocol number than ImSwitch |
 | `device_newer` | both carry `-t<timestamp>` and the board's is later, e.g. a developer build; not preselected |
 | `unknown` | the image is on the server, but there is no `version.json` to compare with |
 | `no_firmware` | no image for this board on the server |
@@ -153,13 +190,12 @@ fits it. It is read-only: nothing is flashed.
 
 - `port` empty (or ImSwitch's own port): the board ImSwitch is connected to, read over the open link
   (`getFirmwareInfo`). A master without a reported CAN id counts as node 1.
-- Any other port is opened and sent `/state_get` (`UsbFlasher.identify`, parsed by
-  `parse_state_reply`). Opening a port can reset that board. It is refused while a USB flash or a CAN
-  OTA owns a serial port.
+- Any other port is opened and sent `/state_get` (`UsbFlasher.identify`). Opening a port can reset that
+  board. It is refused while a USB flash or a CAN OTA owns a serial port.
 
 `images.recommend_image` picks the first candidate that is on the server:
 
-1. `reported`: the board's `identifier_image` (`UC2_FW_IMAGE`);
+1. `reported`: the image the board says it runs (`UC2_FW_IMAGE`);
 2. `can_id`: the fixed role of a slave's CAN id (`CAN_NODES`). Only this tells motor axes apart on
    old firmware, because they share one pindef;
 3. `pindef`: `esp32_<env>_release.bin`, then `esp32_<env>.bin`, where env is the pindef, or
@@ -177,41 +213,54 @@ and selects it.
 
 1. **Refuses** with the reasons, and nothing starts, when:
    - an experiment, recording, workflow or Aufgaben job runs;
-   - a stage is moving or frame-homing (`/motor_get isbusy`), or the objective turret moves;
+   - a stage is moving or frame-homing, or the objective turret moves;
    - another CAN OTA or USB flash runs;
    - the firmware server is not reachable;
    - a requested node is off the bus or has no image.
 
-   It updates what you pass: by default every node whose status is `update_available`. Explicitly
+   It updates what you pass: by default every node whose status is `update_available` or `misfit`. Explicitly
    listed nodes are updated even when `up_to_date` or `device_newer` (re-flash or downgrade).
-2. **Switches all lasers off** through LaserController, so the UI stays in sync.
+2. **Downloads every image** and compares size and sha256 with `version.json` (a mismatch deletes the
+   file). An image that is missing or has another protocol number than ImSwitch ends the update here.
+   Then it **switches all lasers off** through LaserController, so the UI stays in sync.
 3. **Updates each CAN node, one at a time:**
-   - downloads the image and compares size and sha256 with `version.json` (a mismatch deletes the file
-     and fails the step);
-   - streams it over CAN (`_can_streaming_ota`, up to 3 attempts);
+   - streams it over CAN (up to 3 attempts);
    - re-scans the bus until the rebooted node reports the new version (up to ~45 s).
 
    Only then is the step `done`.
 4. **Flashes the USB master last** with esptool at 0x10000 (app image). ImSwitch reconnects and
    re-reads the master's version, which must match.
 5. **Stops at the first failed step**; later steps become `skipped`.
-6. **Motor nodes restart and lose their position.** After a motor update `homing_required` is set, and
+6. **Motor nodes restart.** They keep their position (firmware before 2026-12-29 came back with 0), but no
+   longer know that they were homed. After a motor update `homing_required` is set, and
    PositionerController's homing recommendation is re-armed.
 
 Cancel stops between boards and aborts a CAN transfer in progress; the node then keeps its old
 firmware. A USB flash of the master is never interrupted, because a half-written master needs a manual
 reflash.
 
-The CAN OTA wizard (`startCANStreamingOTA` / `startMultipleCANStreamingOTA`) uses the same download
-check and post-flash verification.
+`startCANStreamingOTA` / `startMultipleCANStreamingOTA` use the same download check and post-flash
+verification.
+
+### What the boards check themselves
+
+- **Role.** The master looks at the first block of an image before it sends anything: an image that was built
+  for another board or another motor axis than the node reports is refused (`wrong_image`), and so is an
+  image without a name, from before that check.
+- **Probation.** A node keeps a new image only when it has been on the CAN bus with it for 10 s. If it is not
+  there 30 s after a start, or has started more than three times without it, it goes back to the image it had
+  before. Only an image built with this check does that.
+- The **master** has neither: one app and no second slot. Never interrupt its flash.
 
 ### Setup JSON options (`uc2Config`)
 
 ```json
-"uc2Config": {"checkFirmwareOnConnect": true, "firmwareServerUrl": "http://host.docker.internal/firmware",
+"uc2Config": {"autoUpdateFirmware": false, "checkFirmwareOnConnect": true, "firmwareServerUrl": "http://host.docker.internal/firmware",
               "firmwareRelease": null, "firmwareGithubRepo": null}
 ```
 
+- **`autoUpdateFirmware`** (default `false`): `true` updates boards with an older protocol number after
+  startup without asking, see [A new protocol number](#a-new-protocol-number).
 - **`checkFirmwareOnConnect`** (default `false`): 20 s after startup, if the board is connected and
   nothing is busy, runs `checkFirmwareUpdates` once. If boards are outdated, it emits
   `sigFirmwareUpdatesAvailable` and keeps the result for `getFirmwareUpdatePrompt`. It is read-only.
@@ -241,11 +290,9 @@ Entry points:
 - **System Update → Firmware**: *Update firmware…*, which starts at the method choice.
 - `FirmwareVersionsPanel.jsx`: *Update outdated boards…*, which opens the CAN path with its check.
   The panel also has the *check when ImSwitch starts* option.
-- `FirmwareUpdatePrompt.jsx` (App level): *Review…*, which opens the CAN path.
-
-The former CAN OTA wizard is gone. It tracked "update running" in the browser (`isUpdating`), and
-closing it did not reset that flag. After a close and reopen, the progress step showed "Waiting to
-start…" with no Start button, and nothing was sent until a page reload.
+- `FirmwareUpdatePrompt.jsx` (App level): *Review…*, which opens the CAN path. For boards that do not fit
+  it follows the update that ImSwitch started, or opens the CAN path when that failed. Closed, it leaves a
+  note until the boards fit; then it loads the page again.
 
 A server without `version.json` (older firmware-image-server images) still works:
 - Its file listing shows which images exist.
@@ -293,8 +340,6 @@ now happens during the transfer instead (~+35 ms per 4 KB chunk).
 
 ## Still open
 
-- Serial status lines carry no session id, so a stale `rx_timeout` line could fail the next attempt.
-  ACK lines are two separate UART writes.
-- Check on hardware whether the bus-power FET (GPIO4) drops the slaves while the master is in reset
-  (uc2rest still resets it after a host-side timeout or cancel).
+- The status lines of an update carry no session id, so a stale `rx_timeout` line could fail the next attempt.
+- Check on hardware whether the bus-power FET (GPIO4) drops the slaves while the master is in reset.
 - Only lasers are switched off before an update; LED matrices are not.

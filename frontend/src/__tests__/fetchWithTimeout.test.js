@@ -13,6 +13,8 @@ describe("fetchWithTimeout", () => {
     jest.clearAllMocks();
     jest.clearAllTimers();
     jest.useFakeTimers();
+    jest.spyOn(global, "setTimeout");
+    jest.spyOn(global, "clearTimeout");
 
     // Reset fetch mock
     global.fetch.mockReset();
@@ -74,10 +76,12 @@ describe("fetchWithTimeout", () => {
     test("should abort request when timeout is reached", async () => {
       // Mock a slow response
       global.fetch.mockImplementationOnce(
-        () =>
-          new Promise((resolve) =>
-            setTimeout(() => resolve(new Response("ok")), 10000)
-          )
+        (url, { signal }) =>
+          new Promise((resolve, reject) => {
+            signal.addEventListener("abort", () =>
+              reject(new DOMException("Aborted", "AbortError"))
+            );
+          })
       );
 
       const fetchPromise = fetchWithTimeout("/api/slow", {}, 1000);
@@ -85,7 +89,7 @@ describe("fetchWithTimeout", () => {
       // Fast-forward time to trigger timeout
       jest.advanceTimersByTime(1000);
 
-      await expect(fetchPromise).rejects.toThrow();
+      await expect(fetchPromise).rejects.toMatchObject({ name: "AbortError" });
     });
 
     test("should clear timeout on error", async () => {

@@ -142,6 +142,9 @@ class CameraGXIPY:
         if self.is_streaming:
             return
         self.flushBuffer()
+        # The camera numbers its pictures from the start again: a second run of one picture
+        # would otherwise wait for a number other than the one it already has.
+        self.frameNumber = -1
 
         # Re-register callback if needed (in case it was deregistered during stop)
         if hasattr(self, '_callback_registered') and not self._callback_registered:

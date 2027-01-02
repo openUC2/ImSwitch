@@ -399,16 +399,6 @@ const UsbFlashWizard = ({ open, onClose }) => {
         usbFlashState.canBaudRate
       );
 
-      if (result.boot_loop_detected) {
-        dispatch(usbFlashSlice.setError(
-          "Boot-loop detected! The device is showing 'invalid header: 0xffffffff'. " +
-          "The firmware was not flashed correctly. Try using a merged firmware (_merged.bin) " +
-          "with erase flash enabled."
-        )); 
-        dispatch(usbFlashSlice.setIsFlashing(false));
-        return;
-      }
-
       if (result.status === "success") {
         // Store state_response for display in the completion step
         if (result.state_response !== undefined) {
@@ -475,7 +465,7 @@ const UsbFlashWizard = ({ open, onClose }) => {
       const result = await apiUC2ConfigControllerProbeDeviceState(port, usbFlashState.canBaudRate);
       dispatch(usbFlashSlice.setCanStateResponse(result.state_response || result.message || "No response"));
       if (!result.firmware_ok) {
-        dispatch(usbFlashSlice.setError("Device may not be running firmware correctly (invalid header detected)"));
+        dispatch(usbFlashSlice.setError(result.message));
       }
     } catch (error) {
       console.error("Error probing device state:", error);
@@ -1412,7 +1402,6 @@ const UsbFlashWizard = ({ open, onClose }) => {
                 stepperid: motorStepperId,
                 speed: motorSpeed,
                 position: motorPosition,
-                isabs: 0,
               })}
             >
               Move +
@@ -1425,7 +1414,6 @@ const UsbFlashWizard = ({ open, onClose }) => {
                 stepperid: motorStepperId,
                 speed: motorSpeed,
                 position: -Math.abs(motorPosition),
-                isabs: 0,
               })}
             >
               Move -

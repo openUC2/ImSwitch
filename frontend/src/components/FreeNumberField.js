@@ -50,7 +50,7 @@ const FreeNumberField = ({
 
   const commit = () => {
     editingRef.current = false;
-    const trimmed = draft.trim();
+    const trimmed = draft.trim().replace(",", "."); // both decimal signs can be typed
     if (trimmed === "" || trimmed === "-" || trimmed === ".") {
       // Nothing meaningful entered → restore last known value.
       setDraft(formatDisplay(value));

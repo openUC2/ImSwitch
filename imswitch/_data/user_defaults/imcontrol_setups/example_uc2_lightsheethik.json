@@ -38,7 +38,7 @@
       "managerProperties": {
         "host_": "192.168.43.129",
         "serialport_": "COM3",
-        "serialport": "COM3",
+        "serialport": "auto",
         "baudrate":115200, 
         "baudrate_":921600, 
         "debug":1

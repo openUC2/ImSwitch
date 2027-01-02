@@ -1,24 +1,25 @@
-"""Frame -> OME writer dispatch, the fast-scan writer loop, OMERO/writer config endpoints.
+"""Frame -> OME writer dispatch, OMERO/writer config endpoints.
 
 Mixed into ExperimentController; the methods keep their state on ``self``.
 """
 import json
 import os
+import re
 import time
 from fastapi import HTTPException
 import numpy as np
-from typing import Optional, Dict, Any
+from typing import Any, Dict, List, Optional
 
 
 from imswitch.imcontrol.model.managers.WorkflowManager import WorkflowContext
 from imswitch.imcommon.model import dirtools, APIExport
 
-from imswitch.imcontrol.model.io import OMEWriter, OMEWriterConfig, OMEFileStorePaths
+from imswitch.imcontrol.model.slide_scan import scan_pace
 from imswitch.imcontrol.model.io.burst import BurstRecorder
 
 
 class FrameSavingMixin:
-    """Frame -> OME writer dispatch, the fast-scan writer loop, OMERO/writer config endpoints."""
+    """Frame -> OME writer dispatch, OMERO/writer config endpoints."""
 
     @APIExport(requestType="GET")
     def getOMEROConfig(self):
@@ -93,9 +94,11 @@ class FrameSavingMixin:
 
         Per run: ``id`` (folder name, the start time), ``name``, ``images``
         (``path`` below the data folder, as the file manager and the OME-Zarr
-        viewer take it; ``kind`` zarr | tiff), ``tiles``, ``flatField`` (was the
-        stitched image corrected), ``wallS`` / ``sPerFrame`` once finished, and
-        ``running`` for the run in progress.
+        viewer take it; ``kind`` zarr | tiff; ``area``: the slide or area it
+        shows), ``tiles``, ``flatField`` (was the stitched image corrected),
+        ``wallS`` / ``sPerFrame`` of the imaging once finished, and ``running``
+        for the run in progress. ``pace``: how fast it scanned lately
+        (``slide_scan.scan_pace``), to estimate the next run; None before the first.
         """
         data_root = dirtools.UserFileDirs.getValidatedDataPath()
         base = os.path.join(data_root, "ExperimentController")
@@ -108,17 +111,36 @@ class FrameSavingMixin:
             folder = os.path.join(base, name)
             if os.path.isdir(folder):
                 runs.append(self._runSummary(folder, data_root, folder == running_dir))
-        return {"runs": runs}
+        return {"runs": runs, "pace": self._scanPace([os.path.join(base, n) for n in names[:10]])}
+
+    PACE_IMAGES = 50     # a shorter run is mostly its start and its end
+
+    @classmethod
+    def _scanPace(cls, folders: List[str]) -> Optional[Dict[str, Any]]:
+        """``scan_pace`` of the newest of these runs that took PACE_IMAGES images, else of the
+        newest that has one."""
+        newest = None
+        for folder in folders:
+            try:
+                with open(os.path.join(folder, "step_timings.json"), encoding="utf-8") as f:
+                    pace = scan_pace(json.load(f))
+            except (OSError, ValueError):
+                continue
+            if pace and pace["images"] >= cls.PACE_IMAGES:
+                return pace
+            newest = newest or pace
+        return newest
 
     @staticmethod
     def _runSummary(folder: str, data_root: str, running: bool) -> Dict[str, Any]:
         files = sorted(os.listdir(folder))
         rel = "/" + os.path.relpath(folder, data_root).replace(os.sep, "/")
-        images = [{"name": f, "path": f"{rel}/{f}",
-                   "kind": "zarr" if f.endswith(".ome.zarr") else "tiff"}
-                  for f in files if f.endswith((".ome.zarr", ".ome.tif", ".ome.tiff"))
-                  and not f.startswith(".")]
-        run = {"id": os.path.basename(folder), "dir": rel, "name": "", "images": images,
+        # The OME-Zarr of an area lies in the run's folder, its OME-TIFF in the area's own
+        found = [f for f in files if f.endswith(".ome.zarr") and not f.startswith(".")]
+        found += [f for f in files if f.endswith((".ome.tif", ".ome.tiff")) and not f.startswith(".")]
+        found += [f"{f}/stitched.ome.tif" for f in files
+                  if os.path.isfile(os.path.join(folder, f, "stitched.ome.tif"))]
+        run = {"id": os.path.basename(folder), "dir": rel, "name": "", "images": [],
                "tiles": None, "flatField": None, "running": running}
         protocol = next((f for f in files if f.endswith("_protocol.json")), None)
         for fname, read in ((protocol, "protocol"), ("step_timings.json", "timing")):
@@ -136,6 +158,18 @@ class FrameSavingMixin:
             else:
                 summary = data.get("summary", {})
                 run["wallS"], run["sPerFrame"] = summary.get("wall_s"), summary.get("s_per_frame")
+
+        def area(path: str) -> str:
+            """The area's name in "<run>_<name><i>_<t>_<name>_<i>_<area>" (one image per time point)."""
+            stem = re.sub(r"\.ome\.(zarr|tiff?)$", "", path.split("/")[0])
+            name = re.escape(run["name"])
+            found = re.fullmatch(rf"{re.escape(run['id'])}_{name}(\d+)_(\d+)_{name}_\1_(.+)", stem)
+            if not found:
+                return stem
+            return found[3] + (f" t{found[2]}" if int(found[2]) else "")
+
+        run["images"] = [{"name": f, "path": f"{rel}/{f}", "area": area(f),
+                          "kind": "zarr" if f.endswith(".ome.zarr") else "tiff"} for f in found]
         return run
 
     @APIExport()
@@ -317,7 +351,7 @@ class FrameSavingMixin:
         # Queue the write. ``submit`` BLOCKS when the queue is full,
         # which is intentional: it lets a slow disk back-pressure the
         # acquisition loop rather than silently dropping frames.
-        # maxsize=32 (see __init__) caps peak RAM at ~32 × frame_size.
+        # The RAM it takes is limited above (wait_for_memory).
         self._frame_saver.submit(
             ome_writer.write_frame,
             img_copy,
@@ -409,137 +443,6 @@ class FrameSavingMixin:
         """Get the OME-Zarr URL for the experiment (None before the first scan)."""
         return getattr(self, "_omeZarrUrl", None)
 
-    # -------------------------------------------------------------------------
-    # public API
-    # -------------------------------------------------------------------------
-    def _writer_loop_ome(
-        self,
-        mFilePath: OMEFileStorePaths,
-        n_expected: int,
-        metadata_list: list[dict],
-        x_start: float,
-        y_start: float,
-        x_step: float,
-        y_step: float,
-        nx: int,
-        ny: int,
-        min_period: float = 0.2,
-        is_tiff: bool = False,
-        write_stitched_tiff: bool = True,  # Enable stitched TIFF by default
-        is_performance_mode: bool = True,  # New parameter to distinguish modes
-        nTimePoints: int = 1,
-        nZ_planes: int = 1,
-        nIlluminations: int = 1
-    ):
-        """
-        Bulk-writer for both fast stage scan (performance mode) and normal stage scan.
-
-        Stores every frame in multiple formats:
-        • individual OME-TIFF tile (debug/backup) - optional
-        • single chunked OME-Zarr mosaic (browser streaming)
-        • stitched OME-TIFF file (Fiji compatible) - optional
-
-        Parameters
-        ----------
-        n_expected      total number of frames that will arrive
-        metadata_list   list with x, y, illuminationChannel, … for each frame-id
-        x_start … ny    grid geometry (needed to locate each tile in the canvas)
-        is_performance_mode  whether using hardware triggering or workflow-based acquisition
-        """
-        # Set up unified OME writer
-        tile_shape = (self.mDetector._shape[-1], self.mDetector._shape[-2])  # (height, width)
-        grid_shape = (nx, ny)
-        grid_geometry = (x_start, y_start, x_step, y_step)
-        writer_config = OMEWriterConfig(
-            write_tiff=is_tiff,
-            write_zarr=self._ome_write_zarr,
-            write_stitched_tiff=write_stitched_tiff,
-            write_tiff_single=self._ome_write_single_tiff,
-            write_individual_tiffs=self._ome_write_individual_tiffs,
-            pyramid=getattr(self, "_ome_pyramid", False),
-            min_period=min_period,
-            pixel_size=self.detectorPixelSize[-1] if hasattr(self, 'detectorPixelSize') else 1.0,
-            n_time_points=nTimePoints,
-            n_z_planes= nZ_planes,
-            n_channels = nIlluminations
-        )
-
-        ome_writer = OMEWriter(
-            file_paths=mFilePath,
-            tile_shape=tile_shape,
-            grid_shape=grid_shape,
-            grid_geometry=grid_geometry,
-            config=writer_config,
-            logger=self._logger,
-            isRGB=getattr(self, 'isRGB', False),
-        )
-
-        # ------------------------------------------------------------- main loop
-        saved = 0
-        self._logger.info(f"Writer thread started → {mFilePath.base_dir}")
-
-        if is_performance_mode:
-            # Performance mode: get frames from camera buffer
-            while saved < n_expected and not self._stop_writer_evt.is_set(): # TODO: we have that already checked in the exerpiment_performance_mode
-                frames, ids = self.mDetector.getChunk()  # empties camera buffer
-
-                if frames.size == 0:
-                    time.sleep(0.005)
-                    continue
-
-                for frame, fid in zip(frames, ids):
-                    meta = metadata_list[fid] if fid < len(metadata_list) else None
-                    if not meta:
-                        self._logger.warning(f"missing metadata for frame-id {fid}")
-                        self._stop_writer_evt.set()
-                        break # end experiment - TODO: should send a signal?
-
-                    # Write frame using unified writer
-                    chunk_info = ome_writer.write_frame(frame, meta)
-                    saved += 1
-
-                    # emit signal to tell frontend about the new chunk
-                    if chunk_info and "rel_chunk" in chunk_info:
-                        sigZarrDict = {
-                            "event": "zarr_chunk",
-                            "path": chunk_info["rel_chunk"],
-                            "zarr": str(self.getOmeZarrUrl())  # e.g. /files/…/FastStageScan.ome.zarr
-                        }
-                        self.sigUpdateOMEZarrStore.emit(sigZarrDict)
-        else:
-            # Normal mode: frames are provided via external queue or workflow
-            # This is a placeholder - actual implementation depends on how frames are provided
-            self._logger.info("Normal mode writer started - waiting for frames via workflow")
-            # In normal mode, frames will be written via separate calls to write_frame
-
-        self._logger.info(f"Writer thread finished ({saved}/{n_expected}) tiles under : {mFilePath.base_dir}")
-
-        # Finalize writing (build pyramids, etc.)
-        ome_writer.finalize()
-
-        # Store writer reference for normal mode
-        if not is_performance_mode:
-            self._current_ome_writer = ome_writer
-            return  # Don't reset camera in normal mode
-
-
-    def write_frame_to_ome_writer(self, frame, metadata: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """
-        Write a frame to the current OME writer (for normal mode scanning).
-
-        Args:
-            frame: Image data as numpy array
-            metadata: Dictionary containing position and other metadata
-
-        Returns:
-            Dictionary with information about the written chunk (for Zarr)
-        """
-        if self._current_ome_writer is not None:
-            return self._current_ome_writer.write_frame(frame, metadata)
-        else:
-            self._logger.warning("No OME writer available for frame writing")
-            return None
-
     def record_burst(self, context: WorkflowContext, metadata: Dict[str, Any], path: str,
                      n_frames: Optional[int], duration_s: Optional[float], channel: str,
                      intensity: float, step_id: int):
@@ -591,54 +494,3 @@ class FrameSavingMixin:
                                         should_stop=lambda: context.should_stop):
             self._logger.info(f"Stopped before area {tile_index} was handed to the writer: "
                               "it is finalized when the run ends")
-
-    def _wait_for_stitched_images(self, context: WorkflowContext) -> bool:
-        """Every queued frame written, then every area handed to the background writer.
-
-        False when the run is stopped while waiting.
-        """
-        pending = self._finalizer.status()["stitchedPending"]
-        if pending:
-            self._logger.info(f"Waiting for {pending} stitched image(s) being written")
-        self._frame_saver.flush(timeout=None)
-        return self._finalizer.wait_idle(should_stop=lambda: context.should_stop)
-
-    def finalize_current_ome_writer(self, context: WorkflowContext = None, metadata: Dict[str, Any] = None, *args, **kwargs):
-        """Finalize all OME writers and clean up."""
-        # TODO: This is misleading as the method closes all filewriters, not just the current one.
-        # Finalize OME writers from context (normal mode)
-        # optional: extract time_point from args/kwargs if needed
-        time_index = kwargs.get("time_index", None)
-
-        if context is not None:
-            # Get file_writers list and finalize all
-            file_writers = context.get_object("file_writers")
-            if file_writers is not None and time_index is None \
-                    and not self._wait_for_stitched_images(context):
-                return   # stopped: the cleanup after the workflow finalizes the rest
-            if file_writers is not None:
-                if time_index is not None:
-                    self._logger.info(f"Finalizing OME writers for time point {time_index}")
-                    try:
-                        ome_writer = file_writers[time_index]
-                        ome_writer.finalize()
-                        self._logger.info(f"OME writer finalized for time point {time_index}")
-                    except Exception as e:
-                        self._logger.error(f"Error finalizing OME writer for time point {time_index}: {e}")
-                else:
-                    for i, ome_writer in enumerate(file_writers):
-                        try:
-                            self._logger.info(f"Finalizing OME writer for tile {i}")
-                            ome_writer.finalize()
-                        except Exception as e:
-                            self._logger.error(f"Error finalizing OME writer for tile {i}: {e}")
-                    # Clear the list from context
-                    context.remove_object("file_writers")
-
-        # Also finalize the instance variable if it exists (performance mode)
-        if self._current_ome_writer is not None:
-            try:
-                self._current_ome_writer.finalize()
-                self._current_ome_writer = None
-            except Exception as e:
-                self._logger.error(f"Error finalizing current OME writer: {e}")

@@ -59,11 +59,8 @@ In the setup JSON: add `"SiLa2"` to `availableWidgets` and a `sila2` block:
 | `plateOrigins` | `{}` | Before 2026-12: SetPlateOrigin's `[dx, dy]` µm per labware. Read once as the first well's position; plates are now kept in `experiment.platePlacements` (docs/WELL_PLATES.md) |
 
 Policy keys of the same block (checked at start; an invalid value stops the server and
-`getSiLA2Status` → `error` names the key): `zTowardSample` and `focusCeilingZ` (µm, device
-frame) override the focus guard the FRAME calibration measures (see "Focus guard" below),
-`focusMargin`, `maxRelativeZ`, `maxZOffset`,
-`maxAutofocusRange`, `safeZ` (else the stage's `safePositionZHoming`),
-`maxObjectiveFocusDifference`, `requireHoming` / `requireTravelLimits` /
+`getSiLA2Status` → `error` names the key): `focusMargin`, `maxRelativeZ`, `maxZOffset`,
+`maxAutofocusRange`, `maxObjectiveFocusDifference`, `requireHoming` / `requireTravelLimits` /
 `requirePixelSizeCalibration` (default true on a real stage), `requireCollisionProtection`,
 `requirePlateForImaging`, `fallbackTravel` (virtual stage only), `maxIntensityPercent` (per
 source), `maxLightOnSeconds`, `maxPositions`, `maxImagesPerRun`, `maxBinaryBytes`,
@@ -124,7 +121,7 @@ Rules every command follows (DECISIONS.md DP6, DP8, DP18):
 - **Device frame.** All coordinates are motor positions without the stage offset, so an
   operator re-zero changes no SiLA coordinate. StageOffset reports the offset for information.
 - **Refusals before anything moves.** Out-of-range values are SiLA validation errors from the
-  constraints; live checks (homing, travel limits, focus ceiling and reference focus + margin,
+  constraints; live checks (homing, travel limits, Z limit and reference focus + margin,
   camera health, image counts, busy work, an open hand-over) are validators that raise the
   command's defined errors at initiation.
 - **One mover at a time.** Every command that moves, lights or acquires is observable, SINGLE
@@ -147,18 +144,17 @@ placement. ImagePositions takes plain device-frame coordinates and needs no labw
 
 ### Focus guard
 
-Two values keep the objective out of the sample: the Z direction towards the sample and the
-focus ceiling, the Z no interface may pass towards the sample (UI, HTTP, jobs and SiLA alike;
-a refused move is 409 `{reason: focusCeiling}`). The FRAME calibration measures both: its step
-"Z direction towards the sample" moves Z off its end switch and, without an overview camera,
-asks the operator whether the objective went towards the sample or away from it; the first
-objective's focus sweep measures the direction in any case. The ceiling is the focus nearest
-the sample of all calibrated objectives plus `focusCeilingMarginUm` (300 µm). Both are stored
-as stage properties (`zTowardSample`, `focusCeilingZ` in the positioner's managerProperties) and
-apply at once; the SiLA constraints and `ConstraintRevision` follow, like after the travel step.
-`sila2.zTowardSample` / `sila2.focusCeilingZ` override them. Until a calibration ran, a real
-stage reports the readiness issue `focus guard not set`, and the SiLA server refuses Z moves
-towards the sample (FocusGuardNotSet); the UI is not limited then.
+One Z limit keeps the objectives out of the sample, for UI, HTTP, jobs and SiLA alike (a refused move
+is 409 `{reason: objectiveGuard}`). ImSwitch works it out from the stored focus and the working distance
+of every objective on the turret (`docs/LIMITS_AND_OBJECTIVE_MODEL.md`). `FocusCeiling` gives it for the
+place where the stage stands, so it changes with the position and the objective; the served constraint
+of a Z parameter is the travel range alone. For the limit the stage has to know which Z direction leads
+to the sample: the FRAME calibration measures it. Its step "Z direction towards the sample" moves Z off
+its end switch and, without an overview camera, asks the operator whether the objective went towards
+the sample or away from it; the first objective's focus sweep measures the direction in any case.
+Until a focus and the direction are stored, or while the lens protection is switched off, a real stage
+reports the readiness issue `focus guard not set`, and the SiLA server refuses Z moves towards the
+sample (FocusGuardNotSet); the UI is not limited then.
 
 ### Plate hand-over
 
@@ -303,7 +299,7 @@ the client tutorial above and the running server:
 ## Limits and open points
 
 - Not tested on hardware: everything above runs on the virtual microscope. Step 15 of
-  `fdl/IMPLEMENTATION.md` (focus ceiling and margins per stand, the unit of A, the travel
+  `fdl/IMPLEMENTATION.md` (margins per stand, the unit of A, the travel
   calibration refresh, transfer times through the UniteLabs cloud) is open, and so are the
   confirmations in DECISIONS.md "Answers of openUC2".
 - Imaging uses one software loop per position, channel and plane (`io/acquisition.py`), not

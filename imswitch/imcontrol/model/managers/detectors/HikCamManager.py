@@ -78,6 +78,7 @@ class HikCamManager(DetectorManager):
 
         fullShape = (self._camera.SensorWidth, #TODO: This can be zero if loaded from Windows, why?
                      self._camera.SensorHeight)
+        self._unbinnedWidth = fullShape[0]      # the camera starts unbinned (pixelSizeUm)
 
         model = self._camera.model
         self._running = False
@@ -151,6 +152,15 @@ class HikCamManager(DetectorManager):
         # setColourGains. A scan locks it (see ExperimentController) so the colour
         # of a stained slide does not change from tile to tile.
         self._isRGB = bool(isRGB) and getattr(self._camera, "get_white_balance_mode", None) is not None
+        stored = detectorInfo.managerProperties.get('whiteBalance')
+        if self._isRGB and isinstance(stored, dict) and stored.get('red') and stored.get('blue'):
+            # the gains measured on clear glass (SettingsController.setWhiteBalance once / setColourGains)
+            try:
+                self._camera.set_white_balance_mode('manual')
+                self._camera.set_balance_ratio('red', float(stored['red']))
+                self._camera.set_balance_ratio('blue', float(stored['blue']))
+            except Exception as e:
+                self.__logger.warning(f"Stored white balance not applied: {e}")
         if self._isRGB:
             awb = self._camera.get_white_balance_mode() or 'manual'
             parameters.update({
@@ -424,8 +434,18 @@ class HikCamManager(DetectorManager):
 
     @property
     def pixelSizeUm(self):
-        umxpx = self.parameters['Camera pixel size'].value
+        # 'Camera pixel size' is one sensor pixel at the sample, as calibrated unbinned; a
+        # pixel of a binned frame covers several. The factor is what the frames show (the
+        # width at start over today's), not what was asked for: the MV-CS060-10UC takes
+        # binning 2 in Bayer mode and still sends 3072 x 2048 (FRAME, 2026-12-22).
+        umxpx = self.parameters['Camera pixel size'].value * self._binnedBy()
         return [1, umxpx, umxpx]
+
+    def _binnedBy(self):
+        full, now = getattr(self, '_unbinnedWidth', None), (getattr(self, '_shape', None) or (None,))[0]
+        if not full or not now:
+            return 1
+        return max(1, int(round(full / now)))
 
     def setPixelSizeUm(self, pixelSizeUm):
         self.parameters['Camera pixel size'].value = pixelSizeUm

@@ -26,7 +26,6 @@ import {
   Alert,
   List,
   ListItem,
-  ListItemIcon,
   ListItemText,
   Chip,
   Paper,
@@ -51,8 +50,6 @@ import {
 } from "@mui/material";
 import {
   Memory,
-  Warning,
-  CheckCircle,
   Refresh,
   Build,
   Usb as UsbIcon,
@@ -110,7 +107,7 @@ const SystemUpdateController = () => {
   // --- USB serial override state (lives inside UC2 Hardware Control card) ---
   const [serialPorts, setSerialPorts] = useState([]);
   const [overridePort, setOverridePort] = useState("");
-  const [overrideBaudrate, setOverrideBaudrate] = useState(115200);
+  const [overrideBaudrate, setOverrideBaudrate] = useState("");
   const [isLoadingPorts, setIsLoadingPorts] = useState(false);
   const [isApplyingSerial, setIsApplyingSerial] = useState(false);
 
@@ -153,8 +150,8 @@ const SystemUpdateController = () => {
       dispatch(
         setNotification({
           message: ok
-            ? `ESP32 ${persist ? "saved & " : ""}reconnected (${result?.port || "auto-detected port"} @ ${result?.baudrate || "default"} baud)`
-            : `Reconnect finished with status=${result?.status}, connected=${String(result?.connected)} — check backend logs.`,
+            ? `Connected to the board on ${result.port}${persist ? ", and saved in the setup" : ""}`
+            : `Not connected: ${result?.message}`,
           type: ok ? "success" : "warning",
         }),
       );
@@ -176,7 +173,6 @@ const SystemUpdateController = () => {
   const busPower = uc2State.busPower; // 1=on, 0=off, null=unknown
   const busAvailable = uc2State.busAvailable;
   const emergencyActive = uc2State.emergencyActive;
-  const emergencyInfo = uc2State.emergencyInfo;
   const [isSettingBusPower, setIsSettingBusPower] = useState(false);
 
   const refreshBusStatus = async () => {
@@ -481,12 +477,6 @@ const SystemUpdateController = () => {
   // Wizard state
   const [showFirmwareUpdate, setShowFirmwareUpdate] = React.useState(false);
 
-  // Mock firmware flash (future API integration)
-  const handleFirmwareFlash = async () => {
-    window.open("https://youseetoo.github.io", "_blank");
-    console.log("Flashing firmware...");
-  };
-
   return (
     <Box sx={{ p: 3, maxWidth: 800, mx: "auto" }}>
       {/* Header */}
@@ -506,67 +496,31 @@ const SystemUpdateController = () => {
         </Alert>
       )}
 
-      {/* Firmware Update Card */}
+      {/* Firmware: versions of all boards + one "Update firmware" (CAN bus or USB cable) */}
       <Card sx={{ mb: 3 }}>
         <CardContent>
           <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 2 }}>
-            <Memory color="secondary" />
-            <Typography variant="h6">Device Firmware</Typography>
+            <Build color="primary" />
+            <Typography variant="h6">Firmware</Typography>
           </Box>
 
-          <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-            Flash new firmware to connected microscopy devices.
-          </Typography>
+          <FirmwareVersionsPanel disabled={!uc2Connected} />
 
-          {/* Firmware Status */}
-          <Paper sx={{ p: 2, bgcolor: "background.default", mb: 2 }}>
-            <List dense>
-              <ListItem>
-                <ListItemIcon>
-                  <Memory fontSize="small" />
-                </ListItemIcon>
-                <ListItemText
-                  primary="Device Firmware"
-                  secondary="UC2 ESP32 - Version detection pending"
-                />
-              </ListItem>
-              <ListItem>
-                <ListItemIcon>
-                  {isBackendConnected ? (
-                    <CheckCircle fontSize="small" color="success" />
-                  ) : (
-                    <Warning fontSize="small" color="warning" />
-                  )}
-                </ListItemIcon>
-                <ListItemText
-                  primary="Connection Status"
-                  secondary={
-                    isBackendConnected
-                      ? "Ready for firmware operations"
-                      : "Backend connection required"
-                  }
-                />
-              </ListItem>
-            </List>
-          </Paper>
-        </CardContent>
-
-        <CardActions>
           <Button
-            startIcon={<Memory />}
-            onClick={handleFirmwareFlash}
-            disabled={!isBackendConnected}
+            variant="contained"
+            onClick={() => setShowFirmwareUpdate(true)}
+            startIcon={<Build />}
+            size="large"
+            fullWidth
           >
-            Flash New Firmware
+            Update firmware…
           </Button>
-          <Tooltip title="Coming soon: Automatic firmware detection">
-            <span>
-              <Button startIcon={<Refresh />} disabled={true}>
-                Detect Firmware
-              </Button>
-            </span>
-          </Tooltip>
-        </CardActions>
+          {!uc2Connected && (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+              No board connected: only updating over a USB cable is available.
+            </Typography>
+          )}
+        </CardContent>
       </Card>
 
       {/* UC2 Hardware Control Card */}
@@ -641,10 +595,10 @@ const SystemUpdateController = () => {
           </Box>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             Override the serial port and/or baudrate the backend uses to talk
-            to the ESP32. Leave the port empty to keep the value from the
-            setup JSON. <strong>Reconnect &amp; Save</strong> persists the
-            change; <strong>Reconnect (session only)</strong> applies it
-            without writing to disk.
+            to the ESP32. What is left empty stays as it is.{" "}
+            <strong>Reconnect &amp; Save</strong> persists the change;{" "}
+            <strong>Reconnect (session only)</strong> applies it without
+            writing to disk.
           </Typography>
 
           <Box
@@ -671,6 +625,7 @@ const SystemUpdateController = () => {
               fullWidth
             >
               <MenuItem value="">(keep current)</MenuItem>
+              <MenuItem value="auto">Search all ports, now and at every start</MenuItem>
               {serialPorts.map((p) => (
                 <MenuItem key={p.device} value={p.device}>
                   {p.device}
@@ -684,13 +639,12 @@ const SystemUpdateController = () => {
               size="small"
               label="Baudrate"
               value={overrideBaudrate}
-              onChange={(e) =>
-                setOverrideBaudrate(Number(e.target.value) || 115200)
-              }
+              onChange={(e) => setOverrideBaudrate(e.target.value)}
               disabled={!enableHardwareControl || !isBackendConnected}
               fullWidth
             >
-              <MenuItem value={115200}>115200 (default)</MenuItem>
+              <MenuItem value="">(keep current)</MenuItem>
+              <MenuItem value={115200}>115200</MenuItem>
               <MenuItem value={230400}>230400</MenuItem>
               <MenuItem value={460800}>460800</MenuItem>
               <MenuItem value={921600}>921600</MenuItem>
@@ -791,9 +745,7 @@ const SystemUpdateController = () => {
               sx={{ mb: 2 }}
             >
               <Typography variant="body2">
-                <strong>Emergency stop active.</strong>{" "}
-                {emergencyInfo?.msg ||
-                  "Release the E-stop button to restore bus power."}
+                <strong>Emergency stop active.</strong> Release the E-stop button to restore bus power.
               </Typography>
             </Alert>
           )}
@@ -1061,33 +1013,6 @@ const SystemUpdateController = () => {
               {isSettingLed ? "Setting..." : "Apply"}
             </Button>
           </Box>
-        </CardContent>
-      </Card>
-
-      {/* Firmware: versions of all boards + one "Update firmware" (CAN bus or USB cable) */}
-      <Card sx={{ mt: 3 }}>
-        <CardContent>
-          <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 2 }}>
-            <Build color="primary" />
-            <Typography variant="h6">Firmware</Typography>
-          </Box>
-
-          <FirmwareVersionsPanel disabled={!uc2Connected} />
-
-          <Button
-            variant="contained"
-            onClick={() => setShowFirmwareUpdate(true)}
-            startIcon={<Build />}
-            size="large"
-            fullWidth
-          >
-            Update firmware…
-          </Button>
-          {!uc2Connected && (
-            <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-              No board connected: only updating over a USB cable is available.
-            </Typography>
-          )}
         </CardContent>
       </Card>
 

@@ -1,5 +1,7 @@
+from uc2rest import UC2Error
+
 from imswitch.imcommon.model import initLogger
-from .LEDMatrixManager import LEDMatrixManager
+from .LEDMatrixManager import LEDMatrixError, LEDMatrixManager
 
 
 class ESP32LEDMatrixManager(LEDMatrixManager):
@@ -11,7 +13,10 @@ class ESP32LEDMatrixManager(LEDMatrixManager):
 
     - ``rs232device`` -- name of the defined rs232 communication channel
       through which the communication should take place
-    - ``channel_index`` -- LEDMatrix channel (A to H)
+    - ``Nx`` / ``Ny`` -- columns and rows; a light strip is one row, e.g. 41 x 1
+    - ``ledNodeId`` -- CAN node id of the LED board, for a second one next to the lamp,
+      e.g. 31 for the light strip of the overview camera. Without it the commands go to
+      the lamp, which the firmware finds by itself (node 30).
     """
 
     def __init__(self, LEDMatrixInfo, name, **lowLevelManagers):
@@ -44,21 +49,44 @@ class ESP32LEDMatrixManager(LEDMatrixManager):
         ]
 
         # initialize the LEDMatrix device that holds all necessary states^
-        self.mLEDmatrix = self._rs232manager._esp32.led
+        esp32 = self._rs232manager._esp32
+        self.ledNodeId = LEDMatrixInfo.managerProperties.get('ledNodeId')
+        if self.ledNodeId is None:
+            self.mLEDmatrix = esp32.led
+        else:
+            self.mLEDmatrix = esp32.get_led(node=int(self.ledNodeId), Nx=self.Nx, Ny=self.Ny)
 
         super().__init__(LEDMatrixInfo, name, isBinary=False, valueUnits='mW', valueDecimals=0)
 
+        if self.ledNodeId is not None:
+            # dark from the start, like the lasers; a missing board is in the log right away
+            try:
+                self.setAll((0, 0, 0))
+            except LEDMatrixError as e:
+                self.__logger.error(e)
+
+    def _switch(self, command, *args, **kwargs):
+        """ One command to the LEDs. Raises LEDMatrixError when their board did not switch. """
+        try:
+            return command(*args, **kwargs)
+        except UC2Error as e:
+            self._shown = None
+            board = '' if self.ledNodeId is None else f' (CAN node {self.ledNodeId})'
+            raise LEDMatrixError(f'{self.name()}{board} did not switch: {e}') from e
+
     def setIndividualPattern(self, pattern, getReturn=False):
-        r = self.mLEDmatrix.send_LEDMatrix_array(pattern, getReturn = getReturn)
+        r = self._switch(self.mLEDmatrix.send_LEDMatrix_array, pattern, getReturn = getReturn)
+        self._shows('setIndividualPattern', pattern)
         return r
 
     def setAll(self, state=(0,0,0), intensity=None, getReturn=True):
         # dealing with on or off,
         # intensity is adjjusting the global value
-        self.mLEDmatrix.setAll(state=state, intensity=intensity, getReturn=getReturn)
+        self._switch(self.mLEDmatrix.setAll, state=state, intensity=intensity, getReturn=getReturn)
+        self._shows('setAll', state, self.mLEDmatrix.intensity)
 
     def setPattern(self, pattern):
-        self.mLEDmatrix.pattern(pattern)
+        self._switch(self.mLEDmatrix.setPattern, ledpattern=pattern)
 
     def getPattern(self):
         return self.mLEDmatrix.getPattern()
@@ -71,16 +99,23 @@ class ESP32LEDMatrixManager(LEDMatrixManager):
         """Handles output power.
         Sends a RS232 command to the LEDMatrix specifying the new intensity.
         """
-        self.mLEDmatrix.setSingle(indexled, state=state)
+        self._switch(self.mLEDmatrix.setSingle, indexled, state=state)
+        self._shows('setLEDSingle', indexled, state, led=indexled)
 
     def setLEDIntensity(self, intensity=(0,0,0)):
-        self.mLEDmatrix.setIntensity(intensity)
+        """ The LEDs that setAll or setLEDSingle switched on, in a new colour. """
+        self._switch(self.mLEDmatrix.setIntensity, intensity)
+        on = self.mLEDmatrix.ledpattern[:, :1] >= 1
+        if on.all() or not on.any():
+            self._shows('setAll', int(on.all()), intensity)
+        else:
+            self._shows('setIndividualPattern', on * intensity)
 
     def setValue(self, intensity, getReturn=False):
         """Handles output power.
         Sends a RS232 command to the LEDMatrix specifying the new intensity.
         """
-        self.mLEDmatrix.setAll(1, (intensity, intensity, intensity))
+        self.setAll(1, (intensity, intensity, intensity))
 
     # ----------------------------------------------------------------
     # Additional convenience methods you can add:
@@ -89,23 +124,26 @@ class ESP32LEDMatrixManager(LEDMatrixManager):
         """
         Light up only left/right/top/bottom in 'color'.
         """
-        self.mLEDmatrix.send_LEDMatrix_halves(region=region, intensity=intensity, getReturn=getReturn, timeout=timeout)
+        self._switch(self.mLEDmatrix.send_LEDMatrix_halves, region=region, intensity=intensity, getReturn=getReturn, timeout=timeout)
+        self._shows('setHalves', region, intensity)
 
     def setRing(self, radius=4, intensity=(255,255,255), getReturn=True, timeout=1):
         """
         Draw ring of radius on the matrix.
         """
-        self.mLEDmatrix.send_LEDMatrix_rings(radius=radius, intensity=intensity, getReturn=getReturn, timeout=timeout)
+        self._switch(self.mLEDmatrix.send_LEDMatrix_rings, radius=radius, intensity=intensity, getReturn=getReturn, timeout=timeout)
+        self._shows('setRing', radius, intensity)
 
     def setCircle(self, radius=4, intensity=(255,255,255), getReturn=True, timeout=1):
         """
         Draw filled circle of radius.
         """
-        self.mLEDmatrix.send_LEDMatrix_circles(radius=radius, intensity=intensity, getReturn=getReturn, timeout=timeout)
+        self._switch(self.mLEDmatrix.send_LEDMatrix_circles, radius=radius, intensity=intensity, getReturn=getReturn, timeout=timeout)
+        self._shows('setCircle', radius, intensity)
 
     def setStatus(self, status:str="idle") -> None:
         """ Sets the value of the LEDMatrix. """
-        self.mLEDmatrix.send_LEDMatrix_status(status=status)
+        self._switch(self.mLEDmatrix.send_LEDMatrix_status, status=status)
 
 
 

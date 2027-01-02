@@ -151,7 +151,7 @@
       "managerName": "ESP32Manager",
       "managerProperties": {
         "host_": "192.168.43.129",
-        "serialport": "/dev/ttyUSB0",
+        "serialport": "auto",
         "baudrate": 921600,
         "debug": true
       }

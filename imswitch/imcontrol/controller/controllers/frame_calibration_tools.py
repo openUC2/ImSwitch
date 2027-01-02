@@ -18,6 +18,8 @@ import math
 import cv2
 import numpy as np
 
+from imswitch.imcontrol.model.stage_limits import fit_plane
+
 # FRAME calibration plate, KiCad "calibration-plate" Rev E (SBS footprint)
 PLATE = {
     "key": "plate",
@@ -53,6 +55,7 @@ SLIDES = {
     "loadedSlots": [1, 4],
     "via": [_SLOT_X[0], _SLOT_Y],                    # the 0.3 mm pinhole of the slide in slot 1
     "viaDiameter": 300,
+    "boardUm": 1600,         # a hole has two rims this far apart, see near_rim
     "pinholes": [[x, _SLOT_Y + dy] for x in (_SLOT_X[0], _SLOT_X[3]) for dy in (-19000, 0, 19000)],
     "pinholeDiameters": [200, 300, 400],
     # placement: slot 4's centre pinhole, 90 mm away (insert rotation and the stage scale over
@@ -269,6 +272,34 @@ def image_shift(a, b, width=768):
     return np.array([dx, dy]) * f, float(r)
 
 
+def outline_shifts(imgs, ref):
+    """Displacements (full-resolution px) of the images against imgs[ref] by the outline of a bright
+    hole, and the weakest match (0..1). For a ragged hole as large as the frame: a circle fitted to
+    the part in view moves with that part (FRAME 2026-12-31, 0.25 mm pinhole at 20x: 0.132 x 0.148
+    µm/px, by the outline 0.132 x 0.132). The inside is clipped: its light is the lamp's and stays
+    where it is. Only what both images show is compared, or a large shift comes out too small."""
+    f = max(1, imgs[ref].shape[1] // 768)
+    small = []
+    for g in map(gray, imgs):
+        h, w = g.shape[0] // f, g.shape[1] // f
+        g = cv2.resize(g[:h * f, :w * f], (w, h), interpolation=cv2.INTER_AREA)
+        lo, hi = np.percentile(g, (5, 90))
+        small.append(np.minimum(g, lo + 0.3 * (hi - lo)))
+    a, h, w, out, weakest = small[ref], *small[ref].shape, [], 1.0
+    for b in small:
+        s = np.zeros(2)
+        for _ in range(6):
+            dx, dy = np.clip(np.round(s), (-w // 2, -h // 2), (w // 2, h // 2)).astype(int)
+            x, y = slice(max(0, -dx), min(w, w - dx)), slice(max(0, -dy), min(h, h - dy))
+            d, r = image_shift(a[y, x], b[y.start + dy:y.stop + dy, x.start + dx:x.stop + dx], w)
+            s0, s = s, d + (dx, dy)
+            if np.hypot(*(s - s0)) < 0.5:
+                break
+        out.append(s * f)
+        weakest = min(weakest, r)
+    return np.array(out), weakest
+
+
 def focus_metric(img):
     """Normalised Laplacian energy at ~768 px width (the sensor noise averages out)."""
     g = gray(img)
@@ -309,8 +340,7 @@ def predict_focus(points, x, y, z_ref, limit, min_span_mm=10.0):
     xs, ys = np.array([p["x"] for p in points], float), np.array([p["y"] for p in points], float)
     zp = None
     if len(points) >= 3 and min(np.ptp(xs), np.ptp(ys)) >= 1000 * min_span_mm:
-        A = np.column_stack([xs, ys, np.ones(len(points))])
-        (a, b, c), *_ = np.linalg.lstsq(A, np.array([p["z"] for p in points], float), rcond=None)
+        a, b, c = fit_plane([(p["x"], p["y"], p["z"]) for p in points])
         zp = a * x + b * y + c
     if zp is None:
         zp = points[int(np.argmin(np.hypot(xs - x, ys - y)))]["z"]
@@ -332,6 +362,25 @@ def focus_peaked(vals, rise=1.5, fall=0.6):
         return False
     i = int(np.argmax(v))
     return bool(v[i] > rise * v.min() and i < len(v) - 1 and v[i + 1:].min() < fall * v[i])
+
+
+def near_rim(zs, vals, board):
+    """The rim on the lens' side of a hole in a ``board`` (µm), in a whole sweep towards the sample:
+    (Z of its coarse peak, 0), or (Z of the only peak, ``board``).
+
+    The hole is in focus twice. How strong each peak is depends on light and exposure (4x: Pi rig,
+    2026-11-04, 0.014 and 0.028; FRAME, 2026-12-31, 0.255 and 0.227 at 6995 and 8750 µm, but with a
+    short exposure only 0.17 at 8550 µm). Two peaks about one board apart: the first one met. A single
+    peak counts as the far rim. If that is wrong the lens stays a board too far away; the other way
+    round it would be sent through the board."""
+    z, v = np.asarray(zs, float), np.asarray(vals, float)
+    top = int(np.argmax(v))
+    for i in range(1, len(v) - 1):
+        a, b = sorted((i, top))
+        if (0.7 * board < abs(z[i] - z[top]) < 1.4 * board and v[i] == v[max(0, i - 3):i + 4].max()
+                and v[i] > 0.45 * v[top] and v[a:b + 1].min() < 0.9 * v[i]):
+            return float(z[a]), 0.0
+    return float(z[top]), float(board)
 
 
 def boundary_points(img, margin=3):
@@ -380,6 +429,33 @@ def J_metrics(J):
         "condition_number": float(s[0] / s[1]),
         "determinant": float(np.linalg.det(A)),
     }
+
+
+def scaled_matrix(J0, J1):
+    """The matrix nearest to J1 that is J0 scaled and turned: the same camera through another
+    objective. The first objective measured the stage's axes over a longer way: a step of X or Y
+    that is 2 µm off is 3 % of the 20x's grid (FRAME 2026-12-31)."""
+    t = np.asarray(J1, float) @ np.linalg.inv(np.asarray(J0, float))
+    a, b = (t[0, 0] + t[1, 1]) / 2, (t[1, 0] - t[0, 1]) / 2
+    return np.array([[a, -b], [b, a]]) @ J0
+
+
+def second_objective_problems(J0, J1, max_anisotropy=0.045, max_rotation_deg=3.0):
+    """Why J1 cannot be the second objective's matrix next to the first one's J0 ([]: it can).
+    Both look through the same camera: an objective changes the scale, but it cannot mirror
+    or turn the image, and the pixels stay square."""
+    J0, J1 = np.asarray(J0, float), np.asarray(J1, float)
+    m, out = J_metrics(J1), []
+    if np.linalg.det(J0) * np.linalg.det(J1) < 0:
+        return ["its image is mirrored against the first objective's"]
+    ratio = m["scale_x_um_per_pixel"] / m["scale_y_um_per_pixel"]
+    if abs(ratio - 1) > max_anisotropy:
+        out.append(f"{m['scale_x_um_per_pixel']:.4f} x {m['scale_y_um_per_pixel']:.4f} µm/px: pixels are square")
+    turn = J1 @ np.linalg.inv(J0)                  # = scale x rotation between the two
+    angle = abs(float(np.degrees(np.arctan2(turn[1, 0] - turn[0, 1], turn[0, 0] + turn[1, 1]))))
+    if angle > max_rotation_deg:
+        out.append(f"its image is turned by {angle:.1f}° against the first objective's")
+    return out
 
 
 def affine_for_store(J):
@@ -557,24 +633,6 @@ def spiral(radius, step):
         k += 1
 
 
-def home_status(reply):
-    """'done' / 'timeout' / error text from a blocking uc2rest Home.home() reply."""
-    if isinstance(reply, list):
-        for frame in reversed(reply):
-            h = frame.get("home") if isinstance(frame, dict) else None
-            if isinstance(h, dict) and "status" in h:
-                return str(h["status"])
-            if isinstance(h, dict) and "steppers" in h:     # legacy firmware
-                st = h["steppers"]
-                st = st[0] if isinstance(st, list) and st else st
-                if isinstance(st, dict) and "isDone" in st:
-                    return "done" if st["isDone"] else "timeout"
-        return "no home-done frame received"
-    if reply == "done":
-        return "done"
-    return f"error: {reply!r}"
-
-
 def travel_limits(start, end, margin, min_span=10000.0):
     """Device-frame [lo, hi] from the homed position ``start`` and the position ``end``
     where the far end switch stopped the axis, ``margin`` inside the switch. (None, None)
@@ -709,9 +767,6 @@ def _demo():
     rig = [30, 31, 30, 29, 28, 27, 27, 27, 28, 30, 31, 33, 36, 49, 64, 60, 43]
     assert not focus_peaked(rig) and focus_peaked(rig + [35]) and not focus_peaked([30, 31, 32, 31, 30])
     assert len(spiral(1000, 500)) == 25 and spiral(1000, 500)[0] == (0.0, 0.0)
-    assert home_status([{"qid": 3}, {"home": {"stepperid": 1, "status": "done", "pos": 0}, "qid": 3}]) == "done"
-    assert home_status([{"home": {"stepperid": 1, "status": "timeout"}}]) == "timeout"
-    assert home_status("No response received").startswith("error")
     print("frame_calibration_tools self-check OK")
 
 

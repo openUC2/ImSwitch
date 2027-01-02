@@ -12,7 +12,6 @@ const initialState = {
 
   // Serial communication
   serialPayload: "",
-  serialLog: [],
 
   // Connection status (IMPORTANT: Two different types!)
   backendConnected: false, // Backend API reachable (enables UI functions)
@@ -23,7 +22,6 @@ const initialState = {
   busPower: null,
   busAvailable: true, // bus usable (powered and not in E-stop)
   emergencyActive: false, // hardware E-stop currently asserted
-  emergencyInfo: null, // { reason, msg, timestamp } from the last emergency event
 
   // Collision detector (GPIO slave) — pushed via sigCollisionStatusUpdate
   collisionTrip: false, // sensor currently out-of-band (live)
@@ -88,12 +86,6 @@ const uc2Slice = createSlice({
     setSerialPayload: (state, action) => {
       state.serialPayload = action.payload;
     },
-    addSerialLogEntry: (state, action) => {
-      state.serialLog.push(action.payload);
-    },
-    clearSerialLog: (state) => {
-      state.serialLog = [];
-    },
 
     // Connection status setters
     setBackendConnected: (state, action) => {
@@ -117,13 +109,6 @@ const uc2Slice = createSlice({
       if (s.available !== undefined) state.busAvailable = s.available;
       if (s.emergencyActive !== undefined)
         state.emergencyActive = s.emergencyActive;
-      if (s.reason !== undefined || s.msg !== undefined) {
-        state.emergencyInfo = {
-          reason: s.reason ?? null,
-          msg: s.msg ?? null,
-          timestamp: s.timestamp ?? new Date().toISOString(),
-        };
-      }
     },
 
     // Collision detector — merge a {trip, latched, armed, event, timestamp}
@@ -173,9 +158,6 @@ const uc2Slice = createSlice({
     },
     setOverwriteFile: (state, action) => {
       state.overwriteFile = action.payload;
-    },
-    setSerialLog: (state, action) => {
-      state.serialLog = action.payload;
     },
 
     // Loading states
@@ -231,8 +213,6 @@ export const {
   setIsDialogOpen,
   setRestartSoftware,
   setSerialPayload,
-  addSerialLogEntry,
-  clearSerialLog,
   setBackendConnected,
   setApiConnected,
   setUc2Connected,
@@ -250,7 +230,6 @@ export const {
   setRestartAfterSave,
   setOverwriteFile,
   resetFileOperations,
-  setSerialLog,
   setIsLoadingFile,
   setIsSavingFile,
   setIsRestarting,

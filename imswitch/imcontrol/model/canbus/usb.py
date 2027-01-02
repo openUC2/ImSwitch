@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-import serial
+import uc2rest
 from serial.tools import list_ports
 
 from .guard import CAN_BUSY, SerialPortGuard
@@ -34,64 +34,13 @@ _FLASH_FREQS = {0x0: "40m", 0x1: "26m", 0x2: "20m", 0xF: "80m"}
 _FLASH_SIZES = {0x0: "1MB", 0x1: "2MB", 0x2: "4MB", 0x3: "8MB", 0x4: "16MB"}
 
 
-def _boot_failed(text: str) -> bool:
-    """Boot-loop markers of a badly flashed ESP32."""
-    return "0xffffffff" in text or "invalid header" in text.lower()
-
-
-def _read_reply(ser, timeout: float, quiet: float = 0.0) -> str:
-    """Read until the device has been silent for *quiet* seconds after
-    sending something, at most *timeout*."""
-    reply, deadline, last_data = "", time.time() + timeout, time.time()
-    while time.time() < deadline:
-        if ser.in_waiting:
-            reply += ser.read(ser.in_waiting).decode("utf-8", errors="replace")
-            last_data = time.time()
-            time.sleep(0.05)
-        elif reply and time.time() - last_data >= quiet:
-            break
-        else:
-            time.sleep(0.1)
-    return reply
-
-
-def parse_state_reply(text: str) -> dict:
-    """The identity in a /state_get reply, flat like uc2rest's
-    get_firmware_info(): {name, version, fwVersion, fwImage, date, author,
-    pindef, isMaster, canId, gitCommit}. {} when the reply holds no state
-    (boot noise, the ++/-- frame and other JSON lines are skipped)."""
-    decoder = json.JSONDecoder()
-    start = text.find("{")
-    while start != -1:
-        try:
-            obj, end = decoder.raw_decode(text, start)
-        except ValueError:
-            start = text.find("{", start + 1)
-            continue
-        state = obj.get("state") if isinstance(obj, dict) else None
-        if isinstance(state, dict):
-            pindef = str(state.get("pindef") or "")
-            can_id = state.get("CAN_SLAVE")
-            return {"name": state.get("identifier_name", ""),
-                    "version": state.get("identifier_id", ""),
-                    "fwVersion": state.get("identifier_version", ""),
-                    "fwImage": state.get("identifier_image", ""),
-                    "date": state.get("identifier_date", ""),
-                    "author": state.get("identifier_author", ""),
-                    "pindef": pindef, "isMaster": "master" in pindef.lower(),
-                    "canId": can_id if isinstance(can_id, int) and can_id > 0 else None,
-                    "gitCommit": state.get("git_commit", "")}
-        start = text.find("{", end)
-    return {}
-
-
-def _exchange(ser, command: dict, timeout: float, settle=0.5) -> str:
-    """Send one JSON command line and return the reply."""
-    ser.reset_input_buffer()
-    ser.write((json.dumps(command) + "\n").encode("utf-8"))
-    ser.flush()
-    time.sleep(settle)
-    return _read_reply(ser, timeout)
+def board_identity(info: dict) -> dict:
+    """{fwVersion, fwImage, pindef, isMaster, canId, mac, protocol} from what a board says it is
+    (uc2rest Serial.info or FirmwareMismatch.info). protocol 1: older than the number itself."""
+    board = str(info.get("board") or "")
+    return {"fwVersion": info.get("firmware"), "fwImage": info.get("image"), "pindef": board,
+            "isMaster": info.get("role") == "master" or "master" in board.lower(),
+            "canId": info.get("node") or None, "mac": info.get("mac"), "protocol": info.get("uc2") or 1}
 
 
 class UsbFlasher:
@@ -416,119 +365,74 @@ class UsbFlasher:
             return False, "cancelled by user"
         return proc.returncode == 0, "\n".join(lines)
 
-    # ── bring-up of a freshly flashed board on its own serial port ─────────
+    # ── a board on its own serial port, e.g. one that was just flashed ─────
 
-    def send_can_address(self, port, address=1, baud=115200, timeout=2.0) -> dict:
-        """Wait for the board to boot (detects boot loops), assign its CAN
-        address, then check it answers /state_get."""
-        if not port:
-            return {"status": "error", "message": "No serial port specified"}
-        command = {"task": "/can_act", "address": int(address), "nodeId": int(address),
-                   "canMotorAxis": 1}
-        self._log.info(f"Sending CAN address {address} to {port} @ {baud} baud")
-        self._emit("flashing", 92, f"Assigning CAN address {address}...")
-        try:
-            with serial.Serial(port, baud, timeout=timeout) as ser:
-                boot = _read_reply(ser, 2, quiet=1.0)  # boot log until 1 s of silence
-                if boot:
-                    self._log.info(f"Boot output from device:\n{boot.strip()[-500:]}")
-                if _boot_failed(boot):
-                    message = ("Device appears to be in a boot-loop (invalid header: 0xffffffff). "
-                               "The firmware was likely not flashed correctly. Try flashing with a "
-                               "merged firmware (.._merged.bin) and erase flash enabled.")
-                    self._log.error(message)
-                    self._emit("failed", 92, "❌ Boot-loop detected!", message)
-                    return {"status": "error", "message": message,
-                            "boot_output": boot.strip()[-500:], "boot_loop_detected": True}
-                response = _exchange(ser, command, timeout)
-                state = _exchange(ser, {"task": "/state_get"}, timeout)
-            self._log.info(f"CAN address response: {response.strip()}")
-            if _boot_failed(state):
-                self._emit("failed", 95, "❌ Firmware verification failed "
-                                         "(device not responding correctly)")
-                return {"status": "error",
-                        "message": "Firmware verification failed – device not responding correctly",
-                        "response": response.strip(), "state_response": state.strip()[:200],
-                        "boot_loop_detected": True}
-            self._emit("success", 100, f"✅ CAN address {address} assigned!")
-            return {"status": "success", "message": f"CAN address {address} assigned on {port}",
-                    "response": response.strip(), "state_response": state.strip()[:200],
-                    "firmware_verified": True}
-        except Exception as e:
-            self._log.error(f"Failed to send CAN address: {e}")
-            self._emit("failed", 92, f"CAN address assignment failed: {e}")
-            return {"status": "error", "message": str(e)}
-
-    def probe_state(self, port, baud=115200, timeout=2.0) -> dict:
-        """/state_get on the board's own port: is the firmware running?"""
-        if not port:
-            return {"status": "error", "message": "No serial port specified"}
-        self._log.info(f"Probing device state on {port} @ {baud} baud")
-        try:
-            with serial.Serial(port, baud, timeout=timeout) as ser:
-                state = _exchange(ser, {"task": "/state_get"}, timeout)
-            ok = not _boot_failed(state)
-            return {"status": "success" if ok else "warning", "state_response": state.strip()[:500],
-                    "firmware_ok": ok}
-        except Exception as e:
-            self._log.error(f"Failed to probe device state: {e}")
-            return {"status": "error", "message": str(e)}
-
-    def identify(self, port, baud=115200, timeout=2.0) -> dict:
-        """Which firmware a board on its own *port* runs: /state_get, parsed
-        (parse_state_reply), plus the chip guessed from the USB VID:PID.
-        Refused while a flash or CAN OTA owns a serial port. Opening the port
-        may reset the board (DTR/RTS), so the boot log is waited out first."""
+    def _with_board(self, port, baud, work) -> dict:
+        """work(uc2rest client) with the board on *port*, or {"status": "error" | "busy", "message"},
+        with "info" from a board whose firmware does not fit."""
         if not port:
             return {"status": "error", "message": "No serial port specified"}
         busy = self.guard.busy_reasons()
         if busy:
             return {"status": "busy", "message": busy[0]}
         try:
-            with serial.Serial(port, baud, timeout=timeout) as ser:
-                _read_reply(ser, 2, quiet=1.0)  # boot output after the reset, if any
-                reply = _exchange(ser, {"task": "/state_get"}, timeout)
+            board = uc2rest.UC2Client(port, int(baud))
+            try:
+                return work(board)
+            finally:
+                board.close()
         except Exception as e:
-            self._log.error(f"Failed to identify the board on {port}: {e}")
-            return {"status": "error", "message": str(e)}
-        identity = parse_state_reply(reply)
-        if not identity:
-            return {"status": "error", "port": port, "state_response": reply.strip()[:500],
-                    "message": f"No firmware state from {port} at {baud} baud (no UC2 "
-                               f"firmware, another baud rate, or a boot loop)."}
-        return {"status": "success", "port": port, "chip": self.detect_chip(port),
-                "identity": identity}
+            self._log.error(f"The board on {port}: {e}")
+            info = {"info": e.info} if isinstance(e, uc2rest.FirmwareMismatch) else {}
+            return {"status": "error", "message": str(e), **info}
 
-    def test_action(self, port, device_type="motor", baud=115200, timeout=2.0, stepperid=1,
-                    speed=2000, position=1000, isabs=0, r=25, g=25, b=25, led_action="fill",
-                    laserid=1, laserval=118) -> dict:
-        """Make a freshly flashed slave do something visible over its own
-        port: a motor move, LEDs, or a laser. Moves hardware."""
-        if not port:
-            return {"status": "error", "message": "No serial port specified"}
-        kind = (device_type or "").lower().strip()
-        if kind == "motor":
-            command = {"task": "/motor_act", "qid": 5, "motor": {"steppers": [{
-                "stepperid": int(stepperid), "speed": int(speed), "position": int(position),
-                "isabs": int(isabs)}]}}
-        elif kind in ("ledarray", "led", "ledarr"):
-            command = {"task": "/ledarr_act", "qid": 17, "led": {
-                "action": led_action or "fill", "r": int(r), "g": int(g), "b": int(b)}}
-        elif kind == "laser":
-            command = {"task": "/laser_act", "LASERid": int(laserid), "LASERval": int(laserval),
-                       "qid": 1}
+    def send_can_address(self, port, address=1, baud=115200) -> dict:
+        """Assign its CAN address to the board on *port*, if a firmware runs there that fits."""
+        def assign(board):
+            board.post_json("/can_act", {"nodeId": int(address), "canMotorAxis": 1})
+            return {"status": "success", "message": f"CAN address {address} assigned on {port}",
+                    "state_response": json.dumps(board.state.get_state()), "firmware_verified": True}
+        self._emit("flashing", 92, f"Assigning CAN address {address}...")
+        result = self._with_board(port, baud, assign)
+        if result["status"] == "success":
+            self._emit("success", 100, f"✅ CAN address {address} assigned!")
         else:
+            result["message"] += (". If it was flashed just now and does not start, flash the "
+                                  "merged image (.._merged.bin) with erase flash enabled.")
+            self._emit("failed", 92, "CAN address assignment failed", result["message"])
+        return result
+
+    def probe_state(self, port, baud=115200) -> dict:
+        """/state_get on the board's own port: does a firmware run there that fits?"""
+        result = self._with_board(port, baud, lambda board: {
+            "status": "success", "state_response": json.dumps(board.serial.info)})
+        return {**result, "firmware_ok": result["status"] == "success"}
+
+    def identify(self, port, baud=115200) -> dict:
+        """Which firmware a board on its own *port* runs, also when it does not fit
+        (board_identity), plus the chip guessed from the USB VID:PID."""
+        found = self._with_board(port, baud, lambda board: {"info": board.serial.info})
+        if "info" not in found:
+            return {"port": port, **found}
+        return {"status": "success", "port": port, "chip": self.detect_chip(port),
+                "identity": board_identity(found["info"])}
+
+    def test_action(self, port, device_type="motor", baud=115200, stepperid=1, speed=2000,
+                    position=1000, r=25, g=25, b=25, led_action="fill", laserid=1,
+                    laserval=118) -> dict:
+        """Make a freshly flashed slave do something visible over its own
+        port: a motor move by *position* steps, LEDs, or a laser. Moves hardware."""
+        kind = (device_type or "").lower().strip()
+        actions = {
+            "motor": lambda board: board.motor.move({int(stepperid): int(position)},
+                                                    speed=int(speed), absolute=False).result,
+            "ledarray": lambda board: board.post_json("/ledarr_act", {"led": {
+                "action": led_action or "fill", "r": int(r), "g": int(g), "b": int(b)}}),
+            "laser": lambda board: board.laser.set_laser(int(laserid), int(laserval),
+                                                         is_blocking=True)}
+        if kind not in actions:
             return {"status": "error", "message": f"Unknown device_type '{device_type}'. "
                                                   f"Use 'motor', 'ledarray', or 'laser'."}
-        self._log.info(f"Test device action ({kind}) on {port} @ {baud} baud: {command}")
-        try:
-            with serial.Serial(port, int(baud), timeout=float(timeout)) as ser:
-                response = _exchange(ser, command, float(timeout), settle=0.3).strip()
-            self._log.info(f"Test device response ({kind}): {response[:300]}")
-            reported_error = '"status":"error"' in response.lower().replace(" ", "")
-            ok = not _boot_failed(response) and not reported_error
-            return {"status": "success" if ok else "warning", "device_type": kind,
-                    "command": command, "response": response[:1000]}
-        except Exception as e:
-            self._log.error(f"Failed to send test action ({kind}): {e}")
-            return {"status": "error", "message": str(e)}
+        self._log.info(f"Test device action ({kind}) on {port} @ {baud} baud")
+        return self._with_board(port, baud, lambda board: {
+            "status": "success", "device_type": kind, "response": json.dumps(actions[kind](board))})

@@ -11,6 +11,7 @@ import os
 from imswitch.imcontrol.model.managers.WorkflowManager import WorkflowContext
 from imswitch.imcommon.model import APIExport
 from imswitch.imcontrol.model.managers.detectors.DetectorManager import getDetectorExposureSeconds
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import mustArrive
 
 from imswitch.imcontrol.controller.controllers.experiment_controller import ExperimentWorkflowParams, SyntheticChannel
 
@@ -47,16 +48,15 @@ class HardwareMixin:
             self.availableIlluminations.append(self._master.lasersManager[iDevice])
 
         # Detect LED matrix presence so we can offer synthetic "Ring" and
-        # "DPC" channels in the Wellplate designer.  We grab the *first*
-        # LED matrix (multi-matrix setups are out of scope for now).
+        # "DPC" channels in the Wellplate designer: the matrix that lights
+        # the sample, not e.g. the light strip of the overview camera.
         self._ledMatrix = None
         self._ledMatrixName = None
         try:
             ledMatrixManager = getattr(self._master, "LEDMatrixsManager", None)
             if ledMatrixManager is not None:
-                ledMatrixNames = ledMatrixManager.getAllDeviceNames()
-                if ledMatrixNames:
-                    self._ledMatrixName = ledMatrixNames[0]
+                self._ledMatrixName = ledMatrixManager.lampName()
+                if self._ledMatrixName is not None:
                     self._ledMatrix = ledMatrixManager[self._ledMatrixName]
         except Exception as e:  # noqa: BLE001 - best-effort detection
             self._logger.warning(f"LEDMatrix detection failed: {e}")
@@ -175,9 +175,8 @@ class HardwareMixin:
     def getDetectorPixelSize(self) -> dict:
         """Return the calibrated pixel size (µm/px) for the primary acquisition detector.
 
-        PixelCalibrationController injects the per-objective value from
-        PixelCalibration.affineCalibrations into the detector at startup and
-        whenever the objective changes, so this always reflects the current
+        PixelCalibrationController gives the detector the value of the lens in the beam at
+        startup and whenever the objective changes, so this always reflects the current
         calibration.
         """
         try:
@@ -218,14 +217,9 @@ class HardwareMixin:
         if displayText is not None:
             self._announceDisplay(displayText)
         try:
-            # Check if LED matrix manager is available
-            if hasattr(self._master, 'LEDMatrixsManager'):
-                led_names = self._master.LEDMatrixsManager.getAllDeviceNames()
-                if led_names and len(led_names) > 0:
-                    # Set status on first LED matrix
-                    led_matrix = self._master.LEDMatrixsManager[led_names[0]]
-                    led_matrix.setStatus(status=status)
-                    self._logger.debug(f"LED status set to: {status}")
+            if self._ledMatrix is not None:
+                self._ledMatrix.setStatus(status=status)
+                self._logger.debug(f"LED status set to: {status}")
         except Exception as e:
             self._logger.debug(f"Could not set LED status: {e}")
 
@@ -315,6 +309,7 @@ class HardwareMixin:
         trigger mode; False when the camera does not support it (graceful
         degradation — callers fall back to the frame-number polling path).
         """
+        self._cameraCounts = False      # a start may begin the camera's count again (_grabNewFrame)
         if not hasattr(self.mDetector, "setTriggerSource") or not hasattr(self.mDetector, "snapSync"):
             self._useTriggeredGrab = False
             return False
@@ -439,14 +434,67 @@ class HardwareMixin:
             if settle > 0:
                 time.sleep(settle)
             try:
-                frame = self.grabCameraFrame(frameSync=frameSync)
+                frame = self._grabNewFrame(frameSync)
             finally:
                 self._setBusPower(True)
                 if settle > 0:
                     time.sleep(settle)
             return frame
 
-        return self.grabCameraFrame(frameSync=frameSync)
+        return self._grabNewFrame(frameSync)
+
+    GRAB_ATTEMPTS = 3       # a camera silent this many times in a row ends the run
+
+    def _grabNewFrame(self, frameSync: int = 0):
+        """A picture taken now, or an error: never none, and never the last one again.
+
+        grabCameraFrame() hands out what it has when the camera stays silent (stopped by
+        somebody, a hiccup on USB). In a scan that was a black field, or the previous field's
+        picture for every field to come. Here the camera is started again, twice; then the run
+        ends and says why.
+        """
+        for attempt in range(self.GRAB_ATTEMPTS):
+            if attempt:
+                self._restartCamera()
+            before = self._frameNumber()
+            frame = self.grabCameraFrame(frameSync=frameSync)
+            new = self._frameNumber() != before
+            self._cameraCounts = getattr(self, "_cameraCounts", False) or new
+            if frame is not None and (new or not self._cameraCounts):
+                return frame
+            self._logger.warning(f"No new picture from the camera (attempt {attempt + 1} of {self.GRAB_ATTEMPTS})")
+        raise RuntimeError("The camera sends no pictures. Check its cable, then restart ImSwitch.")
+
+    def _frameNumber(self):
+        """The camera's picture counter; None if it has none (or took no picture yet)."""
+        count = getattr(self.mDetector, "getFrameNumber", None)
+        number = count() if callable(count) else None
+        return None if number == -1 else number
+
+    def _restartCamera(self) -> None:
+        self.mDetector.stopAcquisition()
+        self.mDetector.startAcquisition()
+        if getattr(self, "_useTriggeredGrab", False):
+            self._beginTriggeredAcquisition()
+
+    def _startCameraForRun(self) -> None:
+        """Start the camera unless somebody streams it; _stopCameraAfterRun() stops it again."""
+        self._startedAcquisitionForRun = not self.mDetector._running
+        if self._startedAcquisitionForRun:
+            self.mDetector.startAcquisition()
+
+    def _stopCameraAfterRun(self) -> None:
+        """Stop the camera if the run started it, or it would pull 6 MP at 60 fps over USB
+        forever. Not under a live view opened meanwhile: closing that stops the camera."""
+        if not getattr(self, "_startedAcquisitionForRun", False):
+            return
+        self._startedAcquisitionForRun = False
+        try:
+            live = self._master.getController("LiveView")
+            if live is None or not live.isStreaming(self.mDetector.name):
+                self.mDetector.stopAcquisition()
+        except Exception as err:
+            self._logger.warning(f"Could not stop the camera after the run: {err}")
 
     def _setBusPower(self, enable: bool) -> None:
         """Enable/disable the high-current CAN-bus power that feeds the slaves.
@@ -582,7 +630,7 @@ class HardwareMixin:
             self._logger.error(f"Invalid axis '{axis}' specified for movement")
             return None
         self._logger.debug(f"Moving axis {axis} to home position with blocking={isBlocking}")
-        self.mStage.doHome(axis=axis, isBlocking=isBlocking)
+        mustArrive(f"Homing {axis}", self.mStage.doHome(axis=axis, isBlocking=isBlocking))
 
     @APIExport(requestType="POST")
     def homeAllAxes(self):
@@ -605,12 +653,12 @@ class HardwareMixin:
         # tiles), but stages that cannot do it — e.g. MMCore — would silently
         # drop an axis="XY" move, so those fall back to sequential axes.
         if "XY" in (getattr(self.mStage, "combinedAxes", None) or []):
-            self.mStage.move(value=(posX, posY), speed=(self.SPEED_X, self.SPEED_Y), axis="XY", is_absolute=not relative, is_blocking=True, acceleration=(self.ACCELERATION, self.ACCELERATION))
+            mustArrive("The move of X/Y", self.mStage.move(value=(posX, posY), speed=(self.SPEED_X, self.SPEED_Y), axis="XY", is_absolute=not relative, is_blocking=True, acceleration=(self.ACCELERATION, self.ACCELERATION)))
         else:
             for axis, value, speed in (("X", posX, self.SPEED_X), ("Y", posY, self.SPEED_Y)):
                 if value is None:
                     continue
-                self.mStage.move(value=value, speed=speed, axis=axis, is_absolute=not relative, is_blocking=True, acceleration=self.ACCELERATION)
+                mustArrive(f"The move of {axis}", self.mStage.move(value=value, speed=speed, axis=axis, is_absolute=not relative, is_blocking=True, acceleration=self.ACCELERATION))
         #newPosition = self.mStage.getPosition()
         #self._commChannel.sigUpdateMotorPosition.emit([posX, posY])
         return (posX, posY) # TODO: Need to adjust in case of relative move
@@ -624,9 +672,10 @@ class HardwareMixin:
             self.move_stage_xy(posX=posX, posY=posY, relative=False)
             return self.move_stage_z(posZ, relative=False, maxSpeedZ=maxSpeedZ)
         self._logger.info(f"Moving stage to X={posX}, Y={posY}, Z={posZ}")
-        self.mStage.move(value=(posX, posY, posZ), axis="XYZ", is_absolute=True, is_blocking=True,
-                         speed=(self.SPEED_X, self.SPEED_Y, np.min((self.SPEED_Z, maxSpeedZ))),
-                         acceleration=(self.ACCELERATION, self.ACCELERATION, self.ACCELERATION_Z))
+        mustArrive("The move of X/Y/Z", self.mStage.move(
+            value=(posX, posY, posZ), axis="XYZ", is_absolute=True, is_blocking=True,
+            speed=(self.SPEED_X, self.SPEED_Y, np.min((self.SPEED_Z, maxSpeedZ))),
+            acceleration=(self.ACCELERATION, self.ACCELERATION, self.ACCELERATION_Z)))
         return posZ
 
     def move_stage_z(self, posZ: float, relative: bool = False, maxSpeedZ=5000,
@@ -638,7 +687,7 @@ class HardwareMixin:
         if af_region_id is not None and not relative:
             posZ = posZ + float(self._experiment_af_offsets.get(af_region_id, 0.0))
         self._logger.info(f"Moving stage to Z={posZ}")
-        self.mStage.move(value=posZ, speed=np.min((self.SPEED_Z, maxSpeedZ)), axis="Z", is_absolute=not relative, is_blocking=True, acceleration=self.ACCELERATION_Z)
+        mustArrive("The move of Z", self.mStage.move(value=posZ, speed=np.min((self.SPEED_Z, maxSpeedZ)), axis="Z", is_absolute=not relative, is_blocking=True, acceleration=self.ACCELERATION_Z))
         #newPosition = self.mStage.getPosition()
         #self._commChannel.sigUpdateMotorPosition.emit([newPosition["Z"]])
         return posZ # TODO: Need to adjust in case of relative move
@@ -694,6 +743,15 @@ class HardwareMixin:
             # set_led_matrix_pattern self-guards when no matrix is configured.
             if getattr(self, "_ledMatrix", None) is not None:
                 self.set_led_matrix_pattern(kind="off", settle_s=0)
+
+            # The other LED matrices, e.g. the light strip of the overview camera. One that is
+            # dark already is left alone: a command takes about 0.1 s.
+            for name, matrix in getattr(self._master, "LEDMatrixsManager", None) or ():
+                if matrix is not self._ledMatrix and matrix.rgb != (0, 0, 0):
+                    try:
+                        matrix.setAll((0, 0, 0))
+                    except Exception as e:
+                        self._logger.warning(f"Could not turn off {name}: {e}")
 
             self._logger.debug("All illumination sources switched off before scan")
         except Exception as e:

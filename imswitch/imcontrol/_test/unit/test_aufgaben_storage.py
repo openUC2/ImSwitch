@@ -318,3 +318,78 @@ def test_every_image_records_its_objective(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "current_objective", lambda: 1 / 0)
     storage.save_image(tmp_path / "d.ome.zarr", np.ones((8, 8), np.uint16))   # still written
     assert "acquisition" not in zarr.open_group(str(tmp_path / "d.ome.zarr"), mode="r").attrs
+
+
+def _slide(tmp_path, monkeypatch, name="s", h=600, w=1000, frame=(150, 200)):
+    """A canvas filled with abutting frames, too large to go without an overview (limit 128 px)."""
+    monkeypatch.setattr(NgffImage, "OVERVIEW_PX", 128)
+    y, x = np.mgrid[:h, :w]
+    data = np.stack([(x + k * y) // 8 % 256 for k in range(3)]).astype(np.uint8)
+    spec = ImageSpec(shape=(1, 3, 1, h, w), dtype="uint8", pixel_size_um=0.5, name=name,
+                     channel_names=[f"LED_rgb_{c}" for c in "rgb"], chunks_yx=(256, 256))
+    image = NgffImage.create(tmp_path / f"{name}.ome.zarr", spec)
+    for y0 in range(0, h, frame[0]):
+        for x0 in range(0, w, frame[1]):
+            for c in range(3):
+                image.write(data[c, y0:y0 + frame[0], x0:x0 + frame[1]], 0, c, 0, y0, x0)
+    return image, data
+
+
+@pytest.mark.parametrize("pyramid, factors", [(1, [1, 8]), (3, [1, 2, 4, 8]), (5, [1, 2, 4, 8])])
+def test_a_large_image_carries_a_small_copy(tmp_path, monkeypatch, pyramid, factors):
+    """A 20x slide is 6 GB: without a small level a viewer or a thumbnail reads all of it."""
+    image, data = _slide(tmp_path, monkeypatch)
+    image.finalize(min_size=64, max_levels=pyramid)
+
+    group = zarr.open_group(str(tmp_path / "s.ome.zarr"), mode="r")
+    Image04.from_zarr(group)                                  # valid NGFF, uneven steps included
+    datasets = group.attrs["multiscales"][0]["datasets"]
+    scales = [d["coordinateTransformations"][0]["scale"][-1] for d in datasets]
+    assert scales == [0.5 * f for f in factors]
+    small = group[datasets[-1]["path"]][0, :, 0]
+    assert small.shape == (3, 75, 125)
+    # the mean of each 8 x 8 block (4 x 4 samples of it), across the seams between frames too
+    means = data[:, ::2, ::2].reshape(3, 75, 4, 125, 4).mean(axis=(2, 4))
+    seams = (np.arange(75)[:, None] % 18.75 >= 1) & (np.arange(125)[None] % 25 >= 1)
+    assert np.abs(small - means)[:, seams].max() <= 1
+
+    path = image.export_ome_tiff(tmp_path / "s.ome.tif")
+    with tifffile.TiffFile(path) as f:
+        levels = f.series[0].levels
+        assert [lv.shape for lv in levels] == [(-(-600 // k), -(-1000 // k), 3) for k in factors]
+        np.testing.assert_array_equal(levels[-1].asarray(), np.moveaxis(small, 0, -1))
+        np.testing.assert_array_equal(levels[0].asarray(), np.moveaxis(data, 0, -1))
+
+
+def test_the_small_copy_has_no_gaps_between_frames_off_its_grid(tmp_path, monkeypatch):
+    """Frames start anywhere, not on the 8 px grid of the small copy: every pixel is covered."""
+    monkeypatch.setattr(NgffImage, "OVERVIEW_PX", 128)
+    image = NgffImage.create(tmp_path / "g.ome.zarr", _spec(shape=(1, 1, 1, 331, 1001)))
+    edges_y, edges_x = [0, 67, 135, 200, 331], [0, 101, 333, 611, 1001]
+    for y0, y1 in zip(edges_y, edges_y[1:]):
+        for x0, x1 in zip(edges_x, edges_x[1:]):
+            image.write(np.full((y1 - y0, x1 - x0), 900, np.uint16), 0, 0, 0, y0, x0)
+    image.finalize(max_levels=1)
+    assert image.steps == [0, 3]
+    assert image.overview.shape[3:] == (42, 126) and image.overview[:].min() == 900
+
+
+def test_the_small_copy_of_a_running_time_lapse_can_be_opened(tmp_path, monkeypatch):
+    monkeypatch.setattr(NgffImage, "OVERVIEW_PX", 128)
+    monkeypatch.setattr(NgffImage, "OVERVIEW_HOLD", 2)
+    image = NgffImage.create(tmp_path / "t.ome.zarr", _spec(shape=(1, 1, 1, 300, 300)))
+    for t in range(3):
+        image.write(np.full((300, 300), t + 1, np.uint16), t, 0, 0)
+    group = zarr.open_group(str(tmp_path / "t.ome.zarr"), mode="r")      # not finalized yet
+    assert [d["path"] for d in group.attrs["multiscales"][0]["datasets"]] == ["0", "2"]
+    assert group["2"][0, 0, 0].max() == 1
+    image.finalize(max_levels=1)
+    assert image.array.shape[0] == image.overview.shape[0] == 3
+    assert [int(image.overview[t, 0, 0].max()) for t in range(3)] == [1, 2, 3]
+
+
+def test_a_small_image_has_no_extra_level(tmp_path):
+    image = NgffImage.create(tmp_path / "n.ome.zarr", _spec(shape=(1, 1, 1, 64, 48)))
+    image.write(np.ones((64, 48), np.uint16), 0, 0, 0)
+    image.finalize(max_levels=1)
+    assert image.overview is None and image.levels == 1

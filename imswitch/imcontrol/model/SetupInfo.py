@@ -3,6 +3,8 @@ from typing import Any, Dict, List, Optional, Union
 
 from dataclasses_json import dataclass_json, Undefined, CatchAll
 
+from .stage_limits import RETRACT_UM, Objective
+
 
 @dataclass(frozen=False)
 class DeviceInfo:
@@ -50,7 +52,7 @@ class DetectorInfo(DeviceInfo):
 
     Recognised top-level keys (all optional):
       - ``protocol``: ``"binary" | "jpeg" | "mjpeg" | "webrtc"``
-      - ``subsampling_factor``: int >= 1
+      - ``subsampling_factor``: int >= 1, or 0 = automatic (the default)
       - ``throttle_ms``: int
       - ``jpeg_quality``: int (0..100, JPEG-specific)
       - ``compression_algorithm``: ``"lz4" | "zstd" | ...`` (binary-specific)
@@ -209,7 +211,12 @@ class SLMInfo:
 class UC2ConfigInfo:
     checkFirmwareOnConnect: bool = False
     """ Compare the boards' firmware with the firmware server once after
-    startup and offer an update (never flashes on its own). """
+    startup and offer an update. """
+
+    autoUpdateFirmware: bool = False
+    """ Boards whose firmware speaks an older protocol than this ImSwitch get
+    the one of the firmware source after startup, without asking; until then
+    there is no stage, laser or LED. False = the web app asks first. """
 
     firmwareServerUrl: Optional[str] = None
     """ Firmware server (serves the images + version.json). None = the
@@ -308,23 +315,20 @@ class DPCInfo:
 
 @dataclass(frozen=False)
 class ObjectiveInfo:
-    pixelsizes: List
-    NAs: List
-    magnifications: List
-    objectiveNames: List
-    objectivePositions: List
-    immersions: List = field(default_factory=list)
-    """ Immersion per slot as OME names: Air, Water, WaterDipping, Oil, Glycerol, Multi, Other.
-    Written into every image file with NA, magnification and name; empty: guessed from the NA. """
-    zPositions: List = field(default_factory=lambda: [0, 0])
-    exposures: List = field(default_factory=list)
-    """ Camera exposure (ms) per slot: kept when the turret leaves a slot and set
-    again when it comes back (a 20x needs far more than a 4x). None: left alone. """
-    gains: List = field(default_factory=list)
-    """ Camera gain per slot, kept and set again like ``exposures``. """
-    xyOffsets: List = field(default_factory=lambda: [[0, 0], [0, 0]])
-    """ Parcentricity per slot (µm, stage XY). Switching slots moves XY by the
-    difference, together with the relative Z move (i.e. unless skipZ). """
+    slots: List[Objective] = field(default_factory=list)
+    """ One record per turret slot with everything about the lens in it. The turret has two slots;
+    one without a name or magnification is empty. Files with one list per value from before are
+    converted when they are read (setup_conversion.py). """
+    protect: bool = True
+    """ The Z limit that keeps the lenses off the sample (docs/LIMITS_AND_OBJECTIVE_MODEL.md).
+    False: only the travel ranges count. """
+    retractUm: float = RETRACT_UM
+    """ How far below the sample the lens fronts are before the turret turns (µm). """
+    glassUm: Optional[float] = None
+    """ Glass between lens and sample (µm) for samples that are always mounted the same way.
+    None: not known. """
+    holder: Optional[Dict[str, Any]] = None
+    """ The sample holder above the lenses: enabled, openings, rimDepthUm, windowMm, model. """
     homeDirection: int = -1
     homePolarity: int = 1
     homeSpeed: int = 20000
@@ -332,6 +336,11 @@ class ObjectiveInfo:
     moveSpeed: int = 20000  # Speed used when switching between objective slots
     calibrateOnStart: bool = True
     active: bool = True
+
+    def __post_init__(self):
+        self.slots += [Objective() for _ in range(2 - len(self.slots))]
+        for slot, lens in enumerate(self.slots):
+            lens.slot = slot
 
 
 class ROIScanInfo:
@@ -589,42 +598,22 @@ class StorageInfo:
 @dataclass(frozen=False)
 class PixelCalibrationInfo:
     """
-    Configuration for stage-to-camera affine calibration.
+    Calibrations of the cameras that do not look through an objective: the overview camera,
+    or every camera of a stand without objectives. The others are kept with their lens
+    (ObjectiveInfo.slots, ``cameras``).
 
-    Stores per-detector affine transformation matrices that map pixel coordinates
-    to stage micron coordinates. The affine matrix handles rotation, scaling, shear,
-    and translation between camera and stage coordinate systems.
-
-    PixelCalibration is the single source of truth for pixel size and flip
-    settings of each detector. On startup, PixelCalibrationController reads the
-    stored calibration for each detector by name and applies the derived flip
-    and pixel size to the matching DetectorManager via setFlipImage() and
-    setPixelSizeUm(). DetectorManagers must NOT read flip / pixelsize from their
-    own managerProperties any more.
+    PixelCalibrationController applies the pixel size and flip that come out of a
+    calibration to the DetectorManager (setPixelSizeUm(), setFlipImage()).
+    DetectorManagers must NOT read them from their own managerProperties.
     """
 
-    affineCalibrations: Dict[str, Dict[str, Any]] = field(default_factory=dict)
-    """ Per-detector affine calibration data, keyed by detector name.
-    Format: {
-        "<detectorName>": {
-            "affine_matrix": [[a11, a12, tx], [a21, a22, ty]],  # 2x3 matrix
-            "metrics": {...},                                    # scale_x_um_per_pixel, scale_y_um_per_pixel, ...
-            "timestamp": "...",
-            "detector_name": "<detectorName>"
-        }
-    }
-
-    The affine matrix transforms pixel coordinates to stage coordinates:
+    cameras: Dict[str, Any] = field(default_factory=dict)
+    """ {detector: 2x3 affine}, which transforms pixel coordinates to stage µm:
     [stage_x]   [a11 a12 tx]   [pixel_x]
     [stage_y] = [a21 a22 ty] × [pixel_y]
                                [   1   ]
-
-    Sign of metrics.scale_x_um_per_pixel / scale_y_um_per_pixel encodes flip
-    (negative => flip on that axis).
+    A negative a11 / a22 is an image flip on that axis.
     """
-
-    defaultAffineMatrix: List[List[float]] = field(default_factory=lambda: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-    """ Default identity transformation when no calibration is available. """
 
 
 @dataclass(frozen=False)
@@ -666,6 +655,12 @@ class ExperimentInfo:
     """ Name of the detector to use as overview camera. If ``None``, the
     ExperimentController will look for a detector named ``"overviewcamera"``
     and otherwise leave the overview feature disabled. """
+
+    overviewLight: Optional[Dict[str, Any]] = None
+    """ Light of the overview camera: ``{"name": ..., "value": ...}``, a channel of ``lasers``
+    or an LED matrix (white, 0 to 255), e.g. a light strip with its own CAN node. The slide
+    scanner switches it on, and all others off, while it takes overview pictures. ``None``:
+    the lights stay as they are. """
 
     scanSpeedXY: Optional[float] = None
     """ XY stage speed of scans and prescans that do not set their own, in the
@@ -842,15 +837,6 @@ class SiLA2Info:
     stage = well position in the labware definition + (dx, dy). """
 
     # --- SiLA policy (controllers/sila2/io/config.py validates these at start) ---
-    zTowardSample: Optional[str] = None
-    """ Z direction that moves the objective toward the sample: positive or negative.
-    None: the stage's zTowardSample as the FRAME calibration measured it, else positive. """
-
-    focusCeilingZ: Optional[float] = None
-    """ Sample-side Z bound, µm, device frame. None: the stage's focusCeilingZ from the FRAME
-    calibration. Required on a real stage for Z moves toward the sample; ImSwitch enforces it
-    for every interface (PositionerManager). """
-
     focusMargin: float = 100.0
     """ µm a Z target may lie beyond the reference focus toward the sample. """
 
@@ -862,9 +848,6 @@ class SiLA2Info:
 
     maxAutofocusRange: float = 200.0
     """ Largest autofocus range, µm. """
-
-    safeZ: Optional[float] = None
-    """ Retract position, µm, device frame; None: the stage's safePositionZHoming. """
 
     maxObjectiveFocusDifference: float = 3000.0
     """ Largest difference of the stored foci for an objective change with focus correction,
@@ -1248,7 +1231,7 @@ class SetupInfo:
     """ Lepmon settings. Required to be defined to use Lepmon functionality. """
 
     PixelCalibration: Optional[PixelCalibrationInfo] = field(default_factory=lambda: None)
-    """ PixelCalibration settings. Required to be defined to use PixelCalibration functionality. """
+    """ Calibrations of the cameras that do not look through an objective. """
 
     experiment: Optional[ExperimentInfo] = field(default_factory=lambda: None)
     """ Experiment settings including OMERO configuration. Required to be defined for experiment functionality. """
@@ -1299,8 +1282,8 @@ class SetupInfo:
     optical configuration, and UC2-specific metadata. """
 
     overviewRegistration: Optional[Dict[str, Any]] = field(default_factory=lambda: None)
-    """ Overview-camera slide registration config (per camera/layout, including
-    stage XYZ positions and homographies). Persisted by ExperimentController. """
+    """ Not used any more: the per-slide registration of the overview camera, replaced by the
+    Slide Scanner's tray overview. Kept so that setup files that still have it load. """
 
     frameCalibration: Optional[Dict[str, Any]] = field(default_factory=lambda: None)
     """ One-button FRAME calibration: {"settings": {...}, "result": {...}}
@@ -1387,107 +1370,6 @@ class SetupInfo:
 
         return devices
 
-    def setAffineCalibration(self, key: str, calibrationData: dict):
-        """
-        Save affine calibration data for a specific detector to the setup configuration.
-
-        Args:
-            key: Detector name (e.g., "WidefieldCamera", "HikCam0"). Legacy callers
-                may also pass an objective id; the value is used verbatim as the
-                dictionary key in ``affineCalibrations``.
-            calibrationData: Dictionary containing:
-                - affine_matrix: 2x3 transformation matrix
-                - metrics: Quality metrics (incl. signed scale_x/y_um_per_pixel)
-                - timestamp: ISO format timestamp
-                - detector_name: Detector this calibration belongs to
-        """
-        if self.PixelCalibration is None:
-            self.PixelCalibration = PixelCalibrationInfo()
-
-        self.PixelCalibration.affineCalibrations[key] = calibrationData
-
-    def getAffineCalibration(self, key: str = "default"):
-        """
-        Get affine calibration data for a specific detector (or legacy objective id).
-        """
-        if self.PixelCalibration is None:
-            return None
-
-        return self.PixelCalibration.affineCalibrations.get(key, None)
-
-    def getAffineMatrix(self, objectiveId: str = "default"):
-        """
-        Get the affine transformation matrix for a specific objective.
-        Returns the default identity matrix if no calibration exists.
-        
-        Args:
-            objectiveId: Identifier for the objective
-            
-        Returns:
-            2x3 numpy array representing the affine transformation
-        """
-        import numpy as np
-
-        # Try to get calibration
-        calib = self.getAffineCalibration(objectiveId)
-        if calib and "affine_matrix" in calib:
-            return np.array(calib["affine_matrix"])
-
-        # Return default identity matrix
-        if self.PixelCalibration and self.PixelCalibration.defaultAffineMatrix:
-            return np.array(self.PixelCalibration.defaultAffineMatrix)
-
-        # Fallback to identity
-        return np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-
-    def getFlipFromAffineMatrix(self, objectiveId: str = "default"):
-        """
-        Extract flip information from affine matrix.
-        
-        The affine matrix encodes flips as negative scale factors:
-        - Negative scale in X-axis (M[0,0] < 0): flipX = True
-        - Negative scale in Y-axis (M[1,1] < 0): flipY = True
-        
-        Args:
-            objectiveId: Identifier for the objective
-            
-        Returns:
-            Tuple (flipX, flipY) where each is a boolean
-        """
-
-        matrix = self.getAffineMatrix(objectiveId)
-
-        # Extract scale components (diagonal elements)
-        scale_x = matrix[0, 0]
-        scale_y = matrix[1, 1]
-
-        # Flip is indicated by negative scale
-        flipX = bool(scale_x < 0)
-        flipY = bool(scale_y < 0)
-
-        return (flipY, flipX)  # Return as (flipY, flipX) to match axis convention
-
-    def getPixelSizeFromAffineMatrix(self, objectiveId: str = "default"):
-        """
-        Extract pixel size from affine calibration metrics.
-        
-        Args:
-            objectiveId: Identifier for the objective
-            
-        Returns:
-            Pixel size in micrometers (average of X and Y) or None if not available
-        """
-        calib = self.getAffineCalibration(objectiveId)
-        if calib and "metrics" in calib:
-            metrics = calib["metrics"]
-            scale_x = metrics.get("scale_x_um_per_pixel", None)
-            scale_y = metrics.get("scale_y_um_per_pixel", None)
-
-            if scale_x is not None and scale_y is not None:
-                # Return average pixel size (for isotropic pixels)
-                return (abs(scale_x) + abs(scale_y)) / 2.0
-
-        return None
 
 # Copyright (C) 2020-2024 ImSwitch developers
 # This file is part of ImSwitch.

@@ -153,7 +153,7 @@
   <Command>
     <Identifier>FindSample</Identifier>
     <DisplayName>Find Sample</DisplayName>
-    <Description>Search a sample whose focus is unknown: a coarse Z search from the reference focus, then a fine pass at the sharpest peaks. The reference is the taught plate focus for the objective in the beam, else the stored objective focus, else the current Z. The window is relative to that reference and is clipped to the travel limits and the focus ceiling. Without a clear peak, Z returns to the start. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
+    <Description>Search a sample whose focus is unknown: a coarse Z search from the reference focus, then a fine pass at the sharpest peaks. The reference is the taught plate focus for the objective in the beam, else the stored objective focus, else the current Z. The window is relative to that reference and is clipped to the travel limits and FocusCeiling. Without a clear peak, Z returns to the start. Execution mode SINGLE, with the server-wide motion reservation: a second motion command from any feature, also a repeat of this command, gets InstrumentBusy at initiation. A cancel through CancelController ends the execution with an undefined error on CDK 0.18; call Stop, StopRun or StopAll for a defined outcome. The reservation stays held until the hardware stands still. Protected by the workcell lock.</Description>
     <Observable>Yes</Observable>
     <Parameter>
       <Identifier>Detector</Identifier>
@@ -494,7 +494,7 @@
   <DefinedExecutionError>
     <Identifier>StageLimitReached</Identifier>
     <DisplayName>Stage Limit Reached</DisplayName>
-    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or the focus ceiling. This can happen when the limits changed after the command started. The message gives the axis, the target and the limits in the device frame. Read TravelLimits and InstrumentController.ConstraintRevision.</Description>
+    <Description>ImSwitch refused the move at execution because the target is outside the current travel limits or past FocusCeiling. This can happen when the limits changed after the command started. The message gives the reason. Read TravelLimits, FocusCeiling and InstrumentController.ConstraintRevision of this server.</Description>
   </DefinedExecutionError>
   <DefinedExecutionError>
     <Identifier>CommandStopped</Identifier>
@@ -509,7 +509,7 @@
   <DefinedExecutionError>
     <Identifier>FocusGuardNotSet</Identifier>
     <DisplayName>Focus Guard Not Set</DisplayName>
-    <Description>The setup of this real stage has no sila2.focusCeilingZ. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must set the focus ceiling.</Description>
+    <Description>This real stage has no Z limit (StageController.FocusCeiling is empty): no focus of an objective is stored, the Z direction toward the sample is not known, or the lens protection is off. Z motion toward the sample is refused. Z motion away from the sample (RetractFocus) is allowed. An operator must store the focus of the objectives.</Description>
   </DefinedExecutionError>
   <DefinedExecutionError>
     <Identifier>CollisionProtectionNotArmed</Identifier>

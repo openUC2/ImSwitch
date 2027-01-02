@@ -16,11 +16,15 @@ from types import SimpleNamespace
 
 import pytest
 
+import uc2rest
+from uc2rest.simulated import SimulatedBoard
+
 from imswitch.imcontrol.model.canbus import (CanNetwork, FirmwareServer, UpdateHooks,
-                                             device_mapping, parse_state_reply,
+                                             board_identity, device_mapping,
                                              recommend_image, update_status)
 from imswitch.imcontrol.model.canbus import bus as bus_module
 from imswitch.imcontrol.model.canbus import firmware_server as server_module
+from imswitch.imcontrol.model.canbus.images import image_protocol
 
 OLD = "UC2-ESP v2.0"
 NEW = "v2026.0.0-beta.4-7-gbd08544-t20260930125929"
@@ -124,12 +128,11 @@ class FakeCanOta:
     """uc2rest canota: an attempt reports failure via status_callback unless its outcome is True."""
 
     def __init__(self, outcomes):
-        self.outcomes, self.bauds = list(outcomes), []
+        self.outcomes = list(outcomes)
         self._cancel_event = threading.Event()
 
     def start_can_streaming_ota_blocking(self, can_id, firmware_path, progress_callback,
-                                         status_callback, baud):
-        self.bauds.append(baud)
+                                         status_callback):
         ok = self.outcomes.pop(0)
         if ok:
             progress_callback(1, 1, 100, 20.0)
@@ -186,9 +189,8 @@ def fast(monkeypatch):
     monkeypatch.setattr(time, "sleep", lambda s: real_sleep(0) if s else None)
 
 
-def network(tmp_path, *scans, outcomes=(True,), usb=None, hooks=None, baud=115200):
-    client = SimpleNamespace(can=FakeCan(*(scans or [scan_result()])), canota=FakeCanOta(outcomes),
-                             serial=SimpleNamespace(baudrate=baud))
+def network(tmp_path, *scans, outcomes=(True,), usb=None, hooks=None):
+    client = SimpleNamespace(can=FakeCan(*(scans or [scan_result()])), canota=FakeCanOta(outcomes))
     emitted = []
     hooks = hooks or UpdateHooks(usb_info=lambda: usb if usb is not None else {
         "connected": True, "pindef": "UC2_canopen_master", "isMaster": True,
@@ -263,49 +265,53 @@ def test_server_recommend_attaches_the_listing_entry(server, tmp_path):
     assert FirmwareServer(URL, tmp_path).recommend({"pindef": "x"})["status"] == "error"
 
 
-STATE_REPLY = (
-    "ets Jun  8 2016 00:22:57\nrst:0x1 (POWERON_RESET)\n"
-    '{"task": "/state_get"}\n++\n'
-    '{"state":{"identifier_name":"UC2_Feather","identifier_id":"V2.0",'
-    '"identifier_date":"Sep 30 2026 12:59:29","identifier_version":"' + NEW + '",'
-    '"identifier_image":"' + MOTOR_Y + '","identifier_author":"BD",'
-    '"pindef":"UC2_canopen_slave_motor","CAN_SLAVE":12,"CAN_SLAVE_DEFAULT":12},"qid":0}\n--\n')
+def test_board_identity():
+    motor = board_identity({"uc2": 3, "firmware": NEW, "image": MOTOR_Y, "role": "node", "node": 12,
+                            "board": "UC2_canopen_slave_motor", "mac": "aa:bb"})
+    assert motor == {"fwVersion": NEW, "fwImage": MOTOR_Y, "pindef": "UC2_canopen_slave_motor",
+                     "isMaster": False, "canId": 12, "mac": "aa:bb", "protocol": 3}
+    # the firmware before this protocol does not tell its role
+    old = board_identity({"board": "UC2_canopen_master", "firmware": OLD, "node": 1})
+    assert old["isMaster"] and old["protocol"] == 1
+    assert board_identity({"board": "UC2_3", "role": "standalone", "node": 0})["canId"] is None
 
 
-def test_parse_state_reply_skips_boot_noise_and_other_json():
-    identity = parse_state_reply(STATE_REPLY)
-    assert identity["fwImage"] == MOTOR_Y and identity["fwVersion"] == NEW
-    assert identity["pindef"] == "UC2_canopen_slave_motor" and identity["canId"] == 12
-    assert identity["isMaster"] is False
-    assert parse_state_reply("rst:0x10 invalid header: 0xffffffff {broken") == {}
-    old = parse_state_reply('{"state":{"identifier_name":"UC2_Feather","pindef":"UC2_3"}}')
-    assert old["fwImage"] == "" and old["canId"] is None
-
-
-def test_identify_reads_the_state_of_a_board_on_its_own_port(tmp_path, monkeypatch):
-    from imswitch.imcontrol.model.canbus import usb as usb_module
-
-    class FakeSerial:
-        def __init__(self, port, baud, timeout):
-            self.port = port
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            return False
-
-    monkeypatch.setattr(usb_module.serial, "Serial", FakeSerial)
-    monkeypatch.setattr(usb_module, "_read_reply", lambda *a, **k: "")
-    monkeypatch.setattr(usb_module, "_exchange", lambda ser, cmd, timeout: STATE_REPLY)
+@pytest.fixture
+def usb_board(tmp_path, monkeypatch):
+    """The UsbFlasher, and a simulated node on /dev/ttyACM0."""
+    board, client = SimulatedBoard(role="node"), uc2rest.UC2Client
+    monkeypatch.setattr(uc2rest, "UC2Client", lambda port, baud: client(board, baud))
     net, _, _ = network(tmp_path)
     monkeypatch.setattr(net.usb, "detect_chip", lambda port: "esp32s3")
+    return net, board
+
+
+def test_a_board_on_its_own_port(usb_board):
+    net, board = usb_board
     found = net.usb.identify("/dev/ttyACM0")
     assert found["status"] == "success" and found["chip"] == "esp32s3"
-    assert found["identity"]["canId"] == 12
+    assert found["identity"]["isMaster"] is False
+    assert net.usb.probe_state("/dev/ttyACM0")["firmware_ok"] is True
+    board.answers["/can_act"] = {}
+    assert net.usb.send_can_address("/dev/ttyACM0", address=12)["status"] == "success"
+    assert [r["nodeId"] for r in board.requests if r["task"] == "/can_act"] == [12]
+    before = board.axes[1].position
+    done = net.usb.test_action("/dev/ttyACM0", "motor", stepperid=1, position=100, speed=100000)
+    assert done["status"] == "success" and board.axes[1].position == before + 100
+    assert net.usb.test_action("/dev/ttyACM0", "toaster")["status"] == "error"
     net.guard.usb.acquire()  # a flash owns the serial port: do not open another
     assert net.usb.identify("/dev/ttyACM0")["status"] == "busy"
     net.guard.usb.release()
+
+
+def test_a_board_on_its_own_port_whose_firmware_does_not_fit(usb_board):
+    net, board = usb_board
+    board.protocol = None
+    assert net.usb.identify("/dev/ttyACM0")["identity"]["pindef"]     # to find its image
+    probe = net.usb.probe_state("/dev/ttyACM0")
+    assert probe["status"] == "error" and probe["firmware_ok"] is False
+    failed = net.usb.send_can_address("/dev/ttyACM0", address=12)
+    assert failed["status"] == "error" and "firmware" in failed["message"]
 
 
 # ── firmware server ─────────────────────────────────────────────────────────
@@ -410,7 +416,6 @@ def test_failed_attempt_then_success_is_not_an_error(server, tmp_path, monkeypat
     assert "error" not in statuses
     assert {"attempt_failed", "retrying", "verifying"} <= set(statuses)
     assert statuses[-1] == "success"
-    assert client.canota.bauds == [115200, 115200]  # the link's baud, not a fixed 921600
 
 
 def test_flashed_but_old_version_is_an_error(server, tmp_path, monkeypatch):
@@ -457,6 +462,16 @@ def test_check_prefers_the_reported_image(server, tmp_path):
     assert devices[30]["filename"] == LED and devices[30]["image_source"] == "mapping"
     assert devices[20]["update_status"] == "unreachable"
     assert devices[1]["filename"] == MASTER and devices[1]["connection"] == "usb"
+
+
+def test_a_master_whose_firmware_does_not_fit_is_listed(server, tmp_path):
+    usb = {"connected": False, "pindef": "UC2_canopen_master", "isMaster": True, "fwVersion": OLD,
+           "canId": 1, "mac": "aa:bb"}
+    net, client, _ = network(tmp_path, usb=usb)
+    client.can = None                       # there is no connection to scan its bus with
+    [master] = net.updater.check()["devices"]
+    assert master["filename"] == MASTER and master["update_status"] == "update_available"
+    assert master["connection"] == "usb" and master["mac"] == "aa:bb"
 
 
 def test_standalone_board_is_not_can_scanned(server, tmp_path):
@@ -545,6 +560,85 @@ def test_master_counts_as_done_only_with_the_new_version(server, tmp_path, monke
     monkeypatch.setattr(net.usb, "run", lambda **kw: {"status": "success"})
     _, state = run(net, can_ids=[], include_master=True)
     assert state["state"] == "failed" and "reports" in state["steps"][0]["message"]
+
+
+def image(name, protocol):
+    """An app image as uc2-esp32 builds it: its name and its protocol at 0x120."""
+    return bytes(0x120) + name.encode().ljust(63, b"\0") + bytes([protocol]) + bytes(500)
+
+
+def test_image_protocol():
+    assert image_protocol(image(MASTER, 3)) == 3
+    assert image_protocol(image(MASTER, 0)) is None     # built before this byte
+    assert image_protocol(IMAGE) is None and image_protocol(bytes(1000)) is None
+
+
+@pytest.fixture
+def old_stand(server, tmp_path, monkeypatch):
+    """(net, usb, bus, flashed): a master and two nodes with an old firmware, a third that fits, and a
+    server whose images fit. The bus can only be scanned once the master fits."""
+    server.__init__({name: image(name, 3) for name in (MASTER, MOTOR_Y, LED)})
+    usb = {"connected": False, "pindef": "UC2_canopen_master", "isMaster": True, "fwVersion": OLD,
+           "canId": 1, "serialport": "/dev/ttyUSB0", "protocol": 1}
+    bus = {12: dict(node(12, "motor"), uc2=1), 30: dict(node(30, "led"), uc2=1), 14: dict(node(14, "motor"), uc2=3),
+           20: dict(node(20, "laser", reachable=False), uc2=0)}
+    net = CanNetwork(lambda: SimpleNamespace(can=can if usb["protocol"] == 3 else None), URL, tmp_path, Link(),
+                     UpdateHooks(usb_info=lambda: usb), logger=logging.getLogger("test"), protocol=3)
+    can = SimpleNamespace(scan=lambda timeout, probe_range=False: scan_result(*bus.values()))
+    flashed = []
+
+    def usb_run(**kw):
+        flashed.append(kw["firmware_filename"])
+        usb.update(fwVersion=NEW, protocol=3)
+        return {"status": "success"}
+
+    def upload(can_id, filename, expected_version, cancel):
+        flashed.append(can_id)
+        bus[can_id].update(fwVersion=NEW, uc2=3)
+        return {"status": "success", "message": "ok"}
+    monkeypatch.setattr(net.usb, "run", usb_run)
+    monkeypatch.setattr(net.ota, "upload", upload)
+    return net, usb, bus, flashed
+
+
+def test_boards_that_do_not_fit_are_updated_the_master_first(old_stand):
+    net, usb, bus, flashed = old_stand
+    [master] = net.updater.check()["devices"]
+    assert master["update_status"] == "misfit"
+    _, state = run(net, only_misfits=True)
+    assert state["state"] == "success", state
+    assert flashed == [MASTER, 12, 30]          # node 14 fits, although its version is old; 20 is not there
+    assert [step["status"] for step in state["steps"]] == ["done"] * 3 and state["homing_required"]
+    assert net.updater.start(only_misfits=True)["reasons"] == ["Nothing to update."]
+    bus[30]["uc2"] = 1                          # one board exchanged for an old one
+    assert run(net)[1]["state"] == "success" and flashed[3:] == [30]    # also when somebody starts it by hand
+
+
+def test_a_board_with_a_debug_image_gets_the_release_image(old_stand):
+    net, _, bus, flashed = old_stand
+    bus[30]["fwImage"] = LED.replace("_release", "_debug")
+    _, state = run(net, only_misfits=True)
+    assert state["state"] == "success" and flashed == [MASTER, 12, 30], state
+    assert state["steps"][2]["filename"] == LED
+
+
+def test_images_that_do_not_fit_are_not_flashed(old_stand, server):
+    net, usb, _, flashed = old_stand
+    server.__init__({name: image(name, 0) for name in (MASTER, MOTOR_Y, LED)})
+    for how in ({"only_misfits": True}, {"include_master": True}):
+        _, state = run(net, **how)
+        assert state["state"] == "failed" and "does not fit" in state["message"], state
+        assert URL in state["message"] and state["steps"][0]["status"] == "skipped"
+    server.files.pop(MASTER), server.manifest["files"].pop(MASTER)
+    assert "No image" in net.updater.start(only_misfits=True)["reasons"][0]
+    assert flashed == [] and not net.guard.can.locked()
+
+
+def test_a_board_newer_than_the_program_is_left_alone(old_stand):
+    net, usb, _, flashed = old_stand
+    usb["protocol"] = 4
+    assert "Update the program" in net.updater.start(only_misfits=True)["reasons"][0]
+    assert flashed == []
 
 
 def test_bus_module_has_no_imswitch_dependency():

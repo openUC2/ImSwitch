@@ -3,9 +3,9 @@ import asyncio
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import numpy as np
-
 
 from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
 
@@ -17,7 +17,8 @@ class FakeStage:
     combinedAxes = ["XY"]
     zTowardSign = 1
     zTowardSampleKnown = False
-    focusCeilingZ = None
+    limit = None                # Z that may not be passed towards the sample
+    back = None                 # Z where the lenses are clear of it
 
     def __init__(self, move_time=0.0):
         self._pos = {"X": 0.0, "Y": 0.0, "Z": 0.0, "A": 0.0}     # user frame
@@ -32,6 +33,12 @@ class FakeStage:
 
     def getPosition(self):
         return dict(self._pos)
+
+    def zLimit(self, targets=None):
+        return None if self.limit is None else SimpleNamespace(z=self.limit)
+
+    def retractZ(self):
+        return None if self.back is None else SimpleNamespace(z=self.back)
 
     def setTravelLimits(self, axis, minPos=None, maxPos=None, enabled=None):
         if minPos is not None:
@@ -60,6 +67,12 @@ class FakeStage:
 
     def forceStop(self, axis="all"):
         self._stop.set()
+
+    homingLock = ""
+
+    def checkHoming(self):
+        if self.homingLock:
+            raise StageLimitError(self.homingLock, reason="homingLocked")
 
     def doHome(self, axis, isBlocking=True, **_):
         self._pos[axis] = 0.0 - self.stageOffsetPositions[axis]

@@ -173,6 +173,10 @@ class WorkflowStep:
                 metadata["main_time"] = time.time() - main_start
                 break
             except Exception as e:
+                if context.should_stop:
+                    # e.g. the move that the way back to the start replaced: part of the Stop
+                    self.__logger.info(f"Step {self.name} ended by the stop: {e}")
+                    return None
                 print(e)
                 metadata["error"] = str(e)
                 metadata["traceback"] = traceback.format_exc()
@@ -184,7 +188,8 @@ class WorkflowStep:
                     # No more retries, stop workflow or handle gracefully
                     context.should_stop = True
                     context.store_step_result(self.step_id, metadata)
-                    context.emit_event("progress", {"status": "failed", "step_id": self.step_id})
+                    context.emit_event("progress", {"status": "failed", "step_id": self.step_id,
+                                                    "name": self.name, "error": str(e)})
                     return None
 
         # Run post-processing functions

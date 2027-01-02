@@ -43,6 +43,11 @@ class FocusMapMixin:
         kwargs["af_n_gauss"] = 0
         return kwargs
 
+    def _lens_in_beam(self) -> Optional[int]:
+        """The slot of the objective in use; None without a turret. Each focuses at a Z of its own."""
+        objective = self._master.getController("Objective")
+        return None if objective is None else objective.getCurrentObjective()[0]
+
     def _run_focus_map_phase(self, areas, config: FocusMapConfig, af_kwargs=None):
         """
         Run focus mapping before the main acquisition loop.
@@ -66,6 +71,7 @@ class FocusMapMixin:
         except Exception:
             self._fm_anchor_z = None
         self._fm_found_z = []
+        lens = self._lens_in_beam()
 
         if not areas:
             self._logger.warning("Focus map: no areas found – skipping")
@@ -103,14 +109,14 @@ class FocusMapMixin:
                 # a different sample.
                 source_fm = self.focus_map_manager.get("manual")
 
-            if source_fm is not None and source_fm.is_fitted:
+            if source_fm is not None and source_fm.is_fitted and source_fm.holds_for(lens):
                 self._logger.info(
                     f"Focus map: reusing manual map [{source_fm.group_id}] "
                     f"for {len(areas)} group(s) via interpolation"
                 )
                 for area in areas:
                     gid = area["areaId"]
-                    if self.focus_map_manager.has_fitted_map(gid):
+                    if self.focus_map_manager.has_fitted_map(gid, lens, area["bounds"]):
                         self._logger.info(
                             f"Focus map [{gid}]: already fitted – skipping interpolation"
                         )
@@ -123,7 +129,9 @@ class FocusMapMixin:
                             rows=max(config.rows, 3),
                             cols=max(config.cols, 3),
                             logger=self._logger,
+                            fields=[area.get("positions")],
                         )
+                        new_fm.made_for(lens, area["bounds"])
                         self.focus_map_manager._maps[gid] = new_fm
                         self._logger.info(
                             f"Focus map [{gid}]: interpolated from [{source_fm.group_id}] "
@@ -140,11 +148,12 @@ class FocusMapMixin:
                             bounds=area["bounds"],
                             config=config,
                             af_kwargs=af_kwargs,
-)
+                            fields=[area.get("positions")],
+                        )
                 return
             else:
                 self._logger.warning(
-                    "Focus map: use_manual_map is enabled but no fitted manual/global map found – "
+                    "Focus map: use_manual_map is enabled but no fitted manual map for this objective found – "
                     "falling back to per-group measurement"
                 )
 
@@ -179,13 +188,14 @@ class FocusMapMixin:
                     f"computing combined map using global bounds instead of per-area"
                 )
                 combined_gid = "global_combined"
-                if not self.focus_map_manager.has_fitted_map(combined_gid):
+                if not self.focus_map_manager.has_fitted_map(combined_gid, lens, combined_bounds):
                     self._compute_focus_map_for_group(
                         group_id=combined_gid,
                         group_name="Combined (single-FOV areas)",
                         bounds=combined_bounds,
                         config=config,
                         af_kwargs=af_kwargs,
+                        fields=[a.get("positions") for a in areas],
                     )
                 # Assign the combined map to each degenerate area
                 combined_fm = self.focus_map_manager.get(combined_gid)
@@ -200,7 +210,7 @@ class FocusMapMixin:
             # Handle normal (non-degenerate) areas individually
             for area in normal_areas:
                 gid = area["areaId"]
-                if self.focus_map_manager.has_fitted_map(gid):
+                if self.focus_map_manager.has_fitted_map(gid, lens, area["bounds"]):
                     self._logger.info(
                         f"Focus map [{gid}]: using pre-computed map (already fitted)"
                     )
@@ -210,8 +220,9 @@ class FocusMapMixin:
                     group_name=area["areaName"],
                     bounds=area["bounds"],
                     config=config,
-                            af_kwargs=af_kwargs,
-)
+                    af_kwargs=af_kwargs,
+                    fields=[area.get("positions")],
+                )
         else:
             # Fit globally: merge all bounds
             all_min_x = min(a["bounds"]["minX"] for a in areas)
@@ -222,7 +233,7 @@ class FocusMapMixin:
                 "minX": all_min_x, "maxX": all_max_x,
                 "minY": all_min_y, "maxY": all_max_y,
             }
-            if self.focus_map_manager.has_fitted_map("global"):
+            if self.focus_map_manager.has_fitted_map("global", lens, merged):
                 self._logger.info("Focus map [global]: using pre-computed map (already fitted)")
             else:
                 self._compute_focus_map_for_group(
@@ -230,8 +241,9 @@ class FocusMapMixin:
                     group_name="Global Fit",
                     bounds=merged,
                     config=config,
-                            af_kwargs=af_kwargs,
-)
+                    af_kwargs=af_kwargs,
+                    fields=[a.get("positions") for a in areas],
+                )
 
     # ================================================================
     # Focus Map API endpoints
@@ -323,6 +335,7 @@ class FocusMapMixin:
                 bounds=bounds,
                 config=focusMapConfig,
                 af_kwargs=af_kwargs,
+                fields=[area.get("positions")],
             )
             results[area_id] = result
 
@@ -377,7 +390,7 @@ class FocusMapMixin:
             best_z = self.autofocus(**af_kwargs)
         return best_z
 
-    def _focus_point_reference_z(self, group_z):
+    def _focus_point_reference_z(self, group_z, start_z=None):
         """Z the next focus-map point's autofocus search is centred on.
 
         Each search used to start wherever the previous one left the stage. After
@@ -385,11 +398,14 @@ class FocusMapMixin:
         or marker ink on another glass face a single wrong plane walked the
         following windows away from the tissue (FRAME 2026-11-26: 7517 / 7298 µm
         alternating in one 4x5 mm section). The median of what this region found,
-        else of the earlier regions, else the focus the phase started from, is a
-        reference no single point can drag.
+        else the start given for it (``FocusMapConfig.start_z``), else the median of
+        the earlier regions, else the focus the phase started from, is a reference no
+        single point can drag.
         """
         if group_z:
             return float(np.median(group_z))
+        if start_z is not None:
+            return float(start_z)
         found = getattr(self, "_fm_found_z", None)
         if found:
             return float(np.median(found))
@@ -398,7 +414,8 @@ class FocusMapMixin:
     def _compute_focus_map_for_group(self, group_id: str, group_name: str,
                                      bounds: Dict[str, float],
                                      config: FocusMapConfig,
-                                     af_kwargs: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                                     af_kwargs: Optional[Dict[str, Any]] = None,
+                                     fields: Optional[List[Any]] = None) -> Dict[str, Any]:
         """
         Compute focus map for a single group by moving stage and running autofocus.
 
@@ -407,6 +424,8 @@ class FocusMapMixin:
             group_name: Human-readable name
             bounds: Dict with minX, maxX, minY, maxY
             config: FocusMapConfig
+            fields: The scanned fields, one list per area; keeps the measurement
+                points inside an area that is no rectangle
 
         Returns:
             FocusMapResult as dict
@@ -426,6 +445,7 @@ class FocusMapMixin:
         # and computeFocusMap; this function is only reached when we truly want
         # to measure from scratch.
         fm.clear_points()
+        fm.made_for(self._lens_in_beam(), bounds)
 
         # User-curated grid positions from the frontend preview take precedence
         # over the generated grid (entries tagged with another group_id belong
@@ -442,6 +462,7 @@ class FocusMapMixin:
                 rows=config.rows,
                 cols=config.cols,
                 add_margin=config.add_margin,
+                fields=fields,
             )
         af_kwargs = af_kwargs or self._focus_map_af_kwargs()
         self._logger.info(f"Focus map [{group_id}]: measuring {len(grid)} points")
@@ -456,7 +477,7 @@ class FocusMapMixin:
             try:
                 # Move stage to measurement position
                 self.move_stage_xy(posX=gx, posY=gy, relative=False)
-                ref_z = self._focus_point_reference_z(group_z)
+                ref_z = self._focus_point_reference_z(group_z, (config.start_z or {}).get(group_id))
                 if ref_z is not None:
                     self.move_stage_z(ref_z, relative=False)
                 time.sleep(0.1)  # Settle time
@@ -528,6 +549,7 @@ class FocusMapMixin:
             z_min=config.z_min, z_max=config.z_max,
         )
         fm.clear_points()
+        fm.made_for(self._lens_in_beam())
         af_kwargs = af_kwargs or self._focus_map_af_kwargs()
         self._logger.info(f"Focus map [{group_id}]: measuring {len(points)} manual point(s)")
 
@@ -802,6 +824,9 @@ class FocusMapMixin:
             z_min=z_min,
             z_max=z_max,
         )
+        before = {(p.x, p.y, p.z) for p in fm.points}
+        if not before.issuperset((pt.get("x", 0), pt.get("y", 0), pt.get("z", 0)) for pt in points):
+            fm.made_for(self._lens_in_beam())       # else: fitted again, perhaps with fewer of its points
         fm.clear_points()
 
         # Add all manual points

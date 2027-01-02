@@ -32,18 +32,12 @@ const DEV_SEQUENCE = ["KeyD", "KeyE", "KeyV"];
 
 export const useDeveloperMode = () => {
   const dispatch = useDispatch();
-  const [isDeveloperMode, setIsDeveloperMode] = useState(false);
+  const [isDeveloperMode, setIsDeveloperMode] = useState(
+    () => localStorage.getItem("imswitch_developer_mode") === "true"
+  );
   const [konamiSequence, setKonamiSequence] = useState([]);
   const [devSequence, setDevSequence] = useState([]);
   const [ctrlShiftPressed, setCtrlShiftPressed] = useState(false);
-
-  // Initialize from localStorage
-  useEffect(() => {
-    const savedMode = localStorage.getItem("imswitch_developer_mode");
-    if (savedMode === "true") {
-      setIsDeveloperMode(true);
-    }
-  }, []);
 
   // Activate developer mode
   const activateDeveloperMode = useCallback(() => {

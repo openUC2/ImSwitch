@@ -38,6 +38,7 @@ import apiPositionerControllerMovePositionerXYZ from "../../backendapi/apiPositi
 import apiPositionerControllerStopAllAxes from "../../backendapi/apiPositionerControllerStopAllAxes";
 import apiPositionerControllerStartFrameHoming from "../../backendapi/apiPositionerControllerStartFrameHoming";
 import apiPositionerControllerCancelFrameHoming from "../../backendapi/apiPositionerControllerCancelFrameHoming";
+import useStageAxes from "../../hooks/useStageAxes";
 
 const XY_STEPS = [1, 10, 100, 1000];
 const Z_STEPS = [1, 10, 100];
@@ -70,6 +71,7 @@ const JOG_BTN_SX = {
 const MobileStagePage = () => {
   const dispatch = useDispatch();
   const positionState = useSelector(positionSlice.getPositionState);
+  const { axes } = useStageAxes();
   const homingState = useSelector(getHomingState);
 
   const xyStep = positionState.stepSizes?.X ?? 100;
@@ -331,7 +333,7 @@ const MobileStagePage = () => {
           </Box>
           <Box sx={{ display: "flex", gap: 2 }}>
             <StatusTile label="Z" value={`${positionState.z?.toFixed(1)} µm`} />
-            <StatusTile label="A" value={`${positionState.a?.toFixed(1)} µm`} />
+            {axes.includes("A") && <StatusTile label="A" value={`${positionState.a?.toFixed(1)} µm`} />}
           </Box>
           <Button
             size="large"

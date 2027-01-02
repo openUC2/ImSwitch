@@ -2,6 +2,7 @@ import apiObjectiveControllerGetStatus from "../backendapi/apiObjectiveControlle
 
 import * as objectiveSlice from "../state/slices/ObjectiveSlice.js";
 import * as positionSlice from "../state/slices/PositionSlice.js";
+import changeLens from "./changeLens.js";
 
 const fetchObjectiveControllerGetStatus = (dispatch) => {
   apiObjectiveControllerGetStatus()
@@ -28,6 +29,12 @@ const fetchObjectiveControllerGetStatus = (dispatch) => {
       dispatch(objectiveSlice.setAvailableObjectiveMagnifications(config.availableObjectiveMagnifications || [0, 0]));
       dispatch(objectiveSlice.setAvailableObjectiveNAs(config.availableObjectiveNAs || [0, 0]));
       dispatch(objectiveSlice.setAvailableObjectivePixelSizes(config.availableObjectivePixelSizes || [0, 0]));
+      dispatch(objectiveSlice.setSlotRecords({
+        exposures: config.availableObjectiveExposures,
+        gains: config.availableObjectiveGains,
+        calibrated: config.availableObjectiveCalibrated,
+        xyOffsets: config.availableObjectiveXYOffsets,
+      }));
       if (config.slotConfigured) dispatch(objectiveSlice.setSlotConfigured(config.slotConfigured));
 
       if (config.moveSpeed != null) dispatch(objectiveSlice.setMoveSpeed(config.moveSpeed));
@@ -41,9 +48,7 @@ const fetchObjectiveControllerGetStatus = (dispatch) => {
         }));
       }
 
-      if (config.currentObjective != null) {
-        dispatch(objectiveSlice.setCurrentObjective(config.currentObjective));
-      }
+      dispatch(changeLens(config));
     })
     .catch((err) => {
       console.error("Failed to fetch objective status", err);

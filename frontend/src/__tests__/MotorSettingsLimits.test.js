@@ -1,19 +1,21 @@
-// The limits in Motor Settings: the toast of a refused move opens them at its axis, and the
-// focus ceiling of Z can be changed there.
+// Motor Settings: its limits, which the toast of a refused move opens at the axis; speeds and microsteps.
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Provider } from "react-redux";
 import { configureStore } from "@reduxjs/toolkit";
 import notificationReducer, { setNotification } from "../state/slices/NotificationSlice";
 import MotorSettingsController from "../components/MotorSettingsController";
 
+jest.mock("../components/objective/useObjectiveGuard.js", () => () => ({
+  guard: { active: true, limit: { z: 10246.25, name: "20x Nikon" } },
+}));
 const mockApi = { get: jest.fn(), post: jest.fn() };
 jest.mock("../backendapi/createAxiosInstance", () => () => mockApi);
 
 const axis = (limits) => ({ motion: {}, homing: {}, limits });
 const settings = () => ({
   global: {},
-  axes: { X: axis({ enabled: true }), Y: axis({}), Z: axis({ enabled: false, focusCeiling: 11885.9, zTowardSign: 1 }) },
+  axes: { X: axis({ enabled: true }), Y: axis({}), Z: axis({ enabled: false }) },
 });
 
 const show = (props) => {
@@ -34,26 +36,39 @@ test("a refused move carries its axis to the toast", () => {
   expect(state.notifications[0].limitAxis).toBe("Z");
 });
 
-test("opens at the limits of Z, where the focus ceiling is raised or removed", async () => {
-  show({ limitsAxis: "Z" });
-  const field = await screen.findByLabelText(/Focus ceiling/);
-  expect(field).toHaveValue(11885.9);
-  expect(screen.getByText(/Z moves above it are refused/)).toBeVisible();
-  fireEvent.change(field, { target: { value: "13000" } });
-  fireEvent.click(screen.getByRole("button", { name: /save/i }));
-  await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(1));
-  const [url, body] = mockApi.post.mock.calls[0];
-  expect(url).toContain("axis=Z");
-  expect(body.limits.focusCeiling).toBe(13000);
-  await screen.findByText(/saved successfully/);
-  fireEvent.change(screen.getByLabelText(/Focus ceiling/), { target: { value: "" } });
-  fireEvent.click(screen.getByRole("button", { name: /save/i }));
-  await waitFor(() => expect(mockApi.post).toHaveBeenCalledTimes(2));
-  expect(mockApi.post.mock.calls[1][1].limits.focusCeiling).toBeNull();
+test.each([["Z", "Z"], [undefined, "X"]])("asked for the limits of %s it opens at %s", async (limitsAxis, shown) => {
+  show({ limitsAxis });
+  expect(await screen.findByRole("tab", { name: shown })).toHaveAttribute("aria-selected", "true");
+  const note = screen.queryByText(/^Towards the sample Z stops at 10,246 µm. The 20x Nikon sets that/);
+  if (shown === "Z") expect(note).toBeInTheDocument();
+  else expect(note).toBeNull();
 });
 
-test("without an axis it opens at the first one, which has no focus ceiling", async () => {
+test("speeds are in mm/s on the page and in motor steps/s for the backend", async () => {
+  const withSpeed = settings();
+  withSpeed.axes.X.motion = { stepSize: 0.3125, maxSpeed: 80000, speed: 20000, acceleration: 1000000 };
+  mockApi.get.mockResolvedValue({ data: withSpeed });
   show();
-  expect(await screen.findByRole("tab", { name: "X" })).toHaveAttribute("aria-selected", "true");
-  expect(screen.queryByLabelText(/Focus ceiling/)).toBeNull();
+  const field = await screen.findByLabelText("Max Speed");
+  expect(field.value).toBe("25");
+  expect(screen.getByLabelText("Acceleration").value).toBe("312.5");
+  fireEvent.change(field, { target: { value: "12.5" } });
+  fireEvent.blur(field);
+  fireEvent.click(screen.getAllByRole("button", { name: /save/i })[0]);
+  await waitFor(() => expect(mockApi.post).toHaveBeenCalled());
+  expect(JSON.stringify(mockApi.post.mock.calls)).toContain('"maxSpeed":40000,"speed":20000');
+});
+
+test("twice the microsteps: one step goes half as far", async () => {
+  const withStep = settings();
+  withStep.axes.X.motion = { stepSize: 0.3125 };
+  mockApi.get.mockImplementation(async (url) => ({
+    data: /TMC/i.test(url) ? { success: true, settings: { msteps: 16 } } : withStep,
+  }));
+  show();
+  fireEvent.click(await screen.findByRole("tab", { name: /TMC/i }));
+  fireEvent.mouseDown(await screen.findByText("16"));
+  fireEvent.click(within(await screen.findByRole("listbox")).getByText("32"));
+  fireEvent.click(screen.getAllByRole("tab", { name: "X" })[0]);
+  expect((await screen.findByLabelText("Step Size (µm per motor step)")).value).toBe("0.15625");
 });

@@ -21,12 +21,14 @@ lifts disagree. The parfocal offset always comes from both objectives on the sam
 Geometry, detectors and fits: frame_calibration_tools.py. Plan:
 docs/FRAME_AUTOCALIBRATION_PLAN.md
 """
+import copy
 import io
 import json
 import math
 import os
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime
 
 import cv2
@@ -34,7 +36,8 @@ import numpy as np
 
 from imswitch.imcommon.model import APIExport, initLogger
 from imswitch.imcontrol.model import z_leveling as zl
-from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import StageLimitError, mustArrive
+from imswitch.imcontrol.model.stage_limits import Limits
 from ..basecontrollers import ImConWidgetController
 from ..busy import busy_reasons
 from . import frame_calibration_report as fcr
@@ -68,19 +71,15 @@ DEFAULT_SETTINGS = {
     "pinholeSearchExposureMs": 0.3,  # slides, first objective at max gain: the hole ~65 % of full scale, its halo and ghost below light_spot
     "gridStepFov": 0.25,         # affine grid: +/- this fraction of the short FOV side
     "approachUm": 100,           # unidirectional approach distance, must exceed the backlash
-    "zRetreatUm": 500,           # move away from the sample (towards the Z end stop) before switching objectives
     "zTowardsSample": 0,         # Z direction of the focus: 0 = away from the Z end stop (-homeDirectionZ), else +1/-1
     "askZDirection": "auto",     # ask the operator which way Z moves: auto = without an overview camera, always, never
     "zProbeUm": 500,             # that question: Z moves this far off its end switch and back
-    "setFocusGuard": True,       # store the Z direction and the focus ceiling (stage focusCeilingZ, zTowardSample)
-    "focusCeilingMarginUm": 300,  # focus ceiling = the focus nearest the sample of all objectives + this
     "settleS": 0.2,
     "placementCheck": True,
     "maxRotationDeg": 0.3,
     "measureTilt": False,        # Z tilt: focus at points spread over the target; re-sync the Z lifts when they disagree
     "tiltSearchUm": 1000,        # Z tilt: focus window around the predicted focus at each point
     "measureBacklash": True,
-    "applyBacklash": False,
     "manualFocusFallback": True,
 }
 
@@ -101,7 +100,9 @@ STEPS = [  # (name, title, critical)
 ]
 
 
-_PCB_UM = 2000   # pinhole slides: a hole through the PCB has a rim on each side, ~1.7 mm apart (Pi rig 2026-11-04)
+# after a Z move that the lens protection refused
+_OLD_FOCUS = (" After changing a lens or the height of the sample, the stored foci no longer fit: switch the "
+              "lens protection off, focus by hand, store the focus, switch it on again and repeat.")
 
 
 class _Aborted(Exception):
@@ -168,8 +169,9 @@ class FrameCalibrationController(ImConWidgetController):
         try:
             for xy in ((lm["x"] - a, lm["y"] - a), (lm["x"], lm["y"])):
                 for ax, v in zip("XY", xy):
-                    stage.move(value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed)
-        except Exception as e:      # StageLimitError: outside the travel range
+                    mustArrive(f"The move of {ax}", stage.move(
+                        value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed))
+        except Exception as e:      # StageLimitError: outside the travel range, or it did not arrive
             return {"success": False, "error": str(e)}
         return {"success": True, **lm}
 
@@ -267,7 +269,7 @@ class FrameCalibrationController(ImConWidgetController):
         st = self._status
         s = self._ctx_init()
         try:
-            self._suspendFocusCeiling()
+            getattr(self._master.getController("Objective"), "forgetSample", lambda: None)()
             for name, title, critical in STEPS:
                 self._checkAbort()
                 step = next(x for x in st["steps"] if x["name"] == name)
@@ -309,38 +311,14 @@ class FrameCalibrationController(ImConWidgetController):
         names = m.detectorsManager.getAllDeviceNames()
         self._ctx = {"s": s, "det": det, "ov": ov if ov in names and ov != det else None,
                      "obj": {}, "ovSamples": [], "saved": False, "images": {},
-                     "zConfig": [float(z) for z in (getattr(self._setupInfo.objective, "zPositions", None) or [])]}
+                     "zConfig": [lens.focusZ for lens in self._lenses()]}
         return s
 
-    def _suspendFocusCeiling(self):
-        """The focus ceiling of the last calibration belongs to the objectives measured then:
-        another objective (or holder) focuses beyond it, and the focus sweeps were refused
-        ("target 7542 µm is past the focus ceiling 7542 µm", FRAME 10, 2026-12-08, new
-        objective pair). Lifted for the run - the sweeps stay bounded by focusSearchUm and stop
-        at the peak - and set anew by the save step (_focusGuard); put back by _cleanup when
-        the run ends without one."""
-        stage = self._stageManager()
-        ceiling = getattr(stage, "focusCeilingZ", None)
-        if ceiling is None:
-            return
-        self._ctx["ceiling0"] = ceiling
-        stage.focusCeilingZ = None
-        self._logger.info(f"focus ceiling Z {ceiling:.0f} µm lifted for the calibration run")
-
-    def _restoreFocusCeiling(self):
-        ceiling = self._ctx.pop("ceiling0", None)
-        if ceiling is None or self._ctx.get("focusGuard"):
-            return
-        stage = self._stageManager()
-        if getattr(stage, "focusCeilingZ", None) is None:
-            stage.focusCeilingZ = ceiling
-            self._logger.info(f"no new focus ceiling measured: the previous one (Z {ceiling:.0f} µm) is back")
+    def _lenses(self):
+        """The record of the lens in each turret slot; none for a setup without objectives."""
+        return getattr(self._setupInfo.objective, "slots", [])
 
     def _cleanup(self):
-        try:
-            self._restoreFocusCeiling()
-        except Exception as e:
-            self._logger.warning(f"focus ceiling not restored: {e}")
         try:
             if self._ctx.get("exp0") is not None:      # the user's own, also below minExposureMs
                 self._master.detectorsManager[self._ctx["det"]].setParameter("exposure", self._ctx["exp0"])
@@ -350,6 +328,8 @@ class FrameCalibrationController(ImConWidgetController):
         except Exception:
             pass
         pc = self._master.getController("PixelCalibration")
+        if pc is not None and self._ctx.get("flipReset"):
+            pc.keepRaw(self._ctx["det"], False)
         if pc is not None and not self._ctx.get("saved") and self._ctx.get("flipReset"):
             try:
                 pc._restoreAppliedFlip(self._ctx["det"])
@@ -403,7 +383,7 @@ class FrameCalibrationController(ImConWidgetController):
                 # over an opaque pinhole slide a black frame is expected, no warning
                 if self._T()["focusTexture"]:
                     self._warn(f"{self._ctx['det']}: {why} at the start position - continuing")
-            pc._resetDetectorFlip(self._ctx["det"])     # measure on the raw sensor; flips are re-applied on save
+            pc.keepRaw(self._ctx["det"], True)     # measure on the raw sensor; flips are re-applied on save
             self._ctx["flipReset"] = True
         out = [f"{self._ctx['det']} {img.shape[1]}x{img.shape[0]}"]
         if self._ctx["ov"]:
@@ -429,10 +409,10 @@ class FrameCalibrationController(ImConWidgetController):
                 self._warn(f"homing disabled for {ax} in the config (home{ax}enabled)")
                 continue
             t0 = time.time()
-            status = fct.home_status(stage.doHome(ax, isBlocking=True))
+            end = stage.doHome(ax, isBlocking=True)
             dt = time.time() - t0
-            if status != "done":
-                msg = (f"{ax} homing: {status} after {dt:.0f} s - check the {ax} end stop "
+            if end != "reached":
+                msg = (f"{ax} homing: {end} after {dt:.0f} s - check the {ax} end stop "
                        f"(wiring, homeEndstoppolarity{ax}, homeDirection{ax}, homeTimeout{ax})")
                 if ax == "A":
                     self._warn(msg + "; turret positions stay open-loop")
@@ -453,7 +433,7 @@ class FrameCalibrationController(ImConWidgetController):
         sees Z move zProbeUm off the end switch and says which way the objective went; an
         objective moving away from the sample means Z homes towards it, and the run stops.
         The first objective's focus sweep measures the direction in any case (_noteZDirection);
-        the save step stores it with the focus ceiling."""
+        the save step stores it."""
         zin = self._zIn()
         ask = s["askZDirection"] == "always" or (s["askZDirection"] == "auto" and self._ctx["ov"] is None)
         if not ask:
@@ -462,9 +442,10 @@ class FrameCalibrationController(ImConWidgetController):
         probe = float(s["zProbeUm"])
         self._move(z=top + zin * probe)
         answer = self._askUser(
-            f"Z moved {probe:.0f} µm off its end switch ({'+' if zin > 0 else '-'}Z). Look at the objective: "
+            "Z moved {um} µm off its end switch ({direction}). Look at the objective: "
             "did it move towards the sample holder (up on the inverted FRAME) or away from it?",
-            ["towards the sample", "away from the sample"])
+            ["towards the sample", "away from the sample"],
+            um=f"{probe:.0f}", direction="+Z" if zin > 0 else "-Z")
         self._move(z=top)
         if answer != "towards the sample":
             self._ctx["zAsked"] = -zin
@@ -474,10 +455,12 @@ class FrameCalibrationController(ImConWidgetController):
         self._ctx["zAsked"] = zin
         return f"towards the sample = {'+' if zin > 0 else '-'}Z (operator)"
 
-    def _askUser(self, text, choices):
-        """Wait for answerFrameCalibrationQuestion; the answer, one of ``choices``."""
+    def _askUser(self, template, choices, **values):
+        """Wait for answerFrameCalibrationQuestion; the answer, one of ``choices``.
+        The status carries the filled-in text and its parts, which the UI translates."""
+        text = template.format(**values)
         self._answer = None
-        self._status["question"] = {"text": text, "choices": list(choices)}
+        self._status["question"] = {"text": text, "template": template, "values": values, "choices": list(choices)}
         try:
             self._waitUser(text)
         finally:
@@ -495,34 +478,33 @@ class FrameCalibrationController(ImConWidgetController):
         if asked is not None and asked != sign:
             self._warn(f"the operator said towards the sample is {'+' if asked > 0 else '-'}Z, the focus lies at "
                        f"{'+' if sign > 0 else '-'}Z from the end switch; the focus is taken")
-
-    def _focusGuard(self, s):
-        """Store the Z direction and the focus ceiling: the focus nearest the sample of the
-        calibrated objectives plus focusCeilingMarginUm, device frame. Stage properties
-        zTowardSample / focusCeilingZ in the setup; set on the stage at once, so every
-        interface (UI, HTTP, jobs, SiLA) is refused Z beyond it."""
-        measured = self._ctx.get("zMeasured") or {}
-        sign = measured.get("sign") or self._ctx.get("zAsked")
-        foci = [float(r["z"]) for r in self._ctx["obj"].values() if r.get("z") is not None]
-        if not s["setFocusGuard"] or not sign or not foci:
-            if s["setFocusGuard"]:
-                self._warn("Z direction or focus not measured: focus guard left as it was")
-            return None
         stage = self._stageManager()
-        off = float(stage.getStageOffsetAxis(axis="Z"))
-        nearest = max(foci, key=lambda z: z * sign)
-        ceiling = nearest + off + sign * float(s["focusCeilingMarginUm"])
-        guard = {"zTowardSample": "positive" if sign > 0 else "negative", "focusCeilingZ": round(ceiling, 1),
-                 "source": measured.get("source") or "operator", "marginUm": float(s["focusCeilingMarginUm"])}
-        if hasattr(stage, "setFocusGuard"):
-            stage.setFocusGuard(ceiling, sign)
-        try:
-            props = self._setupInfo.positioners[stage.name].managerProperties
-            props.update({"zTowardSample": guard["zTowardSample"], "focusCeilingZ": guard["focusCeilingZ"]})
-        except (AttributeError, KeyError, TypeError):
-            self._warn("focus guard not written to the setup (no positioner entry)")
-        self._ctx["focusGuard"] = guard
-        return guard
+        if stage.zTowardSampleKnown and stage.zTowardSign != sign:      # until then a lens goes "back" into the sample
+            self._warn(f"the stored Z direction was wrong: towards the sample is {'+' if sign > 0 else '-'}Z")
+            stage.setZTowardSample(sign)
+
+    def _storeZDirection(self):
+        """Give the stage the direction that was found, for its Z limit. Returns it in words."""
+        measured = self._ctx.get("zMeasured") or {"sign": self._ctx.get("zAsked"), "source": "operator"}
+        if not measured["sign"]:
+            self._warn("the Z direction towards the sample was not measured: it stays as it was")
+            return ""
+        self._stageManager().setZTowardSample(measured["sign"])
+        self._ctx["zDirection"] = {"towardSample": "+Z" if measured["sign"] > 0 else "-Z", "source": measured["source"]}
+        return "; towards the sample = {towardSample} ({source})".format(**self._ctx["zDirection"])
+
+    def _zLimit(self):
+        """The Z limit here (stage_limits.Bound, user frame), None while there is none: the run's own
+        during its first focus search, else the stage's."""
+        own, stage = self._ctx.get("limits"), self._stageManager()
+        if own:
+            return own.zLimit((0.0, 0.0, 0.0, 0.0), own.inBeam)
+        bound = stage.zLimit()
+        return bound and bound._replace(z=bound.z - stage.getStageOffsetAxis(axis="Z"))
+
+    def _zLimitText(self):
+        bound = self._zLimit()
+        return f"; Z limit {bound.z:.0f} µm here, set by the {bound.lens.called}" if bound else ""
 
     def _step_travel(self, s):
         """X/Y travel range in the device frame: from the homed position to the far end
@@ -866,13 +848,31 @@ class FrameCalibrationController(ImConWidgetController):
             hi = self._disc(d_px)
             out[ax] = float(abs(np.linalg.solve(J, hi - lo)[i]))
         self._ctx["backlash"] = out
-        if s["applyBacklash"]:
-            pc = self._master.getController("PixelCalibration")
-            for ax, b in out.items():
-                pc.applyBacklash(axis=ax, backlashUm=b)
-        return f"X {out['X']:.1f} µm, Y {out['Y']:.1f} µm" + (" (applied)" if s["applyBacklash"] else "")
+        return f"X {out['X']:.1f} µm, Y {out['Y']:.1f} µm"
 
     def _step_objective1(self, s):
+        """Second objective. When any part of it fails, nothing of it is kept: its matrix,
+        focus and offsets go back to what they were before the run."""
+        oc = self._master.getController("Objective")
+        before = copy.deepcopy(self._lenses())      # with the first one's new focus in it
+        try:
+            return self._secondObjective(s)
+        except Exception:
+            k0 = self._ctx["slot0"]
+            for k in [k for k in self._ctx["obj"] if k != k0]:
+                del self._ctx["obj"][k]
+            for key in ("xyOffsets", "parfocal", "switchBackUm"):
+                self._ctx.pop(key, None)
+            for lens in before:
+                self._master.objectiveManager.update(lens.slot, focusZ=lens.focusZ, xyOffset=lens.xyOffset)
+            if oc._currentObjective != k0 and not self._abort.is_set():
+                # the steps after this one work with the first objective; Z clear of the sample first
+                self._lensBack()
+                self._selectObjective(k0)
+                self._move(z=self._ctx["obj"][k0]["z"])
+            raise
+
+    def _secondObjective(self, s):
         slots = self._slots()
         if not s["secondObjective"] or len(slots) < 2:
             return "skipped"
@@ -891,17 +891,17 @@ class FrameCalibrationController(ImConWidgetController):
             land, diam = small
             dev0 = np.asarray(land) + [self._stageManager().getStageOffsetAxis(axis=a) for a in "XY"]
             z0 = self._focusFirstAt(s, r0, land)
-        self._move(z=self._at("Z") - self._zIn() * s["zRetreatUm"])
+        self._lensBack()
         self._ctx["z0Here"] = z0           # _zHint: the second objective's focus follows the first's on this spot
         try:
             # search where the stored parcentricity puts it (an objective switch moves the stage
             # by offs[k] - offs[k0]): the 20x tiles are small, the nominal via ~1.5 mm off (Pi)
-            offs = getattr(self._setupInfo.objective, "xyOffsets", None) or [[0, 0], [0, 0]]
-            centre = np.add(land, np.subtract(offs[k], offs[k0]))
+            lenses = self._lenses()
+            centre = np.add(land, np.subtract(lenses[k].xyOffset, lenses[k0].xyOffset))
             r = self._calibrateObjective(k, s, centre, s["searchRadius2Um"], diameter_um=diam)
         except Exception:
             # the following steps (overview, save) work with the first objective
-            self._move(z=self._ctx.get("zTop", r0["z"] - self._zIn() * s["zRetreatUm"]))   # homed top: always clear of the sample
+            self._lensBack()
             self._selectObjective(k0)
             self._move(z=r0["z"])
             raise
@@ -911,7 +911,8 @@ class FrameCalibrationController(ImConWidgetController):
         dev1 = np.asarray(r["dev"])
         offs = [[0.0, 0.0], [0.0, 0.0]]
         offs[k] = (dev1 - dev0).tolist()
-        self._setupInfo.objective.xyOffsets = offs
+        for slot, xy in enumerate(offs):
+            self._master.objectiveManager.update(slot, xyOffset=xy)
         self._ctx["xyOffsets"] = offs
         # switch back with Z + XY compensation: the landmark must stay centred and in focus
         self._selectObjective(k0, skipZ=False)
@@ -920,8 +921,7 @@ class FrameCalibrationController(ImConWidgetController):
         self._viaFigure(f"Back on objective {k0} with the stored offsets", r0, self._ctx["switchBackUm"], 10)
         if self._ctx["switchBackUm"] > 10:
             self._warn(f"after switching back the via is {self._ctx['switchBackUm']:.1f} µm off centre - an objective "
-                       "switch's X/Y compensation that reverses an axis adds its backlash (see 'Backlash X/Y'; "
-                       "'Apply backlash' compensates it)")
+                       "switch's X/Y compensation that reverses an axis adds its backlash (see 'Backlash X/Y')")
         return (self._objSummary(k, r) + f"; parcentricity ({offs[k][0]:+.1f}, {offs[k][1]:+.1f}) µm; "
                 f"switch-back residual {self._ctx['switchBackUm']:.1f} µm")
 
@@ -951,10 +951,7 @@ class FrameCalibrationController(ImConWidgetController):
         dz = r["z"] - z0
         self._ctx["parfocal"] = {"dzUm": dz, "atUm": [float(v) for v in xy], "z0AtSpot": z0, "z1AtSpot": r["z"]}
         r["z"] = r0["z"] + dz
-        oc = self._master.getController("Objective")
-        if oc is not None and abs(z0 - r0["z"]) > 1e-6:
-            oc._zPositions[k] = r["z"]
-            oc._configManager.setObjectiveParameters(slot=k, zPosition=r["z"], emitSignal=True)
+        self._master.objectiveManager.update(k, focusZ=r["z"])
 
     def _step_overview(self, s):
         ref = self._ctx.get("ovRef")
@@ -1004,6 +1001,7 @@ class FrameCalibrationController(ImConWidgetController):
         self._ctx["verifyUm"] = self._residualUm(self._ctx["obj"][k0])
         self._viaFigure("Via re-found by its plate coordinates", self._ctx["obj"][k0], self._ctx["verifyUm"], 20)
         pc = self._master.getController("PixelCalibration")
+        pc.keepRaw(self._ctx["det"], False)
         for slot, r in self._ctx["obj"].items():
             m = fct.J_metrics(np.asarray(r["J"]))
             m.update(method="frame_calibration_via_grid", n_inliers=9, rmse_px=r["rmsPx"],
@@ -1013,7 +1011,10 @@ class FrameCalibrationController(ImConWidgetController):
             m.update(signed_scales(np.asarray(store)[:, :2]))  # the signs set the image flips
             pc.setCalibrationData(detectorName=self._ctx["det"], affineMatrix=store,
                                   objectiveId=str(slot), metrics=m)
-        guard = self._focusGuard(s)
+        direction = self._storeZDirection()
+        tilt, inFocus = self._ctx.get("tilt") or {}, getattr(self._master.getController("Objective"), "sampleInFocus", None)
+        for p in (tilt.get("after") or tilt.get("before") or {}).get("points", ()) if inFocus else ():
+            inFocus(p["z"], (p["x"], p["y"]))
         self._ctx["saved"] = True
         result = self._summary()
         self._fc()["result"] = result
@@ -1021,16 +1022,12 @@ class FrameCalibrationController(ImConWidgetController):
         self._saveSetup()
         if self._ctx["verifyUm"] > 20:
             self._warn(f"going back to the via by plate coordinates leaves it {self._ctx['verifyUm']:.1f} µm off centre")
-        out = f"saved; via re-found {self._ctx['verifyUm']:.1f} µm from the image centre"
-        if guard:
-            out += (f"; towards the sample = {'+' if guard['zTowardSample'] == 'positive' else '-'}Z "
-                    f"({guard['source']}), focus ceiling Z {guard['focusCeilingZ']:.0f} µm (device frame)")
-        return out
+        return f"saved; via re-found {self._ctx['verifyUm']:.1f} µm from the image centre" + direction + self._zLimitText()
 
     # ------------------------------------------------- per-objective work
     def _calibrateObjective(self, slot, s, centre, radius, diameter_um=None):
         oc = self._master.getController("Objective")
-        mags = list(getattr(self._setupInfo.objective, "magnifications", None) or [1, 1])
+        mags = [lens.magnification for lens in self._lenses()] or [1, 1]
         k0 = self._ctx.get("slot0", slot)
         f = mags[k0] / mags[slot] if mags[slot] else 1.0
         if oc is not None:
@@ -1096,6 +1093,12 @@ class FrameCalibrationController(ImConWidgetController):
              "gain": gain[0] if gain else None}
         nominal = ps0 if slot == k0 else self._ctx["obj"][k0]["metrics"]["scale_x_um_per_pixel"] * f
         measured = r["metrics"]["scale_x_um_per_pixel"]
+        if slot != k0:
+            problems = fct.second_objective_problems(self._ctx["obj"][k0]["J"], J)
+            if problems:
+                raise StepError(f"objective {slot} not calibrated: {'; '.join(problems)}")
+            J = fct.scaled_matrix(self._ctx["obj"][k0]["J"], J)
+            r.update(J=J.tolist(), metrics=fct.J_metrics(J))
         if not 0.67 < measured / nominal < 1.5:
             self._warn(f"objective {slot}: {measured:.3f} µm/px is far from the expected {nominal:.3f} µm/px - "
                        "wrong objective in the slot or wrong magnification in the config?")
@@ -1158,7 +1161,10 @@ class FrameCalibrationController(ImConWidgetController):
         top = self._ctx.get("zTop", self._pos()["Z"])
         self._move(z=top if hint is None else self._notPast(hint, top))
         r0 = self._ctx["obj"].get(self._ctx.get("slot0")) if slot != self._ctx.get("slot0") else None
-        spot = lambda img: (lambda p: None if p is None else {"x": p[0], "y": p[1]})(fct.light_spot(img))
+
+        def spot(img):
+            p = fct.light_spot(img)
+            return p and {"x": p[0], "y": p[1], "peak": float(np.percentile(fct.gray(img), 99.9))}
         e0 = r0["viaExposureMs"] / f ** 2 if r0 and r0.get("viaExposureMs") else float(s["pinholeSearchExposureMs"])
         for e in dict.fromkeys((e0, min(10 * e0, 100.0))):
             # second pass longer: a far-defocused pinhole is a dim blur, and an 8-bit camera
@@ -1174,7 +1180,10 @@ class FrameCalibrationController(ImConWidgetController):
         else:
             raise StepError(f"no light from the pinhole within {radius:.0f} µm of ({centre[0]:.0f}, {centre[1]:.0f}) µm - "
                             "pinhole slide in slot 1, LED on? try a larger search radius")
-        u = self._roughCentre(u, 0, step / 0.7, find=spot, fracs=(0.3,))
+        for _ in range(6):             # the 20x's frame is no larger than the hole and first meets its edge
+            before, u = u, self._roughCentre(u, 0, step / 0.7, find=spot, fracs=(0.3,))
+            if np.allclose(u, before):
+                break
         self._move(*u)                 # _roughCentre ends on its last trial position
         e = self._exposeOnLight(0.4)
         img = self._ctx["lastLightImg"]
@@ -1426,12 +1435,17 @@ class FrameCalibrationController(ImConWidgetController):
                     break
                 u = u + np.linalg.solve(J, e)
         # 3x3 grid around the centre -> final J
-        stage, pix = [], []
+        stage, pix, imgs = [], [], []
         for gx in (-1, 0, 1):
             for gy in (-1, 0, 1):
                 us = u + np.array([gx, gy]) * step
                 pix.append(self._disc(d_px, us))
                 stage.append(us)
+                imgs.append(self._ctx["lastImg"])
+        if d_px / 2 + step / fov * min(img.shape[:2]) > min(img.shape[:2]) / 2:     # the frame cuts it
+            shifts, match = fct.outline_shifts(imgs, 4)
+            if match > 0.3:
+                pix = [pix[4] + v for v in shifts]
         J, rms = fct.fit_J(stage, pix)
         self._ctx["grid"] = (stage, pix)
         self._disc(d_px, u)                          # back to the centre
@@ -1445,10 +1459,11 @@ class FrameCalibrationController(ImConWidgetController):
     def _roughCentre(self, u, d_px, fov, find=None, fracs=(0.3, 0.12)):
         """The search hit may sit at the frame edge. Without knowing the image orientation:
         try a 3x3 grid of positions and keep the one with the via (``find(img)`` -> dict with
-        x, y, or None) nearest the image centre."""
+        x, y, or None) nearest the image centre. With a ``peak``: of those as bright as the hole, not
+        its halo or its ghost, which may be nearer to the centre of a frame beside the hole."""
         find = find or (lambda img: fct.find_bright_disc(img, d_px))
         for frac in fracs:
-            best = None
+            hits = []
             for gx in (-1, 0, 1):
                 for gy in (-1, 0, 1):
                     us = u + np.array([gx, gy]) * frac * fov
@@ -1458,11 +1473,11 @@ class FrameCalibrationController(ImConWidgetController):
                     self._trace(*us, "rough", hit=None if hit is None else [round(hit["x"]), round(hit["y"]), round(hit.get("r", 0))])
                     if hit:
                         e = math.hypot(hit["x"] - img.shape[1] / 2, hit["y"] - img.shape[0] / 2)
-                        if best is None or e < best[0]:
-                            best = (e, us)
-            if best is None:
+                        hits.append((e, us, hit.get("peak", 1)))
+            if not hits:
                 raise StepError("the via vanished around the search hit - focus or exposure?")
-            u = best[1]
+            peak = max(h[2] for h in hits)
+            u = min((h for h in hits if h[2] > 0.3 * peak), key=lambda h: h[0])[1]
         return u
 
     def _jacobian(self, d_px, u, step):
@@ -1535,34 +1550,65 @@ class FrameCalibrationController(ImConWidgetController):
         return float(np.linalg.norm(np.linalg.solve(np.asarray(r["J"]), p - c)))
 
     def _focus(self, slot, s, f):
+        """_focusSweep, with the lens kept off the sample: by the stage's Z limit, which follows the
+        foci as they are measured. While there is none, a lens whose working distance is known
+        gets a limit from the focus that is expected."""
+        hint, wd = self._zHint(slot), self._workingDistanceUm(slot)
+        if self._stageManager().zLimit() is None and hint is not None and wd:
+            self._ctx["limits"] = Limits(towards=self._zIn(), lenses=[replace(self._lenses()[slot], focusZ=hint)],
+                                         inBeam=slot)
+        try:
+            return self._focusSweep(slot, s, f, hint, wd)
+        finally:
+            self._ctx.pop("limits", None)
+
+    def _workingDistanceUm(self, slot):
+        """The working distance set for ``slot`` (µm), None when it is not known."""
+        lenses = self._lenses()
+        return lenses[slot].workingDistanceMm * 1000 if lenses and lenses[slot].workingDistanceMm else None
+
+    def _boardUm(self, slot):
+        """The thickness of the target's board when this lens looks through its holes from end to end:
+        then near_rim says which side is the sample's. 0 on the plate and for a lens that stops at the
+        first peak it meets: the second one, and one with less than 3 mm of working distance."""
+        wd, first = self._workingDistanceUm(slot), slot == self._ctx.get("slot0", slot)
+        return self._T().get("boardUm", 0) if first and (wd is None or wd >= 3000) else 0
+
+    def _backToSample(self, z, step, behind):
+        """From the far rim of a hole at ``z`` to the sample's side, ``behind`` µm nearer to the lens."""
+        if behind:
+            z -= self._zIn() * behind
+            self._move(z=z - self._zIn() * step)
+            self._move(z=z)
+        return z
+
+    def _focusSweep(self, slot, s, f, hint, wd):
         """Sweep Z towards the sample until the focus metric has passed a clear peak, then
         a fine sweep around it; both from the same side (Z backlash). Normal exposure:
         the sunburst rays give the contrast. Start: the last FRAME calibration of this
         slot, the first objective + the configured parfocal offset, or the homed Z.
-        Slides, first objective: the whole range, then the highest peak. A hole through the PCB
-        has two rims (Pi rig 2026-11-04: Z -2300 and -3970), and the first one met is the weaker.
-        The second objective always stops at the peak: short working distance, and its window
-        (+/- 25 steps around the hint) does not reach the other rim."""
+        Slides, first objective: the whole range, then the rim on the sample's side (near_rim). The
+        second objective always stops at the peak: short working distance, and its window (+/- 25
+        steps around the hint) does not reach the far rim."""
         if self._T()["focusTexture"]:
             self._autoExposure()            # on the plate; the slides: set on the pinhole's light (_findLight)
         step = s["focusStepUm"] * f
-        hint = self._zHint(slot)
         top = self._ctx.get("zTop", self._pos()["Z"])
         zin = self._zIn()                   # towards the sample: away from the homed Z end stop
-        tries = [(hint - zin * 25 * step, 50)] if hint is not None else []
+        board = self._boardUm(slot)
+        tries = [(hint - zin * 25 * step, 50 + int(board / step))] if hint is not None else []
         if slot == self._ctx.get("slot0", slot):     # never with the second (short working distance) objective
             tries.append((top, int(s["focusSearchUm"] / step)))
         curves = []
         first = slot == self._ctx.get("slot0", slot)
         for z0, n in tries:
             zs, vals = self._sweepZ(self._notPast(z0, top), zin * step, n,
-                                    stop_at_peak=self._T()["focusTexture"] or not first)
+                                    stop_at_peak=not board)
             if first and not fct.focus_peaked(vals) and int(np.argmax(vals)) >= len(vals) - 3:
                 # still rising at the end of the range: the focus lies further (FRAME 10, 2026-11-12:
                 # beyond 6 mm). On until just past the peak - the objective stays short of the focal
-                # plane until then. A pinhole has two rims one PCB apart, the first met the weaker
-                # (see above): past its peak, on by that much more, then the highest peak counts.
-                rims = 0 if self._T()["focusTexture"] else int(np.ceil(_PCB_UM / step))
+                # plane until then. A pinhole has two rims one board apart: on by that much more.
+                rims = int(np.ceil(1.4 * board / step))
                 more_z, more = self._sweepZ(zs[-1] + zin * step, zin * step, int(s["focusSearchUm"] / step),
                                             stop_at_peak=True, prior=vals, stop_on_limit=True, after_peak=rims)
                 zs, vals = zs + more_z, vals + more
@@ -1578,8 +1624,9 @@ class FrameCalibrationController(ImConWidgetController):
                 # objectivePositions counted slot 0 (4x) from the other end - the sweep ran
                 # with the 20x under the pinhole and found nothing in the 4x range.
                 raise StepError(f"no focus found: the focus metric shows no clear peak (light, exposure, plate? "
-                                f"Is objective {slot} really on the optical axis? Its objectivePositions entry "
-                                f"counts from where homing leaves the turret, A = 0)")
+                                f"Is objective {slot} really on the optical axis? Its turret position "
+                                f"counts from where homing leaves the turret, A = 0)"
+                                + (f"{self._zLimitText()}.{_OLD_FOCUS}" if self._zLimit() else ""))
             z_end = self._at("Z")
             self._waitUser("No clear focus found. Focus on the " + ("plate (the rays around the centre via)"
                            if self._T()["focusTexture"] else "pinhole of the slide in slot 1")
@@ -1591,16 +1638,20 @@ class FrameCalibrationController(ImConWidgetController):
                            f"({z:.0f} µm), not at a focus; the following steps (second objective) will likely fail")
             elif first:
                 self._noteZDirection(z, top, "manual focus")
-            return z
-        zb, zs, vals = self._fineFocus(zs[int(np.argmax(vals))], step, interpolate=True)
+            return self._backToSample(z, step, board)       # by eye the far rim is the sharp one
+        zc, behind = fct.near_rim(zs, vals, board) if board else (zs[int(np.argmax(vals))], 0)
+        zb, zs, vals = self._fineFocus(zc, step, interpolate=True)
         self._figure(f"Focus sweep, objective {slot}",
                      annotated=fcr.plot_curves(curves + [(zs, vals, "fine")], "Z (µm)", "focus metric", mark_x=zb),
                      expected="one clear peak of the focus metric (the rays around the via come into focus)",
                      measured=f"focus at Z {zb:.0f} µm (coarse step {step:.0f} µm, fine {step / 5:.0f} µm); "
-                              f"exposure {self._ctx.get('expBase', 0):.2f} ms", ok=True)
-        self._ctx.setdefault("focus", {})[str(slot)] = {"z": zb, "stepUm": step}
+                              f"exposure {self._ctx.get('expBase', 0):.2f} ms"
+                              + (f"; the only peak, so it counts as the lamp's side of the board, and the sample's "
+                                 f"side is {behind:.0f} µm nearer to the objective" if behind else ""), ok=True)
         if first:
             self._noteZDirection(zb, top, "focus sweep")
+        zb = self._backToSample(zb, step, behind)
+        self._ctx.setdefault("focus", {})[str(slot)] = {"z": zb, "stepUm": step}
         return zb
 
     def _fineFocus(self, zc, step, interpolate=False):
@@ -1619,17 +1670,19 @@ class FrameCalibrationController(ImConWidgetController):
         return zb, zs, vals
 
     def _focusNear(self, zp, span, step):
-        """Focus Z within +/- ``span`` of the prediction ``zp``: a coarse sweep towards the
-        sample over the whole window, the highest peak (a pinhole's far rim, met first, is the
-        weaker one - see _focus), then _fineFocus (interpolated). None without a clear peak or
-        when Z does not get there."""
-        top = self._ctx.get("zTop", self._pos()["Z"])
+        """Focus Z of the first objective within +/- ``span`` of the prediction ``zp``: a coarse sweep
+        towards the sample over the whole window, the highest peak, then _fineFocus (interpolated).
+        Through a hole in a board as in _focusSweep; a single peak is the rim that lies nearer to
+        the prediction. None without a clear peak or when Z does not get there."""
+        top, board, zin = self._ctx.get("zTop", self._pos()["Z"]), self._boardUm(self._ctx["slot0"]), self._zIn()
         try:
-            zs, vals = self._sweepZ(self._notPast(zp - self._zIn() * span, top), self._zIn() * step,
-                                    int(2 * span / step) + 1)
-            if not fct.focus_peaked(vals):
+            zs, vals = self._sweepZ(self._notPast(zp - zin * span, top), zin * step, int((2 * span + board) / step) + 1)
+            zc, behind = fct.near_rim(zs, vals, board) if board else (zs[int(np.argmax(vals))], 0)
+            if not (board and not behind) and not fct.focus_peaked(vals):       # both rims seen: clear enough
                 return None
-            return self._fineFocus(zs[int(np.argmax(vals))], step, interpolate=True)[0]
+            if abs(zc - zp) < abs(zc - zin * behind - zp):
+                behind = 0
+            return self._backToSample(self._fineFocus(zc, step, interpolate=True)[0], step, behind)
         except StepError as e:
             self._warn(f"focus sweep around Z {zp:.0f} µm: {e}")
             return None
@@ -1654,12 +1707,14 @@ class FrameCalibrationController(ImConWidgetController):
         return top if (z - top) * self._zIn() < 0 else z
 
     def _sweepZ(self, z0, dz, n, stop_at_peak=False, prior=(), stop_on_limit=False, after_peak=0):
-        """Focus metric at z0 + i dz. The slides' pinhole: pinhole_focus_metric. ``prior``: the
-        values of the sweep this one continues (for the peak test); ``after_peak``: steps on
-        after the first peak; ``stop_on_limit``: end at a Z the stage does not reach (end stop)
-        instead of failing."""
+        """Focus metric at z0 + i dz, up to the Z limit. The slides' pinhole: pinhole_focus_metric.
+        ``prior``: the values of the sweep this one continues (for the peak test); ``after_peak``:
+        steps on after the first peak; ``stop_on_limit``: end at a Z the stage does not reach (end
+        stop) instead of failing."""
         metric = fct.focus_metric if self._T()["focusTexture"] else fct.pinhole_focus_metric
-        zs, vals, peaked_at = [], [], None
+        zs, vals, peaked_at, limit = [], [], None, self._zLimit()
+        if limit and (limit.z - z0) / dz >= 0:      # else away from it, or past it: then _move says so
+            n = min(n, int((limit.z - z0) / dz) + 1)
         for i in range(n):
             try:
                 self._move(z=z0 + i * dz)
@@ -1678,33 +1733,25 @@ class FrameCalibrationController(ImConWidgetController):
         return zs, vals
 
     def _zHint(self, slot):
-        stored = (self._fc().get("result") or {}).get("objectives") or {}
-        prev = stored.get(str(slot))
+        """Where the focus of this lens is expected: the one in its record when the run started. The
+        second one's moves along with what was found for the first: another holder puts the sample at
+        another height."""
         k0, zcfg = self._ctx.get("slot0"), self._ctx.get("zConfig") or []
+        stored = zcfg[slot] if slot < len(zcfg) else None
+        if slot == k0 or k0 not in self._ctx["obj"]:
+            return stored
         # the first objective's focus here: on the second objective's spot when it was measured there
-        z0 = self._ctx.get("z0Here", self._ctx["obj"][k0]["z"]) if k0 in self._ctx["obj"] else None
-        if prev and prev.get("z") is not None:
-            # another holder puts the sample at another height: what the first objective's focus
-            # moved since the last calibration, the second one's moves too (its Z is unknown)
-            prev0 = stored.get(str(k0)) or {}
-            moved = slot != k0 and z0 is not None and prev0.get("z") is not None
-            return float(prev["z"]) + (z0 - prev0["z"] if moved else 0.0)
-        if k0 is not None and slot != k0 and z0 is not None:
-            delta = zcfg[slot] - zcfg[k0] if len(zcfg) > max(slot, k0) else 0.0
-            return z0 + delta
-        return None
+        z0 = self._ctx.get("z0Here", self._ctx["obj"][k0]["z"])
+        return z0 + (stored - zcfg[k0] if None not in (stored, zcfg[k0]) else 0.0)
 
     def _saveZ(self, oc, slot, z):
         """Store the focus Z of this slot; on the first objective shift the other slot by
         the same amount so the parfocal offset (the Z follow on objective switches) stays."""
-        zcfg = self._ctx.get("zConfig") or []
+        zcfg, update = self._ctx.get("zConfig") or [], self._master.objectiveManager.update
         oc.saveCurrentZPosition(slot)
-        oc._zPositions[slot] = z                        # the verified focus Z, not a fresh read
-        oc._configManager.setObjectiveParameters(slot=slot, zPosition=z, emitSignal=True)
-        if slot == self._ctx.get("slot0") and len(zcfg) == 2:
-            k = 1 - slot
-            oc._zPositions[k] = z + zcfg[k] - zcfg[slot]
-            oc._configManager.setObjectiveParameters(slot=k, zPosition=oc._zPositions[k], emitSignal=True)
+        update(slot, focusZ=z)                          # the verified focus Z, not a fresh read
+        if slot == self._ctx.get("slot0") and len(zcfg) == 2 and None not in zcfg:
+            update(1 - slot, focusZ=z + zcfg[1 - slot] - zcfg[slot])
 
     def _exposure(self, factor):
         """Main-camera exposure relative to the auto exposure (else the user's). Shorter than
@@ -1741,21 +1788,24 @@ class FrameCalibrationController(ImConWidgetController):
         k0 = self._ctx.get("slot0")
         if k0 is not None and k0 in self._ctx["obj"] and slot != k0:
             return self._ctx["obj"][k0]["metrics"]["scale_x_um_per_pixel"] * mags[k0] / mags[slot]
-        pc = self._master.getController("PixelCalibration")
-        if pc is not None:
-            sx, sy = pc.getPixelSize(self._ctx["det"], str(slot))
-            ps = (abs(sx) + abs(sy)) / 2
-            if 0.02 < ps < 20 and ps != 1.0:
-                return ps
-        sizes = list(getattr(self._setupInfo.objective, "pixelsizes", None) or [])
-        return float(sizes[slot]) if slot < len(sizes) and sizes[slot] else 1.0
+        lenses = self._lenses()
+        ps = lenses[slot].pixelSizeUm(self._ctx["det"]) if lenses else None
+        return ps if ps and 0.02 < ps < 20 else 1.0
 
     def _slots(self):
+        """The slots with a lens, the lowest magnification first: it sees most and stays far from the
+        sample, so it searches and travels in focus. It may be in either slot of the turret."""
         oc = self._master.getController("Objective")
         if oc is None:
             return [0]
         configured = oc.getstatus().get("slotConfigured") or [True, True]
-        return [k for k in (0, 1) if configured[k]]
+        mags = [lens.magnification for lens in self._lenses()] or [1, 1]
+        return sorted((k for k in (0, 1) if configured[k]), key=lambda k: mags[k] or 1)
+
+    def _lensBack(self):
+        """Z to the homed top, clear of the sample with any lens, before the turret turns; 2 mm back
+        where Z has no homing."""
+        self._move(z=self._ctx.get("zTop", self._at("Z") - self._zIn() * 2000))
 
     def _selectObjective(self, slot, skipZ=True):
         oc = self._master.getController("Objective")
@@ -1803,23 +1853,29 @@ class FrameCalibrationController(ImConWidgetController):
         a = s["approachUm"] if approach is None else approach
         if a and (x is not None or y is not None):
             self._move(None if x is None else x - a, None if y is None else y - a, approach=0, tol=tol)
-        stage = self._stageManager()
+        stage, limits = self._stageManager(), self._ctx.get("limits")
         for ax, v in (("X", x), ("Y", y), ("Z", z)):
             if v is None:
                 continue
+            refusal = limits and ax == "Z" and limits.refusal({"Z": (self._at("Z"),) * 2}, {"Z": float(v)})
+            if refusal:
+                raise StepError(f"Z not moved: {refusal.text()}")
             for attempt in (1, 2):
                 self._checkAbort()
                 try:
-                    stage.move(value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed)
+                    end = stage.move(value=float(v), axis=ax, is_absolute=True, is_blocking=True, speed=self._speed)
                 except StageLimitError as e:     # refused (travel limit): the sweeps end there
-                    raise StepError(str(e)) from e
+                    hint = _OLD_FOCUS if ax == "Z" and e.reason == "objectiveGuard" else ""
+                    raise StepError(str(e) + hint) from e
+                if end == "stopped":             # by a Stop of the user: not once more
+                    raise StepError(f"{ax} was stopped")
                 got = self._pos()[ax]
                 if abs(got - v) <= tol:
                     self._ctx.setdefault("at", {})[ax] = float(v)    # verified: later steps use this, not a fresh read
                     break
                 self._logger.warning(f"{ax} reads {got:.1f} after a move to {v:.1f} (attempt {attempt})")
             else:
-                raise StepError(f"{ax} did not reach {v:.0f} µm (reads {got:.0f} µm) - stall, end stop or lost serial reply")
+                raise StepError(f"{ax} did not reach {v:.0f} µm (reads {got:.0f} µm, the move ended with {end!r}) - end stop or stall?")
         time.sleep(s["settleS"])
 
     def _grab(self, name=None, frames=2, timeout=5.0):
@@ -1945,7 +2001,7 @@ class FrameCalibrationController(ImConWidgetController):
                 "objectives": {str(k): {"metrics": r["metrics"], "rmsPx": r["rmsPx"], "z": r["z"]} for k, r in c["obj"].items()},
                 **{k: c[k] for k in ("offset", "placement", "backlash", "xyOffsets", "overview", "overviewJ", "focus", "plateShift",
                                      "pixelSizeMeasured", "tilt", "parfocal",
-                                     "repeatUm", "switchBackUm", "verifyUm", "travel", "focusGuard") if k in c}}
+                                     "repeatUm", "switchBackUm", "verifyUm", "travel", "zDirection") if k in c}}
 
     def _fc(self):
         if self._setupInfo.frameCalibration is None:
@@ -1995,6 +2051,8 @@ class FrameCalibrationController(ImConWidgetController):
                 img = np.asarray(img)
                 if img.dtype not in (np.uint8, np.uint16):
                     img = cv2.normalize(img, None, 0, 255, cv2.NORM_MINMAX).astype(np.uint8)
+                if img.ndim == 3:      # camera frames are RGB, OpenCV writes BGR
+                    img = cv2.cvtColor(np.ascontiguousarray(img[..., :3]), cv2.COLOR_RGB2BGR)
                 cv2.imwrite(os.path.join(d, f"{name}.png"), img)      # raw counts (16-bit PNG for 12-bit cameras)
             self._status["reportDir"] = d
             meta = []

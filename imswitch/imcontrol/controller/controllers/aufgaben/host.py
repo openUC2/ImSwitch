@@ -15,6 +15,7 @@ import numpy as np
 import useq
 
 from imswitch.imcontrol.model.aufgaben.hardware import DerivedImage
+from imswitch.imcontrol.model.managers.positioners.PositionerManager import mustArrive
 
 LED_KINDS = {"ring": "ring", "dpc": "halves", "off": "off"}   # Aufgaben kind -> LED matrix call
 
@@ -113,13 +114,15 @@ class ImSwitchMicroscope:
         return self._master.lasersManager[source]
 
     def begin(self) -> None:
-        """Deterministic, post-move frames for the duration of a run."""
+        """Deterministic, post-move frames for the duration of a run, live view open or not."""
+        self._exp._startCameraForRun()
         self._exp._beginTriggeredAcquisition()
 
     def end(self) -> None:
         exp = self._get("Experiment")   # absent on setups without it; nothing to restore
         if exp is not None:
             exp._endTriggeredAcquisition()
+            exp._stopCameraAfterRun()
 
     # -- what is there ----------------------------------------------------------
     def capabilities(self) -> Set[str]:
@@ -173,15 +176,16 @@ class ImSwitchMicroscope:
         if "Z" in rest:
             exp.move_stage_z(rest.pop("Z"), relative=relative)
         for axis, value in rest.items():
-            exp.mStage.move(value=value, axis=axis, is_absolute=not relative, is_blocking=True,
-                            **({"speed": speed_um_s} if speed_um_s else {}))
+            mustArrive(f"The move of {axis}", exp.mStage.move(
+                value=value, axis=axis, is_absolute=not relative, is_blocking=True,
+                **({"speed": speed_um_s} if speed_um_s else {})))
         return self.get_position()
 
     def stop_stage(self) -> None:
         self._exp.mStage.stopAll()
 
     def home(self, axis: str) -> None:
-        self._exp.mStage.doHome(axis=axis, isBlocking=True)
+        mustArrive(f"Homing {axis}", self._exp.mStage.doHome(axis=axis, isBlocking=True))
 
     def plate_wells(self, plate: str) -> Optional[Dict[str, Tuple[float, float]]]:
         """Stage µm of a plate type's wells where its placement puts them: measured with Place
@@ -266,21 +270,22 @@ class ImSwitchMicroscope:
 
     # -- scans -------------------------------------------------------------------------
     def fast_stage_scan(self, x0_um, y0_um, nx, ny, step_x_um, step_y_um, sources, intensities,
-                        exposure_ms, settle_ms, timeout_s) -> str:
-        exp = self._exp
-        lasers = exp.performance_mode.prepare_illumination_parameters(list(intensities),
-                                                                     list(sources))
-        path = exp.startFastStageScanAcquisition(
-            xstart=x0_um, xstep=step_x_um, nx=nx, ystart=y0_um, ystep=step_y_um, ny=ny,
-            tsettle=settle_ms, tExposure=exposure_ms, illumination=lasers, led=0)
-        writer = exp._writer_thread_ome
-        try:
-            if writer is not None:
-                writer.join(timeout_s)   # the writer ends after the last expected frame
-                if writer.is_alive():
-                    raise TimeoutError(f"fast stage scan: frames still missing after {timeout_s} s")
-        finally:
-            exp.stopFastStageScanAcquisition()   # resets the firmware scan and the run flag
+                        exposure_ms, settle_ms, timeout_s, trigger="cable") -> str:
+        exp, scan = self._exp, self._exp.performance_mode
+        why_not = scan.cannot_scan()
+        if why_not:
+            raise RuntimeError(f"fast stage scan: {why_not}")
+        levels = scan.prepare_illumination_parameters(list(intensities), list(sources))
+        self.set_camera(exposure_ms=exposure_ms)
+        path = scan.scan_grid(
+            by_software=trigger == "computer", xstart=x0_um, xstep=step_x_um, nx=nx, ystart=y0_um,
+            ystep=step_y_um, ny=ny, tsettle=settle_ms, tExposure=exposure_ms, illumination=levels)
+        if not scan.wait(timeout_s):
+            scan.stop_scan()
+            raise TimeoutError(f"fast stage scan: not over after {timeout_s} s")
+        if exp._runError:
+            raise RuntimeError(f"fast stage scan: {exp._runError}")
+        exp._finalizer.wait_idle()      # its image is complete
         return path
 
     def stage_prescan(self, x_min_um, x_max_um, y_min_um, y_max_um, line_step_um, speed_um_s,

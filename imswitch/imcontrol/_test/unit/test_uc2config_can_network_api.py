@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from imswitch.imcontrol.controller.controllers.UC2ConfigController import UC2ConfigController
+from imswitch.imcontrol.controller.controllers.uc2config import can_network_api
 from imswitch.imcontrol.model.SetupInfo import UC2ConfigInfo
 
 
@@ -34,13 +35,12 @@ class Lasers:
         return SimpleNamespace(setEnabled=lambda on: self.enabled.__setitem__(name, on))
 
 
-def make_controller(controllers=None, positioners=None, scan=None):
+def make_controller(controllers=None, positioners=None, scan=None, problem=None, **uc2Config):
     c = object.__new__(UC2ConfigController)
     c._logger = c._UC2ConfigController__logger = logging.getLogger("test")
-    can = SimpleNamespace(scan=lambda timeout=5, probe_range=False: scan or {},
-                          register_callback=lambda i, cb: None)
-    esp32 = SimpleNamespace(can=can, serial=SimpleNamespace(baudrate=921600))
-    manager = SimpleNamespace(ESP32=esp32, isConnected=lambda: True, serialport="/dev/ttyUSB0")
+    can = SimpleNamespace(scan=lambda timeout=5, probe_range=False: scan or {})
+    manager = SimpleNamespace(ESP32=SimpleNamespace(can=can), isConnected=lambda: True,
+                              serialport="/dev/ttyUSB0", problem=lambda: problem)
     registry = controllers or {}
     positioner_map = positioners or {}
     c.lasers = Lasers()
@@ -49,8 +49,7 @@ def make_controller(controllers=None, positioners=None, scan=None):
         positionersManager=type("PM", (), {
             "getAllDeviceNames": lambda self: list(positioner_map),
             "__getitem__": lambda self, k: positioner_map[k]})())
-    c._setupInfo = SimpleNamespace(uc2Config=UC2ConfigInfo(firmwareServerUrl="http://fw/firmware"))
-    c._commChannel = SimpleNamespace(sigUpdateCANDevices=Signal())
+    c._setupInfo = SimpleNamespace(uc2Config=UC2ConfigInfo(firmwareServerUrl="http://fw/firmware", **uc2Config))
     c.sigOTAStatusUpdate, c.sigUSBFlashStatusUpdate = Signal(), Signal()
     c.sigFirmwareUpdatesAvailable = Signal()
     c.getFirmwareInfo = lambda: {"connected": True, "pindef": "UC2_canopen_master",
@@ -91,7 +90,8 @@ def test_usb_flash_is_refused_during_a_can_upload():
 
 def test_busy_hardware_refuses_the_update():
     experiment = SimpleNamespace(getExperimentStatus=lambda: {"status": "running"})
-    motor = SimpleNamespace(isBusy=lambda steps, timeout=1: True)
+    motor = SimpleNamespace(state=lambda: {0: SimpleNamespace(moving=False),
+                                           1: SimpleNamespace(moving=True)})
     c = make_controller(controllers={"Experiment": experiment},
                         positioners={"ESP32Stage": SimpleNamespace(_motor=motor)})
     result = c.startFirmwareUpdate()
@@ -137,6 +137,89 @@ def test_startup_check_stays_quiet_while_busy():
     assert c.getFirmwareUpdatePrompt() == {"updates_available": 0}
 
 
+def test_prompt_says_why_there_is_no_stage():
+    c = make_controller()
+    problem = {"message": "The firmware of this board does not fit.", "solution": "update"}
+    c._master.UC2ConfigManager.problem = lambda: problem
+    assert c.getFirmwareUpdatePrompt() == {"updates_available": 0, "problem": {**problem, "automatic": None}}
+
+
+@pytest.fixture
+def misfit(monkeypatch):
+    """(c, updater, restarts): a controller whose board does not fit, just started."""
+    timers, restarts = [], []
+    monkeypatch.setattr(threading.Timer, "start", lambda self: timers.append(self))
+    monkeypatch.setattr(can_network_api.ostools, "restartSoftware", lambda forceConfigFile: restarts.append(1))
+    monkeypatch.setattr(can_network_api, "RESTART_NOTICE_S", 0)
+    c = make_controller(problem={"message": "It does not fit.", "solution": "update"}, autoUpdateFirmware=True)
+    assert [timer.function for timer in timers] == [c._update_misfits]
+    assert c.getFirmwareUpdatePrompt()["problem"]["automatic"] == {"state": "waiting"}
+    updater = c._can_network.updater
+    updater.thread = SimpleNamespace(join=lambda: None)
+    return c, updater, restarts
+
+
+def test_boards_that_do_not_fit_are_updated_after_the_start(misfit):
+    c, updater, restarts = misfit
+    updater.state = {"state": "success", "message": "", "steps": []}
+    updater.start = lambda only_misfits: c._master.UC2ConfigManager.__dict__.update(
+        problem=lambda: {"message": "It fits now.", "solution": "restart"}) or {"status": "started"}
+    c._update_misfits()
+    assert restarts == [1]
+    assert [p["problem"]["automatic"]["state"] for p in c.sigFirmwareUpdatesAvailable.emitted] == ["running", "restarting"]
+
+    c._hardware_busy_reasons = lambda: ["An experiment is running."]     # somebody has started one meanwhile
+    updater.hooks.blockers = c._hardware_busy_reasons
+    c._update_misfits()
+    assert restarts == [1] and c.getFirmwareUpdatePrompt()["problem"]["automatic"]["state"] == "done"
+
+
+def test_an_update_that_does_not_work_is_told_and_does_not_restart(misfit):
+    c, updater, restarts = misfit
+    updater.start = lambda only_misfits: {"status": "refused", "reasons": ["The firmware server is not reachable."]}
+    c._update_misfits()
+    assert c.getFirmwareUpdatePrompt()["problem"]["automatic"] == {
+        "state": "failed", "message": "The firmware server is not reachable."}
+    updater.start = lambda only_misfits: {"status": "started"}
+    updater.state = {"state": "failed", "message": "Stopped.", "steps": [{"status": "failed", "message": "No answer."}]}
+    c._update_misfits()
+    assert c.getFirmwareUpdatePrompt()["problem"]["automatic"]["message"] == "Stopped. No answer."
+    assert restarts == []
+
+
+def test_nothing_is_flashed_before_the_user_says_so(monkeypatch):
+    monkeypatch.setattr(threading.Timer, "start", lambda self: pytest.fail("it would flash"))
+    c = make_controller(problem={"message": "It does not fit.", "solution": "update"})
+    assert c.getFirmwareUpdatePrompt()["problem"]["automatic"] is None
+
+    started = []
+    monkeypatch.setattr(threading.Thread, "start", lambda self: started.append(self._target))
+    assert c.updateFirmwareToFit()["problem"]["automatic"]["state"] == "waiting"
+    c.updateFirmwareToFit()                     # a second click, or a second browser
+    assert started == [c._update_misfits]
+    c._tell_automatic("failed", "No server.")   # it can be tried again
+    c.updateFirmwareToFit()
+    assert len(started) == 2
+
+    fits = make_controller()
+    assert "problem" not in fits.updateFirmwareToFit() and len(started) == 2
+
+
+def test_link_for_flashing():
+    c = make_controller()
+    calls, manager, link = [], c._master.UC2ConfigManager, c._can_network.usb.link
+    manager.closeSerial, manager.initSerial = lambda: calls.append("close"), lambda: calls.append("connect")
+    assert link.current_port() == "/dev/ttyUSB0"
+    link.release()
+    link.restore()
+
+    def nothing_to_close():
+        raise AttributeError("No UC2 board is connected")
+    manager.closeSerial = nothing_to_close
+    link.release()
+    assert calls == ["close", "connect"]
+
+
 def test_startup_timer_only_when_enabled(monkeypatch):
     started = []
     monkeypatch.setattr(threading.Timer, "start", lambda self: started.append(self))
@@ -172,6 +255,7 @@ def test_check_on_connect_save_failure_is_reported(monkeypatch):
 
 def test_recommended_firmware_for_the_connected_board_and_another_port(monkeypatch):
     c = make_controller()
+    c.getFirmwareInfo = lambda: {"pindef": "UC2_canopen_master", "canId": 1}
     usb, server = c._can_network.usb, c._can_network.server
     monkeypatch.setattr(usb, "detect_chip", lambda port: "esp32")
     seen = []
@@ -182,7 +266,7 @@ def test_recommended_firmware_for_the_connected_board_and_another_port(monkeypat
     own = c.getRecommendedFirmware()            # ImSwitch's board: read over the open link
     assert own["source"] == "imswitch" and own["port"] == "/dev/ttyUSB0"
     assert own["recommended"]["filename"] == "x.bin"
-    assert seen[-1]["canId"] == 1               # a master without a reported id is node 1
+    assert seen[-1]["canId"] == 1
     assert c.getRecommendedFirmware(port="/dev/ttyUSB0")["source"] == "imswitch"
 
     monkeypatch.setattr(usb, "identify", lambda port, **kw: {
@@ -194,5 +278,5 @@ def test_recommended_firmware_for_the_connected_board_and_another_port(monkeypat
 
     monkeypatch.setattr(usb, "identify", lambda port, **kw: {"status": "busy", "message": "m"})
     assert c.getRecommendedFirmware(port="/dev/ttyACM0")["status"] == "busy"
-    c.getFirmwareInfo = lambda: {"connected": False}
+    c.getFirmwareInfo = lambda: {}
     assert c.getRecommendedFirmware()["status"] == "error"

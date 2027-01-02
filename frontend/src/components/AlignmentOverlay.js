@@ -9,7 +9,9 @@ import {
   getLiveStreamState,
   setShowSharpnessMap,
 } from "../state/slices/LiveStreamSlice";
+import { getLiveFrame } from "../state/slices/LiveFrameSlice";
 import { sharpnessBalance } from "../utils/sharpnessMap";
+import { useT } from "../i18n";
 
 const STEPS = [
   {
@@ -29,14 +31,16 @@ const STEPS = [
 // 0 → dark blue, 1 → yellow
 const heat = (t) => `hsl(${240 - 180 * t}, 85%, ${30 + 30 * t}%)`;
 
-const sideHint = (v, a, b) => {
-  if (Math.abs(v) < 0.1) return "even";
-  return `${v > 0 ? b : a} sharper (${v.toFixed(2)})`;
+const sideHint = (t, v, a, b) => {
+  if (Math.abs(v) < 0.1) return t("even");
+  return t("{side} sharper ({value})", { side: t(v > 0 ? b : a), value: v.toFixed(2) });
 };
 
 export default function AlignmentOverlay() {
+  const t = useT();
   const dispatch = useDispatch();
-  const { showSharpnessMap, sharpnessGrid, imageFormat } = useSelector(getLiveStreamState);
+  const { showSharpnessMap, imageFormat } = useSelector(getLiveStreamState);
+  const sharpnessGrid = useSelector((state) => getLiveFrame(state).sharpnessGrid);
   const [step, setStep] = useState(0);
   if (!showSharpnessMap) return null;
 
@@ -64,15 +68,15 @@ export default function AlignmentOverlay() {
       }}
     >
       <Typography variant="caption" sx={{ fontWeight: 600 }}>
-        Alignment · sharpness across the field
+        {t("Alignment · sharpness across the field")}
       </Typography>
       {imageFormat !== "jpeg" ? (
         <Typography variant="caption" component="div" sx={{ color: "#fc9", my: 1 }}>
-          Needs the JPEG stream (Settings → Live stream).
+          {t("Needs the JPEG stream (Settings → Live stream).")}
         </Typography>
       ) : !values.length ? (
         <Typography variant="caption" component="div" sx={{ color: "#bbb", my: 1 }}>
-          Waiting for frames…
+          {t("Waiting for frames…")}
         </Typography>
       ) : (
         <>
@@ -90,26 +94,26 @@ export default function AlignmentOverlay() {
             ))}
           </Box>
           <Typography variant="caption" component="div">
-            Left/right: {sideHint(lr, "left", "right")}
+            {t("Left/right:")} {sideHint(t, lr, "left", "right")}
           </Typography>
           <Typography variant="caption" component="div">
-            Top/bottom: {sideHint(tb, "top", "bottom")}
+            {t("Top/bottom:")} {sideHint(t, tb, "top", "bottom")}
           </Typography>
         </>
       )}
       <Typography variant="caption" component="div" sx={{ fontWeight: 600, mt: 1 }}>
-        {STEPS[step].title}
+        {t(STEPS[step].title)}
       </Typography>
       <Typography variant="caption" component="div" sx={{ color: "#ddd" }}>
-        {STEPS[step].text}
+        {t(STEPS[step].text)}
       </Typography>
       <Box sx={{ display: "flex", mt: 0.5 }}>
         <Button size="small" disabled={step === 0} onClick={() => setStep(step - 1)} sx={{ color: "#fff" }}>
-          Back
+          {t("Back")}
         </Button>
         {step < STEPS.length - 1 ? (
           <Button size="small" onClick={() => setStep(step + 1)} sx={{ color: "#fff", ml: "auto" }}>
-            Next
+            {t("Next")}
           </Button>
         ) : (
           <Button
@@ -117,7 +121,7 @@ export default function AlignmentOverlay() {
             onClick={() => dispatch(setShowSharpnessMap(false))}
             sx={{ color: "#fff", ml: "auto" }}
           >
-            Done
+            {t("Done")}
           </Button>
         )}
       </Box>

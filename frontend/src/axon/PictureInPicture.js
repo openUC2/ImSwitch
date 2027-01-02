@@ -12,6 +12,7 @@ import { IconButton, Tooltip, Paper, Box } from "@mui/material";
 import { PictureInPictureAlt, Close, DragIndicator } from "@mui/icons-material";
 import LiveViewControlWrapper from "./LiveViewControlWrapper";
 import DetectorToggle from "./DetectorToggle";
+import { useT } from "../i18n";
 
 const DEFAULT_SIZE = { width: 570, height: 550 }; // larger default (#331); the frame still fits inside
 const MIN_SIZE = { width: 200, height: 150 };
@@ -31,6 +32,7 @@ const clampPosition = (x, y, width) => ({
  * @param {function} onClose  – Callback to hide the PiP
  */
 const PictureInPicture = ({ visible, onClose }) => {
+  const t = useT();
   const [size, setSize] = useState(DEFAULT_SIZE);
   const sizeRef = useRef(size);
   sizeRef.current = size;
@@ -179,13 +181,13 @@ const PictureInPicture = ({ visible, onClose }) => {
         }}
       >
         <DragIndicator fontSize="small" />
-        <span style={{ fontSize: 11, fontWeight: 600 }}>Live Preview</span>
+        <span style={{ fontSize: 11, fontWeight: 600 }}>{t("Live Preview")}</span>
         {showResizeHint && (
           <span style={{ fontSize: 11, opacity: 0.85, marginLeft: "auto" }}>
-            Drag the corner ◢ to resize
+            {t("Drag the corner ◢ to resize")}
           </span>
         )}
-        <Tooltip title="Close">
+        <Tooltip title={t("Close")}>
           <IconButton
             size="small"
             onClick={onClose}
@@ -221,8 +223,8 @@ const PictureInPicture = ({ visible, onClose }) => {
         onPointerMove={onResizeMove}
         onPointerUp={endResize}
         onPointerCancel={endResize}
-        title="Drag to resize"
-        aria-label="Resize live preview"
+        title={t("Drag to resize")}
+        aria-label={t("Resize live preview")}
         sx={{
           position: "absolute",
           right: 0,
@@ -258,16 +260,19 @@ const PictureInPicture = ({ visible, onClose }) => {
  * Toggle button to show/hide the PiP overlay.
  * Place this anywhere in the toolbar.
  */
-export const PiPToggleButton = ({ onClick, active }) => (
-  <Tooltip title={active ? "Hide Live Preview" : "Show Live Preview (PiP)"}>
-    <IconButton
-      onClick={onClick}
-      color={active ? "primary" : "default"}
-      size="small"
-    >
-      <PictureInPictureAlt />
-    </IconButton>
-  </Tooltip>
-);
+export const PiPToggleButton = ({ onClick, active }) => {
+  const t = useT();
+  return (
+    <Tooltip title={active ? t("Hide Live Preview") : t("Show Live Preview (PiP)")}>
+      <IconButton
+        onClick={onClick}
+        color={active ? "primary" : "default"}
+        size="small"
+      >
+        <PictureInPictureAlt />
+      </IconButton>
+    </Tooltip>
+  );
+};
 
 export default PictureInPicture;

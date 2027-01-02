@@ -9,7 +9,7 @@ coordinates are plate coordinates, checks the plate placement, measures backlash
 calibrates the second objective (parfocality, parcentricity, affine) and fits the
 overview-camera homography. Everything is written to the setup JSON.
 
-Alternative target (setting ``target``: "slides"): the 4-slide insert with pinhole
+Default target (setting ``target``: "slides"; "plate" is the one above): the 4-slide insert with pinhole
 slides in slots 1 and 4. The 0.3 mm pinhole of slot 1 takes the via's place; the other
 pinholes replace the rect hole in the placement check; the opaque slides give no focus
 texture (the pinhole's light is found first, then focused) and no overview landmark
@@ -44,7 +44,7 @@ from .camera_stage_mapping.affine_stage_calibration import signed_scales
 _REPORT_DIR = os.path.join(os.path.expanduser("~"), "imswitch_calibrations", "frame_calibration")
 
 DEFAULT_SETTINGS = {
-    "target": "plate",           # calibration target: "plate" (FRAME calibration plate) or "slides" (pinhole slides)
+    "target": "slides",          # calibration target: "slides" (pinhole slides) or "plate" (FRAME calibration plate)
     "detector": "",              # "" = PixelCalibration's default camera
     "overviewCamera": "",        # "" = experiment.overviewCameraName, else ObservationCamera
     "illumination": "LED",       # transmission light switched on at start ("" = leave as is)
@@ -1954,7 +1954,7 @@ class FrameCalibrationController(ImConWidgetController):
 
     def _T(self):
         """Geometry of the selected calibration target (frame_calibration_tools.TARGETS)."""
-        return fct.TARGETS.get((self._ctx.get("s") or self._settings())["target"], fct.PLATE)
+        return fct.TARGETS.get((self._ctx.get("s") or self._settings())["target"], fct.SLIDES)
 
     def _landmarks(self):
         """{label: {x, y, measured[, diameterUm]}} of the selected target (plate frame, µm):

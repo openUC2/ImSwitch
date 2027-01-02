@@ -3,6 +3,7 @@
  * 
  * Step-by-step wizard for acceptance testing of microscope hardware.
  * Tests motion, lighting, camera, and autofocus with user confirmation.
+ * A second tab runs the automated hardware tests (AutomatedTestPanel.jsx).
  */
 
 import React, { useState, useEffect } from 'react';
@@ -34,6 +35,8 @@ import {
   Paper,
   Chip,
   Divider,
+  Tab,
+  Tabs,
 } from '@mui/material';
 import createAxiosInstance from '../backendapi/createAxiosInstance';
 import {
@@ -52,6 +55,7 @@ import { useDispatch, useSelector } from "react-redux";
 
 // Import LiveView component
 import LiveViewControlWrapper from '../axon/LiveViewControlWrapper';
+import AutomatedTestPanel from './AutomatedTestPanel';
 
 import * as connectionSettingsSlice from "../state/slices/ConnectionSettingsSlice.js";
 // Import API functions
@@ -73,7 +77,7 @@ import apiAcceptanceTestControllerGetTestReport from '../backendapi/apiAcceptanc
 import apiAcceptanceTestControllerResetTestResults from '../backendapi/apiAcceptanceTestControllerResetTestResults';
 import apiAcceptanceTestControllerSetLaserActive from '../backendapi/apiAcceptanceTestControllerSetLaserActive';
 
-const AcceptanceTestComponent = () => {
+const ManualAcceptanceTest = () => {
   // Main stepper state
   const [activeStep, setActiveStep] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -1400,6 +1404,23 @@ const AcceptanceTestComponent = () => {
           </Button>
         </DialogActions>
       </Dialog>
+    </Box>
+  );
+};
+
+const AcceptanceTestComponent = () => {
+  const [tab, setTab] = useState('manual');
+  return (
+    <Box>
+      <Tabs value={tab} onChange={(_, value) => setTab(value)}>
+        <Tab value="manual" label="Manual" />
+        <Tab value="automated" label="Automated" />
+      </Tabs>
+      {/* Hidden, not removed: the manual test keeps its answers while the other tab is open */}
+      <Box hidden={tab !== 'manual'}>
+        <ManualAcceptanceTest />
+      </Box>
+      {tab === 'automated' && <AutomatedTestPanel />}
     </Box>
   );
 };

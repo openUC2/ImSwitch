@@ -1,15 +1,17 @@
 """The FRAME calibration runs from start to end with the calibration target in the holder,
 and none of its steps fails.
 
+NEEDS the openUC2 pinhole slides in the holder (or the target set in the FRAME calibration app).
 MOVES REAL HARDWARE: homes X, Y, Z and the turret, scans the target, focuses, changes objective.
 SWITCHES LIGHT.
 WRITES THE SETUP: the calibration stores its result in the setup file the rig runs with.
 The result is the stage offset, the objective offsets and the pixel calibration.
 It stays, it is what the calibration is for.
-To go back by hand, the old setup is saved in the report folder
+To go back by hand, the sections it writes into are saved in the report folder before it starts,
 as setup_before_frame_calibration.json.
 
-The calibration target (plate or pinhole slides, setting "target") must be in the holder.
+The test keeps the setting "target" of the calibration: with "plate" it needs the FRAME calibration
+plate instead.
 Afterwards the settings this test changed are back and every light is off.
 """
 import io
@@ -33,6 +35,8 @@ STOP_TIMEOUT = 60   # seconds a stopped calibration may take to end
 # The teardown turns every light to 0, so a kept value would be 0 in the next run: a black camera.
 TEST_SETTINGS = {"manualFocusFallback": False, "illuminationValue": 500}
 BACKUP_NAME = "setup_before_frame_calibration.json"
+# The sections of the setup the calibration writes into. Not the whole setup: it holds passwords.
+CALIBRATED = ["positioners", "objective", "PixelCalibration", "frameCalibration"]
 CALIBRATION_PDF = "frame_calibration.pdf"  # the calibration's own report, in the report folder
 ENDED = ("finished", "failed", "aborted")
 ACTIVE = ("running", "waiting")  # the states the FRAME calibration app shows as running
@@ -158,15 +162,16 @@ def all_lights_off():
 
 
 def save_setup_backup():
-    """Write the setup as it is now into the report folder."""
+    """Write the sections the calibration will change into the report folder."""
     folder = Path(os.environ.get("HIL_REPORT_DIR", "."))
     folder.mkdir(parents=True, exist_ok=True)
     file = folder / BACKUP_NAME
-    backup = {"setupFile": client.setup_file(), "setup": client.setup()}
+    backup = {"setupFile": client.setup_file(),
+              "setup": {name: client.setup()[name] for name in CALIBRATED}}
     file.write_text(json.dumps(backup, indent=2), encoding="utf-8")
     print(f"\nsetup before the calibration saved to {file.resolve()}")
-    hil_report.note("The calibration writes its result into the setup. The setup as it was "
-                    f"before is saved as {BACKUP_NAME}.")
+    hil_report.note("The calibration writes its result into the setup. The sections it changes "
+                    f"are saved as they were before, as {BACKUP_NAME}.")
 
 
 # pytest ends these fixtures in the reverse order of the arguments of ``calibration``:

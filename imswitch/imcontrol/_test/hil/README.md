@@ -59,18 +59,23 @@ python -m imswitch.imcontrol._test.hil out --sync-firmware            # FLASHES 
 `TEST` is the name from the table: `board_link` runs `test_board_link.py`.
 
 It waits until ImSwitch answers and its setup is readable.
+Runs limited to `board_link`, `firmware_server` or both skip camera preparation.
+Other runs allow 30 seconds per camera for startup and the first frame.
 A camera that does not start is a problem in the report; the tests run anyway.
 `REPORT_DIR` receives:
 
 | File | Holds |
 |---|---|
-| `hil-report.pdf` | the report to read: what was tested, one line per test, then every test with what failed, its notes, its cases and its photos, then the PDFs the tests appended (the calibration's own report) |
+| `hil-report.pdf` | the report to read: what was tested, one line per test, then every test with what failed, its notes, its cases and its photos, then the PDFs the tests appended (the calibration's own report), and at the end always what was tested (below) |
 | `summary.md` | the setup, the counts, a table with one row per test file, one line per failure and the notes of the tests, for the CI run's page |
-| `setup_before_frame_calibration.json` | the setup as it was before the calibration; only when the calibration ran |
+| `setup_before_frame_calibration.json` | the sections of the setup the calibration changes, as they were before it; only when the calibration ran |
 | `frame_calibration.pdf` | the calibration's own report, also appended to `hil-report.pdf`; only when the calibration ran |
 
-Both reports name the setup file the rig ran with.
+Both reports name the setup file the rig ran with, and its environment.
 A test finds the folder in the environment variable `HIL_REPORT_DIR`.
+A CI run uploads the whole folder, and everyone can download it from a public repository.
+The setup file holds passwords and keys, so the whole file is never saved or printed there.
+A test that saves something of it takes only the sections it needs, like `CALIBRATED` in `test_frame_calibration.py`.
 Use a new folder for every run: the two reports are replaced, but a file a test saved there in an older run stays.
 
 While the tests run, the log shows one line per test with the number of tests done (`[12/31]`).
@@ -80,6 +85,11 @@ Exit code: `0` all passed, `1` a test failed, `2` the tests could not run (not r
 
 The test rig (os-rpi, `.github/hil/`) runs exactly this command inside the ImSwitch container.
 That one line is all the two repositories share, so the tests always belong to the ImSwitch version under test.
+
+From ImSwitch itself: the app *Acceptance Test*, tab *Automated*.
+It runs the same command in a process of its own (`imcontrol/model/hil_runner.py`), without `--sync-firmware`, and needs ImSwitch on http (`--no-ssl`).
+Each run has its folder `AcceptanceTest/<time>` in the data folder, which *Test history* opens in the File Manager.
+Users see that folder, so the report is called `test-report_<time>.pdf` there, and there is no `summary.md`.
 
 From a laptop against a rig, without ImSwitch installed:
 
@@ -107,6 +117,8 @@ What the tests share has nothing to do with what they check:
 | `hil_client.py` | HTTP (`get_json`, `post_json`, `wait_until`), `setup()`, `parametrize_from_rig` |
 | `hil_report.py` | `attach(label, image)`, `note(text)`, `append_pdf(title, data)`, the results of the run, `summary.md` |
 | `hil_pdf.py` | `hil-report.pdf` |
+| `hil_setup.py` | the setup at a glance: which parameters of the setup file the report shows; it shows no others |
+| `os_rpi.py` | the version of the openUC2 OS and its containers, for the report |
 | `conftest.py` | the order of the tests (`ORDER`); which test needs which (`NEEDS`); `live`; marks the tests `hardware`; skips everything when ImSwitch is not reachable |
 | `__main__.py` | the command above |
 | `firmware_sync.py` | `--sync-firmware` |
@@ -134,7 +146,8 @@ Copy the test that is closest to the new one, rename it `test_<name>.py`, and ch
 It runs with the others from then on, after the tests listed in `ORDER` (`conftest.py`); add its name there to give it another place.
 A test file has:
 
-1. a docstring: first a paragraph saying in plain words what it checks, then what it does to the rig (MOVES REAL HARDWARE, SWITCHES LIGHT, Only reads) and anything else worth knowing;
+1. a docstring: first a paragraph saying in plain words what it checks, then what it does to the rig (MOVES REAL HARDWARE, SWITCHES LIGHT, WRITES THE SETUP, Only reads), what someone has to put in first (NEEDS the ... in the holder) and anything else worth knowing.
+   ImSwitch shows the lines that start with these words before the test starts, so each is one line;
 2. its settings, as constants;
 3. its helper functions and fixtures;
 4. the tests, whose steps read top to bottom.
@@ -161,7 +174,23 @@ The fixtures of `test_frame_calibration.py` put the rig back, each on its own: t
 
 The calibration's result stays in the instrument's setup, also after os-rpi has restored the deployment.
 A calibration that fails may have written a part of it; `setup_before_frame_calibration.json` is there to go back by hand.
+It holds the sections the calibration changes (`positioners`, `objective`, `PixelCalibration`, `frameCalibration`): copy them over those in the setup file.
 Nothing is rolled back automatically.
 
 os-rpi passes three environment variables that the report shows: `HIL_TARGET` (the image or pallet under test), `HIL_IMAGES` (every image of the pallet under test, one per line) and `HIL_RUN_URL` (the Actions run).
 A run from a laptop has none of them.
+
+## What was tested
+
+Every `hil-report.pdf` ends with the same two parts, whatever was tested, also when it was only ImSwitch:
+
+1. **Environment**: `openUC2 os-rpi` with the version of the pallet and every container image of it, or `Non-openUC2 os-rpi environment`.
+2. **Setup at a glance**: the parameters that differ between microscopes, as they were before the tests, as tables: motors, homing, positions, objectives, pixel size, cameras, lights, focus lock, connections.
+   It only shows what the setup says and judges nothing; `-` means that a parameter has no value.
+   The rest of the setup is not in the report. Another parameter is added in `hil_setup.py`.
+
+The versions come from two web pages of the openUC2 OS (`os_rpi.py`), read when the tests are done: `/admin/panel/` shows the pallet, `/admin/dozzle/` every container.
+So ImSwitch and os-rpi know nothing about it, and it also works from a laptop.
+A computer that answers on neither page is no openUC2 os-rpi for the report.
+When one page looks different some day, the report says that it could not be read; the tests do not depend on it.
+For the containers, `HIL_IMAGES` is shown then.

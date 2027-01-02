@@ -1,4 +1,8 @@
-"""The report of a run: hil-report.pdf (results, photos, PDFs of the tests) and summary.md.
+"""The report of a run: hil-report.pdf and summary.md.
+
+hil-report.pdf holds the results, the photos and the PDFs of the tests. It always ends with what
+was tested: the versions of the computer (``environment``) and the setup at a glance
+(``hil_setup``).
 
 summary.md is the short form for the CI step summary: a table with one row per test file.
 
@@ -18,7 +22,10 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
+
+import os_rpi
 
 PHOTO_WIDTH = 640  # photos are scaled down to this, so a report with dozens of them stays small
 STATUSES = ["failed", "error", "skipped", "passed"]  # the order in the summary
@@ -77,6 +84,22 @@ def append_pdf(title, data):
     _appended.append((str(title), data))
 
 
+def environment():
+    """What the computer runs: ([(label, value), ...], [container image, ...]).
+
+    The test rig (os-rpi) also passes the images of the pallet in HIL_IMAGES.
+    They are shown when the computer does not tell its containers.
+    """
+    pallet = os_rpi.pallet_version()
+    images = os_rpi.container_images() or os.environ.get("HIL_IMAGES", "").split()
+    if pallet is None and not images:
+        return [("Environment", "Non-openUC2 os-rpi environment")], []
+    return [("Environment", "openUC2 os-rpi"),
+            ("Pallet", pallet or "Could not be read from the OS page /admin/panel/"),
+            ("Containers", f"{len(images)} images" if images
+             else "Could not be read from the OS page /admin/dozzle/")], images
+
+
 def record_problem(name, message):
     """Add a problem outside the tests to the results, e.g. a camera that did not start."""
     _results[name] = {"status": "error", "duration": 0.0, "details": str(message)}
@@ -112,14 +135,15 @@ def name_of(file):
     return file[len("test_"):-len(".py")] if file.endswith(".py") else file
 
 
-def summary(setup_file):
+def summary(setup_file, machine):
     """Markdown for the CI step summary: one row per test file, then one line per failure."""
     totals = " · ".join(f"{n} {status}" for status, n in counts().items())
     if report_error:
         report = f"The PDF was not written: {report_error}"
     else:
         report = "Report: `hil-report.pdf` in the artifact `hil-report`."
-    lines = ["### Hardware tests", "", f"setup `{setup_file}` · {totals}", "", report, "",
+    lines = ["### Hardware tests", "", f"setup `{setup_file}` · {totals}", "",
+             " · ".join(f"{label}: {value}" for label, value in machine), "", report, "",
              "| No. | Test | Result | Cases | Time |", "|---|---|---|---|---|"]
     for number, (file, cases) in enumerate(by_file(_results).items(), 1):
         statuses = [result["status"] for result in cases.values()]
@@ -145,30 +169,37 @@ def summary(setup_file):
     return "\n".join(lines) + "\n"
 
 
-def write_reports(report_dir, setup_file):
-    """Write hil-report.pdf and summary.md. A PDF that fails is a problem in the summary."""
+def write_reports(report_dir, setup_file, setup=None):
+    """Write hil-report.pdf and summary.md. A PDF that fails is a problem in the summary.
+
+    ``setup`` is the content of the setup file; None when ImSwitch did not answer.
+    """
     global report_error
+    machine, images = environment()
     try:
         # Imported here, so that a missing ReportLab also ends as a problem in the summary.
         from hil_pdf import write_pdf
         write_pdf(report_dir / "hil-report.pdf", setup_file, _started, _results, _descriptions,
-                  _photos, _notes, _appended)
+                  _photos, _notes, _appended, machine, images, setup)
     except Exception as error:
         report_error = str(error)
         record_problem("PDF generation", report_error)
         print(f"[hil] PDF generation failed: {error}", flush=True)
-    (report_dir / "summary.md").write_text(summary(setup_file), encoding="utf-8")
+    (report_dir / "summary.md").write_text(summary(setup_file, machine), encoding="utf-8")
 
 
 class ReportPlugin:
     """Collects the results while pytest runs and writes the report files into ``report_dir``.
 
     ``setup_file`` is the ImSwitch setup the rig ran with; both files name it at the top.
+    ``setup`` is its content before the tests, for the setup at a glance.
     """
 
-    def __init__(self, report_dir, setup_file):
+    def __init__(self, report_dir, setup_file, setup=None):
         self.report_dir = Path(report_dir)
         self.setup_file = setup_file
+        self.setup = setup
+        self.active = None
 
     def pytest_itemcollected(self, item):
         """Called for every test pytest finds: keep what its file says it checks.
@@ -179,18 +210,35 @@ class ReportPlugin:
         first_paragraph = (item.module.__doc__ or "").strip().split("\n\n")[0]
         _descriptions[file] = " ".join(first_paragraph.split())
 
+    def pytest_runtest_logstart(self, nodeid):
+        self.active = nodeid
+        _results[nodeid] = {"status": None, "duration": 0.0, "details": ""}
+
     def pytest_runtest_logreport(self, report):
         """Called three times per test: for its setup, the test itself (call) and its teardown."""
-        result = _results.setdefault(report.nodeid, {
-            "status": "passed", "duration": 0.0, "details": ""})
+        result = _results[report.nodeid]
         result["duration"] += report.duration
         if report.failed and result["status"] != "failed":
             # A failure outside the test itself is a broken fixture, not a failed assertion.
             result["status"] = "failed" if report.when == "call" else "error"
             result["details"] = str(report.longrepr)
-        elif report.skipped and result["status"] == "passed":
+        elif report.skipped and result["status"] is None:
             result["status"] = "skipped"
             result["details"] = report.longrepr[2]  # (file, line, reason)
 
-    def pytest_sessionfinish(self):
-        write_reports(self.report_dir, self.setup_file)
+    def pytest_runtest_logfinish(self, nodeid):
+        # A successful setup alone says nothing about the test or its teardown.
+        result = _results[nodeid]
+        if result["status"] is None:
+            result["status"] = "passed"
+        self.active = None
+
+    def pytest_sessionfinish(self, exitstatus):
+        # Ctrl+C can arrive during setup, the test itself, teardown or between cases.
+        if self.active is not None:
+            result = _results[self.active]
+            result["status"] = "error"
+            result["details"] += "\nInterrupted before the test finished"
+        elif exitstatus == pytest.ExitCode.INTERRUPTED:
+            record_problem("run", "Interrupted before the run finished")
+        write_reports(self.report_dir, self.setup_file, self.setup)

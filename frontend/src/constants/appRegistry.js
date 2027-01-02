@@ -328,7 +328,7 @@ export const APP_REGISTRY = {
     id: "frameCalibration",
     name: "FRAME Calibration",
     description:
-      "One-button calibration with the FRAME calibration plate: homing, pixel size, rotation and shear per objective, stage offset, parfocality/parcentricity of the objectives, plate placement and overview camera.",
+      "One-button calibration with the pinhole slides or the FRAME calibration plate: homing, pixel size, rotation and shear per objective, stage offset, parfocality/parcentricity of the objectives, plate placement and overview camera.",
     category: APP_CATEGORIES.CALIBRATION,
     icon: AutoFixHighIcon,
     enabled: true,

@@ -863,7 +863,7 @@ is the answer, do not release the lock to get past it unless the user says the w
 calls every SiLA command; `--motion`, `--light`, `--teach` (overwrites taught placements, foci
 and the loading position) and `--home` add the steps that move, light up, write the setup or
 home: **ask first** before those on hardware.
-| `StresstestController`, `DebugController`, `DemoController`, `AcceptanceTestController` | Diagnostics and self-test |
+| `StresstestController`, `DebugController`, `DemoController`, `AcceptanceTestController` | Diagnostics and self-test. Automated hardware tests (`imcontrol/_test/hil`): `getAutomatedTests` (with what each does to the microscope), `startAutomatedTests(tests)` (POST; **ask first** for a test whose `effects` is not `[]`: it moves, lights or writes the setup), `stopAutomatedTests` (POST, not an emergency stop), `getAutomatedTestStatus`, `getAutomatedTestReport` (PDF). Runs are kept in `<data>/AcceptanceTest/<time>/` |
 
 ---
 

@@ -1,13 +1,18 @@
 """
 Controller for step-by-step acceptance testing of microscope functionality.
 Tests motion, lighting, camera, and autofocus features with user confirmation.
+Also runs the automated hardware tests (imcontrol/_test/hil), see model/hil_runner.py.
 """
 
-from typing import Dict
+from pathlib import Path
+from typing import Dict, List
 import time
 
-from imswitch.imcommon.model import APIExport
+import imswitch
+from imswitch.imcommon.model import APIExport, dirtools
+from imswitch.imcontrol.model.hil_runner import HilRunner, list_tests
 from ..basecontrollers import ImConWidgetController
+from ..busy import busy_reasons, stage_busy_reasons
 from imswitch.imcommon.model import initLogger
 
 
@@ -33,6 +38,11 @@ class AcceptanceTestController(ImConWidgetController):
         # Test state
         self.current_test_step = None
         self.test_in_progress = False
+
+        self._hil = HilRunner(
+            make_safe=self._stopStageAndLights,
+            reports_dir=lambda: (
+                Path(dirtools.UserFileDirs.getValidatedDataPath()) / "AcceptanceTest"))
 
     # ==================== Motion Tests ====================
 
@@ -756,3 +766,96 @@ class AcceptanceTestController(ImConWidgetController):
                 "status": "error",
                 "message": str(e)
             }
+
+    # ==================== Automated hardware tests ====================
+
+    @APIExport()
+    def getAutomatedTests(self) -> List[Dict]:
+        """The hardware tests in the order they run: [{name, checks, effects}].
+
+        ``effects`` lists what a test does to the microscope: [] if it only reads,
+        None if the test does not say it.
+        """
+        return list_tests()
+
+    @APIExport(requestType="POST")
+    def startAutomatedTests(self, tests: List[str]) -> Dict:
+        """Run these hardware tests, e.g. ["board_link"]. MOVES THE STAGE AND SWITCHES LIGHT,
+        depending on the tests (getAutomatedTests). Returns at once; follow it with
+        getAutomatedTestStatus."""
+        if imswitch.__ssl__:
+            return {"success": False, "error": "The hardware tests need http: start ImSwitch "
+                                               "with --no-ssl"}
+        busy = (busy_reasons(self._master, self.__logger)
+                or stage_busy_reasons(self._master, self.__logger))
+        if busy:
+            return {"success": False, "error": f"Not started: {', '.join(busy)}"}
+        try:
+            self._hil.start(tests, url=f"http://127.0.0.1:{imswitch.__httpport__}",
+                            target=f"ImSwitch {imswitch.__version__}")
+        except (ValueError, OSError) as e:
+            return {"success": False, "error": str(e)}
+        self.__logger.info(f"Hardware tests started: {', '.join(tests)}")
+        return {"success": True}
+
+    @APIExport(requestType="POST")
+    def stopAutomatedTests(self) -> Dict:
+        """End the hardware tests. They put back what they changed first, so this is NOT an
+        emergency stop."""
+        return {"success": self._hil.stop(cancel_homing=self._cancelHoming)}
+
+    @APIExport()
+    def getAutomatedTestStatus(self) -> Dict:
+        """The running or last run: {state, log, hasReport, reportsFolder}. ``state`` is idle,
+        running, stopping, passed, failed, stopped or could_not_run; ``log`` holds the last lines;
+        ``reportsFolder`` is the folder of all runs, below the data folder ("" before the first)."""
+        return self._hil.status()
+
+    @APIExport()
+    def getAutomatedTestReport(self):
+        """The PDF report of the last run, also after a restart of ImSwitch."""
+        from fastapi.responses import FileResponse
+        report = self._hil.report()
+        if report is None:
+            return {"success": False, "error": "There is no report"}
+        return FileResponse(report, media_type="application/pdf",
+                            filename=report.name,
+                            content_disposition_type="inline")
+
+    def _cancelHoming(self):
+        for name, stage in self._master.positionersManager:
+            try:
+                if getattr(stage, "isFrameHomingActive", lambda: False)():
+                    stage.cancelFrameHoming()
+            except Exception as error:
+                self.__logger.error(f"Could not cancel homing of {name}: {error}")
+
+    def _stopStageAndLights(self):
+        """After a run that was stopped or died. Each device on its own: one that fails must not
+        keep the others on.
+
+        The calibration and the homing run in threads of ImSwitch. They are cancelled first:
+        forceStop only ends the current move, and they would go on with the next one."""
+        actions = []
+        if "frame_calibration" in self._hil.tests:
+            calibration = self._master.getController("FrameCalibration")
+            if calibration is not None:
+                actions.append(("FRAME calibration", calibration.stopFrameCalibration))
+        if self._hil.moves:
+            positioners = self._master.positionersManager
+            if "stage_homing" in self._hil.tests:
+                actions.append(("stage homing", self._cancelHoming))
+            actions += [(name, lambda name=name: positioners[name].forceStop("all"))
+                        for name in positioners.getAllDeviceNames()]
+        if self._hil.lights:
+            lasers = self._master.lasersManager
+            actions += [(name, lambda name=name: lasers[name].setEnabled(False))
+                        for name in lasers.getAllDeviceNames()]
+            ledMatrix = self._master.getController("LEDMatrix")
+            if ledMatrix is not None:
+                actions.append(("LED matrix", ledMatrix.setAllLEDOff))
+        for name, action in actions:
+            try:
+                action()
+            except Exception as e:
+                self.__logger.error(f"{name} may still move or be on after the hardware tests: {e}")

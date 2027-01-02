@@ -19,6 +19,7 @@ The test rig (os-rpi) runs exactly this command inside the ImSwitch container.
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).parent
@@ -34,19 +35,19 @@ import hil_report  # noqa: E402
 PASSED, FAILED, COULD_NOT_RUN = 0, 1, 2
 
 READY_API_TIMEOUT = 180       # seconds ImSwitch may take to answer
-READY_DETECTOR_TIMEOUT = 300  # seconds each camera may take to give its first frame
+READY_DETECTOR_TIMEOUT = 30  # seconds per camera, including live view startup
 
 
-def can_snap(detector, for_acquisition):
+def can_snap(detector, for_acquisition, timeout):
     """Whether the camera gives a frame yet; right after a start its driver may still load."""
     try:
         if for_acquisition:
-            return client.get("/RecordingController/snapNumpyToFastAPI", params={
+            return client.get("/RecordingController/snapNumpyToFastAPI", timeout=timeout, params={
                 "detectorName": detector, "resizeFactor": 0.1}).status_code == 200
         # 400: no observation camera is connected.
         # Waiting does not change that, and the tests that need it skip.
-        return client.post("/ExperimentController/snapOverviewImage", timeout=30, params={
-            "slot_id": "1", "camera_name": "hil_ready_check"}).status_code in (200, 400)
+        return client.post("/ExperimentController/snapOverviewImage", timeout=timeout, params={
+            "slot_id": "1", "camera_name": "test_ready_check"}).status_code in (200, 400)
     except requests.RequestException:
         return False
 
@@ -62,16 +63,23 @@ def prepare_cameras():
     """Give the cameras time to start. Returns {camera: what went wrong}, empty when all run."""
     problems = {}
     for name, detector in client.setup()["detectors"].items():
+        print(f"[hil] preparing {name} (timeout {READY_DETECTOR_TIMEOUT}s)", flush=True)
+        deadline = time.monotonic() + READY_DETECTOR_TIMEOUT
         try:
             acquisition = detector["forAcquisition"]
             if acquisition:
                 result = client.post_json("/LiveViewController/startLiveView",
-                                          {"detectorName": name}, timeout=60)
+                                          {"detectorName": name}, timeout=READY_DETECTOR_TIMEOUT)
                 assert result.get("status") in ("success", "already_running"), result
-            assert client.wait_until(lambda: can_snap(name, acquisition),
-                                     READY_DETECTOR_TIMEOUT, interval=5), "no frame before timeout"
+            while (remaining := deadline - time.monotonic()) > 0:
+                if can_snap(name, acquisition, remaining):
+                    break
+                time.sleep(max(0, min(5, deadline - time.monotonic())))
+            else:
+                raise AssertionError(f"no frame within {READY_DETECTOR_TIMEOUT}s")
         except (requests.RequestException, AssertionError) as error:
             problems[name] = str(error)
+            print(f"[hil] {name}: {error}", flush=True)
     return problems
 
 
@@ -114,17 +122,18 @@ def main():
         return give_up(report_dir, str(error))
 
     # A camera that does not start is a problem in the report; the tests run anyway.
-    for name, error in prepare_cameras().items():
-        hil_report.record_problem(f"camera preparation: {name}", error)
+    if not args.tests or not set(args.tests) <= {"board_link", "firmware_server"}:
+        for name, error in prepare_cameras().items():
+            hil_report.record_problem(f"camera preparation: {name}", error)
 
     code = pytest.main(
         [*[str(file) for file in files or [HERE]],
          "-c", str(HERE / "pytest.ini"), "-ra"],
-        plugins=[hil_report.ReportPlugin(report_dir, client.setup_file())])
+        plugins=[hil_report.ReportPlugin(report_dir, client.setup_file(), client.setup())])
 
     counts = hil_report.counts()
     print("[hil] " + " · ".join(f"{n} {status}" for status, n in counts.items()))
-    if hil_report.report_error:
+    if hil_report.report_error or code == pytest.ExitCode.INTERRUPTED:
         return COULD_NOT_RUN
     if counts["failed"] or counts["error"]:
         return FAILED

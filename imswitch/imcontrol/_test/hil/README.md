@@ -59,6 +59,8 @@ python -m imswitch.imcontrol._test.hil out --sync-firmware            # FLASHES 
 `TEST` is the name from the table: `board_link` runs `test_board_link.py`.
 
 It waits until ImSwitch answers and its setup is readable.
+Runs limited to `board_link`, `firmware_server` or both skip camera preparation.
+Other runs allow 30 seconds per camera for startup and the first frame.
 A camera that does not start is a problem in the report; the tests run anyway.
 `REPORT_DIR` receives:
 

@@ -337,6 +337,51 @@ def test_calibration_summary_overflow_keeps_last_step(tmp_path):
     assert "Step 11" in "".join(p.extract_text() for p in reader.pages)
 
 
+@pytest.mark.parametrize("selection", [["board_link"], ["firmware_server"], ["board_link", "firmware_server"]])
+def test_board_tests_skip_camera_preparation(tmp_path, monkeypatch, selection):
+    main = load("hil_main", HIL / "__main__.py")
+    monkeypatch.setattr(sys, "argv", ["hil", str(tmp_path), *selection])
+    monkeypatch.setattr(main, "wait_for_imswitch", lambda: None)
+    monkeypatch.setattr(main.client, "setup_file", lambda: "FRAME.json")
+    monkeypatch.setattr(main.client, "setup", lambda: SETUP)
+    monkeypatch.setattr(main, "prepare_cameras", lambda: pytest.fail("unexpected camera startup"))
+    def run(files, **kwargs):
+        assert files[:len(selection)] == [str(HIL / f"test_{name}.py") for name in selection]
+        return pytest.ExitCode.OK
+
+    monkeypatch.setattr(main.pytest, "main", run)
+    monkeypatch.setattr(hil_report, "counts", lambda: {"passed": 1, "failed": 0, "error": 0})
+    assert main.main() == main.PASSED
+
+
+def test_camera_start_and_first_frame_share_timeout(monkeypatch):
+    main = load("hil_main", HIL / "__main__.py")
+    clock = SimpleNamespace(now=0)
+
+    def advance(seconds):
+        clock.now += seconds
+
+    def start(*args, timeout):
+        assert timeout == 30
+        advance(23)
+        return {"status": "success"}
+
+    time = SimpleNamespace(monotonic=lambda: clock.now, sleep=advance)
+    monkeypatch.setattr(main, "time", time)
+    monkeypatch.setattr(main.client, "setup", lambda: {"detectors": {"cam": {"forAcquisition": True}}})
+    monkeypatch.setattr(main.client, "post_json", start)
+    limits = []
+
+    def snap(*args, **kwargs):
+        limits.append(kwargs.get("timeout"))
+        return SimpleNamespace(status_code=503)
+
+    monkeypatch.setattr(main.client, "get", snap)
+    assert "cam" in main.prepare_cameras()
+    assert limits == [7, 2]
+    assert clock.now == 30
+
+
 def test_camera_preparation_failure_does_not_prevent_test_execution(tmp_path, monkeypatch):
     main = load("hil_main", HIL / "__main__.py")
     monkeypatch.setattr(sys, "argv", ["hil", str(tmp_path)])

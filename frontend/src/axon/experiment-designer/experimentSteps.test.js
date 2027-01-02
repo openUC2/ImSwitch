@@ -8,7 +8,7 @@ import focusMapReducer from "../../state/slices/FocusMapSlice";
 import objectiveReducer from "../../state/slices/ObjectiveSlice";
 import { english } from "../../i18n";
 import { isStepOn, stepSummaries, zParameters, zPlanesOf } from "./experimentSteps";
-import { DEFAULT_PACE, FOCUS_S, roundSeconds } from "./scanDuration";
+import { DEFAULT_PACE, FOCUS_S, roundSeconds, STROBED_IMAGE_S } from "./scanDuration";
 import { computeSummary } from "./ExperimentSummary";
 
 const first = (reducer) => reducer(undefined, { type: "init" });
@@ -137,6 +137,12 @@ describe("the duration", () => {
       .toMatchObject({ focusPoints: 0, seconds: expect.closeTo(2 * (pace.moveS + 0.14), 6) });
     // the stage waits for a long exposure
     expect(summary({ params: { ...fast, exposureTimes: [200] } }).seconds).toBeCloseTo(2 * (pace.moveS + 0.29), 6);
+    // strobed it has the focus map's heights and the stage does not stop; two lights cannot be strobed
+    const strobed = { ...fast, performanceStrobe: true };
+    expect(summary({ focusMap: manual, params: strobed }))
+      .toMatchObject({ focusPoints: 2, seconds: expect.closeTo(2 * FOCUS_S + 2 * STROBED_IMAGE_S, 6) });
+    const two = { channelEnabledForExperiment: [true, true, false, false] };
+    expect(summary({ params: { ...strobed, ...two } }).seconds).toBeCloseTo(summary({ params: two }).seconds, 6);
     const pattern = { ...fast, channelEnabledForExperiment: [false, false, false, true] };
     expect(summary({ focusMap: manual, params: pattern }).focusPoints).toBe(2);
   });

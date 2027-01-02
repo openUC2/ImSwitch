@@ -12,10 +12,12 @@ export const channelsOf = (parameterRange) => [
   ...list(parameterRange?.syntheticChannels).map((s) => ({ name: s.name, images: s.kind === "dpc" ? 4 : 1, pattern: true })),
 ];
 
-/** Does the stage controller run this scan alone? With a pattern of the LED matrix it cannot. */
-export const isFastScan = (params, parameterRange) =>
-  Boolean(params.performanceMode) &&
-  !channelsOf(parameterRange).some((c, i) => c.pattern && list(params.channelEnabledForExperiment)[i]);
+/** Does the stage controller run this scan alone? With a pattern of the LED matrix it cannot, and
+ * it can flash one light only. */
+export const isFastScan = (params, parameterRange) => {
+  const on = channelsOf(parameterRange).filter((_, i) => list(params.channelEnabledForExperiment)[i]);
+  return Boolean(params.performanceMode) && !on.some((c) => c.pattern) && (!params.performanceStrobe || on.length === 1);
+};
 
 /** Is this step part of the run? The focus map has a switch of its own, kept over a reload. */
 export const isStepOn = (dimension, experimentUI, focusMapConfig) =>

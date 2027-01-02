@@ -93,6 +93,7 @@ const initialExperimentState = {
     performanceMode: false,
     // Performance mode advanced settings
     performanceTriggerMode: "hardware", // "hardware" (external trigger) or "software" (callback-based)
+    performanceStrobe: false, // the stage does not stop, a flash takes each picture
     performanceTPreMs: 90, // Pre-exposure settle time in milliseconds
     performanceTPostMs: 50, // Post-exposure time (exposure) in milliseconds
     ome_write_tiff: false,
@@ -365,6 +366,9 @@ const experimentSlice = createSlice({
     setPerformanceTriggerMode: (state, action) => {
       console.log("setPerformanceTriggerMode", action.payload);
       state.parameterValue.performanceTriggerMode = action.payload; // "hardware" or "software"
+    },
+    setPerformanceStrobe: (state, action) => {
+      state.parameterValue.performanceStrobe = action.payload;
     },
     setPerformanceTPreMs: (state, action) => {
       console.log("setPerformanceTPreMs", action.payload);
@@ -763,6 +767,7 @@ export const {
   setExposureTimes,
   setPerformanceMode,
   setPerformanceTriggerMode,
+  setPerformanceStrobe,
   setPerformanceTPreMs,
   setPerformanceTPostMs,
   setOmeWriteTiff,

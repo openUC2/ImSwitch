@@ -193,7 +193,7 @@ export default function StrobeSettingsButton({ disabled = false }) {
     <>
       <Tooltip title={t("Strobe timing and calibration")} arrow>
         <span>
-          <IconButton size="small" onClick={open} disabled={disabled}>
+          <IconButton size="small" aria-label={t("Strobe timing and calibration")} onClick={open} disabled={disabled}>
             <TuneIcon fontSize="small" />
           </IconButton>
         </span>

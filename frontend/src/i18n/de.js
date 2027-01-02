@@ -607,7 +607,14 @@ const de = {
   Files: "Dateien",
   "One stitched OME-TIFF next to the OME-Zarr": "Ein zusammengesetztes OME-TIFF neben dem OME-Zarr",
   "Fewer settings": "Weniger Einstellungen",
-  "More settings: overlap, brightness, files": "Mehr Einstellungen: Überlappung, Helligkeit, Dateien",
+  "More settings: overlap, brightness, files, strobed scan":
+    "Mehr Einstellungen: Überlappung, Helligkeit, Dateien, geblitzter Scan",
+  "Strobed scan": "Geblitzter Scan",
+  "The stage does not stop, a flash takes each picture":
+    "Der Tisch hält nicht an, ein Blitz nimmt jedes Bild auf",
+  "The length of the flash sets the brightness, not the exposure. Calibrate it with the objective of the scan:":
+    "Die Länge des Blitzes bestimmt die Helligkeit, nicht die Belichtung. Mit dem Objektiv des Scans kalibrieren:",
+  "Choose a light above: the scan has to flash it.": "Oben ein Licht wählen: Der Scan muss es blitzen lassen.",
   "Z-stacks, several channels or time series:": "Z-Stapel, mehrere Kanäle oder Zeitreihen:",
   "open these areas in Multi-dimensional acquisition":
     "diese Bereiche in „Mehrdimensionale Aufnahme“ öffnen",
@@ -3702,9 +3709,17 @@ const de = {
   "Performance mode": "Schnellmodus",
   "The stage controller moves, switches the light and triggers the camera on its own, without waiting for the computer. Faster for large areas. Not sure? Leave it off.":
     "Die Tischsteuerung fährt, schaltet das Licht und löst die Kamera selbst aus, ohne auf den Computer zu warten. Schneller bei großen Bereichen. Im Zweifel ausgeschaltet lassen.",
-  "Also called hardware triggering. While such a scan runs, the live image stands still. Each area is scanned as its full rectangle, all of it at one height. Lights with different exposures, planes at uneven distances and patterns of the LED matrix need the computer: such a scan runs in the normal mode, and a message says so.":
-    "Auch Hardware-Trigger genannt. Während eines solchen Scans steht das Livebild still. Jeder Bereich wird als volles Rechteck aufgenommen, ganz in einer Höhe. Lichter mit verschiedenen Belichtungszeiten, Ebenen mit ungleichen Abständen und Muster der LED-Matrix brauchen den Computer: Ein solcher Scan läuft im normalen Modus, und eine Meldung sagt das.",
+  "Also called hardware triggering. While such a scan runs, the live image stands still. Each area is scanned as its full rectangle, all of it at one height, unless the scan is strobed. Lights with different exposures, planes at uneven distances and patterns of the LED matrix need the computer: such a scan runs in the normal mode, and a message says so.":
+    "Auch Hardware-Trigger genannt. Während eines solchen Scans steht das Livebild still. Jeder Bereich wird als volles Rechteck aufgenommen, ganz in einer Höhe, außer der Scan ist geblitzt. Lichter mit verschiedenen Belichtungszeiten, Ebenen mit ungleichen Abständen und Muster der LED-Matrix brauchen den Computer: Ein solcher Scan läuft im normalen Modus, und eine Meldung sagt das.",
   "Not used in performance mode: {what}.": "Im Schnellmodus nicht verwendet: {what}.",
+  "At each field": "An jedem Bildfeld",
+  "The stage stops": "Der Tisch hält an",
+  "The stage keeps moving, a flash takes the picture (strobed scan)":
+    "Der Tisch fährt weiter, ein Blitz nimmt das Bild auf (geblitzter Scan)",
+  "Strobed, the stage travels through each line of fields without a stop. The flash is so short that the pictures are sharp. Every line has the height of the focus map there. A long scan is as fast as the drive saves the images.":
+    "Geblitzt fährt der Tisch ohne Halt durch jede Zeile von Bildfeldern. Der Blitz ist so kurz, dass die Bilder scharf sind. Jede Zeile hat die Höhe der Fokuskarte an dieser Stelle. Ein langer Scan ist so schnell, wie das Laufwerk die Bilder speichert.",
+  "For one light. The length of its flash sets the brightness, not the exposure time. Calibrate the flash with the objective of the scan:":
+    "Für ein einziges Licht. Die Länge seines Blitzes bestimmt die Helligkeit, nicht die Belichtungszeit. Den Blitz mit dem Objektiv des Scans kalibrieren:",
   "Camera trigger": "Auslösen der Kamera",
   "By cable from the controller": "Per Kabel von der Steuerung",
   "By the computer, no cable needed": "Vom Computer, ohne Kabel",

@@ -6,6 +6,7 @@ import { useTheme, alpha } from "@mui/material/styles";
 import apiExperimentControllerGetCurrentExperimentParams from "../../backendapi/apiExperimentControllerGetCurrentExperimentParams";
 import FreeNumberField from "../../components/FreeNumberField";
 import InfoHint from "../../components/InfoHint";
+import StrobeSettingsButton from "../../components/StrobeSettingsButton.jsx";
 import useReadPosition from "../../hooks/useReadPosition";
 import { useT } from "../../i18n";
 import * as experimentSlice from "../../state/slices/ExperimentSlice";
@@ -106,10 +107,11 @@ const OutputDimension = () => {
   }, [ashlar, dispatch]);
   const overlap = Math.min(params.overlapWidth || 0, params.overlapHeight || 0);
   const glass = params.flatFieldX != null && params.flatFieldY != null;
+  const strobed = Boolean(params.performanceStrobe);
   const notInFastScan = [
     zParameters(params, isStepOn(DIMENSIONS.Z_FOCUS, experimentUI)).autoFocus && t("autofocus"),
-    isStepOn(DIMENSIONS.FOCUS_MAP, experimentUI, focusMapConfig) && t("focus map"),
-    params.flatField && t("even brightness"),
+    !strobed && isStepOn(DIMENSIONS.FOCUS_MAP, experimentUI, focusMapConfig) && t("focus map"),
+    !strobed && params.flatField && t("even brightness"),
   ].filter(Boolean);
 
   return (
@@ -256,7 +258,7 @@ const OutputDimension = () => {
         <Choice
           title={t("Performance mode")}
           text={t("The stage controller moves, switches the light and triggers the camera on its own, without waiting for the computer. Faster for large areas. Not sure? Leave it off.")}
-          info={t("Also called hardware triggering. While such a scan runs, the live image stands still. Each area is scanned as its full rectangle, all of it at one height. Lights with different exposures, planes at uneven distances and patterns of the LED matrix need the computer: such a scan runs in the normal mode, and a message says so.")}
+          info={t("Also called hardware triggering. While such a scan runs, the live image stands still. Each area is scanned as its full rectangle, all of it at one height, unless the scan is strobed. Lights with different exposures, planes at uneven distances and patterns of the LED matrix need the computer: such a scan runs in the normal mode, and a message says so.")}
           checked={params.performanceMode}
           onChange={set(experimentSlice.setPerformanceMode)}
         >
@@ -267,7 +269,31 @@ const OutputDimension = () => {
                   {t("Not used in performance mode: {what}.", { what: notInFastScan.join(", ") })}
                 </Alert>
               )}
-              <Box sx={{ display: "flex", gap: 1, mt: 1.5, flexWrap: "wrap" }}>
+              <Box sx={{ display: "flex", alignItems: "center", mt: 1.5 }}>
+                <TextField
+                  select
+                  size="small"
+                  fullWidth
+                  label={t("At each field")}
+                  value={strobed ? "flash" : "stop"}
+                  onChange={(e) => dispatch(experimentSlice.setPerformanceStrobe(e.target.value === "flash"))}
+                >
+                  <MenuItem value="stop">{t("The stage stops")}</MenuItem>
+                  <MenuItem value="flash">{t("The stage keeps moving, a flash takes the picture (strobed scan)")}</MenuItem>
+                </TextField>
+                <InfoHint>
+                  {t("Strobed, the stage travels through each line of fields without a stop. The flash is so short that the pictures are sharp. Every line has the height of the focus map there. A long scan is as fast as the drive saves the images.")}
+                </InfoHint>
+              </Box>
+              {strobed && (
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5, mt: 1 }}>
+                  <Typography variant="body2">
+                    {t("For one light. The length of its flash sets the brightness, not the exposure time. Calibrate the flash with the objective of the scan:")}
+                  </Typography>
+                  <StrobeSettingsButton />
+                </Box>
+              )}
+              {!strobed && <Box sx={{ display: "flex", gap: 1, mt: 1.5, flexWrap: "wrap" }}>
                 <Box sx={{ flex: "2 1 220px", display: "flex", alignItems: "center" }}>
                   <TextField
                     select
@@ -291,7 +317,7 @@ const OutputDimension = () => {
                   value={params.performanceTPostMs || 50}
                   onChange={set(experimentSlice.setPerformanceTPostMs)}
                 />
-              </Box>
+              </Box>}
             </>
           )}
         </Choice>

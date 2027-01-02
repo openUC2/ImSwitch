@@ -42,6 +42,8 @@ class ScanProfile(BaseModel):
     shading: bool = True
     stitchedTiff: bool = True
     pyramid: bool = True
+    strobed: bool = Field(False, description="The stage does not stop, a flash of the light takes each "
+                          "picture (the strobe settings of the stage map)")
 
 
 class Section(BaseModel):
@@ -245,6 +247,7 @@ def build_plan(request: PlanRequest, inst: Instrument, stamp: str) -> Dict:
         "autoFocusTwoStage": inst.magnification >= 10,
         "zStack": False, "zStackMin": 0.0, "zStackMax": 0.0,
         "speed": 0.0,                       # the instrument's tested scan speed
+        "performanceMode": p.strobed, "performanceStrobe": p.strobed,
         "ome_write_zarr": True, "ome_write_stitched_tiff": p.stitchedTiff,
         "ome_pyramid": p.pyramid, "flatField": shading,
         "flatFieldX": blank["x"] if (shading and blank) else None,

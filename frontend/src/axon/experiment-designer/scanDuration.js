@@ -5,6 +5,8 @@
 export const DEFAULT_PACE = { moveS: 0.18, imageS: 0.29, exposureMs: 20 };
 // One autofocus, as the Slide Scanner plans it
 export const FOCUS_S = 8;
+// One field of a strobed scan, its way included: calculated (20x: 0.05-0.17 s, and the turns), not measured yet
+export const STROBED_IMAGE_S = 0.2;
 
 /**
  * Seconds for one round over all fields.

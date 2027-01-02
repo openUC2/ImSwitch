@@ -27,7 +27,7 @@ import { burstOf } from "./burst";
 import { channelsOf, isFastScan, isStepOn, zPlanesOf } from "./experimentSteps";
 import { durationLabel } from "./LastScanBar";
 import { filterRemovedPlannedPoints, plannedPointsForAreas } from "./plannedFocusGrid";
-import { FOCUS_S, roundSeconds } from "./scanDuration";
+import { FOCUS_S, roundSeconds, STROBED_IMAGE_S } from "./scanDuration";
 import useMotorSteps from "../../hooks/useMotorSteps";
 import { useT } from "../../i18n";
 import { speedText } from "../../utils/motorSpeed.js";
@@ -169,17 +169,18 @@ export const computeSummary = ({
     const timepoints = burst ? burst.frames : timeEnabled ? (params.numberOfImages || 1) : 1;
     
     // Duration: the focus map once, then every round, at the measured pace. Performance mode
-    // focuses nowhere, and the hardware keeps the time.
+    // focuses nowhere, and the hardware keeps the time. Strobed it follows the focus map.
     const fast = isFastScan(params, parameterRange);
-    const focusPoints = fast ? 0 : focusPointsOf(focusMap, scanAreas, experimentState.pointList);
+    const strobed = fast && params.performanceStrobe;
+    const focusPoints = fast && !strobed ? 0 : focusPointsOf(focusMap, scanAreas, experimentState.pointList);
     const roundS = roundSeconds({
       fields: totalPositions,
       planes: zPlanes,
       exposuresMs,
       focusEvery: !fast && zOn && params.autoFocus ? params.autoFocusEveryNFovs || 1 : 0,
-      fixedImageS: fast
+      fixedImageS: strobed ? STROBED_IMAGE_S : fast
         ? ((params.performanceTPreMs || 90) + Math.max(params.performanceTPostMs || 50, ...exposuresMs.filter(Boolean))) / 1000 : null,
-    }, pace);
+    }, strobed ? { ...pace, moveS: 0 } : pace);
     const seconds = burst
       ? burst.seconds
       : focusPoints * FOCUS_S + roundS

@@ -7,6 +7,7 @@ import apiStorageControllerSetActivePath from "../../backendapi/apiStorageContro
 import { useT } from "../../i18n";
 import { getStorageState } from "../../state/slices/StorageSlice";
 import { Box } from "@mui/material";
+import StrobeSettingsButton from "../StrobeSettingsButton";
 import { Input, Label, Note, Row, Section, Select, TextBtn } from "./bench";
 import { errorText, formatBytes, freeAfter } from "./slideScanner";
 
@@ -194,11 +195,29 @@ const ScanSettings = ({ info, profile, bytes, disabled, onChange, onOpenAcquisit
           >
             {t("One stitched OME-TIFF next to the OME-Zarr")}
           </Check>
+          <Check
+            label={t("Strobed scan")}
+            checked={profile.strobed}
+            disabled={disabled}
+            onChange={(strobed) => onChange({ strobed })}
+          >
+            {t("The stage does not stop, a flash takes each picture")}
+          </Check>
+          {profile.strobed && (
+            <Box sx={{ display: "flex", alignItems: "center" }}>
+              <Note>
+                {profile.light
+                  ? t("The length of the flash sets the brightness, not the exposure. Calibrate it with the objective of the scan:")
+                  : t("Choose a light above: the scan has to flash it.")}
+              </Note>
+              {profile.light && <StrobeSettingsButton disabled={disabled} />}
+            </Box>
+          )}
         </>
       )}
       <Note sx={{ mt: 0.5 }}>
         <TextBtn aria-expanded={more} onClick={() => setMore(!more)}>
-          {more ? t("Fewer settings") : t("More settings: overlap, brightness, files")}
+          {more ? t("Fewer settings") : t("More settings: overlap, brightness, files, strobed scan")}
         </TextBtn>
       </Note>
       <Note sx={{ mt: 0.5 }}>

@@ -453,7 +453,7 @@ ending in the canvas's top row could lose that row in the stitched OME-TIFF. Now
 the region is handed over behind its frames. Imaging slows down rather than
 lose data: it waits when two regions are still being written, and before each
 frame while free RAM would drop below the reserve (`IMSWITCH_MIN_FREE_RAM_MB`,
-default 10 % of the RAM, between 400 MB and 2 GB) and the writer still has
+default 20 % of the RAM, between 400 MB and 2 GB) and the writer still has
 frames or a region in hand. The pyramid build gets half of the RAM above the
 reserve. The Experiment panel shows what is being written and how long imaging
 waited (`getExperimentStatus().writer`, `stitchedPending` images to go). The run
@@ -535,6 +535,29 @@ and the live image stands still meanwhile. Autofocus, focus map and shading corr
   camera was triggered 1 ms after the controller had asked (13 ms at most), at 72 ms per picture
   with a settle time of 20 ms and at 156 ms with the default times. Not tried yet: the FRAME's own
   controller, stage and light, and a trigger cable.
+
+### Strobed: the stage does not stop
+
+With `performanceStrobe` (Output step: "At each field"; Slide Scanner: More settings, "Strobed scan")
+the stage travels through each line of fields and a flash of some µs takes each picture
+(`strobed_sweep.py`). Sweep, flash and settings are the strobed prescan's
+([STROBED_STAGEMAP_WORKPACKAGES.md](STROBED_STAGEMAP_WORKPACKAGES.md)).
+
+- **One light**, which the controller can flash. The length of the flash is its brightness; power,
+  exposure and gain of the channel do not set it. Otherwise the scan runs in normal mode and says why.
+- **Speed**: the lowest of the stage's own, one field per picture of the camera, and one pixel of blur
+  during the flash. With 0.12 µm pixels: 2 mm/s with a flash of 60 µs, 6 mm/s with 20 µs.
+- **Focus map and even brightness are used.** The height does not change during a sweep, so a line is
+  split where the focus map differs by more than twice the depth of field (2 µm with 20x/0.75). Only the
+  fields that were asked for are kept, not the full rectangle.
+- **Missing pictures**: a line is scanned again, up to 4 times, for fields without a picture, or with
+  one further beside them than the overlap. The first sweeps also measure how late the stage starts.
+- **Every picture is placed where it was taken**, in the whole image and in the individual TIFFs. That X is
+  worked out from the controller's positions; in the strobed prescan seams were 14 µm off in the middle
+  case and 27 at most. For 20x take an overlap of 10 %, and Ashlar when the seams show.
+- **A long scan** is as fast as the drive saves: about 1 picture/s on the SD card of a Raspberry Pi with
+  6 MP in colour. Before that the memory takes 100 to 200 pictures.
+- **Tested** with the simulated controller only (`test_strobed_scan.py`), not yet on a FRAME.
 
 ## Untested / open
 

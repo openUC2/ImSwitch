@@ -552,7 +552,8 @@ Running:
 
 - `startWellplateExperiment(mExperiment: Experiment)` — the primary call. Answers
   `{"status": "running", "mode": "normal" | "performance", "note"}`; `note` says why a run with
-  `performanceMode` runs in normal mode after all. `Experiment` =
+  `performanceMode` runs in normal mode after all. With `performanceStrobe` too the stage does not
+  stop and a flash takes each picture: one light, `docs/SLIDE_SCANNER.md`. `Experiment` =
   `{name, parameterValue: {illumination, illuIntensities, timeLapsePeriod, numberOfImages,
   autoFocus, …}, pointList: [{name, x, y, z, iX, iY, wellId, …}], scanAreas?, scanMetadata?,
   focusMap?, timepoints}`
@@ -570,7 +571,7 @@ Running:
   while the next area is imaged (`model/io/background_finalizer.py`), after the area's queued
   frames; the run's last step waits for it. Imaging waits instead of losing data: at most two
   areas in the writer, and before each frame while free RAM would drop below the reserve
-  (`IMSWITCH_MIN_FREE_RAM_MB`, default 10 % of the RAM, 400 MB to 2 GB) and the writer still has
+  (`IMSWITCH_MIN_FREE_RAM_MB`, default 20 % of the RAM, 400 MB to 2 GB) and the writer still has
   work. `getExperimentStatus().writer`: frames queued, stitched images pending, the waits
 - `homeAllAxes()` — **ask first**
 - `startFastStageScanAcquisition(xstart, xstep, nx, ystart, ystep, ny, zstart, …)` /

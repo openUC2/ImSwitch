@@ -47,6 +47,12 @@ def test_light_shading_and_output_come_from_the_profile():
     assert pv.autoFocus is False and pv.speed == 0.0
 
 
+def test_a_strobed_scan_is_the_strobed_performance_mode():
+    for strobed in (False, True):
+        pv = ss.build_plan(_request(strobed=strobed), INST, stamp="T1")["experiment"]["parameterValue"]
+        assert pv["performanceMode"] is pv["performanceStrobe"] is strobed
+
+
 def test_the_focus_map_measures_each_sections_own_points():
     exp = Experiment(**ss.build_plan(_request(), INST, "T")["experiment"])
     by_area = {}

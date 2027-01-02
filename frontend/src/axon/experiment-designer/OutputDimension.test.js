@@ -68,6 +68,19 @@ test("performance mode names what it leaves out", () => {
   screen.getByText("Not used in performance mode: focus map, even brightness.");
 });
 
+test("a strobed scan uses the focus map, and its flash in place of the camera's times", () => {
+  show();
+  flip("Performance mode");
+  act(() => { store.dispatch(setFocusMapEnabled(true)); });
+  screen.getByLabelText("Camera trigger");
+  fireEvent.mouseDown(screen.getByLabelText("At each field"));
+  fireEvent.click(screen.getByRole("option", { name: /strobed scan/ }));
+  expect(params()).toMatchObject({ performanceMode: true, performanceStrobe: true });
+  expect(screen.queryByText(/Not used in performance mode/)).toBeNull();
+  expect(screen.queryByLabelText("Camera trigger")).toBeNull();
+  screen.getByRole("button", { name: "Strobe timing and calibration" });
+});
+
 test("a number can be cleared and typed again", () => {
   show();
   const field = screen.getByLabelText("Wait after each move");

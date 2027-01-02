@@ -70,6 +70,7 @@ const DEFAULT_PROFILE = {
   shading: true,
   stitchedTiff: true,
   pyramid: true,
+  strobed: false,
 };
 
 /** Percent done in the header, on its own: it changes with every field. */
@@ -265,6 +266,8 @@ const SlideScanner = () => {
     setDrawing(false);
     setRunStart(Date.now());
     apiSlideScannerStart(request)
+      // a strobed scan was chosen, and the stage controller cannot do it
+      .then((started) => started?.run?.note && setMessage({ tone: "warn", text: started.run.note }))
       .catch((e) => fail(e, t("The scan did not start.")))
       .finally(() => setBusy(""));
   };

@@ -114,7 +114,7 @@ Protocol files are saved in the same directory as your experiment data with the 
 - Hardware scan parameters (grid size, step sizes)
 - Timing parameters (settle time, exposure)
 - Illumination channel configuration (as list)
-- Trigger mode (hardware vs software)
+- Trigger mode (`hardware`, `software` or `strobed`)
 - Timelapse settings
 - Total frame count
 

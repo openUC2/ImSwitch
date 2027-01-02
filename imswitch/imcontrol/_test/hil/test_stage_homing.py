@@ -54,16 +54,28 @@ def test_stage_homes_with_safe_global_homing():
     started = client.get_json("/PositionerController/startFrameHoming",
                               {"positionerName": positioner, "isBlocking": False})
     assert started.get("success"), f"startFrameHoming refused: {started}"
-    # The homing starts in a thread; until then the state is still the one of the last homing.
-    assert client.wait_until(lambda: homing_state(positioner)["active"], START_TIMEOUT), (
-        f"the homing did not start within {START_TIMEOUT}s")
-    ended = client.wait_until(lambda: not homing_state(positioner)["active"], timeout,
-                              interval=POLL_S)
+    # The server keeps homing even if pytest is interrupted or a status request fails.
+    # Only cancel a homing we started, before pytest spends time writing the report.
+    ended = False
+    try:
+        assert client.wait_until(lambda: homing_state(positioner)["active"], START_TIMEOUT), (
+            f"the homing did not start within {START_TIMEOUT}s")
+        ended = client.wait_until(lambda: not homing_state(positioner)["active"], timeout,
+                                  interval=POLL_S)
+        if not ended:
+            pytest.fail(f"the homing did not end within {timeout:.0f}s")
+    finally:
+        if not ended:
+            try:
+                cancelled = client.get_json("/PositionerController/cancelFrameHoming",
+                                            {"positionerName": positioner})
+                assert cancelled.get("success"), f"cancelFrameHoming refused: {cancelled}"
+            except Exception as error:
+                # An ordinary teardown error would swallow Ctrl+C and pytest would continue.
+                message = f"Could not cancel homing of {positioner}: {error}"
+                note(message)
+                pytest.exit(message)
     state = homing_state(positioner)
-    if not ended:
-        client.get_json("/PositionerController/cancelFrameHoming", {"positionerName": positioner})
-        pytest.fail(f"the homing did not end within {timeout:.0f}s, in phase "
-                    f"{state['phase']!r}; it was cancelled")
     note(f"positions at the end: {positions(positioner)}")
 
     assert state["phase"] == "done", f"the homing ended as {state['phase']!r}: {state['message']}"

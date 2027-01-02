@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
 import os_rpi
@@ -198,6 +199,7 @@ class ReportPlugin:
         self.report_dir = Path(report_dir)
         self.setup_file = setup_file
         self.setup = setup
+        self.active = None
 
     def pytest_itemcollected(self, item):
         """Called for every test pytest finds: keep what its file says it checks.
@@ -208,18 +210,35 @@ class ReportPlugin:
         first_paragraph = (item.module.__doc__ or "").strip().split("\n\n")[0]
         _descriptions[file] = " ".join(first_paragraph.split())
 
+    def pytest_runtest_logstart(self, nodeid):
+        self.active = nodeid
+        _results[nodeid] = {"status": None, "duration": 0.0, "details": ""}
+
     def pytest_runtest_logreport(self, report):
         """Called three times per test: for its setup, the test itself (call) and its teardown."""
-        result = _results.setdefault(report.nodeid, {
-            "status": "passed", "duration": 0.0, "details": ""})
+        result = _results[report.nodeid]
         result["duration"] += report.duration
         if report.failed and result["status"] != "failed":
             # A failure outside the test itself is a broken fixture, not a failed assertion.
             result["status"] = "failed" if report.when == "call" else "error"
             result["details"] = str(report.longrepr)
-        elif report.skipped and result["status"] == "passed":
+        elif report.skipped and result["status"] is None:
             result["status"] = "skipped"
             result["details"] = report.longrepr[2]  # (file, line, reason)
 
-    def pytest_sessionfinish(self):
+    def pytest_runtest_logfinish(self, nodeid):
+        # A successful setup alone says nothing about the test or its teardown.
+        result = _results[nodeid]
+        if result["status"] is None:
+            result["status"] = "passed"
+        self.active = None
+
+    def pytest_sessionfinish(self, exitstatus):
+        # Ctrl+C can arrive during setup, the test itself, teardown or between cases.
+        if self.active is not None:
+            result = _results[self.active]
+            result["status"] = "error"
+            result["details"] += "\nInterrupted before the test finished"
+        elif exitstatus == pytest.ExitCode.INTERRUPTED:
+            record_problem("run", "Interrupted before the run finished")
         write_reports(self.report_dir, self.setup_file, self.setup)

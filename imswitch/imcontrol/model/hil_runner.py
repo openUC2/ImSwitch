@@ -63,20 +63,32 @@ class HilRunner:
         self._lock = threading.Lock()
         self._process = None
         self._folder = None
+        self.tests = frozenset()
+        self.moves = self.lights = False
         self._log = []
         self._state = "idle"  # running, stopping, passed, failed, stopped, could_not_run
 
     def start(self, names, url, target=""):
         """Start these tests against the ImSwitch at ``url``. Raises ValueError if it cannot."""
-        unknown = set(names) - {test["name"] for test in list_tests(self._hil_dir)}
+        effects = {test["name"]: test["effects"] for test in list_tests(self._hil_dir)}
+        unknown = set(names) - effects.keys()
         if unknown or not names:  # without a name the HIL would run every test
             raise ValueError(f"No such test: {', '.join(sorted(unknown))}" if unknown
                              else "No test chosen")
         with self._lock:
             if self._state in ACTIVE:
                 raise ValueError("The hardware tests are already running")
-            self._folder = self._reports_dir() / f"{datetime.now():%Y-%m-%d_%H%M%S}"
-            self._folder.mkdir(parents=True, exist_ok=True)
+            self.tests = frozenset(names)
+            # Unknown effects are treated as risky, just as in the confirmation dialog.
+            actions = [line for name in names for line in (effects[name] or [])]
+            unknown_effects = any(effects[name] is None for name in names)
+            self.moves = unknown_effects or any(s.startswith("MOVES") for s in actions)
+            self.lights = unknown_effects or any(s.startswith("SWITCHES LIGHT") for s in actions)
+            now = datetime.now()
+            self._folder = self._reports_dir() / f"{now:%Y-%m-%d_%H%M%S}"
+            if self._folder.exists():  # a quick retry must never pick up the previous PDF
+                self._folder = self._folder.with_name(f"{self._folder.name}_{now:%f}")
+            self._folder.mkdir(parents=True)
             self._log = []
             self._process = subprocess.Popen(
                 # -P: the modules next to this file must not hide those of the tests
@@ -88,7 +100,7 @@ class HilRunner:
             self._state = "running"
             threading.Thread(target=self._follow, daemon=True).start()
 
-    def stop(self):
+    def stop(self, cancel_homing=None):
         """Ask the tests to end; they still put back what they changed. Not an emergency stop."""
         with self._lock:
             if self._state != "running":
@@ -98,6 +110,10 @@ class HilRunner:
             last_resort = threading.Timer(CLEAN_UP_S, self._process.kill)
             last_resort.daemon = True
             last_resort.start()
+            # The child can be stuck in an HTTP request while the server moves to the next
+            # axis. Ask the server directly, without waiting for pytest or the report.
+            if "stage_homing" in self.tests and cancel_homing is not None:
+                cancel_homing()
             return True
 
     def status(self):
@@ -116,26 +132,48 @@ class HilRunner:
         folder = self._folder.name if self._folder else "*"
         return max(self._reports_dir().glob(f"{folder}/test-report_*.pdf"), default=None)
 
-    def _follow(self):
-        with open(self._folder / "log.txt", "w", encoding="utf-8") as file:
-            for line in self._process.stdout:
-                line = INTERNAL.sub("", line.rstrip())
-                self._log.append(line)
-                file.write(f"{line}\n")
-        code = self._process.wait()
-        # summary.md is the last file the HIL writes; without it the process died on the way.
-        # It is for the page of a CI run, so it does not stay in the user's folder.
-        summary, pdf = self._folder / "summary.md", self._folder / "hil-report.pdf"
-        finished = summary.is_file()
-        summary.unlink(missing_ok=True)
-        if pdf.is_file():
-            pdf.rename(pdf.with_name(f"test-report_{self._folder.name}.pdf"))
-        stopped = self._state == "stopping"
-        if stopped or not finished:
-            self._make_safe()
+    def _read_log(self):
+        lines = (INTERNAL.sub("", line.rstrip()) for line in self._process.stdout)
+        try:
+            with open(self._folder / "log.txt", "w", encoding="utf-8") as file:
+                for line in lines:
+                    self._log.append(line)
+                    file.write(f"{line}\n")
+        except OSError as error:
+            # Keep draining stdout. Otherwise a full pipe blocks the tests and their teardown.
+            self._log.append(f"Could not save log.txt: {error}")
+            self._log.extend(lines)
+
+    def _finish(self, state):
         with self._lock:
-            self._state = ("stopped" if stopped else "passed" if code == 0
-                           else "failed" if code == 1 and finished else "could_not_run")
+            if self._state == "stopping":
+                state = "stopped"
+            try:
+                if (self.moves or self.lights) and state in ("stopped", "could_not_run"):
+                    self._make_safe()
+            except Exception as error:
+                self._log.append(f"Hardware cleanup failed: {error}")
+            finally:
+                self._state = state
+
+    def _follow(self):
+        state = "could_not_run"
+        try:
+            with self._process.stdout:
+                self._read_log()
+            code = self._process.wait()
+            # summary.md is the last file written. Only CI needs to keep it.
+            summary, pdf = self._folder / "summary.md", self._folder / "hil-report.pdf"
+            finished = summary.is_file()
+            if pdf.is_file():
+                pdf.rename(pdf.with_name(f"test-report_{self._folder.name}.pdf"))
+            summary.unlink(missing_ok=True)
+            if finished and code in (0, 1):
+                state = "passed" if code == 0 else "failed"
+        except OSError as error:
+            self._log.append(f"Could not finish the run: {error}")
+        finally:
+            self._finish(state)
 
 
 def _run_tests():

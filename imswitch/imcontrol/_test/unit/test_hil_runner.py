@@ -1,4 +1,5 @@
 """The runner of the Acceptance Test app, with a small fake HIL instead of a microscope."""
+import builtins
 import importlib.util
 import time
 from pathlib import Path
@@ -18,7 +19,7 @@ folder, test = Path(sys.argv[1]), sys.argv[2]
 print("url", os.environ["IMSWITCH_URL"])
 if test == "crashes":
     raise RuntimeError("died on the way")
-if test == "waits":
+if test in ("waits", "reads", "stage_homing"):
     try:
         time.sleep(60)
     except KeyboardInterrupt:
@@ -77,7 +78,7 @@ def test_every_real_hardware_test_says_what_it_does():
 @pytest.mark.parametrize("name, state, has_report, safe", [
     ("passes", "passed", True, []),
     ("fails", "failed", True, []),
-    ("crashes", "could_not_run", False, [True]),
+    ("crashes", "could_not_run", False, []),  # read-only, even on a crash
 ])
 def test_a_run_ends_with_its_result(runner, made_safe, name, state, has_report, safe):
     runner.start([name], "http://rig")
@@ -119,6 +120,48 @@ def test_stop_lets_the_tests_put_things_back(runner, made_safe):
     status = finish(runner)
     assert status["state"] == "stopped" and "put back" in status["log"] and made_safe
     assert not runner.stop()
+
+
+def test_stopping_a_read_only_run_leaves_other_devices_alone(runner, made_safe):
+    (runner._hil_dir / "test_reads.py").write_text('"""Only reads."""')
+    runner.start(["reads"], "http://rig")
+    wait_for(runner, lambda status: status["log"])
+    assert runner.stop()
+    assert finish(runner)["state"] == "stopped"
+    assert made_safe == []
+
+
+def test_stop_cancels_server_homing_before_the_process_exits(runner):
+    (runner._hil_dir / "test_stage_homing.py").write_text('"""MOVES REAL HARDWARE"""')
+    runner.start(["stage_homing"], "http://rig")
+    wait_for(runner, lambda s: s["log"])
+    cancelled = []
+    assert runner.stop(cancel_homing=lambda: cancelled.append(True))
+    assert cancelled
+    assert finish(runner)["state"] == "stopped"
+
+
+@pytest.mark.parametrize("operation", ["open", "rename", "unlink"])
+def test_file_errors_do_not_prevent_cleanup_or_the_next_run(
+        runner, made_safe, monkeypatch, operation):
+    owner = builtins if operation == "open" else Path
+    original = getattr(owner, operation)
+
+    def fail(path, *args, **kwargs):
+        if Path(path).name in ("log.txt", "hil-report.pdf", "summary.md"):
+            raise PermissionError("file in use")
+        return original(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, operation, fail)
+        runner.start(["waits"], "http://rig")
+        wait_for(runner, lambda s: "url http://rig" in s["log"])
+        assert runner.stop()
+        status = finish(runner)
+        assert status["state"] == "stopped" and made_safe
+        assert any("file in use" in line for line in status["log"])
+    runner.start(["passes"], "http://rig")
+    assert finish(runner)["state"] == "passed"
 
 
 @pytest.mark.parametrize("line, shown", [

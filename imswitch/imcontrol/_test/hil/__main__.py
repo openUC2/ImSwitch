@@ -124,7 +124,7 @@ def main():
 
     counts = hil_report.counts()
     print("[hil] " + " · ".join(f"{n} {status}" for status, n in counts.items()))
-    if hil_report.report_error:
+    if hil_report.report_error or code == pytest.ExitCode.INTERRUPTED:
         return COULD_NOT_RUN
     if counts["failed"] or counts["error"]:
         return FAILED

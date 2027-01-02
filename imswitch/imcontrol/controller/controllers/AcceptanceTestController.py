@@ -12,7 +12,7 @@ import imswitch
 from imswitch.imcommon.model import APIExport, dirtools
 from imswitch.imcontrol.model.hil_runner import HilRunner, list_tests
 from ..basecontrollers import ImConWidgetController
-from ..busy import busy_reasons
+from ..busy import busy_reasons, stage_busy_reasons
 from imswitch.imcommon.model import initLogger
 
 
@@ -786,8 +786,8 @@ class AcceptanceTestController(ImConWidgetController):
         if imswitch.__ssl__:
             return {"success": False, "error": "The hardware tests need http: start ImSwitch "
                                                "with --no-ssl"}
-        # A run is not in busy.CHECKS itself: the calibration, one of the tests, asks there too.
-        busy = busy_reasons(self._master, self.__logger)
+        busy = (busy_reasons(self._master, self.__logger)
+                or stage_busy_reasons(self._master, self.__logger))
         if busy:
             return {"success": False, "error": f"Not started: {', '.join(busy)}"}
         try:
@@ -802,7 +802,7 @@ class AcceptanceTestController(ImConWidgetController):
     def stopAutomatedTests(self) -> Dict:
         """End the hardware tests. They put back what they changed first, so this is NOT an
         emergency stop."""
-        return {"success": self._hil.stop()}
+        return {"success": self._hil.stop(cancel_homing=self._cancelHoming)}
 
     @APIExport()
     def getAutomatedTestStatus(self) -> Dict:
@@ -822,27 +822,38 @@ class AcceptanceTestController(ImConWidgetController):
                             filename=report.name,
                             content_disposition_type="inline")
 
+    def _cancelHoming(self):
+        for name, stage in self._master.positionersManager:
+            try:
+                if getattr(stage, "isFrameHomingActive", lambda: False)():
+                    stage.cancelFrameHoming()
+            except Exception as error:
+                self.__logger.error(f"Could not cancel homing of {name}: {error}")
+
     def _stopStageAndLights(self):
         """After a run that was stopped or died. Each device on its own: one that fails must not
         keep the others on.
 
         The calibration and the homing run in threads of ImSwitch. They are cancelled first:
         forceStop only ends the current move, and they would go on with the next one."""
-        positioners, lasers = self._master.positionersManager, self._master.lasersManager
         actions = []
-        calibration = self._master.getController("FrameCalibration")
-        if calibration is not None:
-            actions.append(("FRAME calibration", calibration.stopFrameCalibration))
-        actions += [(name, positioners[name].cancelFrameHoming)
-                    for name in positioners.getAllDeviceNames()
-                    if hasattr(positioners[name], "cancelFrameHoming")]
-        actions += [(name, lambda name=name: positioners[name].forceStop("all"))
-                    for name in positioners.getAllDeviceNames()]
-        actions += [(name, lambda name=name: lasers[name].setEnabled(False))
-                    for name in lasers.getAllDeviceNames()]
-        ledMatrix = self._master.getController("LEDMatrix")
-        if ledMatrix is not None:
-            actions.append(("LED matrix", ledMatrix.setAllLEDOff))
+        if "frame_calibration" in self._hil.tests:
+            calibration = self._master.getController("FrameCalibration")
+            if calibration is not None:
+                actions.append(("FRAME calibration", calibration.stopFrameCalibration))
+        if self._hil.moves:
+            positioners = self._master.positionersManager
+            if "stage_homing" in self._hil.tests:
+                actions.append(("stage homing", self._cancelHoming))
+            actions += [(name, lambda name=name: positioners[name].forceStop("all"))
+                        for name in positioners.getAllDeviceNames()]
+        if self._hil.lights:
+            lasers = self._master.lasersManager
+            actions += [(name, lambda name=name: lasers[name].setEnabled(False))
+                        for name in lasers.getAllDeviceNames()]
+            ledMatrix = self._master.getController("LEDMatrix")
+            if ledMatrix is not None:
+                actions.append(("LED matrix", ledMatrix.setAllLEDOff))
         for name, action in actions:
             try:
                 action()

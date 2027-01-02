@@ -75,6 +75,50 @@ def test_what_a_test_checks_is_the_whole_first_paragraph_of_its_docstring():
     assert hil_report._descriptions["test_motor.py"] == "Every axis moves 10 um and steps back."
 
 
+@pytest.mark.parametrize("phases", [(), ("setup",), ("setup", "call")])
+def test_interrupted_case_is_not_a_pass_in_either_report(tmp_path, phases):
+    hil_report.reset()
+    plugin = hil_report.ReportPlugin(tmp_path, "FRAME.json")
+    case = "test_stage_homing.py::test_homing"
+    plugin.pytest_runtest_logstart(case)
+    for phase in phases:
+        plugin.pytest_runtest_logreport(SimpleNamespace(
+            nodeid=case, when=phase, duration=0.1, failed=False, skipped=False))
+    plugin.pytest_sessionfinish(pytest.ExitCode.INTERRUPTED)
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    pdf = PdfReader(tmp_path / "hil-report.pdf").pages[0].extract_text()
+    for report in (summary, pdf):
+        assert "Interrupted" in report and "1 passed" not in report
+        assert "1 error" in report and "test_homing" in report
+
+
+@pytest.mark.parametrize("failure, can_cancel", [
+    (KeyboardInterrupt, True), (TimeoutError, True), (KeyboardInterrupt, False)])
+def test_an_interrupted_homing_is_cancelled_during_the_test(monkeypatch, failure, can_cancel):
+    homing = load("hil_homing_test", HIL / "test_stage_homing.py")
+    commands = []
+
+    def rig(path, params=None):
+        command = path.split("/")[-1]
+        if command == "getPositionerPositions":
+            return {"Stage": {"Z": 0}}
+        if command == "getFrameHomingState":
+            if commands:
+                raise failure()
+            return {"active": False}
+        commands.append((command, params["positionerName"]))
+        if command == "cancelFrameHoming" and not can_cancel:
+            raise TimeoutError("no response to cancel")
+        return {"success": True}
+
+    setup = {"positioners": {"Stage": {"managerProperties": {"homeZenabled": True}}}}
+    monkeypatch.setattr(homing.client, "setup", lambda: setup)
+    monkeypatch.setattr(homing.client, "get_json", rig)
+    with pytest.raises(failure if can_cancel else pytest.exit.Exception):
+        homing.test_stage_homes_with_safe_global_homing()
+    assert commands == [("startFrameHoming", "Stage"), ("cancelFrameHoming", "Stage")]
+
+
 def test_report_without_server_says_why(tmp_path):
     hil_report.reset()
     hil_report.record_problem("startup", "server unavailable")

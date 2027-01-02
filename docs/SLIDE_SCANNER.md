@@ -557,7 +557,10 @@ the stage travels through each line of fields and a flash of some µs takes each
   case and 27 at most. For 20x take an overlap of 10 %, and Ashlar when the seams show.
 - **A long scan** is as fast as the drive saves: about 1 picture/s on the SD card of a Raspberry Pi with
   6 MP in colour. Before that the memory takes 100 to 200 pictures.
-- **Tested** with the simulated controller only (`test_strobed_scan.py`), not yet on a FRAME.
+- **Tested** on 2027-01-02 with the FRAME's camera on a simulated controller, trigger by the computer, one
+  picture every 67 ms: two scans of 6 × 4 fields, all 24 pictures in their places. Once the camera missed a
+  trigger, and a second sweep brought that picture. Not tried yet: stage, focus map and flash of a FRAME,
+  and how well the pictures fit together.
 
 ## Untested / open
 

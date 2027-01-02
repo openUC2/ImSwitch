@@ -824,10 +824,20 @@ class AcceptanceTestController(ImConWidgetController):
 
     def _stopStageAndLights(self):
         """After a run that was stopped or died. Each device on its own: one that fails must not
-        keep the others on."""
+        keep the others on.
+
+        The calibration and the homing run in threads of ImSwitch. They are cancelled first:
+        forceStop only ends the current move, and they would go on with the next one."""
         positioners, lasers = self._master.positionersManager, self._master.lasersManager
-        actions = [(name, lambda name=name: positioners[name].forceStop("all"))
-                   for name in positioners.getAllDeviceNames()]
+        actions = []
+        calibration = self._master.getController("FrameCalibration")
+        if calibration is not None:
+            actions.append(("FRAME calibration", calibration.stopFrameCalibration))
+        actions += [(name, positioners[name].cancelFrameHoming)
+                    for name in positioners.getAllDeviceNames()
+                    if hasattr(positioners[name], "cancelFrameHoming")]
+        actions += [(name, lambda name=name: positioners[name].forceStop("all"))
+                    for name in positioners.getAllDeviceNames()]
         actions += [(name, lambda name=name: lasers[name].setEnabled(False))
                     for name in lasers.getAllDeviceNames()]
         ledMatrix = self._master.getController("LEDMatrix")

@@ -190,7 +190,10 @@ def column_widths(lines, width):
     words = [max(stringWidth(word, LABEL.fontName, LABEL.fontSize)
                  for cell in column for word in cell.split()) + 9  # 9: the padding of a cell
              for column in zip(*lines)]
-    return [word + (width - sum(words)) / len(words) for word in words]
+    left = width - sum(words)
+    if left < 0:  # e.g. a long /dev/serial/by-id/ name: the columns shrink, ReportLab breaks words
+        return [word * width / sum(words) for word in words]
+    return [word + left / len(words) for word in words]
 
 
 def setup_at_a_glance(setup, content):

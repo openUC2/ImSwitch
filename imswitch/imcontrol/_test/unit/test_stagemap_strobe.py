@@ -45,6 +45,13 @@ def test_pairing_is_relative_to_the_first_trigger_index():
     assert [p[2] for p in pairs] == pytest.approx(list(x))
 
 
+def test_after_the_last_trigger_the_stage_is_on_its_way_to_the_end():
+    """Three places are too few for a ramp; the flash comes half a period after its trigger."""
+    for end, last in ((500.0, 250.0), (230.0, 230.0)):      # µm; it stops there
+        pairs = pairStrobeFrames([7, 8, 9], [1, 2, 3], [0.0, 100.0, 200.0], 100000, 50000, (0.0, end, 1000.0))
+        assert [x for _, _, x in pairs] == pytest.approx([50, 150, last])
+
+
 def test_pairing_tolerates_gaps_in_frames_and_in_reports():
     n = np.arange(1, 13)
     x = 5.0 * (n - 1)
@@ -91,7 +98,8 @@ def test_the_ramps_at_the_ends_of_a_line_are_followed(speed, period):
     assert np.abs([p[2] for p in pairStrobeFrames(n, n, x, period * 1e6, 39000.0)] - true).max() > 40
     # a stage that does not move so is placed between its positions
     odd = x + np.array([0, 0, 400, 0, 0])
-    assert pairStrobeFrames(n, n, odd, period * 1e6, 39000.0, move) == pairStrobeFrames(n, n, odd, period * 1e6, 39000.0)
+    *between, last = pairStrobeFrames(n, n, odd, period * 1e6, 39000.0, move)
+    assert between == pairStrobeFrames(n, n, odd, period * 1e6, 39000.0)[:-1] and last[2] == move[1]
 
 
 def test_a_lost_report_is_bridged():

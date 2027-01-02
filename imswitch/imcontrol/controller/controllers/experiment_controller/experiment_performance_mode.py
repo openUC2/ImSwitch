@@ -12,6 +12,11 @@ busy computer is a few 100 ms late now and then, and the stage must not move dur
 
 A slow disk costs time, not pictures: an area is scanned in parts whose pictures fit into the
 memory, and the next part begins when those of the last one are written.
+
+Strobed, the stage does not even stop (strobed_sweep.py): it travels through each line of fields, and a
+flash of some µs takes each picture. One light, which the controller must be able to flash; its
+brightness is the length of the flash. Only the fields that were asked for are kept, and with a focus
+map every sweep has the height of its fields.
 """
 import os
 import threading
@@ -31,11 +36,13 @@ from imswitch.imcontrol.model.managers.positioners.PositionerManager import Stag
 
 from .experiment_mode_base import ExperimentModeBase
 from .scan_plan import stage_scan_frame_count, stage_scan_frame_table
+from .strobed_sweep import StrobedSweep, split_line
 
 REACTION_MS = 5.0           # from the trigger to the exposure, at most
 PICTURE_TIMEOUT_S = 10.0    # a trigger that brings no picture for so long ends the scan
 LAST_PICTURE_S = 2.0        # how long after the end of a scan its last picture may come
 MAX_SPEED_Z = 5000          # steps/s, as move_stage_z; the controller has one speed for all axes
+SWEEPS = 4                  # so often a line is scanned until every field has its picture
 
 NO_SIGNAL = ("The camera sent no pictures: it gets no trigger signal. Check the trigger cable, "
              "or let the computer trigger the camera.")
@@ -50,9 +57,13 @@ class Grid:
     path: Callable[[int], str]      # time point -> its image, without the ending
     lights: List[str]               # their names, in the order in which the controller fires them
     about: Dict[str, Any] = field(default_factory=dict)     # region, well: for the OMEWriter
+    wanted: Optional[List[int]] = None      # strobed: the numbers of the fields that are kept
+    first_plane: float = 0.0        # µm from the focus
 
     @property
     def pictures(self) -> int:
+        if self.wanted is not None:
+            return len(self.wanted) * self.scan["nz"]
         return stage_scan_frame_count(self.scan["nx"], self.scan["ny"], self.scan["nz"],
                                       self.scan["illumination"], self.scan["led"])
 
@@ -76,14 +87,17 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         self._stop = threading.Event()
         self._go = threading.Event()        # cleared while the scan is paused
         self._by_software = False
+        self._is_strobed = False
         self._triggers = self._pictures = self._expected = 0
         self._unanswered = None     # since when a trigger waits for its picture
         self._unclear = False       # pictures are missing, and it is not known which
+        self._strobed = StrobedSweep(self.controller, self._logger)
 
     # ------------------------------------------------------------------ what it can do
-    def why_not(self, plan, areas: List[List[Dict]], z_positions: List[float]) -> Optional[str]:
+    def why_not(self, plan, areas: List[List[Dict]], z_positions: List[float], strobed: bool = False) -> Optional[str]:
         """What of an experiment the stage controller cannot do on its own; None: it can."""
-        why_not = self.cannot_scan()
+        why_not = self._strobed.why_not([] if plan.passthrough else [
+            name for name, level in zip(plan.sources, plan.intensities) if level > 0]) if strobed else self.cannot_scan()
         if why_not:
             return why_not
         if not plan.passthrough:
@@ -133,6 +147,13 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             grid.update({f"{axis}start": float(places[0]), f"{axis}step": float(step), f"n{axis}": n})
         return grid
 
+    @staticmethod
+    def _numbers(grid: Dict[str, Any], tiles: List[Dict]) -> List[int]:
+        """The numbers of these fields in their grid, row by row."""
+        ix, iy = ([int(round((tile[axis] - grid[f"{axis}start"]) / (grid[f"{axis}step"] or 1))) for tile in tiles]
+                  for axis in "xy")
+        return sorted({i + grid["nx"] * j for i, j in zip(ix, iy)})
+
     # ------------------------------------------------------------------ start, state, stop
     def execute_experiment(self, ctx) -> Dict[str, Any]:
         """Start an experiment; returns at once."""
@@ -146,16 +167,20 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             region, focus = tiles[0]["region_id"], tiles[0].get("z")    # the area's own, or as it is now
             meta = ctx.region_meta.get(region, {})
             name = ctx.file_name + (f"_r{i:03d}" if len(ctx.snake_tiles) > 1 else "")
+            grid = self.grid_of(tiles)
             first = None if focus is None and z == [0.0] else z[0] + (ctx.initial_z_position if focus is None else focus)
             grids.append(Grid(
-                scan={**self.grid_of(tiles), "zstart": first, "zstep": z[1] - z[0] if len(z) > 1 else 0.0,
+                scan={**grid, "zstart": first, "zstep": z[1] - z[0] if len(z) > 1 else 0.0,
                       "nz": len(z), "tsettle": p.performanceTPreMs, "tExposure": p.performanceTPostMs,
                       "illumination": levels, "led": 0},
                 path=lambda t, name=name: os.path.join(ctx.dir_path, f"{name}_t{t:04d}_FastStageScan"),
                 lights=lights,
                 about={"region_id": region, "image_name": meta.get("areaName") or None,
-                       "well_metadata": self.well_metadata(meta)}))
+                       "well_metadata": self.well_metadata(meta)},
+                wanted=self._numbers(grid, tiles) if p.performanceStrobe else None, first_plane=z[0]))
         self.write_plate_sidecar(ctx.snake_tiles, ctx.region_meta, ctx.dir_path)
+        if p.performanceStrobe:
+            self.controller._prepareRunFlatFields(ctx)
         self._start(grids, ctx.n_times, ctx.t_period, p.performanceTriggerMode == "software", ctx)
         return {"status": "running", "mode": "performance"}
 
@@ -187,6 +212,7 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         c._runError = None
         self._by_software, self._triggers, self._pictures, self._unclear = by_software, 0, 0, False
         self._expected = n_times * sum(grid.pictures for grid in grids)
+        self._is_strobed = any(grid.wanted is not None for grid in grids)
         threading.Thread(target=self._work, args=(grids, n_times, period, ctx, streams, focus),
                          name="PerformanceScan", daemon=True).start()
         return url
@@ -217,8 +243,11 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         stage = self.controller.mStage
         if not self.is_scan_running() or self._stop.is_set():
             return {"status": "error", "message": "No performance mode scan is running"}
-        if not hasattr(stage, "pause_stage_scanning"):
+        if not self._is_strobed and not hasattr(stage, "pause_stage_scanning"):
             return {"status": "error", "message": "This stage cannot pause a scan, only stop it"}
+        if self._is_strobed:                        # it ends the sweep first
+            (self._go.clear if paused else self._go.set)()
+            return {"status": "paused" if paused else "resumed"}
         went = self._go.is_set()
         if paused:
             self._go.clear()                        # no further area or time point
@@ -257,10 +286,15 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             c._lockCameraForScan()                  # the same colour and brightness in all pictures
             if ctx is not None:
                 for ms, gain in self._exposure_gain(ctx.illumination_intensities, ctx.exposures, ctx.gains):
-                    c.set_exposure_time_gain(ms, gain, None, None)
-            camera.stopAcquisition()
-            camera.setTriggerSource("Internal trigger" if self._by_software else "External trigger")
-            image_ms, step = self._image_ms(), getattr(c.mStage, "scanStep", lambda axis, um: um)
+                    c.set_exposure_time_gain(None if self._is_strobed else ms, gain, None, None)
+            if self._is_strobed:                    # the exposure is the flash
+                image_ms, flash = 0, self._strobed.begin(grids[0].lights[0], self._stop.is_set)
+                self._logger.info(f"Strobed scan: {flash}")
+            else:
+                camera.stopAcquisition()
+                camera.setTriggerSource("Internal trigger" if self._by_software else "External trigger")
+                image_ms = self._image_ms()
+            step = getattr(c.mStage, "scanStep", lambda axis, um: um)
             for grid in grids:          # what the camera needs, and the steps that the motors can do
                 grid.scan.update(tExposure=max(grid.scan["tExposure"], image_ms),
                                  xstep=step("X", grid.scan["xstep"]), ystep=step("Y", grid.scan["ystep"]))
@@ -277,9 +311,9 @@ class ExperimentPerformanceMode(ExperimentModeBase):
                 for grid in grids:
                     self._go.wait()
                     if not self._stop.is_set():
-                        self._area(grid, t, focus, writers)
+                        self._area(grid, t, focus, writers, getattr(ctx, "flat_fields", None))
             missing = self._expected - self._pictures
-            if missing and not self._stop.is_set():
+            if missing and not self._stop.is_set() and not self._is_strobed:    # _fly() says so itself
                 raise RuntimeError(f"{missing} of {self._expected} pictures are missing." + (
                     " It is not known which: others may be at the wrong place." if self._unclear else ""))
         except Exception as e:
@@ -288,7 +322,9 @@ class ExperimentPerformanceMode(ExperimentModeBase):
                 self._logger.error(f"Performance mode: {e}", exc_info=not isinstance(e, (RuntimeError, StageLimitError)))
                 c._runError = str(e) or STOPPED
         finally:
-            if any(grid.scan["zstart"] is not None for grid in grids) and not (stopped or self._stop.is_set()):
+            if self._is_strobed:
+                self._try(self._strobed.end)
+            if (self._is_strobed or any(grid.scan["zstart"] is not None for grid in grids)) and not (stopped or self._stop.is_set()):
                 self._try(c.move_stage_z, focus, relative=False)
             self._try(self._give_camera_back, streamed)
             if ctx is not None:
@@ -342,12 +378,12 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         self.save_experiment_protocol({
             "experiment_name": ctx.exp_name,
             "filename": ctx.file_name,
-            "trigger": "software" if self._by_software else "hardware",
+            "trigger": "strobed" if self._is_strobed else "software" if self._by_software else "hardware",
             "total_timepoints": ctx.n_times,
             "period_s": ctx.t_period,
             "tile_count": len(ctx.snake_tiles),
             "snake_tiles": [[{**tiles[0], "iterator": i, "iX": i % grid.scan["nx"], "iY": i // grid.scan["nx"], "x": x, "y": y}
-                             for i, (x, y) in enumerate(grid.fields)] for tiles, grid in zip(ctx.snake_tiles, grids)],
+                             for i, (x, y) in enumerate(grid.fields) if grid.wanted is None or i in grid.wanted] for tiles, grid in zip(ctx.snake_tiles, grids)],
             "z_positions": ctx.z_positions,
             "illumination_sources": ctx.illumination_sources,
             "illumination_intensities": ctx.illumination_intensities,
@@ -359,11 +395,11 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         }, os.path.join(ctx.dir_path, ctx.file_name), mode="performance")
 
     # ------------------------------------------------------------------ one area
-    def _area(self, grid: Grid, t: int, focus: float, writers: List[OMEWriter]) -> None:
+    def _area(self, grid: Grid, t: int, focus: float, writers: List[OMEWriter], flat_fields=None) -> None:
         """One grid into one image."""
         c, scan, fields = self.controller, dict(grid.scan), grid.fields
         height = focus if scan["zstart"] is None else scan["zstart"]
-        if scan["nz"] == 1 and scan["zstart"] is not None:      # now: in the scan X and Y would go as slowly as Z
+        if scan["nz"] == 1 and scan["zstart"] is not None and grid.wanted is None:      # now: in the scan X and Y would go as slowly as Z
             c.move_stage_z(height, relative=False)
             scan["zstart"] = None
         nx, ny = scan["nx"], scan["ny"]
@@ -377,7 +413,8 @@ class ExperimentPerformanceMode(ExperimentModeBase):
         writer = OMEWriter(
             file_paths=self.create_ome_file_paths(grid.path(t)), tile_shape=self.tile_shape(),
             grid_shape=(nx, ny), grid_geometry=(*fields[0], scan["xstep"], scan["ystep"]),
-            config=config, logger=self._logger, isRGB=c.isRGB, tile_positions=fields, **grid.about)
+            config=config, logger=self._logger, isRGB=c.isRGB, tile_positions=fields,
+            **({"flat_fields": flat_fields} if flat_fields else {}), **grid.about)
         writers.append(writer)
 
         def save(picture, row):
@@ -389,6 +426,11 @@ class ExperimentPerformanceMode(ExperimentModeBase):
                 "posX": row["x"], "posY": row["y"], "pixel_size": config.pixel_size, "time_index": t,
                 "channel_index": row["channel_index"], "z_index": row["z_index"]})
 
+        if grid.wanted is not None:
+            self._fly(grid, height - grid.first_plane, save)
+            if not self._stop.is_set():
+                c._finalizer.schedule(writer, should_stop=self._stop.is_set)
+            return
         for column, columns, line, lines in self._parts(nx, ny, scan["nz"] * len(grid.lights)):
             if self._stop.is_set():
                 return
@@ -419,6 +461,74 @@ class ExperimentPerformanceMode(ExperimentModeBase):
             for column in range(0, nx, columns):
                 yield column, min(columns, nx - column), line, lines
             line += lines
+
+    # ------------------------------------------------------------------ one area, strobed
+    def _fly(self, grid: Grid, focus: float, save: Callable) -> None:
+        """Every line of a grid without a stop, back and forth. focus: where no focus map tells it."""
+        c, scan, nx = self.controller, grid.scan, grid.scan["nx"]
+        width, height = self.tile_shape()
+        picture = width * height * (3 if c.isRGB else 2)
+        region, failed, here = grid.about.get("region_id"), [], -float("inf")
+        for line in sorted({number // nx for number in grid.wanted}):
+            columns = [number % nx for number in grid.wanted if number // nx == line]
+            heights = {i: self._focus_at(*grid.fields[line * nx + i], region, focus) for i in columns}
+            x = {i: grid.fields[line * nx + i][0] for i in columns}
+            parts = split_line(columns, [heights[i] for i in columns])
+            if abs(here - x[columns[-1]]) < abs(here - x[columns[0]]):
+                parts.reverse()
+            for part in parts:
+                z = (max(heights[i] for i in part) + min(heights[i] for i in part)) / 2
+                for plane in range(scan["nz"]):
+                    self._go.wait()
+                    c._finalizer.wait_for_memory(len(part) * picture, should_stop=self._stop.is_set)
+                    if self._stop.is_set():
+                        return
+                    c.move_stage_z(z + grid.first_plane + plane * scan["zstep"], relative=False)
+                    here = self._sweep(grid, line, part, plane, z + grid.first_plane + plane * scan["zstep"], here, save, failed)
+                    if failed:
+                        raise RuntimeError(f"The pictures could not be saved: {failed[0]}")
+
+    def _focus_at(self, x: float, y: float, region, focus: float) -> float:
+        """The height (µm) of the focus map there, as in the normal mode, else ``focus``."""
+        c, z = self.controller, None
+        if getattr(c, "_focus_map_active", False):
+            z = c.apply_focus_map_z(x=x, y=y, group_id=region)
+            if z is None and not getattr(c, "_focus_map_fit_by_region", True):
+                z = c.apply_focus_map_z(x=x, y=y, group_id="global")
+        return focus if z is None else z
+
+    def _sweep(self, grid: Grid, line: int, part: List[int], plane: int, z: float, here: float,
+               save: Callable, failed: list) -> float:
+        """Some fields of a line at one height, each with its picture; returns where the stage is (X)."""
+        c, scan, nx = self.controller, grid.scan, grid.scan["nx"]
+        places = {i: grid.fields[line * nx + i] for i in part}
+        width = self.tile_shape()[0] * float(c.detectorPixelSize[-1])
+        y, step = places[part[0]][1], scan["xstep"] or width
+        beside = min(max(width - step, step / 10), step / 2)    # further from its field a picture would leave a gap
+
+        def start(x):
+            c.move_stage_xy(posX=x, posY=y)
+            self._stop.wait(scan["tsettle"] / 1000)
+
+        for _ in range(SWEEPS):
+            ends = places[min(places)][0], places[max(places)][0]
+            first, last = ends if abs(here - ends[0]) <= abs(here - ends[1]) else ends[::-1]
+            taken = self._strobed.sweep(first, last, step, start)
+            for i in list(places) if taken else ():
+                x, picture = min(taken, key=lambda one: abs(one[0] - places[i][0]))
+                if abs(x - places[i][0]) > beside:
+                    continue
+                del places[i]
+                self._triggers += 1
+                c._frame_saver.submit(save, picture, {
+                    "x": x, "y": y, "z": z, "ix": i, "iy": line, "z_index": plane, "channel_index": 0,
+                    "illuminationChannel": grid.lights[0], "illuminationValue": max(scan["illumination"]), "time_index": 0,
+                    "iterator": line * nx + i, "runningNumber": self._triggers}, on_error=failed.append)
+            here = last
+            if not places or self._stop.is_set():
+                return here
+        raise RuntimeError(f"{len(places)} fields of a line have no picture after {SWEEPS} sweeps: the camera "
+                           "misses triggers. Calibrate the strobe.")
 
     # ------------------------------------------------------------------ one part
     def _part(self, scan: Dict[str, Any], rows: List[Dict], save: Callable) -> None:

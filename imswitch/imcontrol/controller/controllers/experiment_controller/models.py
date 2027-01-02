@@ -296,6 +296,11 @@ class ParameterValue(BaseModel):
         "hardware",
         description="Trigger mode: 'hardware' (external TTL) or 'software' (callback-based)",
     )
+    performanceStrobe: bool = Field(
+        False,
+        description="With performanceMode: the stage travels through each line without a stop, and a flash "
+                    "takes each picture (the strobe settings of the stage map). One light.",
+    )
     performanceTPreMs: float = Field(90.0, description="Pre-exposure settle time in milliseconds")
     performanceTPostMs: float = Field(50.0, description="Post-exposure/acquisition time in milliseconds")
     # Period 0 at one position, one plane and one channel is a burst: every frame

@@ -234,7 +234,8 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         self._last_scan_areas = regions_to_areas(snake_tiles, region_meta)
         self._runError = None
         z_positions = z_offsets(p)
-        why_not = plan.performance_mode and self.performance_mode.why_not(plan, snake_tiles, z_positions)
+        why_not = plan.performance_mode and self.performance_mode.why_not(
+            plan, snake_tiles, z_positions, strobed=p.performanceStrobe)
         note = f"This scan runs in normal mode, not in performance mode: {why_not}." if why_not else None
         if note:
             self._logger.warning(note)
@@ -260,7 +261,7 @@ class ExperimentController(LabwareMixin, AshlarMixin, FastStageScanMixin, MDAMix
         self._focus_map_settle_ms = 0
         self._focus_map_active = False  # a map left over from an earlier run is never re-applied
         focusMapConfig = mExperiment.focusMap
-        if plan.performance_mode:   # the firmware's scan stays at one height: measuring a map is time for nothing
+        if plan.performance_mode and not p.performanceStrobe:   # the firmware's scan stays at one height: measuring a map is time for nothing
             focusMapConfig = None
         if focusMapConfig is not None and focusMapConfig.enabled:
             self._logger.info("Focus mapping enabled – computing Z surface per scan group")
